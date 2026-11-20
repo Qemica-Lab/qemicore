@@ -1,0 +1,155 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Gaussian boson sampler for Franck-Condon profiles",
+    "aliases": [
+      "vibronic boson sampling",
+      "Doktorov operator",
+      "GBS device parameters",
+      "loop hafnian"
+    ],
+    "module_path": "qemicore_qir::vibronic",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "From the Duschinsky rotation J, the dimensionless displacement and the two states' frequencies, the scaled matrix J_s = Omega' J Omega^-1 is formed and decomposed as C_L Sigma C_R^T through the eigenvectors of J_s J_s^T. The photonic device is single-mode squeezing r_k = ln sigma_k, the interferometer C_L, and the displacement alpha = delta/sqrt(2) at the output (equivalently squeezed coherent inputs of amplitude Sigma^-1 C_L^T delta/sqrt(2)). Its pure Gaussian output state is <0|psi> exp(a^T B a / 2 + gamma^T a) acting on the vacuum with B = C_L diag(tanh r) C_L^T and gamma = (1 - B) alpha, so the amplitude of a photon pattern m is the vacuum amplitude times the loop hafnian of B repeated by m with gamma on the diagonal, over the square root of the product of m_k factorials. The loop hafnian is evaluated by recursion on the lowest index, memoised over subsets. A pattern is the final vibrational state at the sum of omega'_k m_k.",
+    "equations": [
+      {
+        "latex": "J_s = \\Omega' J \\Omega^{-1} = C_L \\Sigma C_R^{T},\\qquad r_k = \\ln\\sigma_k",
+        "cites": "huh2015"
+      },
+      {
+        "latex": "\\hat U_{\\mathrm{Dok}} = \\hat R_{C_L}\\,\\hat S_\\Sigma^{\\dagger}\\,\\hat R_{C_R}\\,\\hat D_{J_s^{-1}\\delta/\\sqrt2}",
+        "cites": "huh2015"
+      },
+      {
+        "latex": "\\langle m|\\psi\\rangle = \\langle 0|\\psi\\rangle\\,\\mathrm{lhaf}(\\tilde B_m)/\\sqrt{\\textstyle\\prod_k m_k!},\\quad B = C_L\\,\\mathrm{diag}(\\tanh r)\\,C_L^{T},\\ \\gamma = (1-B)\\alpha",
+        "cites": "huh2015"
+      }
+    ],
+    "equation_source": "J_s, its decomposition, the squeezing ln Sigma and the Doktorov operator are Huh et al. Eqs. (13)-(21), read as arXiv:1412.8427v1. The Gaussian-state amplitudes in terms of B and gamma are derived in the module documentation from the Bogoliubov transform of the initial vacuum; they are checked against the independent Sharp-Rosenstock recursion of qemicore_opt::anharmonic::duschinsky."
+  },
+  "citations": [
+    {
+      "key": "huh2015",
+      "reference": "J. Huh, G. G. Guerreschi, B. Peropadre, J. R. McClean, and A. Aspuru-Guzik, \"Boson sampling for molecular vibronic spectra\", Nat. Photonics 9, 615 (2015).",
+      "covers": "The mapping of a Franck-Condon profile at zero temperature to Gaussian boson sampling: the scaled Duschinsky matrix, its singular value decomposition, the squeezing parameters and the Doktorov operator (Eqs. 13-21 of arXiv:1412.8427v1)."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_PHOTONS",
+      "summary": "Most photons in one pattern the exact simulation evaluates.",
+      "default": "16",
+      "units": "photons",
+      "allowed_range": "fixed",
+      "effect": "The loop hafnian is memoised over 2^N subsets; above it a pattern is refused with Unsupported.",
+      "code": {
+        "file": "crates/qemicore-qir/src/vibronic.rs",
+        "literal": "pub const MAX_PHOTONS: usize = 16;"
+      }
+    },
+    {
+      "name": "MAX_MODES",
+      "summary": "Most optical modes the simulator takes.",
+      "default": "8",
+      "units": "modes",
+      "allowed_range": "fixed",
+      "effect": "Patterns are listed exhaustively; more modes are refused.",
+      "code": {
+        "file": "crates/qemicore-qir/src/vibronic.rs",
+        "literal": "pub const MAX_MODES: usize = 8;"
+      }
+    },
+    {
+      "name": "MIN_SINGULAR_VALUE",
+      "summary": "Smallest singular value of the scaled Duschinsky matrix accepted.",
+      "default": "1e-6",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Below it the device would need more than about 120 dB of squeezing; such a J is refused as singular.",
+      "code": {
+        "file": "crates/qemicore-qir/src/vibronic.rs",
+        "literal": "pub const MIN_SINGULAR_VALUE: f64 = 1e-6;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Frequencies in any one unit, only ratios enter; squeezing in nepers, reported in dB as 20 log10(e)|r|; displacements dimensionless.",
+    "signs": "The squeezer is S(r) = exp[r(a^dagger^2 - a^2)/2], whose vacuum output has B = tanh r. Amplitudes are real and carry the sign of the Sharp-Rosenstock overlaps for the same mode phases.",
+    "orbital_phase_and_ordering": "No orbitals. Optical mode k is final-state normal mode k; patterns are listed by ascending total photons and then lexicographically, as qemicore_opt lists final states.",
+    "normalization": "The output state is normalised; the captured probability of the listed patterns is reported, and the remainder is the chance of a pattern beyond the cutoff.",
+    "frozen_core": "Not applicable: vibrational modes of the Duschinsky relation as supplied."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The module returns exact amplitudes of an ideal device and an energy-free distribution; the sampling and cutoff errors are reported by the solver that samples it.",
+    "estimation": "No error is estimated here; the amplitudes are exact up to rounding and are tested against the Franck-Condon recursion to 1e-12."
+  },
+  "validity": {
+    "domain": [
+      "Zero-temperature harmonic Condon profiles of up to 8 modes and 16 photons per pattern with a nonsingular J."
+    ],
+    "limitations": [
+      "Hot bands (a thermal initial state) are not built.",
+      "Herzberg-Teller intensities and anharmonicity are not included.",
+      "Optical loss, detector inefficiency and dark counts are not modelled: the device is ideal."
+    ],
+    "failure_modes": [
+      "Mismatched shapes, non-finite input and singular J are refused with InvalidInput.",
+      "Patterns above the photon ceiling are refused with Unsupported."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(2^N N) per pattern of N photons; the number of patterns grows as C(M+N, N).",
+    "formal_memory": "2^N doubles for the memo, plus the pattern list, checked against the budget.",
+    "measured": {
+      "not_yet": "Not timed beyond the tests, which take milliseconds."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-qir/src/vibronic.rs: a_pure_displacement_is_a_poisson_progression; a_frequency_change_is_a_squeezed_vacuum with the sum rule; the_loop_hafnian_counts_partitions (telephone numbers and perfect matchings); the_device_decomposes_the_scaled_duschinsky_matrix.",
+      "crates/qemicore-opt/tests/anharmonic_quantum.rs: the_device_amplitudes_are_the_franck_condon_overlaps, every final state up to five quanta for two and three modes with rotation, frequency change and displacement, to 1e-12 with sign."
+    ],
+    "benchmark_sets": {
+      "not_yet": "The formic acid and thymine profiles of Huh et al. were not reproduced; their parameters come from another paper's supplement."
+    },
+    "deviations": {
+      "not_yet": "No comparison against a photonic simulator such as The Walrus."
+    }
+  },
+  "reference_deviations": [
+    "The output state is assembled with every displacement at the output, D(delta/sqrt 2) R(C_L) S(r) acting on the vacuum (the Eq. 14 form), rather than with squeezed coherent inputs (Eq. 20); both are reported and they are the same state."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The squeezing is the logarithm of the singular values.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/vibronic.rs",
+          "function": "assemble",
+          "literal": "let squeezing: Vec<f64> = sigma.iter().map(|s| s.ln()).collect();"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The output displacement is delta over the square root of two.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/vibronic.rs",
+          "function": "assemble",
+          "literal": "displacement.iter().map(|d| d / SQRT_2).collect();"
+        }
+      ]
+    }
+  ]
+}

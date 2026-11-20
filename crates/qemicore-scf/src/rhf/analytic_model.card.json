@@ -1,0 +1,102 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native analytic-angular model RHF",
+    "aliases": ["radial-refined model RHF"],
+    "module_path": "qemicore_scf::rhf::analytic_model",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Assemble the complete effective-core attraction, valence occupation and ion repulsion through the native analytic-angular semilocal driver. Refine radial net and raw-term changes independently, then reuse the existing core-guess dense native RHF solver with ordinary DIIS. The separate grad::autodiff::analytic_model API contracts stationary energy derivatives on that exact accepted Hamiltonian; full gradients use one finest-mesh full-rank reference. No legacy default or workflow routing changes.",
+    "equations": [
+      {"latex": "F=h+J(P)-\\tfrac12 K(P),\\qquad P=2C_{\\rm occ}C_{\\rm occ}^{T}", "cites": "roothaan1951"}
+    ],
+    "equation_source": "The existing native restricted Hartree-Fock equations are reused, changing only the supplied complete model attraction and effective-ion/valence bookkeeping. Analytic angular projections and radial refinement are original native implementations. No reference text, implementation or dataset is imported."
+  },
+  "citations": [
+    {
+      "key": "roothaan1951",
+      "reference": "C. C. J. Roothaan, \"New Developments in Molecular Orbital Theory\", Rev. Mod. Phys. 23, 69 (1951).",
+      "covers": "The closed-shell matrix SCF equations as implemented, including the spin-summed density and the one-half exchange factor that goes with it."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "convergence", "summary": "Stationarity threshold, inherited from the native SCF defaults.",
+      "default": "1e-8", "units": "atomic-unit matrix residual", "allowed_range": "1e-12 through 1e-6 inclusive",
+      "effect": "Controls the shared SCF residual test, not a rigorous energy error bound.",
+      "code": {"file": "crates/qemicore-scf/src/driver.rs", "literal": "convergence: 1e-8,"}
+    },
+    {
+      "name": "max_iterations", "summary": "Outer iteration limit inherited from the native SCF defaults.",
+      "default": "60", "units": "iterations", "allowed_range": "1 through 256 inclusive",
+      "effect": "Limits work without certifying a stable or lowest-energy root.",
+      "code": {"file": "crates/qemicore-scf/src/driver.rs", "literal": "max_iterations: 60,"}
+    },
+    {
+      "name": "linear_dependency_threshold", "summary": "Overlap eigenvalue cutoff inherited from the native SCF defaults.",
+      "default": "1e-7", "units": "overlap eigenvalue", "allowed_range": "1e-12 through 1e-4 inclusive",
+      "effect": "Controls rank pruning for energies; derivative entry points require full overlap rank.",
+      "code": {"file": "crates/qemicore-scf/src/driver.rs", "literal": "linear_dependency_threshold: 1e-7,"}
+    },
+    {
+      "name": "diis_space", "summary": "Retained DIIS history length inherited from native SCF defaults.",
+      "default": "8", "units": "vectors", "allowed_range": "2 through 16 inclusive",
+      "effect": "Changes convergence acceleration without modifying the model Hamiltonian.",
+      "code": {"file": "crates/qemicore-scf/src/driver.rs", "literal": "diis_space: 8,"}
+    },
+    {
+      "name": "radial.tolerance", "summary": "Required net and sum-of-raw-term radial value changes.",
+      "default": "1e-10", "units": "Ha", "allowed_range": "1e-13 through 1e-6 inclusive",
+      "effect": "Requires both convergence diagnostics per site; cancellation cannot mask unresolved radial terms.",
+      "code": {"file": "crates/qemicore-ints/src/relativistic/semilocal/analytic.rs", "literal": "tolerance: 1e-10,"}
+    },
+    {
+      "name": "radial.max_rounds", "summary": "Maximum radial refinement rounds.",
+      "default": "2", "units": "rounds", "allowed_range": "1 or 2",
+      "effect": "Uses 96/192 fine nodes, or 128/256 for exponent spread above sixteen. Full gradients use the finest configured mesh regardless of seed.",
+      "code": {"file": "crates/qemicore-ints/src/relativistic/semilocal/analytic.rs", "literal": "max_rounds: 2,"}
+    }
+  ],
+  "conventions": {
+    "units": "Hartree energies, Bohr coordinates, Ha/Bohr gradients; force is negative gradient.",
+    "signs": "Complete effective-core attraction replaces nuclear attraction; effective-ion repulsion is added exactly once.",
+    "orbital_phase_and_ordering": "Retains native canonical eigensolver ordering and phases with fixed closed-shell Aufbau occupation.",
+    "normalization": "Existing normalized atom-attached Cartesian or pure s/p/d shells; no second normalization of basis or potential coefficients.",
+    "frozen_core": "Removed model-core electrons determine valence occupation and effective charges, without modifying physical atoms or molecular charge. This is not a correlated frozen-core approximation."
+  },
+  "error_term": {
+    "budget_terms": ["numeric"],
+    "estimation": "The shared model solver labels its stationarity residual scale Heuristic. Radial changes are diagnostics, not certified integral, energy or derivative bounds. Basis, model transferability, screening and correlation errors are not bounded."
+  },
+  "validity": {
+    "domain": ["At most 32 atoms/shells/AOs with s/p/d shells, at most twelve primitives and the existing semilocal exponent/coefficient/displacement guards. Positive equal valence occupations, core guess, dense native ERIs, zero field and ordinary DIIS are required.", "Explicit wide::run and grad::autodiff::analytic_model::wide entry points select the wider integral domain: basis/projector exponents in [1e-6,1e6], ratio at most 65536, scaled separation at most 128 and bounded coefficients. Their separate radial controls use panel orders 16/12 then 24/20, with actual total node counts in reports. Default settings and APIs remain unchanged."],
+    "limitations": [
+      "User-supplied models are not validated physical ECP/basis pairs. Broader production domains, spin-orbit, higher response and physical accuracy remain separate. Explicit model::analytic::Surface and projector=analytic_angular retain the default analytic domain. The opt-in model::analytic::wide::Surface and projector=analytic_angular_wide use the wider native domain with distinct native-model-surface/analytic-angular-wide/1 cache identity. Both share constrained optimization and radial-only reports; existing defaults and identities are unchanged.",
+      "The derivative API assumes a smooth stationary branch, full overlap rank and fixed accepted radial choices. It does not differentiate mesh selection or provide a ground-state stability guarantee. Full gradients require exact common Hamiltonian/value reports and return no partial vector."
+    ],
+    "failure_modes": ["Propagates INVALID_INPUT, NUMERIC radial refinement failures, SCF_NO_CONV, CANCELLED and MEM_EXCEEDED. Derivatives additionally refuse projected overlap rank and energy reconstruction discrepancies above 1e-8 Ha."]
+  },
+  "scaling": {
+    "formal_time": "Dense ERI construction and Fock iterations scale as O(n^4); diagonalizations as O(n^3). Full gradients add one streamed dual contraction per Cartesian direction and one RHF reference solve.",
+    "formal_memory": "Admits 16 MiB model SCF workspace plus temporary native integral/radial workspaces. Derivatives additionally admit 8 MiB retained state/reports and stream one differential Hamiltonian. Caller-owned returned data follow admission-only conventions.",
+    "measured": {"not_yet": "No performance or scaling benchmark is claimed for this bounded integration."}
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-scf/src/grad/autodiff/analytic_model/tests.rs covers legacy/new parity, local/all-electron identity, valence bookkeeping, finite-difference energies, directional/full consistency, translation, worker/site-order bits, forged Hamiltonian/reports, rank/domain/control/refinement/nonconvergence and resource failures.",
+      "crates/qemicore-scf/tests/analytic_model.rs checks public APIs against native exact one-centre attraction and the closed single-Gaussian Coulomb expression. All 292 SCF unit cases, including the nine new analytic-model cases, and this separate public API case pass (2026-09-30); final offline builds, strict lint and warnings-denied documentation also pass. This is a bounded synthetic cohort, not a whole-workspace or physical-accuracy certificate."
+    ],
+    "benchmark_sets": {"not_yet": "Synthetic identities and native comparisons are not physical ECP transferability benchmarks."},
+    "deviations": {"not_yet": "No physical ECP transferability deviation report is available. Synthetic energy differences pass at 1e-6 Ha/Bohr, native/reference comparisons at 1e-10, and the independent one-centre energy at 2e-11 Ha; these gates do not certify physical accuracy."}
+  },
+  "reference_deviations": ["Original integration of existing Apache-2.0 native code, with no external engine, new data source or copied methodology implementation. Existing source/licence decisions remain applicable; no blanket patent clearance is claimed."],
+  "claims": [
+    {
+      "field": "theory.algorithm", "statement": "The analytic model adapter reuses the existing model-Hamiltonian SCF solver.",
+      "evidence": [{"kind": "within", "file": "crates/qemicore-scf/src/rhf/analytic_model.rs", "function": "solve", "literal": "super::solve_model_hamiltonian("}]
+    }
+  ]
+}

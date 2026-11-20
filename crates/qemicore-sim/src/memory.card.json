@@ -1,0 +1,351 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Rotated surface-code memory experiment with union-find and minimum-weight perfect-matching decoding",
+    "aliases": [
+      "surface code memory",
+      "logical error per round",
+      "union-find decoder",
+      "Delfosse-Nickerson decoder",
+      "circuit-level noise simulation",
+      "weighted union-find decoder",
+      "SD6 noise",
+      "SI1000 noise",
+      "idle noise",
+      "minimum-weight perfect matching",
+      "MWPM decoder",
+      "blossom algorithm",
+      "Edmonds matching"
+    ],
+    "module_path": "qemicore_sim::memory",
+    "entry_points": [
+      "run()",
+      "run_with()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "Builds a distance-d rotated surface code memory: data qubit (i, j) at column i and row j; a stabilizer at each corner (a, b), X-type for a + b even and Z-type for odd, weight 4 in the interior, weight 2 on the top and bottom (X) and left and right (Z) edges, d^2 - 1 in all; Z_L on row 0 and X_L on column 0. Each round resets every ancilla in its basis, applies four CX layers (data to ancilla for Z checks, ancilla to data for X checks; X checks visit NW, NE, SW, SE and Z checks NW, SW, NE, SE, so an ancilla fault's two-qubit spread lies across the logical operator it could shorten) and measures every ancilla. Detectors are the memory basis's checks: first-round outcomes, round-to-round changes, and the final data parity against the last outcome; the observable is the final data parity of the logical operator. Noise is set term by term: a two-qubit depolarizing channel after every CX, a flip after every reset and before every measurement, and two idle terms on a time-step schedule (per round one reset step, the first also resetting the data, four CX steps and one measurement step, then a final data measurement step): Idle(p), a one-qubit depolarizing channel on every qubit not acted on in a step, and ResonatorIdle(p), a further one on every qubit neither measured nor reset during a step in which others are (Gidney, Newman, Fowler and Broughton 2021). Presets: uniform (gates, resets and measurements at p, no idling; the original model), SD6 (all at p including Idle) and SI1000 (CX at p, reset 2p, measurement 5p, Idle p/10, ResonatorIdle 2p). A qubit never touched again takes no idle noise. run() samples the circuit with the Pauli-frame sampler, builds the decoding graph from its detector error model, decodes every shot with unweighted union-find (run_with() takes the weighted decoder instead; one seed gives the same samples to both), and counts shots whose predicted observable differs from the sampled one. The union-find decoder (qemicore_sim::union_find) is Delfosse and Nickerson's, unweighted: every fired detector starts an odd cluster; while an odd cluster not touching the boundary exists, each such cluster grows its incident edges by half an edge, all edges of a round before any merge, and an edge grown twice merges the clusters at its ends; the grown edges are then peeled (Delfosse and Zemor) on a breadth-first spanning forest rooted at the boundary where a cluster touches it, keeping a leaf's edge exactly when the leaf is fired. The per-round rate is (1 - (1 - 2P)^(1/r))/2. Weighted growth (Huang, Newman and Brown 2020) gives each edge a capacity equal to its log-likelihood weight ln((1-p)/p) in tenths, at least one unit, and unweighted growth a capacity of two units (two half-edges); every active cluster grows each incident unfilled edge by one unit per tick, and the loop jumps to the next tick at which an edge fills, so unweighted results equal half-edge rounds exactly. Growth is simultaneous over all active clusters rather than smallest-cluster first. Decoding::Matching decodes the same graph exactly by minimum-weight perfect matching (qemicore_sim::matching): every edge of probability p > 0 weighs round(1e6 ln((1-p)/p)), at least zero, in integer units; Dijkstra's algorithm from each fired detector over the sparse graph (the boundary an ordinary vertex) gives the shortest path length to every other fired detector and to the boundary and the XOR of the observables along it; the k fired detectors and k boundary copies form a complete graph (detector to detector at their distance, detector to its own copy at its boundary distance, copy to copy at zero) whose minimum-cost perfect matching is found exactly by Edmonds' primal-dual blossom algorithm in Galil's O(n^3) organisation, with the labels, primal operations (grow, shrink, augment, expand) and dual constraints as Kolmogorov states them for minimum-cost perfect matching and one dual step for all trees; duals are held doubled in integers, every vertex starting at the least cost so that the slack between two + vertices stays even. The prediction is the XOR of the observables of the matched paths.",
+    "equations": [
+      {
+        "latex": "p_{\\mathrm{round}} = \\tfrac12\\left(1 - (1 - 2P_L)^{1/r}\\right)",
+        "cites": "fowler2012"
+      },
+      {
+        "latex": "\\text{grow: } s_e \\leftarrow \\min(2,\\ s_e + [u \\in \\text{odd}] + [v \\in \\text{odd}]),\\qquad s_e = 2 \\Rightarrow \\mathrm{union}(u, v)",
+        "cites": "delfosse2021"
+      },
+      {
+        "latex": "\\text{peel: leaf } v \\text{ fired} \\Rightarrow e_v \\in \\mathcal{C},\\ \\sigma_{\\mathrm{parent}(v)} \\leftarrow \\sigma_{\\mathrm{parent}(v)} \\oplus 1,\\qquad \\hat{L} = \\bigoplus_{e \\in \\mathcal{C}} L_e",
+        "cites": "delfosse2020"
+      },
+      {
+        "latex": "c_e = \\max\\left(1,\\ \\mathrm{round}\\left(10\\,\\ln\\tfrac{1-p_e}{p_e}\\right)\\right),\\qquad s_e \\leftarrow \\min\\left(c_e,\\ s_e + \\delta\\,([u \\in \\text{odd}] + [v \\in \\text{odd}])\\right)",
+        "cites": "huang2020weighted"
+      },
+      {
+        "latex": "\\min_{M}\\ \\sum_{(u,v)\\in M} \\mathrm{dist}(u, v),\\qquad \\mathrm{dist}(u, v) = \\min_{P: u \\to v} \\sum_{e \\in P} \\mathrm{round}\\left(10^6 \\ln\\tfrac{1-p_e}{p_e}\\right),\\qquad \\hat{L} = \\bigoplus_{(u,v)\\in M} L_{P^*(u,v)}",
+        "cites": "dennis2002"
+      },
+      {
+        "latex": "\\mathrm{slack}(u,v) = c_{uv} - y_u - y_v + \\sum_{B \\ni u, v} z_B \\ge 0,\\qquad z_B \\ge 0,\\qquad \\delta = \\min\\left(\\mathrm{slack}_{+\\varnothing},\\ \\tfrac12 \\mathrm{slack}_{++},\\ \\tfrac12 z_{B^-}\\right)",
+        "cites": "galil1986"
+      }
+    ],
+    "equation_source": "The cluster growth and the union of clusters joined by fully grown edges are Delfosse and Nickerson (2021), section 3, in its unweighted half-edge form; the peeling of the grown subgraph is Delfosse and Zemor (2020). The rotated surface code and its stabilizer measurement circuit are the standard ones (Fowler et al. 2012); the CX order is chosen here by the hook-orientation argument in the module documentation and checked by the graph-distance test rather than taken from a source. The per-round relation inverts the odd-count probability of independent per-round flips. Weighted growth with log-likelihood edge weights truncated to a tenth is Huang, Newman and Brown (2020), section II; the idle-noise rules and the SD6 and SI1000 presets are Gidney, Newman, Fowler and Broughton (2021), their tables of noisy rules and of noise models. Minimum-weight matching of syndrome defects, with the boundary, as the decoder of the surface code is Dennis, Kitaev, Landahl and Preskill (2002). The weighted matching algorithm and its linear programme over odd sets are Edmonds (1965, both papers); the O(n^3) organisation with least-slack edges per vertex and per + blossom and the dual step bounds are those surveyed by Galil (1986); the four primal operations, the +/- labels and the dual feasibility constraints for minimum-cost perfect matching with a single dual step for every tree are as stated in section 2 of Kolmogorov (2009). The reduction of boundary matching to a perfect matching with one boundary copy per fired detector, the copies joined to each other at zero, is a standard construction, written here from the problem statement and checked by enumeration rather than taken from a source. The integer weights at a millionth of a log-likelihood unit and the parity argument for integral doubled duals are this implementation's."
+  },
+  "citations": [
+    {
+      "key": "delfosse2021",
+      "reference": "N. Delfosse and N. H. Nickerson, \"Almost-linear time decoding algorithm for topological codes\", Quantum 5, 595 (2021), arXiv:1709.06218.",
+      "covers": "Union-find decoding: odd clusters grown by half-edges, merged when an edge is fully grown, until every cluster is even or touches the boundary. This implementation is unweighted and scans every edge per growth round instead of the paper's almost-linear bookkeeping."
+    },
+    {
+      "key": "delfosse2020",
+      "reference": "N. Delfosse and G. Zemor, \"Linear-time maximum likelihood decoding of surface codes over the quantum erasure channel\", Phys. Rev. Research 2, 033042 (2020), arXiv:1703.01517.",
+      "covers": "The peeling decoder applied to the grown clusters as an erasure."
+    },
+    {
+      "key": "fowler2012",
+      "reference": "A. G. Fowler, M. Mariantoni, J. M. Martinis and A. N. Cleland, \"Surface codes: Towards practical large-scale quantum computation\", Phys. Rev. A 86, 032324 (2012).",
+      "covers": "The surface code, its stabilizer measurement circuit with one ancilla per stabilizer, and the memory experiment as the standard way to quote a logical error rate. No number from it is used."
+    },
+    {
+      "key": "gidney2021",
+      "reference": "C. Gidney, \"Stim: a fast stabilizer circuit simulator\", Quantum 5, 497 (2021), arXiv:2103.02202.",
+      "covers": "The detector and observable conventions the memory circuit is written in. No Stim code, circuit or data is used."
+    },
+    {
+      "key": "huang2020weighted",
+      "reference": "S. Huang, M. Newman and K. R. Brown, \"Fault-tolerant weighted union-find decoding on the toric code\", Phys. Rev. A 102, 012419 (2020), arXiv:2004.04693.",
+      "covers": "Weighted union-find: edges weighted by ln((1-p)/p) of their fault probability, clusters grown by the smallest remaining boundary weight, weights truncated to a tenth with no measurable loss in their tests. This implementation grows all active clusters simultaneously instead of smallest-first, and peels on a breadth-first forest instead of their minimum-weight spanning tree. Their thresholds (0.38% unweighted, 0.62% weighted, toric code, their noise model) are not compared: different code boundary, circuit and noise."
+    },
+    {
+      "key": "gidney2021honeycomb",
+      "reference": "C. Gidney, M. Newman, A. Fowler and M. Broughton, \"A Fault-Tolerant Honeycomb Memory\", Quantum 5, 605 (2021), arXiv:2108.10457.",
+      "covers": "The Idle and ResonatorIdle noise rules and the SD6 and SI1000 noise models. This circuit has no single-qubit gate layers (bases change by X-basis reset and measurement), so the AnyClifford_1 term has nothing to act on and a round is six time steps, not eight; no number from the paper is compared."
+    },
+    {
+      "key": "dennis2002",
+      "reference": "E. Dennis, A. Kitaev, A. Landahl and J. Preskill, \"Topological quantum memory\", J. Math. Phys. 43, 4452 (2002).",
+      "covers": "Decoding the surface code by minimum-weight matching of the syndrome defects, pairing them with one another or the boundary along paths weighted by log-likelihood. No number from it is used."
+    },
+    {
+      "key": "edmonds1965",
+      "reference": "J. Edmonds, \"Paths, trees, and flowers\", Canad. J. Math. 17, 449-467 (1965); J. Edmonds, \"Maximum matching and a polyhedron with 0,1-vertices\", J. Res. Natl. Bur. Stand. 69B, 125-130 (1965).",
+      "covers": "The blossom algorithm (shrinking odd cycles) and the weighted matching linear programme over odd sets whose dual the primal-dual algorithm maintains."
+    },
+    {
+      "key": "galil1986",
+      "reference": "Z. Galil, \"Efficient algorithms for finding maximum matching in graphs\", ACM Comput. Surv. 18, 23-38 (1986).",
+      "covers": "The O(n^3) primal-dual weighted matching algorithm: stages of alternating trees, dual steps bounded by least slacks kept per vertex and per outer blossom, expansion of zero-dual blossoms at the end of a stage. Written in its maximum-weight form; used here in the minimum-cost perfect form."
+    },
+    {
+      "key": "kolmogorov2009",
+      "reference": "V. Kolmogorov, \"Blossom V: a new implementation of a minimum cost perfect matching algorithm\", Math. Prog. Comp. 1, 43-67 (2009).",
+      "covers": "Section 2's statement of Edmonds' algorithm for minimum-cost perfect matching: the primal and dual programmes, the +, - and free labels, GROW, AUGMENT, SHRINK and EXPAND, and the dual constraints of a step. Only the fixed-delta multiple-tree strategy it describes is used; Blossom V's variable-delta trees and priority queues are not implemented, and none of its code."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_distance",
+      "summary": "The largest distance a memory experiment is built for.",
+      "default": "25",
+      "units": "code distance",
+      "allowed_range": "odd distances from 3 to 25",
+      "effect": "Bounds the register at 2d^2 - 1 qubits; larger distances are refused as InvalidInput.",
+      "code": {
+        "file": "crates/qemicore-sim/src/memory.rs",
+        "literal": "pub const MAX_DISTANCE: u32 = 25;"
+      }
+    },
+    {
+      "name": "per_round_cap",
+      "summary": "Failure fraction at and above which the per-round rate is reported as one half rather than inverted.",
+      "default": "0.5",
+      "units": "probability",
+      "allowed_range": "fixed",
+      "effect": "At P >= 1/2 the inversion has no real solution and the observable carries no information.",
+      "code": {
+        "file": "crates/qemicore-sim/src/memory.rs",
+        "literal": "if p >= 0.5 {"
+      }
+    },
+    {
+      "name": "matching_weight_resolution",
+      "summary": "Integer weight units per unit of log-likelihood ln((1-p)/p) in the matching decoder.",
+      "default": "1e6",
+      "units": "weight units per nat",
+      "allowed_range": "fixed",
+      "effect": "Edge weights are rounded to a millionth of a log-likelihood unit so that path sums and the blossom duals are exact integers; matchings whose real weights differ by less than the accumulated rounding (half a unit per edge on a path) can be ordered differently from exact real arithmetic.",
+      "code": {
+        "file": "crates/qemicore-sim/src/matching.rs",
+        "literal": "pub const RESOLUTION: f64 = 1e6;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Dimensionless probabilities and counts; rounds of stabilizer measurement for time.",
+    "signs": "A logical failure is a predicted observable flip that differs from the sampled one; both are bits.",
+    "orbital_phase_and_ordering": "Not applicable in the molecular sense. Data qubit (i, j) is register index j*d + i; ancillas follow in corner order, row by row.",
+    "normalization": "The logical error is the failure fraction per shot over r rounds; the per-round rate inverts the odd-count probability of independent per-round flips. Only the memory basis's checks are detectors.",
+    "frozen_core": "Not applicable: no orbitals."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A logical error rate is a probability per round of a code, not an energy, and enters an energy budget only through a resource estimate's failure target.",
+    "estimation": "The failure fraction carries binomial sampling error; qemicore_resource::qec::simulated attaches Wilson intervals when comparing with the resource law. The matching decoder is exact for its integer weights; their rounding to a millionth of a log-likelihood unit is at most half a unit per edge, so a path of m edges is within m/2 units (m * 5e-7 in log-likelihood) of its real weight, and only matchings closer than that can be ordered differently."
+  },
+  "validity": {
+    "domain": [
+      "Rotated surface-code memories of odd distance 3 to 25 in the Z or X basis under uniform, SD6 or SI1000 circuit-level noise (or any per-term setting) below the decoder's threshold.",
+      "Checking that a schedule preserves the circuit-level distance and that single faults are corrected; estimating per-round logical error rates to compare with a resource law."
+    ],
+    "limitations": [
+      "Memory only: no lattice surgery, no logical gates, no magic-state injection or distillation is simulated.",
+      "SD6 and SI1000 act on this circuit's schedule: no Hadamard layers, so no single-qubit-gate noise and six time steps per round instead of eight; rates sit somewhat below published SD6 and SI1000 curves at the same p.",
+      "Union-find (unweighted or log-likelihood weighted) or exact minimum-weight perfect matching on the same graph; X and Z are decoded separately (a memory decodes its own basis only), with no correlated decoding. The matching decoder solves a complete graph of each shot's fired detectors, O(k^3) after k Dijkstra searches, with no sparse-blossom locality: fine for the shots of these memories, slow for thousands of defects per shot. Edges at or above even odds weigh zero rather than being flipped.",
+      "Fault classes of more than two detectors are split into two existing edges where possible and refused otherwise; two classes on the same vertex pair with different observables keep the more probable one (none occur in the rotated memory under any preset).",
+      "No comparison with Stim plus PyMatching has been run: the circuits can be exported in Stim's format (frame::NoisyCircuit::to_stim), but installing Stim was not permitted in this build. The error model is checked against hand-counted rates and against sampled detector and pair rates instead."
+    ],
+    "failure_modes": [
+      "An even distance, a distance outside 3 to 25, zero rounds, or an injection outside the code or the experiment is refused as InvalidInput.",
+      "A fault class the graph cannot represent is refused as Unsupported when the graph is built, never decoded silently.",
+      "A failure fraction of one half or more reports a per-round rate of one half.",
+      "A shot the graph cannot pair at all (an odd number of fired detectors in a component with no path to the boundary) is refused as Numeric by the matching decoder; no shot of faults the graph contains can be such."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Sampling as qemicore_sim::frame; union-find decoding O(E x growth rounds) per shot with fired detectors, zero for a quiet shot; matching decoding k Dijkstra searches O(k E log V) and an O(k^3) blossom matching on 2k vertices for k fired detectors.",
+    "formal_memory": "The circuit, its error model and decoding graph (a few hundred edges at d = 5), and the samples.",
+    "measured": {
+      "not_yet": "No benchmark. In the test profile on a laptop, 20,000 shots of an SD6 memory at p = 3e-3 took about 0.05 s at d = 3 and 0.4 to 0.5 s at d = 5 with either union-find decoder, and the three decoders together about 2 s for d = 3 and 5; a seven-strength SD6 scan to p = 1.5e-2 with d = 3 and 5, 20,000 shots each and all three decoders took 33 s. Observed once, not recorded as benchmarks."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-sim/tests/memory.rs: zero_noise_gives_no_detection_events_and_no_logical_errors; the_circuit_level_graph_distance_is_the_code_distance; every_single_fault_is_corrected; a_single_injected_error_is_corrected; sampling_is_deterministic_across_thread_counts; a_distance_3_memory_has_a_per_round_rate_near_p; the_logical_error_falls_from_distance_3_to_5; hand_counted_detector_rates_match_the_model_and_the_sampler (reset and measurement flips only, every detector and the observable counted by hand, equal to the error model to 1e-15 and to 20,000 samples within five standard deviations); model_rates_match_sampled_rates_under_sd6_noise (every detector, every pair and the observable of a one-round d = 3 SD6 circuit at p = 0.01); idle_noise_keeps_the_distance_and_single_faults_stay_corrected (SD6 and SI1000, both bases, d = 3 and 5, both decoders); edge_capacities_are_log_likelihoods_in_tenths; the_weighted_decoder_beats_the_unweighted_one_at_the_same_noise (SD6, p = 3e-3, 20,000 shots, the same shots: 365 against 275 failures at d = 3, 248 against 174 at d = 5); idle_noise_raises_the_logical_error (105 failures uniform against 365 SD6 at p = 3e-3, d = 3).",
+      "crates/qemicore-resource/tests/simulated_refinement.rs: the memory's per-cycle rate in both bases against the surface code's resource law, under uniform and SD6 noise, and two-distance calibrations of the law with both decoders.",
+      "crates/qemicore-sim/tests/matching.rs: the_solver_equals_enumeration_on_small_random_graphs (3,000 random graphs of 2 to 10 vertices, dense and sparse, tied, wide and negative costs: the minimum cost equals enumeration of every perfect matching exactly, and graphs without one are reported as such); the_solver_equals_a_subset_programme_on_larger_graphs (60 graphs of 12 to 16 vertices against a subset dynamic programme); stress_the_solver_against_exact_minima (ignored: 200,000 and 3,000 more up to 18 vertices, passed once, exercising mid-stage and end-of-stage expansion of nested blossoms); the_decoder_weight_equals_the_best_pairing_by_enumeration (2,000 random sets of 1 to 7 fired detectors on the d = 3 SD6 graph against every pairing over Floyd-Warshall distances); the_matched_weight_never_exceeds_the_weight_of_the_faults (2,000 shots drawn from the d = 5 SD6 error model); every_single_fault_is_corrected_by_matching (SD6, both bases, d = 3 and 5); matching_beats_union_find_on_the_same_shots (SD6, p = 3e-3, 20,000 shots, seed 9: 365, 275 and 272 failures at d = 3 and 248, 174 and 163 at d = 5, unweighted union-find, weighted union-find, matching); matching_runs_are_deterministic_across_thread_counts; crossing_thresholds_under_sd6 (ignored: d = 3 and 5 per-round curves cross at p = 9.8e-3 unweighted, 1.31e-2 weighted and 1.28e-2 matching, seed 12, 20,000 shots, interpolated in ln p between 1e-2 and 1.5e-2 - a finite-size crossing of two small distances, not a threshold).",
+      "crates/qemicore-resource/tests/simulated_matching.rs: the two-distance calibration of the surface-code law with the matching decoder at p = 3e-3 (fitted p_th 1.43e-2 uniform, 1.00e-2 SD6, against 1.45e-2 and 9.8e-3 for weighted union-find on the same shots)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published or external benchmark. A Stim plus PyMatching run on the exported circuits is prepared but not run: installing Stim was not permitted in this build."
+    },
+    "deviations": {
+      "not_yet": "No external comparison has been run, so no deviation is known or claimed."
+    }
+  },
+  "reference_deviations": [
+    "The SD6 and SI1000 presets act on a six-step round without Hadamard layers, unlike the eight-step surface-code round of Gidney et al. (2021), so rates are not directly comparable with their published curves.",
+    "Published rates are mostly for minimum-weight perfect matching (PyMatching); the matching decoder here is exact on the same objective but its graph, circuit and noise are this repository's, and no published curve has been compared.",
+    "Weighted growth is simultaneous across all active clusters, not smallest-cluster-first as in Huang, Newman and Brown (2020)."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "X checks visit NW, NE, SW, SE and Z checks NW, SW, NE, SE; X checks control their CX and Z checks are targets.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/memory.rs",
+          "function": "new",
+          "literal": "[nw, ne, sw, se]"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/memory.rs",
+          "function": "new",
+          "literal": "[nw, sw, ne, se]"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/memory.rs",
+          "function": "circuit",
+          "literal": "if x_type { (ancilla, q) } else { (q, ancilla) }"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Union-find growth adds one unit per active endpoint per tick, jumping to the next fill, and peeling starts from the boundary.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/union_find.rs",
+          "function": "grow",
+          "literal": "remaining.div_ceil(u32::from(rate))"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/union_find.rs",
+          "function": "decode",
+          "literal": "let mut roots = vec![graph.boundary()];"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/union_find.rs",
+          "function": "decode",
+          "literal": "prediction ^= edge.observables;"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A fault class the graph cannot represent is refused, not decoded.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/union_find.rs",
+          "function": "from_error_model",
+          "literal": "QError::Unsupported"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "The per-round rate inverts the odd-count probability and is capped at one half.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/memory.rs",
+          "function": "per_round",
+          "literal": "0.5 * (1.0 - (1.0 - 2.0 * p).powf(1.0 / f64::from(rounds)))"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Weighted edge capacities are log-likelihoods in tenths, at least one unit; unweighted edges have two units.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/union_find.rs",
+          "function": "capacity",
+          "literal": "((1.0 - p) / p).ln() * WEIGHT_RESOLUTION"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/union_find.rs",
+          "function": "with_growth",
+          "literal": "Growth::Unweighted => vec![2; graph.edges.len()]"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Idle qubits take Idle and, beside a measurement or reset step, ResonatorIdle depolarizing channels.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/memory.rs",
+          "function": "idle",
+          "literal": "c.depolarize1(q, noise.resonator_idle)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Matching weights are rounded log-likelihoods in millionths, and the boundary is reached through one copy per fired detector, copies joined at zero.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/matching.rs",
+          "function": "weight",
+          "literal": "(((1.0 - p) / p).ln() * RESOLUTION).round().max(0.0)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/matching.rs",
+          "function": "correct",
+          "literal": "edges.push((k + i, k + j, 0));"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Every vertex dual starts at the least cost and the dual step is bounded by the least + to free slack, half the least + to + slack, and half a - blossom's dual.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/matching.rs",
+          "function": "new",
+          "literal": "let mut dual = vec![least; n];"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/matching.rs",
+          "function": "dual_step",
+          "literal": "consider(slack / 2, Step::Tighten(e.0));"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/matching.rs",
+          "function": "dual_step",
+          "literal": "consider(self.dual[b] / 2, Step::Expand(b));"
+        }
+      ]
+    }
+  ]
+}

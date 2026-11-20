@@ -1,0 +1,218 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Wigner and Eckart tunnelling transmission coefficients",
+    "aliases": [
+      "Wigner correction",
+      "Eckart tunnelling",
+      "one-dimensional tunnelling correction"
+    ],
+    "module_path": "qemicore_opt::answers::tunnelling",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Wigner: kappa = 1 + u^2/24 with u = h nu / k_B T, with a warning once the next term of the parabolic-barrier series exceeds a tenth of the term kept. Eckart: the unsymmetrical Eckart barrier is fitted to the zero-point-corrected forward and reverse barrier heights and the imaginary frequency, which removes the reduced mass; its closed-form transmission probability is evaluated in a logarithmic, overflow-free form with energies measured from the higher asymptote, where it is symmetric in the two barriers, so the coefficient is bitwise identical for a reaction and its reverse. The thermal average is taken by adaptive 16-point Gauss-Legendre quadrature in the square root of the energy above threshold, over panels that halve toward the barrier top down to h nu / 2 pi, up to 40 thermal energies above the top. Both models warn below the crossover temperature.",
+    "equations": [
+      {
+        "latex": "\\kappa_W=1+\\frac{1}{24}\\left(\\frac{h\\nu^\\ddagger}{k_BT}\\right)^2",
+        "cites": "wigner_1932"
+      },
+      {
+        "latex": "P(E)=\\frac{2\\sinh x\\,\\sinh y}{\\cosh(x+y)+\\cosh d},\\quad x=\\pi\\sqrt{E/C},\\ y=\\pi\\sqrt{(E-A)/C},\\ d=\\pi\\sqrt{16V_1V_2/(h\\nu^\\ddagger)^2-1}",
+        "cites": "eckart_1930"
+      },
+      {
+        "latex": "C=\\frac{(h\\nu^\\ddagger)^2}{16}\\left(V_1^{-1/2}+V_2^{-1/2}\\right)^2,\\qquad \\kappa(T)=\\frac{1}{k_BT}\\int P(E)\\,e^{-(E-V_1)/k_BT}\\,dE",
+        "cites": "johnston_heicklen_1962"
+      }
+    ],
+    "equation_source": "Wigner's leading correction; Eckart's transmission probability in the Johnston-Heicklen fitting to barrier heights and imaginary frequency, re-derived from the potential in the module documentation and written in a form symmetric in the two barriers."
+  },
+  "citations": [
+    {
+      "key": "wigner_1932",
+      "reference": "E. Wigner, Ueber das Ueberschreiten von Potentialschwellen bei chemischen Reaktionen, Z. Phys. Chem. B 19, 203 (1932).",
+      "covers": "The leading quantum correction to the classical barrier-crossing rate, kappa = 1 + (h nu / k_B T)^2 / 24."
+    },
+    {
+      "key": "eckart_1930",
+      "reference": "C. Eckart, The Penetration of a Potential Barrier by Electrons, Phys. Rev. 35, 1303 (1930).",
+      "covers": "The Eckart potential and its closed-form transmission probability."
+    },
+    {
+      "key": "johnston_heicklen_1962",
+      "reference": "H. S. Johnston and J. Heicklen, Tunnelling Corrections for Unsymmetrical Eckart Potential Energy Barriers, J. Phys. Chem. 66, 532 (1962).",
+      "covers": "Fitting the unsymmetrical Eckart barrier to forward and reverse barrier heights and the imaginary frequency, and its thermally averaged transmission coefficient."
+    },
+    {
+      "key": "qemicore_answers_derivation_tunnelling",
+      "reference": "Qemicore native derivation, module documentation of crates/qemicore-opt/src/answers/tunnelling.rs, 2026-10-14.",
+      "covers": "Mass-free parametrisation of the fitted Eckart barrier, the overflow-free logarithmic form of the transmission probability and the quadrature layout."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "WIGNER_WARNING_REDUCED_FREQUENCY_SQUARED",
+      "summary": "Square of the reduced frequency above which the Wigner correction carries a validity warning.",
+      "default": "24.0 / 7.0",
+      "units": "dimensionless",
+      "allowed_range": "Fixed; derived from the ratio of the 7u^4/5760 and u^2/24 terms.",
+      "effect": "Above it the result carries TUNNEL_WIGNER_RANGE; the value is still returned.",
+      "code": {
+        "file": "crates/qemicore-opt/src/answers/tunnelling.rs",
+        "literal": "pub const WIGNER_WARNING_REDUCED_FREQUENCY_SQUARED: f64 = 24.0 / 7.0;"
+      }
+    },
+    {
+      "name": "TAIL_CUTOFF",
+      "summary": "Upper limit of the Eckart thermal average, in thermal energies above the barrier top.",
+      "default": "40.0",
+      "units": "k_B T",
+      "allowed_range": "Fixed.",
+      "effect": "The neglected tail is below exp(-40) of the classical flux.",
+      "code": {
+        "file": "crates/qemicore-opt/src/answers/tunnelling.rs",
+        "literal": "pub const TAIL_CUTOFF: f64 = 40.0;"
+      }
+    },
+    {
+      "name": "ORDER",
+      "summary": "Points of the Gauss-Legendre rule on each quadrature panel.",
+      "default": "16",
+      "units": "integer",
+      "allowed_range": "Fixed; nodes are computed by Newton iteration, not tabulated.",
+      "effect": "Each panel integrates polynomials through degree 31 exactly.",
+      "code": {
+        "file": "crates/qemicore-opt/src/answers/quadrature.rs",
+        "literal": "pub(crate) const ORDER: usize = 16;"
+      }
+    },
+    {
+      "name": "RELATIVE_TOLERANCE",
+      "summary": "Panel error accepted by the adaptive quadrature, relative to the magnitude of the whole integral.",
+      "default": "1e-13",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "A panel whose whole-versus-halves difference exceeds it is bisected.",
+      "code": {
+        "file": "crates/qemicore-opt/src/answers/quadrature.rs",
+        "literal": "pub(crate) const RELATIVE_TOLERANCE: f64 = 1e-13;"
+      }
+    },
+    {
+      "name": "MAX_DEPTH",
+      "summary": "Bisections of one initial panel before the integral is refused.",
+      "default": "48",
+      "units": "integer",
+      "allowed_range": "Fixed.",
+      "effect": "An average that has not converged by then is an error, not a number.",
+      "code": {
+        "file": "crates/qemicore-opt/src/answers/quadrature.rs",
+        "literal": "pub(crate) const MAX_DEPTH: u32 = 48;"
+      }
+    },
+    {
+      "name": "MAX_EVALUATIONS",
+      "summary": "Integrand evaluations before the integral is refused.",
+      "default": "4_000_000",
+      "units": "integer",
+      "allowed_range": "Fixed.",
+      "effect": "Bounds the work of one thermal average.",
+      "code": {
+        "file": "crates/qemicore-opt/src/answers/quadrature.rs",
+        "literal": "pub(crate) const MAX_EVALUATIONS: usize = 4_000_000;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Imaginary wavenumber in 1/cm; barriers and energies in Hartree; temperature in Kelvin; the transmission coefficient is dimensionless.",
+    "signs": "The imaginary wavenumber is negative, as elsewhere in the engine; a non-negative value is refused. Barriers are positive heights above each asymptote, zero-point-corrected.",
+    "orbital_phase_and_ordering": "No orbitals. Species and error sources keep the order they were supplied in; the dominant-term report is sorted by fraction, largest first.",
+    "normalization": "The transmission coefficient multiplies the classical TST rate; it tends to one at high temperature and for a wide barrier.",
+    "frozen_core": "Not applicable: no electronic structure is evaluated; energies arrive as plain data."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A transmission coefficient is a factor on a rate, not an interval about an energy; its model error (one-dimensional, fitted barrier shape) is not estimated and is stated as a limitation.",
+    "estimation": "The quadrature's own error estimate is reported on the result; it measures convergence of the integral, not the adequacy of the one-dimensional model."
+  },
+  "validity": {
+    "domain": [
+      "Positive finite temperature, a negative finite imaginary wavenumber and, for Eckart, positive finite zero-point-corrected barriers on both sides."
+    ],
+    "limitations": [
+      "One-dimensional corrections along the reaction coordinate: no corner cutting, no multidimensional (small- or large-curvature) tunnelling, no coupling to other modes.",
+      "The Eckart barrier is a three-parameter fit, not the computed path; a retained intrinsic reaction path is not used.",
+      "Below the crossover temperature (h nu / k_B T above 2 pi) the result is qualitative and carries a warning.",
+      "A transmission coefficient too large for double precision (deep tunnelling at very low temperature) is refused.",
+      "No tabulated literature values of the coefficient are reproduced; validation is against independent numerical routes."
+    ],
+    "failure_modes": [
+      "Non-positive or non-finite temperature, a wavenumber that is not negative, a non-positive barrier, a non-finite or unconverged thermal average and cancellation return errors."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Wigner O(1). Eckart: a few thousand evaluations of the transmission probability for typical barriers, bounded by 4 million.",
+    "formal_memory": "O(number of quadrature panels), a few kilobytes.",
+    "measured": {
+      "not_yet": "No production timing is claimed; every call is arithmetic on a handful of records."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/tests/answers_tunnelling.rs: the transmission probability against the Johnston-Heicklen parametrisation written independently (both cosh and cos branches); against a direct RK4 solution of the Schroedinger equation on the Eckart potential for two masses; the thermal average against a 2-million-point Simpson rule; the limits kappa -> 1 at high temperature and for vanishing imaginary frequency; reduction to Wigner's u^2/24 at small u with the right order and coefficient; deep tunnelling without overflow; refusals; bitwise determinism.",
+      "crates/qemicore-opt/src/answers/tunnelling.rs and quadrature.rs unit tests: the Wigner formula and warnings, forward/reverse bitwise identity, Gauss-Legendre exactness through degree 31 and the documented blindness of adaptive refinement to a feature below the node spacing."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No experimental or computed chemical benchmark set is run through this relation; the inputs of the end-to-end tests are synthetic and labelled so."
+    },
+    "deviations": {
+      "not_yet": "No comparison with multidimensional tunnelling calculations or with tabulated coefficients."
+    }
+  },
+  "reference_deviations": [
+    "Kinetics packages differ in whether Eckart barrier heights include zero-point energy; here they are zero-point-corrected and that is stated on the input. The coefficient is evaluated in a form symmetric in the two barriers so that forward and reverse agree to the last bit."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The thermal average is taken by the adaptive quadrature over breakpoints graded toward the barrier top.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/answers/tunnelling.rs",
+          "function": "thermal_average",
+          "literal": "integrate(ctx, \"answers.tunnelling.eckart\", &integrand, &breakpoints)"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "A wavenumber that is not negative is refused as not imaginary.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/answers/tunnelling.rs",
+          "function": "quantum",
+          "literal": "imaginary_wavenumber.is_finite() && imaginary_wavenumber < 0.0"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The barrier enters only through forms symmetric in the forward and reverse heights.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/answers/tunnelling.rs",
+          "function": "new",
+          "literal": "top: forward.min(reverse),"
+        }
+      ]
+    }
+  ]
+}

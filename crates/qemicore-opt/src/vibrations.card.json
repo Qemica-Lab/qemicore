@@ -1,0 +1,366 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Harmonic vibrational analysis",
+    "aliases": [
+      "normal mode analysis",
+      "harmonic frequencies",
+      "vibrational frequencies",
+      "frequency calculation",
+      "freq",
+      "harmonic Raman activities"
+    ],
+    "module_path": "qemicore_opt::vibrations",
+    "entry_points": [
+      "run()",
+      "run_with_masses()",
+      "infrared()",
+      "infrared_response()",
+      "raman()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Mass-weight the Cartesian Hessian element by element, project out the six (or five) rigid-body directions in mass-weighted coordinates, normalize by the maximum absolute matrix element before native diagonalization, restore eigenvalue units, and convert each eigenvalue to a wavenumber. A zero matrix remains unscaled. This normalization respects the native solver's absolute stopping threshold without repairing eigenvectors; rigid diagnostics still use the original unprojected matrix. Modes are classified as rigid-body or vibrational by their OVERLAP with the rigid-body subspace rather than by eigenvalue magnitude. A negative eigenvalue is reported as a negative wavenumber, the convention for an imaginary frequency. At a stationary point with resolved nonzero curvatures, zero imaginary non-rigid modes is consistent with a local minimum, one with a first-order saddle, and more with a higher-order saddle. The count alone does not establish stationarity or physical accuracy. The zero-point energy sums half of each REAL mode; an imaginary mode is not an oscillation and contributes nothing.",
+    "equations": [
+      {
+        "latex": "A_k = \\frac{\\alpha(R+h d_k)-\\alpha(R-h d_k)}{2h\\sqrt{m_k}}, \\quad S_k=45\\bar{A}_k^2+7\\gamma_k^2, \\quad \\rho_k=\\frac{3\\gamma_k^2}{45\\bar{A}_k^2+4\\gamma_k^2}",
+        "cites": "porezag1996"
+      },
+      {
+        "latex": "D_k = \\frac{\\mu(R+h d_k)-\\mu(R-h d_k)}{2h\\sqrt{m_k}}, \\quad I_k[\\mathrm{km/mol}] = \\frac{N_A e^2}{12000\\epsilon_0 c^2 m_e} |D_k|^2",
+        "cites": "porezag1996"
+      },
+      {
+        "latex": "\\tilde{H}_{ij} = \\frac{H_{ij}}{\\sqrt{m_i m_j}}",
+        "cites": "wilson1955"
+      },
+      {
+        "latex": "P = I - \\sum_{k} |v_k\\rangle\\langle v_k|, \\quad v_k \\in \\{\\sqrt{m}\\,\\hat{e}_\\alpha,\\; \\sqrt{m}\\,(\\hat{\\omega}_\\alpha \\times (R - R_{\\mathrm{cm}}))\\}",
+        "cites": "wilson1955"
+      },
+      {
+        "latex": "\\tilde{\\nu}\\,[\\mathrm{cm}^{-1}] = \\mathrm{sgn}(\\lambda)\\,\\sqrt{|\\lambda|}\\,\\frac{E_h}{hc}",
+        "cites": "wilson1955"
+      },
+      {
+        "latex": "E_{\\mathrm{ZPE}} = \\tfrac{1}{2}\\sum_{\\tilde{\\nu}_i > 0} h c \\tilde{\\nu}_i",
+        "cites": "wilson1955"
+      }
+    ],
+    "equation_source": "The mass-weighted eigenvalue problem and the rigid-body projection are the standard treatment and are written here from that standard form rather than transcribed from the reference. The wavenumber conversion is a unit conversion and is derived in qemicore_common::units: the square root of a mass-weighted eigenvalue is an angular frequency in atomic units, and a Hartree expressed in cm^-1 carries both the 2 pi and the speed of light, which is why no factor of 2 pi appears anywhere in this module."
+  },
+  "citations": [
+    {
+      "key": "porezag1996",
+      "reference": "D. Porezag and M. R. Pederson, Infrared intensities and Raman-scattering activities within density-functional theory, Phys. Rev. B 54, 7830 (1996), doi:10.1103/PhysRevB.54.7830.",
+      "covers": "Harmonic IR and Raman invariants and mass-normal coordinates (section II.A, equations 3-8). Our differences are along unit Cartesian modes, not the paper's field-differentiated forces. Raman uses native static RHF/UHF/ROHF CPHF or RKS/UKS CPKS tensors or opt-in finite-field mean-field polarizabilities, not the paper's implementation. Unit conversions use CODATA 2018 constants; no molecular benchmark numbers or implementation code are transcribed."
+    },
+    {
+      "key": "wilson1955",
+      "reference": "E. B. Wilson, J. C. Decius and P. C. Cross, \"Molecular Vibrations: The Theory of Infrared and Raman Vibrational Spectra\", McGraw-Hill (1955).",
+      "covers": "The harmonic normal-mode treatment: mass weighting, separation of rigid-body motion, and the interpretation of the eigenvalues as squared frequencies. No numerical parameter is taken from this reference; the physical constants come from qemicore_common::units."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "ir_response",
+      "summary": "Explicit native analytic nuclear dipole response for harmonic IR.",
+      "default": "None",
+      "units": "route selector",
+      "allowed_range": "analytic on dense all-electron RHF/UHF frequency jobs within the 32-AO s/p/d proof domain, without ir_step or accuracy target; UHF requires one fixed basis; either numerical or bounded analytic Hessians; finite-difference requires ir_step and canonicalizes to omission",
+      "effect": "Adds one lazily converged unscreened native RHF or UHF reference reused across positive modes, with one implicit nuclear density response and dual position-integral contraction per mode. No extra reference for an atom or nonpositive-only set. UHF checks both spin densities and energy against the primary state and records the consistency differences. The nuclear Hessian remains numerical under the job settings, while the IR reference's own convergence, overlap cutoff, unscreened Hamiltonian, iterations and energy are explicitly recorded in the additive freq.infrared_analytic block. The legacy freq.infrared displacement shape and omitted-selector identity remain unchanged.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/settings.rs",
+        "literal": "ir_response: None,"
+      }
+    },
+    {
+      "name": "raman_step",
+      "summary": "Opt-in central differences of static polarizability along positive-frequency modes.",
+      "default": "None",
+      "units": "bohr along a Euclidean-unit mode",
+      "allowed_range": "finite 1e-5..=0.05; frequency jobs without an accuracy target; default electronic response is native RHF/UHF/ROHF CPHF or RKS/UKS CPKS; explicit raman_field selects finite fields",
+      "effect": "Adds two polarizability evaluations per positive mode. Each uses one native SCF/three-direction CPHF or CPKS response by default, or six finite-field SCFs with raman_field. Step is identity-bearing independently of IR, Hessian and field controls. Reports static Raman activities in Angstrom^4/u and polarized-light depolarization ratios, not laser-dependent intensities. Omission preserves default identity and cost.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/settings.rs",
+        "literal": "raman_step: None,"
+      }
+    },
+    {
+      "name": "raman_field",
+      "summary": "Opt-in native finite-field polarizabilities for harmonic Raman activities.",
+      "default": "None",
+      "units": "atomic electric field, E_h/(e*a0)",
+      "allowed_range": "finite 1e-5..=0.01; requires raman_step on a frequency job",
+      "effect": "Selects static-finite-field instead of default static-rhf-cphf, static-uhf-cphf, static-rohf-cphf, static-rks-cpks or static-uks-cpks. At each displaced geometry, alpha_ij is the central field difference of mu_i in direction j, symmetrized with its raw asymmetry retained. Six SCFs per polarizability, twelve per positive mode, with cancellation surrounding each field call. Supported native HF/DFT mean-field settings, spin flavour, grid and integral representation are reused. Correlated methods and accuracy targets are refused. Field and SCF count are reported; omission preserves the applicable CPHF/CPKS route. Two nested differences amplify SCF/grid noise and require independent field/mode-step refinement. Electronic-root and overlap-rank continuity are not certified, and no laser dependence or calibrated activity error is supplied.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/settings.rs",
+        "literal": "raman_field: None,"
+      }
+    },
+    {
+      "name": "ir_step",
+      "summary": "Opt-in central dipole difference along each positive-frequency Cartesian normal mode.",
+      "default": "None",
+      "units": "bohr along a Euclidean-unit mode",
+      "allowed_range": "finite 1e-5..=0.05, frequency jobs only",
+      "effect": "Costs two additional native SCF/dipole evaluations per positive mode. Omission preserves default identity and cost; each supplied step enters canonical identity independently of the Hessian step. Produces fixed-origin dipole derivatives and integrated harmonic IR intensities, not Raman activities or broadened spectra.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/settings.rs",
+        "literal": "ir_step: None,"
+      }
+    },
+    {
+      "name": "masses_u",
+      "summary": "Explicit masses, one per input atom, used only by run_with_masses.",
+      "default": "None",
+      "units": "unified atomic mass units",
+      "allowed_range": "one finite value per atom in 1e-6..=1e6 u",
+      "effect": "Changes the mass weighting, rigid projector, frequencies, Cartesian mode patterns and effective masses, not the electronic Hessian. JSON engine.thermo.masses_u also supplies the same masses to thermochemistry; exact default arrays canonicalize to omission. No rounding, isotope-name lookup or physical-isotope validation is performed.",
+      "code": {
+        "file": "crates/qemicore-opt/src/vibrations.rs",
+        "literal": "analyze(ctx, mol, hessian, None)"
+      }
+    },
+    {
+      "name": "rigid_overlap",
+      "summary": "Fraction of an eigenvector that must lie in the rigid-body subspace for it to be classified as rigid-body motion rather than a vibration.",
+      "default": "0.5",
+      "units": "dimensionless fraction of squared norm",
+      "allowed_range": "compiled in; not exposed as a job setting",
+      "effect": "None in practice, and that is the point: after projection a rigid mode is above 0.999 and a vibration below 0.001, so nothing sits near the boundary. It is a classifier rather than a threshold to tune. The alternative rule - take the six eigenvalues closest to zero - has no such margin and fails on floppy molecules, where a torsion near 10 cm^-1 has a smaller eigenvalue than a rigid mode carrying numerical noise.",
+      "code": {
+        "file": "crates/qemicore-opt/src/vibrations.rs",
+        "literal": "const RIGID_OVERLAP: f64 = 0.5;"
+      }
+    },
+    {
+      "name": "wavenumbers_per_hartree",
+      "summary": "A Hartree expressed as a wavenumber, E_h/(hc), which converts a mass-weighted eigenvalue to cm^-1.",
+      "default": "219_474.631_363_20",
+      "units": "reciprocal centimetres per Hartree",
+      "allowed_range": "a physical constant; not a setting",
+      "effect": "Scales every reported frequency linearly. The commonest way to be wrong here is to use E_h/hbar instead, which is off by 2 pi and puts an O-H stretch in the far infrared while still looking like a number. Validated indirectly: water/STO-3G comes out at 2170.0, 4140.0 and 4391.1 cm^-1, which are the published values for that level.",
+      "code": {
+        "file": "crates/qemicore-common/src/units.rs",
+        "literal": "pub const WAVENUMBERS_PER_HARTREE: f64 = 219_474.631_363_20;"
+      }
+    },
+    {
+      "name": "electron_masses_per_u",
+      "summary": "Electron masses per unified atomic mass unit, converting the tabulated masses into the atomic units the eigenvalue problem is posed in.",
+      "default": "1_822.888_486_209",
+      "units": "electron masses per u",
+      "allowed_range": "a physical constant; not a setting",
+      "effect": "Scales every frequency by the inverse square root. Omitting it entirely - leaving masses in u - scales every frequency by about 43, which is obvious; getting it slightly wrong is not, and nothing in the output would show it. The isotope test is what pins that the masses reach the arithmetic at all.",
+      "code": {
+        "file": "crates/qemicore-common/src/units.rs",
+        "literal": "pub const ELECTRON_MASSES_PER_U: f64 = 1_822.888_486_209;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units in, cm^-1 out. The Hessian arrives in Hartree per Bohr squared and masses are converted from the u that qemicore_mol tabulates. Wavenumbers are reported because that is what a chemist reads and what every reference publishes; the zero-point energy is in Hartree because it is an energy and every other energy on the result is.",
+    "signs": "An imaginary frequency is reported as a NEGATIVE wavenumber, which is the universal convention. This is a real trap for a consumer: taking the absolute value of the frequency list turns every transition state into a minimum, silently. The count of imaginary modes is therefore reported separately as well, so a consumer never has to infer it from signs.",
+    "orbital_phase_and_ordering": "Not applicable - no orbital enters. Atom ordering is the input order throughout, and the flattened index of atom i axis a is 3i + a, matching the Hessian it consumes. Wavenumbers are returned ascending, so an imaginary mode is first.",
+    "normalization": "The rigid-body basis is orthonormalized by Gram-Schmidt in MASS-WEIGHTED coordinates, and a candidate whose norm collapses below the drop threshold is discarded rather than normalized - which is how a linear molecule is found to have five rigid-body modes rather than six. Normal-mode vectors are converted to Euclidean-unit Cartesian patterns, phase-fixed in input atom/axis order, with effective masses. Degenerate modes should be compared as subspaces.",
+    "frozen_core": "No coordinate is frozen and no atom is held fixed. run_with_masses takes explicit per-atom masses in u without changing the supplied electronic Hessian or elements. The frequency workflow uses engine.thermo.masses_u for both vibrations and thermochemistry. Omission uses the tabulated most-abundant isotope; no isotope lookup, natural-abundance mixture, nuclear-spin statistics or non-Born-Oppenheimer correction is supplied. Values in 1e-6..=1e6 u are a numerical domain, not a physical isotope certificate."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "No error term is emitted, and the reason is about what an error budget is for rather than about effort. The budget in qemicore_common describes an interval about a computed ENERGY; a frequency is not an energy, and the zero-point energy that is one is dominated by the harmonic approximation itself rather than by anything this module does. That approximation's error is large - real modes are anharmonic and the standard practice is an empirical scaling factor near 0.9 for Hartree-Fock, which this engine does not apply and does not pretend to know. Emitting a numeric term for the finite-difference noise while the harmonic error sits an order of magnitude above it, unaccounted, would produce an interval that is wrong about which approximation dominates - the exact failure the design exists to prevent. What is reported instead are the three free diagnostics: the Hessian's asymmetry and translational residual, and the rigid-body curvature, all of which are zero for an exact calculation at a stationary point.",
+    "estimation": "No term reaches the budget. The Hessian's asymmetry and translational residual (Hartree per Bohr squared) and rigid-body curvature (cm^-1) diagnose symmetry violations; they do not rigorously bound frequency or intensity errors. The analytic IR route additionally reports CG recurrence residuals, not independently recomputed true residuals or physical intensity bounds."
+  },
+  "validity": {
+    "domain": [
+      "Stationary points. A Hessian can be computed anywhere but its eigenvalues are frequencies only where the gradient vanishes; away from one the harmonic expansion has a linear term and the numbers are not vibrations of anything. The workflow warns when the residual gradient is above the optimizer's own convergence threshold.",
+      "Molecules with at least two atoms. A single atom has only rigid-body modes.",
+      "Linear and non-linear geometries alike - the rigid-body rank is discovered rather than assumed, so a linear molecule correctly yields 3N-5 vibrations."
+    ],
+    "limitations": [
+      "infrared_response() consumes fixed-origin dipole derivatives and divides by sqrt(effective mass); it performs no numerical dipole differences. The job adapter supports full-rank dense all-electron RHF/UHF in the native 32-atom/AO s/p/d, 12-primitive proof domain. It includes nuclear, basis-center and relaxed density motion, with correct fixed-origin handling for ions. With the default numerical Hessian, raw mode responses and reference settings live in freq.infrared_analytic and the unscreened IR reference is distinct from the Hessian's settings. UHF uses a distinct algorithm identity and requires absolute primary/response spin-density entry differences <=2e-7 and energy differences <=2e-7 Ha; these checks do not certify electronic-root continuity. With opt-in engine.hessian_response = analytic, RHF/UHF freq_analytic.infrared shares the single native primary energy/gradient/Hessian reference; no extra IR SCF is performed. The UHF analytic-frequency adapter has a distinct algorithm/reference identity and larger response workspace. Isotopes and thermochemistry consume either mode set without a fabricated analytic displacement. Fitted/direct, ROHF, KS, relativistic/model, accuracy-target, primary overlap-projected and UHF basis-ladder requests are refused. Electronic-root/rank continuity across Hessian displacements, global stability and calibrated intensity uncertainty are not certified.",
+      "Harmonic only. Real vibrations are anharmonic and the harmonic frequencies of a Hartree-Fock surface are systematically high by roughly ten percent. No empirical scaling factor is applied, because a scaling factor is calibrated per method and basis and this engine has no calibration data - the calibration machinery is where that would come from.",
+      "Cartesian normal-mode patterns and effective masses are reported, but not thermal amplitudes.",
+      "Opt-in infrared() differences reconverged dipoles at fixed origin along real modes and divides by the square root of the effective mode mass. The workflow exposes this as engine.ir_step and reports km/mol with signed derivatives in e/sqrt(m_e). Nonpositive modes have null bands, not zero absorption strengths. No broadening, anharmonic correction, root-continuity certification or calibrated intensity uncertainty. IR truncation/SCF noise is not bounded by the Hessian diagnostics; thermochemical frequency scaling does not scale intensities.",
+      "Opt-in raman() differences static symmetric polarizabilities and reports derivatives in a0^2/sqrt(m_e), activities in Angstrom^4/u and linearly-polarized-light depolarization ratios. A zero activity has undefined ratio; nonpositive modes have null bands. Default electronic response requires full-rank native RHF/UHF/ROHF CPHF or RKS/UKS CPKS and refuses overlap-projected references. UHF/ROHF CPHF retains raw tensors, iteration counts and CG recurrence residuals (not independently recomputed true residuals); ROHF uses shared orbital rotations. CPKS rebuilds the native grid at each displaced geometry, retains raw tensors and true residuals in positive-mode order (+step then -step), and uses symmetric tensors for the mode derivative. Screened-XC asymmetry is not solely solver noise. Nuclear mode derivatives remain central differences; ROHF-DFT is unsupported. Explicit raman_field permits supported native DFT and open-shell finite-field response, without certifying overlap-rank or electronic-root continuity. Correlated Raman and accuracy targets are refused on both routes. Static off-resonance activities are not laser-dependent intensities or cross sections. No frequency scaling, thermal population, resonance correction or calibrated activity error is supplied.",
+      "Explicit isotope masses are supported, but named-isotope lookup, natural-abundance spectra and isotope-dependent electronic corrections are not.",
+      "Thermochemistry is assembled separately by qemicore_opt::thermo using the same masses and mass-preserving full rotational symmetry. No isotope uncertainty model is supplied."
+    ],
+    "failure_modes": [
+      "Frequencies taken at a non-stationary point. The rigid-body curvature is the diagnostic and it is loud: water at an unoptimized geometry shows 1087 cm^-1 where a converged one shows 23. Without that check the frequency list looks entirely ordinary.",
+      "A Hessian too noisy to resolve the low-frequency modes. The asymmetry reported alongside is the scale of that noise; a mode whose force constant is comparable to it is not resolved.",
+      "Mass weighting applied with the wrong rigid-body subspace. Projecting the CARTESIAN rigid modes out of a mass-weighted Hessian removes six directions that are not the right six and mixes rigid-body motion into the reported frequencies. The separate constructor for the mass-weighted basis exists so the two cannot be confused, and the rigid-body diagnostic would show it.",
+      "A near-degenerate pair of modes reported in an arbitrary order. Eigenvectors are phase-fixed and deterministic, so the order is reproducible, but two modes that are physically degenerate carry no meaningful distinction between them."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N^3) for projection and diagonalization, beside 6N gradient evaluations for the Hessian. Finite-difference IR adds two SCF/dipole evaluations per positive mode. Analytic IR uses one reusable unscreened native RHF/UHF reference plus one nuclear CPHF/dual integral response per positive mode. Raman adds two SCF/three-direction CPHF or CPKS responses or twelve finite-field SCFs per positive mode. Fixed mode/sign/field order, with cancellation checks before/after callbacks. No extra response work when omitted or when no positive modes exist.",
+    "formal_memory": "O(N^2) for vibrational analysis. IR/Raman add admitted O(N+M) geometry/output scratch for N atoms and M modes, plus callback SCF/integral/response admission. The new infrared_response wrapper retains its output reservation until drop. Native analytic IR additionally admits the combined bounded reference, streamed derivative and response peak plus parent/Hessian metadata; this is an IR-stage bound, not a complete nuclear-Hessian workspace claim. The legacy finite-difference policy is unchanged.",
+    "measured": [
+      "Water/STO-3G/RHF at a geometry converged to a residual gradient of 1e-8 Hartree per Bohr: 2170.0, 4140.0 and 4391.1 cm^-1, zero imaginary modes, zero-point energy 0.024379 Hartree. Those are the published RHF/STO-3G values, agreeing to better than 1 cm^-1.",
+      "The rigid-body diagnostic at that geometry is 14 cm^-1 against a lowest vibration of 2170 - six parts in a thousand. At an unoptimized geometry it is 1087 cm^-1, half the bend frequency, which is how the check announces itself.",
+      "The Hessian's asymmetry there is 5.9e-6 and its translational residual 1.1e-6 Hartree per Bohr squared, against diagonal force constants near 0.5 - a relative error of about 1e-5, three orders below the level at which a frequency would move by 1 cm^-1."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/analytic_ir.rs and cli/qemicore-cli/tests/analytic_ir.rs: UHF analytic IR against two displaced-dipole steps on radicals and one-electron systems; closed-shell/isotope limits, primary-reference matching, plan/memory/thread/cache guards, full native cache audit, live cancellation and standalone JSON/TOML requests.",
+      "crates/qemicore-opt/src/vibrations/response_tests.rs: analytic dipole/mass/phase arithmetic, independent numerical dipoles, isotope scaling, degenerate-subspace sums, nonpositive/atomic skips, retained memory and malformed/callback/cancellation refusals. tests/tests/analytic_ir.rs: native water/HeH+ route comparisons at two steps, canonical/default identity, schema/report/capability metadata, isotope/dark/atomic bands, thread bits, admission/rank/cancellation and semantic cache mutation. cli/qemicore-cli/tests/analytic_ir.rs: standalone JSON/TOML jobs and capabilities outside the checkout with empty environment/PATH.",
+      "tests/tests/raman_hf.rs: UHF/ROHF one-electron and multi-occupied native finite-field checks, integral representations, closed-shell limits, raw tensors/iterations/CG recurrence residuals, mode-step/isotope/rigid-motion/thread checks, admission/cache/atomic/refusal paths. Native workflow unit tests cover projected references, memory/cancellation cleanup and raw-asymmetry preservation. Standalone CLI tests clear the environment and PATH.",
+      "tests/tests/raman_ks.rs: independent native finite-field derivative comparisons for local/GGA/hybrid RKS/UKS and dense/direct/DF, raw diagnostics, JSON/reporting, mode-step/isotope/thread checks, combined Raman memory admission, stale-cache guards, cancellation and atomic zero-response cost.",
+      "tests/tests/frequencies.rs: finite_field_raman_* checks canonical/refusal boundaries; RHF agreement and O(F^2) refinement against native CPHF; PBE, UHF, ROHF and unrestricted PBE execution/isotope scaling; ionic rigid motion and 1/2/4-thread repeatability; direct/DF agreement with same-representation CPHF; atomic zero cost and cancellation. JSON/report metadata and unchanged IR/thermochemistry are checked. The standalone CLI runs the finite-field route under an empty executable PATH.",
+      "crates/qemicore-opt/src/vibrations.rs: raman_* checks independently pin isotropic/shear/rotated tensor invariants and units, reduced-mass and phase/isotope arithmetic, quadratic truncation, dark/nonpositive/atomic modes, malformed inputs, callback failure, cancellation and memory admission. tests/tests/frequencies.rs checks a separate finite-field polarizability derivative oracle, native water/isotope/IR coexistence, step convergence, charged rigid-motion invariance, 1/2/4-thread repeatability, identity/plan/JSON/reports and reference refusals. The standalone CLI requests Raman with IR, isotope masses and thermal scaling under an empty executable PATH.",
+      "crates/qemicore-opt/src/vibrations.rs: infrared_* tests pin linear dipole/mass arithmetic, independent SI/atomic unit conversion, phase reversal, second-order truncation, nonpositive/atomic skips, validation, callback errors, cancellation and memory admission. tests/tests/frequencies.rs checks native water/isotope scaling and step convergence, ionic fixed-origin derivatives, 1/2/4-thread repeatability, native RHF/UHF/ROHF/DFT forbidden bands, identity and JSON/reports. Standalone CLI IR runs with no executables on PATH.",
+      "crates/qemicore-opt/src/vibrations.rs: explicit_isotope_masses_match_reduced_mass_arithmetic and explicit_mass_analysis_refuses_invalid_arrays_and_cancellation. tests/tests/frequencies.rs pins uniform mass scaling, unchanged electronic results/Hessian diagnostics, correct nuclear symmetry, canonical identity, JSON/reports and 1/2/4-thread repeatability. The standalone CLI uses explicit masses without external executables or data.",
+      "crates/qemicore-opt/src/vibrations.rs: a_diatomic_gives_one_mode_at_the_reduced_mass_frequency, checked against sqrt(k/mu) computed in the test rather than by the code under test. Mass weighting, the projector and the classifier all have to be right for this to come out on a system with five null directions.",
+      "crates/qemicore-opt/src/vibrations.rs: a_heavier_isotope_lowers_the_frequency_by_the_mass_ratio. The electronic Hessian does not depend on nuclear mass, so the same matrix on a heavier diatomic must scale the frequency by exactly the square root of the mass ratio. A routine that ignored masses, or applied one reduced mass globally instead of weighting element by element, passes the single-molecule test and fails this one.",
+      "crates/qemicore-opt/src/vibrations.rs: a_hessian_that_is_not_rigid_body_invariant_is_caught. The test that makes the rigid-body field a diagnostic rather than a decoration - the first version of this module took it from the PROJECTED matrix, where it is zero by construction for every input, and it was caught by running frequencies at an unoptimized structure and noticing the check that should have failed did not.",
+      "crates/qemicore-opt/src/vibrations.rs: a_negative_curvature_is_an_imaginary_mode and an_imaginary_mode_contributes_no_zero_point_energy - the second because dropping the sign before the sum is the easy mistake and it inflates the zero-point energy of every transition state.",
+      "crates/qemicore-opt/src/vibrations.rs: a_bent_molecule_has_six_rigid_modes, against the diatomic's five, which is the rank being discovered rather than assumed.",
+      "tests/tests/frequencies.rs: water_matches_the_published_rhf_sto3g_frequencies, and the checks that an optimized structure has no imaginary mode while a stretched one does."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. The natural set is the CCCBDB's vibrational frequency collection, which would also supply the empirical scaling factors this module deliberately does not apply. That work belongs with the calibration machinery."
+    },
+    "deviations": [
+      "Water/STO-3G/RHF: 2170.0, 4140.0, 4391.1 cm^-1 against the published values for that level, agreeing to better than 1 cm^-1 on each.",
+      "No comparison against ORCA, Gaussian or PySCF frequencies, and no comparison on a molecule with a low-frequency torsion - which is where the mode classifier and the finite-difference noise both matter most."
+    ]
+  },
+  "reference_deviations": [
+    "Projected-Hessian scale normalization was added after a synthetic 100..600-cm^-1 basis failed the unchanged rotor-correspondence external-motion guard. All 427 native optimization tests now pass, including the original failure and a Jacobi/QL uniform-curvature regression spanning 1e-100..1e100. A rebuilt native RHF/two-isotope correspondence integration also passes; no basis guard or matching tolerance was loosened.",
+    "Normal-mode vectors, thermochemistry, harmonic IR strengths and static Raman activities are reported. Native finite-field DFT/open-shell Raman is opt-in; analytic nuclear second derivatives, laser-dependent cross sections, resonance effects, named-isotope tables and isotope-dependent electronic corrections remain absent. Native spectra checks are arithmetic/invariance and independent numerical-route validation, not an external molecular-intensity benchmark or calibrated accuracy claim.",
+    "Mature codes usually offer an empirical scaling factor for harmonic frequencies. This reports the unscaled harmonic values, which are systematically about ten percent high for Hartree-Fock, and says so rather than applying an uncalibrated correction.",
+    "Codes differ in whether the rigid-body modes are projected out or merely identified and discarded. Projecting changes the remaining eigenvalues slightly when the geometry is not exactly stationary; the rigid-body diagnostic reported here is what makes that difference visible instead of silent."
+  ],
+  "claims": [
+    {
+      "field": "parameters.ir_response",
+      "statement": "Analytic IR calls the supplied nuclear dipole response once per positive mode and retains null entries for nonpositive modes.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/vibrations.rs",
+          "function": "infrared_response",
+          "literal": "bands.evaluations += 1"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/vibrations.rs",
+          "function": "infrared_response",
+          "literal": "bands.intensities.push(None)"
+        }
+      ]
+    },
+    {
+      "field": "parameters.raman_field",
+      "statement": "An explicit Raman field selects native finite-field dipole responses at each displaced geometry.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "function": "raman_at",
+          "literal": "qemicore_props::polarizability::finite_field(field"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "function": "raman_at",
+          "literal": "dipole_in_field(c, spec, displaced, settings, grid, flavour, engine, f)?"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Nonpositive modes have no harmonic Raman activity band.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/vibrations.rs",
+          "function": "raman",
+          "literal": "result.activities.push(None)"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Nonpositive modes have no harmonic IR absorption band.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/vibrations.rs",
+          "function": "infrared",
+          "literal": "result.intensities.push(None)"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "An imaginary mode is reported as a negative wavenumber rather than as a magnitude, so a consumer can distinguish it without a separate flag.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/vibrations.rs",
+          "function": "to_wavenumber",
+          "literal": "-magnitude"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Modes are classified by overlap with the rigid-body subspace, not by eigenvalue magnitude, so a low-frequency vibration cannot be mistaken for rigid-body motion.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/vibrations.rs",
+          "function": "analyze",
+          "literal": "modes.rigid_fraction(vectors.column(k)) <= RIGID_OVERLAP"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "The rigid-body diagnostic is taken from the unprojected mass-weighted Hessian, so it is capable of being non-zero and therefore capable of failing.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/vibrations.rs",
+          "function": "analyze",
+          "literal": "modes\n        .rayleigh(&weighted)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The zero-point energy sums only the real modes, so an imaginary frequency contributes nothing to it.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/vibrations.rs",
+          "function": "analyze",
+          "literal": ".filter(|v| **v > 0.0)"
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "A frequency job at a geometry whose gradient is above the optimizer's convergence threshold warns rather than reporting the numbers silently.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "function": "frequencies",
+          "literal": "frequency_stationarity_warning(residual, warnings)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "function": "frequency_stationarity_warning",
+          "literal": "FREQ_NOT_STATIONARY"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,147 @@
+{
+ "schema": "qemicore.method-card/1",
+ "identity": {
+  "name": "Physics features of an SMD calculation for a learned residual correction",
+  "aliases": [
+   "ML-PCM features",
+   "SCRF energy decomposition",
+   "continuum-model descriptors",
+   "sigma-profile moments"
+  ],
+  "module_path": "qemicore_solv::residual_features",
+  "entry_points": [
+   "run()"
+  ],
+  "version_introduced": "0.1.0",
+  "phase": 2
+ },
+ "theory": {
+  "algorithm": "From a converged gas-phase SCF and a converged SCF with an SMD contribution of the same molecule and basis, run() reads 25 features: Delta G_S, Delta G_EP and G_CDS (Smd::free_energy); the reaction-field energy 1/2 sum q V of the solvated density and of the gas-phase density in the same response (Smd::report on each density), and Delta G_EP minus the former as the cost of polarising the solute; the electrostatic cavity's area and, rebuilt from the same intrinsic Coulomb spheres and frequency, its enclosed volume; the CDS solvent-accessible area; the dielectric constant; the second to fourth moments of the sigma-profile of the conductor (f = 1) response to the solvated density on that cavity (conductor::from_cavity and sigma_profile, no second SCF); the net charge; and atom counts of SMD's ten elements plus all others. stamp_settings() writes the SMD settings (solver, frequency, area slices, solvent and its descriptors, every number round-tripping) as the canonical string a trained model is stamped with.",
+  "equations": [
+   {
+    "latex": "\\Delta G_S=\\Delta G_{EP}+G_{CDS},\\quad \\Delta G_{EP}=E^{(1)}-E^{(0)},\\quad E^{\\mathrm{dist}}=\\Delta G_{EP}-\\tfrac12\\sum_k q_k[\\rho^{(1)}]V_k[\\rho^{(1)}]",
+    "cites": "marenich2009"
+   },
+   {
+    "latex": "M_n=\\sum_i p(\\sigma_i)A\\,\\sigma_i^{\\,n},\\quad n=2,3,4",
+    "cites": "bell2020"
+   }
+  ],
+  "equation_source": "Delta G_S and Delta G_EP as eq 1 and eq 4 of Marenich, Cramer and Truhlar (2009) at fixed geometry. The feature selection follows ML-PCM's Table 4 (Alibakhshi and Hartke 2021): base free energy, interaction of unpolarised and of polarised solute with the polarised solvent, solute polarisation energy, cavity area and volume, dielectric constant. The sigma-profile is Bell et al.'s scheme as implemented in conductor.rs; its moments are plain sums over the grid."
+ },
+ "citations": [
+  {
+   "key": "marenich2009",
+   "reference": "A. V. Marenich, C. J. Cramer and D. G. Truhlar, \"Universal Solvation Model Based on Solute Electron Density and on a Continuum Model of the Solvent Defined by the Bulk Dielectric Constant and Atomic Surface Tensions\", J. Phys. Chem. B 113, 6378 (2009).",
+   "covers": "The SMD free energy partition Delta G_S = Delta G_EP + G_CDS (eqs 1 and 4) whose terms are read here."
+  },
+  {
+   "key": "alibakhshi2021mlpcm",
+   "reference": "A. Alibakhshi and B. Hartke, \"Improved prediction of solvation free energies by machine-learning polarizable continuum solvation model\", Nat. Commun. 12, 3584 (2021), doi:10.1038/s41467-021-23724-6, https://pmc.ncbi.nlm.nih.gov/articles/PMC8213834.",
+   "covers": "The choice of features: the SCRF energy decomposition, cavity surface area and volume, dielectric constant and base solvation free energy of Table 4. Their kinetic and potential energy terms are not taken."
+  },
+  {
+   "key": "bell2020",
+   "reference": "I. H. Bell, E. Mickoleit, C.-M. Hsieh, S.-T. Lin, J. Vrabec, C. Breitkopf and A. Jager, \"A Benchmark Open-Source Implementation of COSMO-SAC\", J. Chem. Theory Comput. 16, 2635 (2020).",
+   "covers": "The sigma-profile scheme (averaging, 51-point grid, linear area split) whose moments are taken; not the use of an SMD-solvated density, which is this module's approximation."
+  }
+ ],
+ "parameters": [
+  {
+   "name": "COUNT",
+   "summary": "Number of features in one vector.",
+   "default": "25",
+   "units": "integer",
+   "allowed_range": "Fixed by SCHEMA.",
+   "effect": "A trained model records the schema and the names; another list is refused at the model's stamp check.",
+   "code": {
+    "file": "crates/qemicore-solv/src/residual_features.rs",
+    "literal": "pub const COUNT: usize = 25;"
+   }
+  },
+  {
+   "name": "SCHEMA",
+   "summary": "Version of the feature list.",
+   "default": "qemicore.solv.residual-features/1",
+   "units": "text",
+   "allowed_range": "Fixed.",
+   "effect": "Changing any feature's definition must change it, so that models trained on the old list are refused.",
+   "code": {
+    "file": "crates/qemicore-solv/src/residual_features.rs",
+    "literal": "pub const SCHEMA: &str = \"qemicore.solv.residual-features/1\";"
+   }
+  }
+ ],
+ "conventions": {
+  "units": "Energies kcal/mol, areas A^2, volumes A^3, sigma moments (e/A^2)^n A^2, counts as numbers; Features::base in Hartree.",
+  "signs": "Solvation free energies and reaction-field energies negative when favourable; the polarisation cost positive.",
+  "orbital_phase_and_ordering": "No orbitals are read; densities as handed in.",
+  "normalization": "Not applicable: raw values; the model standardises them.",
+  "frozen_core": "Not applicable: no correlated method is evaluated here."
+ },
+ "error_term": {
+  "budget_terms": [],
+  "no_budget_term": "These are descriptors read from two converged SCFs, not a result with an error of their own; the model built on them (qemicore_uq::learned::residual) carries the error term of the corrected free energy.",
+  "estimation": "None here. The SMD free energy keeps its own terms; the residual model replaces its method term when a correction is applied."
+ },
+ "validity": {
+  "domain": [
+   "Any molecule SMD's tables cover, with the two SCFs converged in the same basis and the solvated one with the given Smd contribution."
+  ],
+  "limitations": [
+   "The sigma-profile is the conductor response to the SMD-solvated density on SMD's Coulomb cavity, not a COSMO-RS profile from an SCF in a conductor on COSMO radii; at epsilon = 78 the polarising field differs by (eps-1)/eps.",
+   "The volume and the conductor response use the Table 3 Coulomb spheres even when the SMD term was built with other radii (smd::run_with_radii); such a term should not be passed.",
+   "No hydrogen-bond sigma moments: the threshold they need was not taken from a source read for this module."
+  ],
+  "failure_modes": [
+   "A non-finite energy or feature: InvalidInput. The refusals of Smd::report, smd::coulomb_spheres, cavity::from_spheres, conductor::from_cavity and conductor::sigma_profile; cancellation."
+  ]
+ },
+ "scaling": {
+  "formal_time": "Two reaction-field reports and one dense conductor solve on the cavity: O(K^3) for K surface elements, plus the potential integrals at the elements.",
+  "formal_memory": "O(K^2) for the conductor solve.",
+  "measured": {
+   "not_yet": "Small against the two SCFs; not separately timed."
+  }
+ },
+ "validation": {
+  "tests": [
+   "crates/qemicore-solv/tests/residual_features.rs: water and ammonia at RHF/STO-3G in SMD water (frequency 2): Delta G_S = Delta G_EP + G_CDS to 1e-10, base equals Delta G_S, polarisation cost positive, rf_solvated < rf_gas < 0 and Delta G_EP between them, positive cavity area, volume, SASA and sigma moments, exact atom counts; the settings stamp names solver, frequency, slices and solvent."
+  ],
+  "benchmark_sets": {
+   "not_yet": "Used on FreeSolv in data/solvation/delta-gp; no feature-level comparison with another program."
+  },
+  "deviations": {
+   "not_yet": "No external reference for these decompositions has been compared."
+  }
+ },
+ "reference_deviations": [
+  "ML-PCM read its features from Gaussian 16 output, including kinetic and potential energy terms not taken here; the sigma moments are an addition after Salih et al. (2025), who used sigma-profiles as Gaussian-process inputs."
+ ],
+ "claims": [
+  {
+   "field": "theory.algorithm",
+   "statement": "The unpolarised term is the same response evaluated on the gas-phase density.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-solv/src/residual_features.rs",
+     "function": "run",
+     "literal": "let gas = input.smd.report(&ctx, &input.gas_density)?;"
+    }
+   ]
+  },
+  {
+   "field": "validity.limitations",
+   "statement": "The sigma-profile is the conductor response to the solvated density, with no second SCF.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-solv/src/residual_features.rs",
+     "function": "run",
+     "literal": "&input.solvated_density,"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,195 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Non-analytic term of polar crystals at the zone centre",
+    "aliases": [
+      "LO-TO splitting",
+      "non-analytic correction",
+      "NAC",
+      "Born effective charge correction"
+    ],
+    "module_path": "qemicore_opt::phonons::non_analytic",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A finite-displacement supercell with periodic boundary conditions carries no macroscopic electric field, so its force constants give only the transverse optical frequencies of a polar crystal at the zone centre. Given Born effective charges and the high-frequency dielectric tensor, supplied by the caller, the limit q -> 0 along a Cartesian direction q-hat of the dipole-dipole term is added to the force-constant matrix at Gamma before division by the square roots of the masses, and the result is diagonalised with the tensor layer's Hermitian eigensolver. The charges are checked for neutrality: the largest element of their sum is measured, a set further from neutral than a stated limit is refused, and by default the mean charge is subtracted from every atom. The dielectric tensor must be finite, symmetric to a stated relative tolerance and have every eigenvalue at least one. The analytic modes at Gamma are returned beside the corrected ones. A second route, run_gamma, takes the zone-centre force-constant matrix, the masses and the primitive lattice directly, as a linear-response calculation produces them (qemicore_pw::dfpt), checks that the matrix is symmetric to a stated tolerance, averages its triangles and adds the same term; it neither checks nor imposes the acoustic sum rule.",
+    "equations": [
+      {
+        "latex": "C^{\\mathrm{NA}}_{\\kappa\\alpha,\\kappa'\\beta}(\\hat q) = \\frac{4\\pi}{\\Omega}\\,\\frac{(\\hat q\\cdot Z^*_\\kappa)_\\alpha\\,(\\hat q\\cdot Z^*_{\\kappa'})_\\beta}{\\hat q\\cdot\\varepsilon^\\infty\\cdot\\hat q},\\qquad (\\hat q\\cdot Z^*_\\kappa)_\\alpha = \\sum_\\gamma \\hat q_\\gamma Z^*_{\\kappa,\\gamma\\alpha}",
+        "cites": "gonze1997"
+      },
+      {
+        "latex": "\\omega_{\\mathrm{LO}}^2 = \\omega_{\\mathrm{TO}}^2 + \\frac{4\\pi\\,|Z^{\\mathsf T}\\hat q|^2}{\\Omega\\,\\mu\\,\\hat q\\cdot\\varepsilon^\\infty\\cdot\\hat q}\\quad\\text{(diatomic, charges }\\pm Z\\text{, isotropic analytic optical block)}",
+        "cites": "born1954"
+      }
+    ],
+    "equation_source": "The non-analytic term is the q -> 0 limit of the dipole-dipole contribution in the form Gonze and Lee write it, in Hartree atomic units. The diatomic closed form used by the test was derived for this module as the rank-one update of the optical subspace by that term."
+  },
+  "citations": [
+    {
+      "key": "gonze1997",
+      "reference": "X. Gonze and C. Lee, \"Dynamical matrices, Born effective charges, dielectric permittivity tensors, and interatomic force constants from density-functional perturbation theory\", Phys. Rev. B 55, 10355 (1997).",
+      "covers": "The non-analytic term of the dynamical matrix at q -> 0 in terms of Born effective charges and the high-frequency dielectric tensor, and the charge-neutrality sum rule. The separation of the dipole-dipole force constants by an Ewald sum described there, which carries the term to finite q, is not implemented."
+    },
+    {
+      "key": "born1954",
+      "reference": "M. Born and K. Huang, Dynamical Theory of Crystal Lattices (Oxford University Press, Oxford, 1954).",
+      "covers": "The macroscopic field of long-wavelength longitudinal optical modes in ionic crystals and the splitting of longitudinal and transverse optical frequencies it causes."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_neutrality_defect",
+      "summary": "Largest element of the sum of the supplied Born charges accepted.",
+      "default": "0.1",
+      "units": "elementary charges",
+      "allowed_range": "non-negative and finite",
+      "effect": "A set further from neutral is refused rather than corrected; raising it accepts less converged charges at the cost of a larger uniform correction.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/non_analytic.rs",
+        "literal": "pub const DEFAULT_MAX_NEUTRALITY_DEFECT: f64 = 0.1;"
+      }
+    },
+    {
+      "name": "impose_neutrality",
+      "summary": "Whether the mean charge is subtracted from every atom.",
+      "default": "true",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "Without it a non-neutral set lifts an acoustic mode at the zone centre; the defect is reported either way.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/non_analytic.rs",
+        "literal": "impose_neutrality: true,"
+      }
+    },
+    {
+      "name": "DIELECTRIC_SYMMETRY_TOLERANCE",
+      "summary": "Largest asymmetry of the dielectric tensor accepted, relative to its largest element.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "A tensor less symmetric than this is refused; within it the tensor is replaced by its symmetric part.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/non_analytic.rs",
+        "literal": "pub const DIELECTRIC_SYMMETRY_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "GAMMA_SYMMETRY_TOLERANCE",
+      "summary": "Largest asymmetry of a zone-centre force-constant matrix given to run_gamma, relative to its largest element.",
+      "default": "1e-6",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "A less symmetric matrix is refused; within it the two triangles are averaged and the largest mass-weighted difference is reported as the Hermitian defect.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/non_analytic.rs",
+        "literal": "pub const GAMMA_SYMMETRY_TOLERANCE: f64 = 1e-6;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: charges in elementary charges, the cell volume in Bohr cubed from the primitive lattice, masses in unified atomic mass units converted to electron masses, eigenvalues omega squared in atomic units and frequencies hbar omega in Hartree, as qemicore_opt::phonons.",
+    "signs": "Z*_kappa,gamma alpha = dF_kappa alpha / dE_gamma: the first index is the field's, the second the displacement's. An imaginary frequency is a negative number.",
+    "orbital_phase_and_ordering": "No orbital enters. Rows of the dynamical matrix are indexed 3 kappa + alpha in primitive-cell order; eigenvalues are ascending. The direction is any non-zero Cartesian vector and is normalised.",
+    "normalization": "Eigenvectors are orthonormal in mass-weighted coordinates, as at any other wave vector of qemicore_opt::phonons.",
+    "frozen_core": "Not applicable. The charges and the dielectric tensor are inputs; nothing electronic is computed."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Zone-centre frequencies are not the electronic total energy the budget describes intervals about.",
+    "estimation": "No error is estimated; the result is exact for the supplied charges, tensor and force constants. The neutrality defect and its correction are reported."
+  },
+  "validity": {
+    "domain": [
+      "Insulating crystals with force constants from qemicore_opt::phonons and Born charges and a dielectric tensor from some response calculation, at the zone centre approached along a stated direction."
+    ],
+    "limitations": [
+      "Only the limit q -> 0: the Gonze-Lee Ewald separation that would carry the term into the dispersion, the mesh, the density of states and the thermodynamics is not applied to finite-displacement force constants, and none of those results contains it; for dynamical matrices on a grid from linear response, qemicore_opt::phonons::reciprocal separates it and restores it in the dispersion.",
+      "Born effective charges and the dielectric tensor are inputs here: qemicore_pw::dfpt computes them at Gamma for insulators, and the caller passes them on; whatever their source, their convergence is the caller's.",
+      "The symmetry of the supplied charges and tensor is not checked against the crystal's.",
+      "Neutrality is imposed by the simplest correction, a uniform shift of every charge by the mean; charge-weighted or iterative schemes are not offered."
+    ],
+    "failure_modes": [
+      "Charges of the wrong number or non-finite, further from neutral than the limit, a non-finite or asymmetric dielectric tensor, one with an eigenvalue below one, and a zero or non-finite direction are refused as invalid input.",
+      "Cancellation and memory refusals of the eigensolvers are returned unchanged."
+    ]
+  },
+  "scaling": {
+    "formal_time": "One Fourier sum at Gamma, O(N_prim N_super), and two Hermitian diagonalisations of order 3 N_prim.",
+    "formal_memory": "Two 3 N_prim by 3 N_prim matrices.",
+    "measured": {
+      "not_yet": "Not timed; negligible beside the force constants."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/tests/phonons_space_group.rs: rocksalt with isotropic nearest-neighbour springs, anisotropic charge tensors plus and minus Z and an anisotropic dielectric tensor, along three directions: three acoustic zeros, two transverse modes at 6K/mu and the longitudinal mode at the closed form, each to 1e-10 of the longitudinal eigenvalue; the analytic modes equal the dynamical matrix's at Gamma.",
+      "crates/qemicore-opt/tests/phonons_gamma.rs: on a given zone-centre matrix k[[I, -I], [-I, I]] with anisotropic charges plus and minus Z and an anisotropic dielectric tensor, along three directions: three acoustic zeros, two transverse modes at k/mu and the longitudinal mode at the closed form, each to 1e-10; a matrix of the wrong size or asymmetric, a zero mass and a singular lattice are refused.",
+      "crates/qemicore-opt/tests/phonons_space_group.rs: charges off neutrality by 0.02 are reported, corrected by the mean and match the closed form of the corrected charges; uncorrected they lift an acoustic mode; off by 0.5 they are refused; wrong counts, non-finite charges, an asymmetric or antiscreening tensor, a zero or non-finite direction and cancellation are refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No polar crystal from an electronic-structure engine has been run: the engine has no Born charges to supply."
+    },
+    "deviations": {
+      "not_yet": "No comparison against another program's LO-TO splitting has been made."
+    }
+  },
+  "reference_deviations": [
+    "Programs that compute Born charges usually also apply the Gonze-Lee or a mixed-space treatment at every wave vector; here the term exists only at the zone centre along one direction.",
+    "The neutrality correction is the uniform mean shift; some programs weight it or symmetrise the charges first."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The term carries the factor 4 pi over the cell volume and the screening along the direction.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/non_analytic.rs",
+          "function": "term",
+          "literal": "let prefactor = 2.0 * std::f64::consts::TAU / (volume * screening);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Neutrality is imposed by subtracting the mean charge.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/non_analytic.rs",
+          "function": "charges",
+          "literal": "z[a][b] -= mean;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A dielectric tensor with an eigenvalue below one is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/non_analytic.rs",
+          "function": "screening_tensor",
+          "literal": "if values.first().is_none_or(|smallest| *smallest < 1.0) {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The corrected matrix is diagonalised by the tensor layer's Hermitian eigensolver.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/non_analytic.rs",
+          "function": "run",
+          "literal": "let (eigenvalues, eigenvectors) = hermitian::eigh(ctx, &total)?;"
+        }
+      ]
+    }
+  ]
+}

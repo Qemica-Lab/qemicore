@@ -1,0 +1,201 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Seeded bootstrap error bars over measured shots",
+    "aliases": [
+      "bootstrap",
+      "nonparametric bootstrap",
+      "stratified bootstrap",
+      "percentile interval",
+      "basic bootstrap interval",
+      "resampling error bar"
+    ],
+    "module_path": "qemicore_estim::bootstrap",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The data are strata: one table of counted outcomes for each independently measured setting (a group of pauli_estimation, a batch of samples). A replica resamples every stratum on its own with replacement, keeping its number of shots - n_g draws from the n_g recorded shots, a multinomial resampling of the table - and recomputes the statistic, any function from the tables to a fixed number of real components. For each component the run returns the value on the data as given, the mean and the standard deviation of the replicas (the bootstrap standard error), the mean minus the value (the bootstrap estimate of the bias), the percentile interval - the alpha/2 and 1 - alpha/2 order statistics of the replicas - and the basic interval, the percentile interval reflected about the value. Replica r of stratum g draws from the stream derive_seed(derive_seed(seed, STREAM, r), STRATUM, g); replicas are computed in parallel into an indexed buffer and summarised serially, so a run is bitwise the same at every thread count. An error of the statistic on any replica is the run's error: replicas are never dropped.",
+    "equations": [
+      {
+        "latex": "\\hat\\theta^{*}_r = s\\big(x^{*}_{r,1},\\dots,x^{*}_{r,G}\\big),\\quad x^{*}_{r,g} \\sim \\mathrm{Multinomial}\\big(n_g,\\ \\hat p_g\\big),\\qquad \\widehat{\\mathrm{se}} = \\Big[\\tfrac{1}{R-1}\\sum_r \\big(\\hat\\theta^{*}_r - \\bar\\theta^{*}\\big)^2\\Big]^{1/2},\\qquad \\widehat{\\mathrm{bias}} = \\bar\\theta^{*} - \\hat\\theta",
+        "cites": "efron1979"
+      },
+      {
+        "latex": "\\text{percentile: } \\big[\\hat\\theta^{*}_{(\\alpha/2)},\\ \\hat\\theta^{*}_{(1-\\alpha/2)}\\big],\\qquad \\text{basic: } \\big[2\\hat\\theta - \\hat\\theta^{*}_{(1-\\alpha/2)},\\ 2\\hat\\theta - \\hat\\theta^{*}_{(\\alpha/2)}\\big]",
+        "cites": "davison1997"
+      }
+    ],
+    "equation_source": "The nonparametric bootstrap and its standard error and bias estimates are Efron's; the percentile and basic intervals are as in Davison and Hinkley. Neither was re-read for this card and the references are given from memory - unverified convention. The quantile is the order statistic of rank ceil(q R), clamped to the replicas. Resampling within strata follows from the sampling design of the estimators here, which fix the number of shots of each setting."
+  },
+  "citations": [
+    {
+      "key": "efron1979",
+      "reference": "B. Efron, \"Bootstrap methods: another look at the jackknife\", Annals of Statistics 7, 1-26 (1979).",
+      "covers": "Resampling the observed data with replacement and taking the spread of the recomputed statistic as its standard error. Not re-read for this card; reference from memory."
+    },
+    {
+      "key": "davison1997",
+      "reference": "A. C. Davison and D. V. Hinkley, Bootstrap Methods and their Application, Cambridge University Press (1997).",
+      "covers": "The percentile and the basic bootstrap confidence intervals, and resampling within strata. Not re-read for this card; reference from memory."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "replicas",
+      "summary": "Number of resamplings of the strata, each a recomputation of the statistic.",
+      "default": "200",
+      "units": "replicas",
+      "allowed_range": "20 to 1048576",
+      "effect": "The standard deviation of R replicas is known to about 1/sqrt(2R) of itself, 5 percent at 200; an interval end at level 0.95 rests on the 5 outermost replicas of 200.",
+      "code": {
+        "file": "crates/qemicore-estim/src/bootstrap.rs",
+        "literal": "replicas: 200,"
+      }
+    },
+    {
+      "name": "level",
+      "summary": "The level of both intervals.",
+      "default": "0.95",
+      "units": "probability",
+      "allowed_range": "strictly between 0 and 1",
+      "effect": "A higher level needs more replicas for the same stability of the interval's ends.",
+      "code": {
+        "file": "crates/qemicore-estim/src/bootstrap.rs",
+        "literal": "level: 0.95,"
+      }
+    },
+    {
+      "name": "seed",
+      "summary": "Seed of the resampling streams.",
+      "default": "None",
+      "units": "64-bit integer",
+      "allowed_range": "any, or None for the context's seed",
+      "effect": "The replicas are a function of the seed, the data and the statistic, and of nothing else.",
+      "code": {
+        "file": "crates/qemicore-estim/src/bootstrap.rs",
+        "literal": "seed: None,"
+      }
+    },
+    {
+      "name": "min_replicas",
+      "summary": "Fewest replicas a run accepts.",
+      "default": "20",
+      "units": "replicas",
+      "allowed_range": "fixed",
+      "effect": "Below it a percentile is one of a handful of values and the run is refused.",
+      "code": {
+        "file": "crates/qemicore-estim/src/bootstrap.rs",
+        "literal": "pub const MIN_REPLICAS: usize = 20;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Those of the statistic; the module adds none.",
+    "signs": "bias is the replica mean minus the value on the data: positive when resampling pushes the statistic up.",
+    "orbital_phase_and_ordering": "No orbitals here. A table is (outcome, count) pairs; a resampling keeps the order of the outcomes and leaves out those drawn no times. Strata keep their order, which is the order the statistic receives them in.",
+    "normalization": "Every replica has exactly the shots of the data in every stratum. The standard deviation divides by R - 1.",
+    "frozen_core": "Not applicable: the module resamples counts and never sees orbitals or a Hamiltonian."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The bootstrap produces an error statement, it does not add an error: its intervals are returned beside the statistic and labelled Confidence::Estimate. They are not a theorem and are not entered in a budget as one.",
+    "estimation": "The intervals rest on the resampling distribution resembling the sampling distribution. For a statistic linear in the counts the bootstrap standard error reproduces the central-limit standard error (to 10 percent with 800 replicas in the tests) and the 90 percent percentile interval held the exact H2 energy in 85 to 89 percent of experiments. For a statistic confined to one side of the truth - the purified energy of a ground state - the percentile interval held the truth in none of 300 experiments and the basic interval in 81 to 85 percent at a nominal 90; see scaling.measured."
+  },
+  "validity": {
+    "domain": [
+      "Any statistic that is a function of tables of counts, one a stratum, with a fixed number of finite real components: the energy of a grouped Pauli estimate, an energy contracted from purified density matrices, the energy of a sample-based diagonalisation.",
+      "Strata measured independently with fixed shot numbers, each with at least one shot."
+    ],
+    "limitations": [
+      "Not a theorem at any finite number of shots, and labelled so.",
+      "Intervals of a statistic at a boundary do not have their nominal coverage. The percentile interval of a purified ground-state energy never contains the true energy when the conditions are exact for the system (two electrons), because every replica lies above it; the basic interval covers more and still undercovers, because resampling a constrained estimate reproduces only part of its bias.",
+      "Outcomes that were never observed are never drawn: with few shots a stratum's resampling distribution is narrower than the truth, and a stratum with one distinct outcome has no spread at all.",
+      "Only shot noise is resampled. A systematic error common to every shot - a miscalibrated readout, a wrong state - is in every replica and is not seen.",
+      "The cost is that of the statistic times the number of replicas; a statistic that is itself iterative (a purification on eight qubits or more) makes a bootstrap of minutes.",
+      "The statistic is called from several threads and must be a function of its argument alone for the run to be reproducible."
+    ],
+    "failure_modes": [
+      "No strata, a stratum with no shots, fewer than 20 replicas, a level outside (0, 1), a statistic with no component, a nonfinite component or a number of components that changes between resamplings: InvalidInput with a field under bootstrap.",
+      "More than 1048576 replicas: Unsupported.",
+      "Any error of the statistic, on the data or on a replica, is returned as it is. Cancellation: Cancelled."
+    ]
+  },
+  "scaling": {
+    "formal_time": "R evaluations of the statistic, in parallel, and R N log K operations for the resampling of N shots over K distinct outcomes a stratum.",
+    "formal_memory": "One resampled copy of the tables a thread, and R values a component.",
+    "measured": [
+      "Measured on 2026-11-17 (release, Apple-silicon laptop). Minimal-basis H2 (4 qubits), 300 independent experiments a shot count, 200 replicas, level 0.90; the energy contracted from measured density matrices (raw, a linear statistic) and from purified ones.",
+      "2000 shots: the 90 percent interval held the exact energy in 256 (percentile) and 259 (basic) of 300 experiments for the raw energy; for the purified energy in 0 (percentile) and 242 (basic). Mean bootstrap bias of the purified energy +7.1e-3 Hartree beside a mean bootstrap standard error of 1.17e-2.",
+      "20000 shots: raw 267 (percentile) and 266 (basic) of 300; purified 0 (percentile) and 254 (basic). Mean bootstrap bias +2.1e-3, standard error 3.7e-3.",
+      "how: crates/qemicore-estim/tests/bootstrap.rs: coverage_of_a_raw_and_of_a_purified_energy, ignored by default."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-estim/tests/bootstrap.rs: histograms_read_back_are_the_estimate_to_the_bit - pauli_estimation::read_histograms on the counts of sample_histograms equals estimate, for both relations and two allocations: the data the bootstrap resamples are the estimator's own.",
+      "crates/qemicore-estim/tests/bootstrap.rs: the_bootstrap_error_of_a_linear_estimate_is_its_standard_error - 800 replicas of an H2 energy: standard error within 10 percent of the central-limit one, bias within five standard errors of the replica mean, percentile half-width 1.96 +/- 0.25 standard errors.",
+      "crates/qemicore-estim/tests/bootstrap.rs: intervals_cover_the_exact_value_at_about_their_level - 240 experiments at level 0.90: between 197 and 235 intervals hold the exact energy.",
+      "crates/qemicore-estim/tests/bootstrap.rs: a_purified_energy_is_resampled_identically_at_every_thread_count - a nonlinear statistic, bitwise equal on 1, 3 and 8 threads; another seed gives another resampling and the same value.",
+      "crates/qemicore-estim/tests/bootstrap.rs: what_cannot_be_resampled_is_refused and malformed_histograms_are_refused - every refusal by field; an error of the statistic on a replica is the run's error.",
+      "crates/qemicore-estim/src/bootstrap.rs: a_resampling_keeps_the_shots_and_the_outcomes, quantiles_are_order_statistics."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No external reference exists for the coverage of bootstrap intervals on these estimators; the coverages above were measured here against the exact energy."
+    },
+    "deviations": {
+      "not_yet": "No comparison with a statistics package's bootstrap was run. Bias-corrected and accelerated (BCa) or studentised intervals, which the literature recommends where the percentile and basic intervals undercover, are not implemented."
+    }
+  },
+  "reference_deviations": [
+    "Resampling is within strata with fixed stratum sizes, not over the pooled shots.",
+    "A failed replica is a refusal of the whole run, where common practice drops it; dropping would bias the spread towards the replicas that happen to succeed."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Each replica and each stratum of it has its own derived stream, and the replicas are collected in order.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/bootstrap.rs",
+          "function": "run",
+          "literal": "let replica_seed = measure::derive_seed(seed, STREAM, r as u64);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/bootstrap.rs",
+          "function": "run",
+          "literal": "resample(table, measure::derive_seed(replica_seed, STRATUM, g as u64))"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A resampling draws as many shots as the table holds, each uniformly among the recorded shots.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/bootstrap.rs",
+          "function": "resample",
+          "literal": "let shot = measure::uniform_below(&mut rng, total);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "An error of the statistic on a replica is returned, not skipped.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/bootstrap.rs",
+          "function": "run",
+          "literal": "let replicas: Vec<Vec<f64>> = replicas.into_iter().collect::<Result<_>>()?;"
+        }
+      ]
+    }
+  ]
+}

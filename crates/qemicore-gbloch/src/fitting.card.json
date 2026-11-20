@@ -1,0 +1,366 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Range-separated Gaussian density fitting of the periodic Coulomb problem",
+    "aliases": [
+      "GDF",
+      "periodic density fitting",
+      "periodic RI",
+      "lattice-summed nuclear attraction",
+      "RSDF",
+      "range-separated density fitting"
+    ],
+    "module_path": "qemicore_gbloch::fitting",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Every Bloch pair density of crystal momentum q is fitted in Bloch sums of atom-centred auxiliary Gaussians by minimising the Coulomb self-energy of the residual. The lattice sums of the metric and of the three-centre integrals are made absolutely convergent as Ewald made point-charge sums so: from each auxiliary function a Gaussian of the same angular function, of exponent eta and of the same multipole moment is subtracted, the difference has no multipole moment and a potential of Gaussian range and is summed in real space, and the subtracted smooth Gaussian is summed in reciprocal space against the analytic Fourier transform of the pair density. The cell average of the short-range potential, which the real-space sum contains and the zero-average periodic interaction does not, is subtracted for s functions. The nuclei are treated by the same construction with a point charge in place of the auxiliary function, which gives the exact lattice-summed nuclear attraction V(k). The metric of each momentum transfer is factorised by a pivoted Cholesky decomposition, and its inverse factor is applied to the three-centre sums to give tensors B with (rho1|rho2) = sum_R conj(B_R[rho2*]) B_R[rho1]. The tensors are built for a declared set of k-pairs: every ordered pair (run, and run_pairs with Pairs::All), which the exchange matrix and MP2 read, or the diagonal pairs (k, k) only (run_pairs with Pairs::Diagonal), which is all the Coulomb matrix and the nuclear attraction read. Every sum that makes one pair's tensor runs over the terms of that pair alone, so a tensor is the same bits in either set; the metric is summed and factorised for every transfer in both, so the retained counts and the estimates are the same too. A pair that was not built is refused when it is read. A second division of the same two lattice sums is available on request (FitScheme::RangeSeparated, after Ye and Berkelbach): the Coulomb kernel itself is divided as erfc(omega r)/r + erf(omega r)/r. Auxiliary primitives of exponent above omega^2 and orbital primitive pairs of total exponent above omega^2 are compact, the rest diffuse. The interaction of a compact pair with a compact auxiliary primitive through erfc(omega r)/r is summed in real space, as the Coulomb interaction with the primitive less the same angular function at the exponent alpha omega^2/(alpha + omega^2) with the same multipole moment, and the remainder in reciprocal space with weights that carry exp(-p^2/4 omega^2); every interaction that involves a diffuse primitive or a diffuse pair, the bare nuclei included, is summed in reciprocal space alone, where the diffuse factor makes it converge at the same cutoff. The cell average of the short-range potential of a charge q is pi q / omega^2 and is subtracted against the charge of the compact pairs only. The metric is divided the same way on both of its sides. The two schemes sum the same integrals and differ by their truncations alone; the default is the compensated one and is the same bits as before this option existed.",
+    "equations": [
+      {
+        "latex": "J_{PQ}(\\mathbf q)=\\sum_{\\mathbf T}e^{i\\mathbf q\\cdot\\mathbf T}(\\chi_P^{\\mathbf 0}|\\chi_Q^{\\mathbf T}),\\qquad L_{P\\mu\\nu}(\\mathbf k_i,\\mathbf k_j)=\\sum_{\\mathbf T}e^{i\\mathbf k_j\\cdot\\mathbf T}\\sum_{\\mathbf T'}e^{-i\\mathbf q\\cdot\\mathbf T'}(\\chi_P^{\\mathbf T'}|\\mu^{\\mathbf 0}\\nu^{\\mathbf T})",
+        "cites": "sun2017"
+      },
+      {
+        "latex": "\\langle\\chi_P|\\rho\\rangle=\\langle\\chi_P-g_P|\\rho\\rangle_{\\text{real}}-\\delta_{\\mathbf q,0}\\frac{v_P}{\\Omega}\\int\\rho+\\frac1\\Omega\\sum_{\\mathbf p=\\mathbf q+\\mathbf G\\neq0}\\tilde g_P(\\mathbf p)^*\\frac{4\\pi}{p^2}\\tilde\\rho(\\mathbf p)",
+        "cites": "sun2017"
+      },
+      {
+        "latex": "g_P=\\Big[\\sum_n c_n(\\eta/\\alpha_n)^{l+3/2}\\Big]S_{lm}(\\mathbf r)e^{-\\eta r^2},\\qquad v_P=-\\frac{2\\pi}{3}\\left(\\langle r^2\\rangle_{\\chi_P}-\\langle r^2\\rangle_{g_P}\\right)",
+        "cites": "ewald1921"
+      },
+      {
+        "latex": "(ab|c)=\\frac{2\\pi^{5/2}}{pq\\sqrt{p+q}}\\sum_{tuv}E^{ab}_{tuv}\\sum_{\\tau\\nu\\phi}(-1)^{\\tau+\\nu+\\phi}E^{c}_{\\tau\\nu\\phi}R_{t+\\tau,u+\\nu,v+\\phi}\\Big(\\frac{pq}{p+q},\\mathbf R_{PC}\\Big)",
+        "cites": "mcmurchie1978"
+      },
+      {
+        "latex": "\\int\\Lambda_t(x)e^{-ikx}dx=(-ik)^t\\sqrt{\\pi/p}\\,e^{-k^2/4p}e^{-ikP}",
+        "cites": "helgaker2000"
+      },
+      {
+        "latex": "\\langle\\chi|\\rho\\rangle=\\Big[\\langle\\chi|\\tfrac{\\operatorname{erfc}(\\omega r_{12})}{r_{12}}|\\rho\\rangle_{\\text{real}}-\\delta_{\\mathbf q,0}\\frac{\\pi q_\\chi}{\\omega^2\\Omega}\\int\\rho+\\frac1\\Omega\\sum_{\\mathbf p\\neq0}\\tilde\\chi(\\mathbf p)^*\\frac{4\\pi}{p^2}e^{-p^2/4\\omega^2}\\tilde\\rho(\\mathbf p)\\Big]_{\\alpha,\\,a+b>\\omega^2}+\\Big[\\frac1\\Omega\\sum_{\\mathbf p\\neq0}\\tilde\\chi(\\mathbf p)^*\\frac{4\\pi}{p^2}\\tilde\\rho(\\mathbf p)\\Big]_{\\text{otherwise}}",
+        "cites": "ye2021"
+      },
+      {
+        "latex": "\\Delta_{\\text{real}}\\le\\frac{4\\pi}{\\Omega}\\Big[\\operatorname{erfc}(sR)\\Big(\\frac{1}{4s^2}-\\frac{R^2}{2}\\Big)+\\frac{R\\,e^{-s^2R^2}}{2s\\sqrt\\pi}\\Big],\\quad s=\\frac{\\omega}{\\sqrt3};\\qquad\\Delta_{\\text{reciprocal}}\\le\\frac{2\\omega}{\\sqrt\\pi}\\operatorname{erfc}\\Big(\\frac{K}{2\\omega}\\Big)",
+        "cites": "ye2021"
+      }
+    ],
+    "equation_source": "The fit, the compensating Gaussians and the two-step evaluation are those of Sun, Berkelbach, McClain and Chan. Two things differ and were derived here. The metric is split on one side only, (chi_P - g_P | chi_Q) in real space plus (g_P | chi_Q) in reciprocal space, where the paper compensates both sides; the result is the same sum and is Hermitian only up to its truncation, so the antihermitian part is measured and removed. And the nuclei are not handled by a separate Ewald potential but as one more row of the same three-centre sum, with a point charge whose compensating Gaussian has the cell average pi Z / eta. The coefficient of the compensating Gaussian follows from equating the single multipole moment of a solid-harmonic Gaussian; the cell average follows from the small-wavevector expansion of the Fourier transforms. The Fourier transform of a Hermite Gaussian is elementary and is cited to the text whose Hermite conventions it uses. The range-separated scheme takes from Ye and Berkelbach the division of the kernel, the real-space sum of the attenuated three-centre integrals, the reciprocal sum of the long-range part with analytic pair transforms, and the treatment of diffuse orbital pairs in reciprocal space alone. Derived here: the evaluation of the attenuated integrals with the unattenuated kernels on a difference of Gaussians, which follows from erf(omega r)/r being the Coulomb potential of a unit Gaussian of exponent omega^2 and from the convolution of two solid-harmonic Gaussians; the same treatment of diffuse auxiliary primitives; the cell average pi q / omega^2, the zero-wavevector limit of (4 pi / p^2)(1 - exp(-p^2/4 omega^2)); and the bound of the second equation, the continuum limit of the lattice sums of erfc(omega d / sqrt 3)/d beyond a distance R and of (4 pi / p^2) exp(-p^2/4 omega^2) beyond a wavevector K, per unit integrated magnitude of the two distributions, with omega^2/3 the smallest reduced exponent three exponents above omega^2 can give."
+  },
+  "citations": [
+    {
+      "key": "sun2017",
+      "reference": "Q. Sun, T. C. Berkelbach, J. D. McClain and G. K.-L. Chan, \"Gaussian and plane-wave mixed density fitting for periodic systems\", J. Chem. Phys. 147, 164119 (2017).",
+      "covers": "Periodic Gaussian density fitting: the fit of Bloch pair densities in Bloch sums of Gaussians, the compensating Gaussians that remove the multipoles of the fitting functions, the real-space sum of the compensated functions and the reciprocal sum of the compensating ones with analytic Fourier transforms (their equations 24 to 33)."
+    },
+    {
+      "key": "ewald1921",
+      "reference": "P. P. Ewald, \"Die Berechnung optischer und elektrostatischer Gitterpotentiale\", Ann. Phys. 369, 253 (1921).",
+      "covers": "The separation of a lattice Coulomb sum into an absolutely convergent real-space sum of screened charges and a reciprocal sum of smooth compensating charges."
+    },
+    {
+      "key": "mcmurchie1978",
+      "reference": "L. E. McMurchie and E. R. Davidson, \"One- and two-electron integrals over Cartesian Gaussian functions\", J. Comput. Phys. 26, 218 (1978).",
+      "covers": "The Hermite Gaussian expansion of Cartesian Gaussian products and the Hermite Coulomb integrals every kernel of this crate is built from."
+    },
+    {
+      "key": "helgaker2000",
+      "reference": "T. Helgaker, P. Jorgensen and J. Olsen, \"Molecular Electronic-Structure Theory\", Wiley, 2000.",
+      "covers": "The recurrences for the Hermite expansion coefficients and for the Hermite Coulomb integrals in the form implemented, and the overlap and kinetic integrals in terms of them (chapter 9)."
+    },
+    {
+      "key": "ye2021",
+      "reference": "H.-Z. Ye and T. C. Berkelbach, \"Fast periodic Gaussian density fitting by range separation\", J. Chem. Phys. 154, 131104 (2021).",
+      "covers": "Range-separated Gaussian density fitting: the division of the Coulomb kernel into erfc(omega r)/r, whose three-centre integrals are summed in real space, and erf(omega r)/r, summed in reciprocal space with analytic Fourier transforms of the pair densities, and the split of the basis into compact and diffuse functions with the diffuse pairs treated in reciprocal space."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "eta",
+      "summary": "Exponent of the compensating Gaussians that divide the Coulomb interaction between the real-space and the reciprocal sum.",
+      "default": "0.2",
+      "units": "Bohr^-2",
+      "allowed_range": "0.01 to 10",
+      "effect": "None on the converged result. Larger values shorten the real-space sums and lengthen the reciprocal one.",
+      "code": {
+        "file": "crates/qemicore-gbloch/src/settings.rs",
+        "literal": "eta: 0.2,"
+      }
+    },
+    {
+      "name": "short_range_threshold",
+      "summary": "Smallest estimated magnitude of a short-range three-centre term for which it is kept.",
+      "default": "1e-9",
+      "units": "Hartree",
+      "allowed_range": "1e-14 to 1e-3",
+      "effect": "Lowering it lengthens the real-space sums over auxiliary images. It is also a floor on the metric pivots.",
+      "code": {
+        "file": "crates/qemicore-gbloch/src/settings.rs",
+        "literal": "short_range_threshold: 1e-9,"
+      }
+    },
+    {
+      "name": "reciprocal_threshold",
+      "summary": "Value of exp(-p^2/4 eta) at which the reciprocal sum stops.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "1e-16 to 1e-3",
+      "effect": "Lowering it adds reciprocal vectors; the count grows with the cell volume.",
+      "code": {
+        "file": "crates/qemicore-gbloch/src/settings.rs",
+        "literal": "reciprocal_threshold: 1e-10,"
+      }
+    },
+    {
+      "name": "metric_threshold",
+      "summary": "Pivot floor of the Coulomb metric relative to its largest diagonal element.",
+      "default": "1e-9",
+      "units": "dimensionless",
+      "allowed_range": "1e-14 to 1e-4",
+      "effect": "Auxiliary functions whose remaining diagonal falls below the floor leave the fit; the number kept is returned for each momentum transfer.",
+      "code": {
+        "file": "crates/qemicore-gbloch/src/settings.rs",
+        "literal": "metric_threshold: 1e-9,"
+      }
+    },
+    {
+      "name": "metric_tightening",
+      "summary": "Factor by which the two sums of the metric run further than the thresholds ask of the three-centre sums.",
+      "default": "1e-5",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "Keeps the error of the metric far below the pivots it is divided by.",
+      "code": {
+        "file": "crates/qemicore-gbloch/src/fitting.rs",
+        "literal": "pub const METRIC_TIGHTENING: f64 = 1e-5;"
+      }
+    },
+    {
+      "name": "pair_storage",
+      "summary": "Which of the fitted tensors are kept in memory: Every, one for each k-pair asked for, or Unique, one for each set of pairs related by transposition and time reversal - (ki, kj), (kj, ki), (-ki, -kj) and (-kj, -ki) - with the others rebuilt when they are read (Fitted::tensor) as the conjugate, the transpose or the conjugate transpose of the kept one.",
+      "default": "Every",
+      "units": "choice",
+      "allowed_range": "Every or Unique",
+      "effect": "The orbital and the auxiliary functions are real, so the four tensors are one up to rounding. Unique sums the three-centre rows of the kept pair and of one partner of the same transfer, fits and keeps the kept pair only, and gives the factor of the metric at -q as the exact conjugate of the one at q so that kept and rebuilt tensors of one transfer share a fitting basis. Measured on the triclinic H2 + He cell in STO-3G: 9 tensors become 4 on a 3x1x1 mesh, 64 become 36 on 2x2x2 (every point its own inverse), 324 become 91 on 3x3x2 and 2304 become 604 on 4x4x3. It is not the default because it does not reproduce the bits of Every: the partner stored there is summed with its own phases and fitted with its own factor, and differs from the rebuilt one by up to 8.2e-14 in an element (tests/pair_storage.rs asserts 1e-10); converged energies differ by at most 8.9e-16 Hartree in the test cells (1e-10 and 1e-9 asserted).",
+      "code": {
+        "file": "crates/qemicore-gbloch/src/settings.rs",
+        "literal": "pair_storage: PairStorage::Every,"
+      }
+    },
+    {
+      "name": "fit",
+      "summary": "How the Coulomb interaction of the fit is divided between the real-space and the reciprocal sum: Compensated, with compensating Gaussians of the one exponent eta on every auxiliary function, or RangeSeparated, with the kernel divided at omega and everything diffuse in reciprocal space alone.",
+      "default": "Compensated",
+      "units": "choice",
+      "allowed_range": "Compensated or RangeSeparated { omega }",
+      "effect": "None on the converged result: both schemes sum the same integrals. Each cuts different terms, so at given thresholds the fitted integrals of the two differ by the truncation errors of both, which is why the scheme that has always been used stays the default. RangeSeparated does not read eta. It works with either set of k-pairs and either pair storage; a diagonal fit holds the bits of the full one.",
+      "code": {
+        "file": "crates/qemicore-gbloch/src/settings.rs",
+        "literal": "fit: FitScheme::Compensated,"
+      }
+    },
+    {
+      "name": "omega",
+      "summary": "Range-separation parameter of the RangeSeparated scheme: the kernel is divided as erfc(omega r)/r + erf(omega r)/r, and primitives and primitive pairs of exponent at most omega^2 are summed in reciprocal space alone. The value below is the one FitScheme::range_separated() gives.",
+      "default": "0.6",
+      "units": "Bohr^-1",
+      "allowed_range": "0.1 to 3",
+      "effect": "None on the converged result. Larger values shorten the real-space sums, whose terms decay at least as erfc(omega d / sqrt 3)/d, and lengthen the reciprocal one, which stops where exp(-p^2/4 omega^2) equals reciprocal_threshold. Measured on one core, release build, default thresholds, fit time in seconds for omega = 0.4, 0.5, 0.6, 0.7, 0.8, 1.0: triclinic H2 + He in STO-3G on 2x2x2 1.44, 1.17, 0.91, 1.05, 1.16, 1.43; H2 in 6-31G on 2x2x2 0.17, 0.21, 0.27, 0.31, 0.53, 0.86; a hydrogen chain in 6-31G on 1x1x4 0.34, 0.28, 0.077, 0.063, 0.076, 0.12; rock-salt LiH in full STO-3G at the zone centre 51, 14, 5.3, 4.4, 2.8, 1.1 and on 2x2x2 51, 16, 7.1, 7.4, 7.1, 8.2. 0.6 is at or near the minimum wherever the scheme is worth using and on the mesh rather than the zone centre.",
+      "code": {
+        "file": "crates/qemicore-gbloch/src/settings.rs",
+        "literal": "pub const DEFAULT_OMEGA: f64 = 0.6;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units. The fitted tensors have units of the square root of a Hartree; V(k) is in Hartree.",
+    "signs": "A pair density is conj(phi_mu,ki) phi_nu,kj and carries the momentum q = kj - ki. L is the Coulomb pairing with the conjugated auxiliary Bloch sum on the left. V(k) is the attraction, negative definite in the usual sense.",
+    "orbital_phase_and_ordering": "B for the k-pair (ki, kj) is stored at ki N_k + kj, or at k in a fit of the diagonal pairs only (with pair_storage Unique, at the position of the kept pair among the kept pairs in ascending order), as rank by N by N, row-major, with the functions in the order of the orbital BasisSet. The fitting index is the pivot order of the factorisation, not the order of the auxiliary basis.",
+    "normalization": "All integrals are per unit cell. Every Coulomb interaction omits its zero-wavevector component; for a neutral cell the omissions of the three interactions cancel in the energy.",
+    "frozen_core": "Not applicable: no correlation treatment and no frozen orbitals; every electron of every atom is in the Hartree-Fock problem."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "No job reaches this crate yet: it is not a workspace member, no JobSpec dispatches to it and no result document carries its numbers, so there is no budget to emit a term into. The diagnostics it returns are listed under estimation.",
+    "estimation": "short_range_tail estimates what the short-range cut leaves out of one three-centre lattice sum, an element of L or of the nuclear attraction. Such a sum runs over the translations T of the orbital pair and, for each, over the images of the auxiliary shell or of the nuclei; the cut acts on the inner sum with a reach R_T set by the pair bound of that translation, so every translation leaves out its own remainder and the remainders add. The remainder of one translation is the continuum-limit sum of the magnitudes of the terms beyond its reach, (4 pi / Omega) S_T m [erfc(sqrt(theta) R)(1/(4 theta) - R^2/2) + R exp(-theta R^2) / (2 sqrt(pi theta))], the integral of S_T m erfc(sqrt(theta) d)/d beyond R, with S_T the pair bound, m the integrated magnitude of the auxiliary shell or the charge of the nucleus and theta the exponent the cut uses; R is zero for a translation whose inner sum is left out whole, which then contributes pi S_T m / (Omega theta). short_range_tail is the largest, over the orbital shell pairs and over the auxiliary shells and the nuclei taken together, of the sum of these remainders over T (and the same integral for the single sums of the metric). For s functions S m erfc(sqrt(theta) d)/d bounds every term; for higher angular momenta the magnitudes are those of the envelopes; the sum is replaced by an integral, so the figure holds up to the granularity of the lattice. Until the remainders were added over the translations the figure was the largest single remainder, 2 pi tau R / (Omega theta), and understated the error by up to an order of magnitude (validation.deviations). reciprocal_tail is the continuum integral of the Gaussian weight beyond the reciprocal cutoff times the largest integrated auxiliary magnitude; metric_asymmetry is the measured antihermitian part of the metric. Their sum, coulomb_estimate, is an estimate of the lattice-sum error of one three-centre sum, hence of one element of the nuclear attraction and, through fitting coefficients of order one, of one fitted integral; it is not a bound. Measured at the default thresholds it lies between 2.0 and 4.2 times above the larger of the two errors on five cells (validation.deviations). A fitted integral carries the error of its three-centre sums multiplied by its fitting coefficients, which the estimate does not know: with a short-range threshold of 1e-7 on rock-salt LiH the fitted integrals are off by 4.6 times the estimate while the nuclear attraction stays under it. The error of the auxiliary basis is not estimated at all; no fit can state it. A range-separated fit reports the same three diagnostics, with omega^2 in place of eta, and in Fitted::separation its two cutoffs - the largest distance at which a short-range term was summed and the wavevector at which the reciprocal sum stopped - with separation_bound at those cutoffs: the continuum-limit bound of what the two sums leave out of one integral between distributions of unit integrated magnitude, which holds for any basis because every real-space term decays at least as erfc(omega d / sqrt 3)/d and every reciprocal term at least as exp(-p^2/4 omega^2). The terms inside the real-space cutoff are still cut one by one on the estimate, so the bound is the statement about the cutoffs and the estimate the statement about the run; the bound assumes the slowest decay the scheme allows and is the larger of the two when the basis is compact. Fitted::energy_bound carries the remainders to the energy. The fit keeps, for every orbital shell pair and every auxiliary shell and for the nuclei, the remainder of that three-centre sum: the short-range remainders added over the translations plus the reciprocal one, (sum over T of S_T) m (2/pi) sqrt(pi eta) erfc(K / 2 sqrt(eta)). The energy of a self-consistent state is stationary in its density, so to first order in the errors of the integrals its change is the energy functional at the same density with the changed integrals: tr P dV for the attraction, Re d^dagger dl - (1/2) d^dagger dJ d for the Hartree energy with d = J^-1 l the fitting coefficients of the density, and -w sum over occupied pairs of [2 Re d_ij^dagger dL_ij - d_ij^dagger dJ d_ij] for the exchange energy with d_ij the fitting coefficients of the pair densities of the eigenvectors of P(k) and w the weight of the exchange energy (c/4 restricted, c/2 per channel unrestricted). With every element of dV and dL under its remainder t the triangle inequality gives the bound: sum over mu nu of <|P|> t^nuc; sum over P of |d_P| sum over mu nu of <|P|> t^P; 2w times the k-pair average of sum over P, mu, nu of t^P |X_P| with X_P the occupied pairs contracted back to the basis before the magnitude is taken; and the metric's remainder times (1/2)(sum |d_P|)^2 + w sum over ij of (sum over P |d_P,ij|)^2. The coefficients are those of the fit itself (back-substitution through the retained Cholesky factor), so the amplification by an ill-conditioned metric is inside the bound. Rigorous: the triangle inequality, whatever the signs. Not rigorous: first order (the second order is the square of the remainders over a gap); the remainders are the continuum estimates above; with smearing the stationary quantity is the free energy. The cycles report the bound times ENERGY_BOUND_SAFETY = 2 for what the remainders leave open. It excludes the auxiliary-basis error and the cut of the orbital pairs. The bound cannot see the cancellation between the attraction and the Hartree energy of a neutral cell and lies 3 to 80 times above the measured changes (validation.deviations)."
+  },
+  "validity": {
+    "domain": [
+      "Neutral, fully periodic, all-electron cells with spherical auxiliary shells up to l = 4 and orbital shells up to l = 3 (f), Cartesian or spherical, in both fit schemes; a g orbital shell and an h auxiliary shell are refused when the cell is built, so the fourth-row fitting sets, which hold h and i shells, are refused.",
+      "Any uniform k-mesh of at most 512 points; the tensors are stored for every ordered pair of k-points, or on request for the diagonal pairs (k, k) only.",
+      "Auxiliary sets up to 4096 functions per cell."
+    ],
+    "limitations": [
+      "A Cartesian auxiliary shell with l of 2 or more is refused: its s-type component is charged and cannot be compensated by a Gaussian of the same l.",
+      "The fit does not conserve charge and need not: the zero-average interaction does not see a residual charge. In the limit of a large cell it therefore approaches the molecular Coulomb-metric fit only as the inverse cell edge, with a coefficient quadratic in the residual charges.",
+      "Diffuse orbital functions make the sums long: the lithium 2sp primitive of exponent 0.048 reaches thirty Bohr.",
+      "When the metric discards functions, a supercell and the k-mesh it folds to discard different ones and their energies differ by the fitting error of what was discarded.",
+      "No space-group symmetry is used, and nothing is screened by the density. By default no symmetry beyond the Hermitian pairing of the three-centre sums is used either; the transposition and time-reversal relations between k-pairs are used on request (pair_storage).",
+      "The sets of k-pairs that can be asked for are every pair and the diagonal pairs; with the default storage the off-diagonal pairs have no conjugate or time-reversal reduction, and with pair_storage Unique one tensor is kept for each set of related pairs, which needs a mesh that holds -k for every k (every mesh this route accepts does) and is refused otherwise. The diagonal fit still sums and factorises the metric of every transfer, and the three-centre integrals in real space do not depend on the pairs, so its time falls by much less than its memory.",
+      "The range-separated scheme is not faster for compact bases. Its short-range potential of a primitive of exponent alpha has the range of alpha omega^2/(alpha + omega^2), below both alpha and omega^2, where the compensated one has the range of min(alpha, eta); with nothing diffuse to move to reciprocal space it needs more reciprocal vectors for the same real-space sums. Measured on one core at default thresholds: 0.91 s against 0.72 s for the triclinic H2 + He cell in STO-3G on 2x2x2, and 0.17 s (at omega = 0.4; 0.27 s at the default) against 0.12 s for H2 in 6-31G on 2x2x2.",
+      "The range-separated scheme holds a second set of reciprocal weights and, for each shell pair while it is summed, a second pair-transform accumulator; its reciprocal sum is also longer at the default omega. The fitted tensors are the same size."
+    ],
+    "failure_modes": [
+      "A direction of the metric with pivot lambda returns the error delta of the three-centre sums as delta^2 / lambda. Pivots below the larger of the two real-space thresholds are therefore discarded whatever the relative floor says; with loose thresholds and a diffuse auxiliary set this discards many functions, and the count returned shows it.",
+      "The tensors over every k-pair are large; the allocation is admitted against the memory budget before any integral and refused above it. The admission is that of the pairs asked for.",
+      "Reading a pair that a fit of the diagonal pairs did not build is refused as invalid input by Fitted::block, and Hartree-Fock, a hybrid and MP2 refuse such a fit before any work; an unbuilt pair is never read as zero.",
+      "With a diffuse orbital basis the compensated scheme at its default thresholds is less accurate than its short-range threshold suggests: for rock-salt LiH in full STO-3G at the zone centre its fitted integrals are off by 6.1e-7 Hartree and its nuclear attraction by 4.1e-7, because hundreds of translations of a diffuse orbital pair each leave out a remainder of a thirty-Bohr sum; tightening the short-range threshold from 1e-9 to 1e-11 closes the difference to 6.2e-9. The reported estimate now adds those remainders and says 2.1e-6 there (it said 4.5e-8, the largest single one). The range-separated fits at omega from 0.4 to 1.0 agree with each other to 5e-8 on that cell and with the range-separated fit at tighter thresholds to 5.7e-9; the default one is off by 1.2e-8 in the integrals and 3.8e-8 in the nuclear attraction against an estimate of 1.4e-7 (7.9e-9 before).",
+      "The estimate is that of the three-centre sums. A fitted integral divides them by the metric, and an ill-conditioned metric can multiply their error; the estimate does not follow that: for rock-salt LiH in full STO-3G with the short-range threshold loosened to 1e-7 the fitted integrals are off by 9.1e-4 Hartree against an estimate of 2.0e-4, while the nuclear attraction, which is not fitted, is off by 3.2e-5. At the default thresholds no cell measured shows it."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N_shell^2 N_images N_aux N_images') three-centre blocks, O(N^2 N_images N_G N_q) for the pair transforms, O(N_k N_aux^3) for the factorisations and O(N_pairs N_aux^2 N^2) for the fit, with N_pairs = N_k^2 and N_q = N_k transfers for every pair, N_pairs = N_k and N_q = 1 for the diagonal pairs.",
+    "formal_memory": "16 N_pairs (N_aux + 1) N^2 bytes for the tensors (formal_bytes_for), twice that while they are fitted: N_pairs = N_k^2 for every pair, 16 N_k^2 (N_aux + 1) N^2 bytes, and N_pairs = N_k for the diagonal pairs, 16 N_k (N_aux + 1) N^2 bytes. Beside them 16 N_q (N_aux + 1) N_G bytes of reciprocal weights and 32 N_k N_aux^2 of metrics (work_bytes_for).",
+    "measured": [
+      "Unoptimised debug build, six threads: H2 in a 14 Bohr cube 0.15 s; water in a 16 Bohr cube 1 s; a triclinic H2 + He cell on a 2x1x1 mesh 3 s; rock-salt LiH in a compact minimal basis with a 15-function-per-atom auxiliary set, 2x1x1 mesh and its supercell together, 15 s.",
+      "Unoptimised debug build, fourteen cores, triclinic H2 + He cell in STO-3G with def2-universal-JKFIT at thresholds of 1e-6: every pair against the diagonal pairs, 1.07 s and 552960 bytes against 0.88 s and 69120 bytes on a 2x2x2 mesh, 1.51 s and 2799360 bytes against 1.03 s and 155520 bytes on 3x3x2, 3.56 s and 19906560 bytes against 1.39 s and 414720 bytes on 4x4x3; 0.8 s of each is the cost at the zone centre alone.",
+      "Unoptimised debug build, fourteen cores, the same cell and thresholds, every pair with the default storage against pair_storage Unique: 552960 against 311040 bytes and 1.06 against 1.06 s on a 2x2x2 mesh, 2799360 against 786240 bytes and 1.52 against 1.27 s on 3x3x2, 19906560 against 5218560 bytes and 3.51 against 2.46 s on 4x4x3.",
+      "Optimised build, one core, default thresholds, def2-universal-JKFIT, fit alone, compensated against range-separated at omega = 0.6: triclinic H2 + He in STO-3G on 2x2x2, 0.72 s and 170 reciprocal vectors against 0.91 s and 404; H2 in a 6 Bohr cube in 6-31G on 2x2x2, 0.12 s and 304 against 0.27 s and 738; a hydrogen chain (5 x 5 x 1.8 Bohr) in 6-31G on 1x1x4, 0.18 s and 58 against 0.077 s and 158; rock-salt LiH (a = 7.6 Bohr) in full STO-3G at the zone centre, 84.8 s and 136 against 5.3 s and 338 (1.1 s at omega = 1.0), and on 2x2x2, 78.3 s and 156 against 7.1 s and 344. On fourteen cores the LiH zone-centre fit takes 44.6 s compensated and 1.3 s range-separated at omega = 0.8.",
+      "The same runs, memory: the fitted tensors are the same bytes in both schemes (552960, 606208, 19456, 40320 and 2580480). The reciprocal weights, 16 N_q (N_aux + 1) N_G bytes once for the compensated scheme and twice for the range-separated one, are 1305600 against 6205440 bytes, 1439744 against 6990336, 70528 against 384256, 152320 against 757120 and 1397760 against 6164480."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-gbloch/src/hermite/tests.rs: the three- and two-centre Coulomb kernels reproduce the fitted integrals of the molecular qemicore_ints::df::fit with an auxiliary basis reaching l = 4 to 1e-7; the point-charge kernel reproduces the molecular nuclear-attraction matrix to 1e-11; the pair Fourier transform has the overlap, dipole and second-moment integrals of the molecular engine as its value and first two derivatives at zero and equals a closed form for two s primitives.",
+      "crates/qemicore-gbloch/src/hermite/tests.rs: with f orbital shells the point-charge kernel reproduces the molecular nuclear-attraction matrix to 1e-12 (water in cc-pVTZ, spherical and Cartesian); the three- and two-centre kernels with a spherical and a Cartesian f shell on two centres reproduce every fitted integral of qemicore_ints::df::fit that has an f index, over cc-pVQZ-RIFIT reaching l = 4, to 1e-10 (measured 2e-14); the Fourier transform of a Cartesian f primitive equals its closed form to 1e-15 and the pair transforms with an f shell have the engine's overlap, dipole and second moment.",
+      "crates/qemicore-gbloch/tests/f_shells.rs: with an f shell in the orbital basis, (1) the lattice-summed nuclear attraction of H2 (Cartesian cc-pVQZ on one atom) in cubes of 16 and 24 Bohr equals the molecular attraction plus the Madelung and r^2 image terms computed from molecular moment integrals to 5.0e-5 and 6.6e-6 Hartree on the elements with an f function, the remainder falling as L^-5 (ratio 7.6); (2) H2 with cc-pVQZ on one atom over cc-pVTZ-RIFIT approaches the molecular density-fitted RHF energy on the inverse-volume law, coefficient within 0.3 per cent and 7e-6 Hartree left at 16 Bohr, with spherical and with Cartesian shells; (3) translation and rotation of the triclinic H2 + He cell with a spherical f primitive move the RHF and MP2 energies by less than 1e-10 (measured 1e-14); (4) a 2x1x1 mesh equals the doubled cell to 1e-11 for RHF and MP2 with a Cartesian f primitive and f and g fitting primitives (measured 3e-14 and 1e-16); (5) the range-separated fit differs from the compensated one by 8.4e-5 and 1.8e-6 Hartree at thresholds of 1e-5 and 1e-7, the differences the same cell has without f shells, inside the estimates; (6) one, two and eight threads give identical bits; (7) against PySCF 2.13.0 (H2 in a 6 Bohr cube, cc-pVQZ on one atom and STO-3G on the other over cc-pVTZ-RIFIT, both sets read from data/basis, KRHF with GDF and exxdiv = ewald, KMP2) the zone-centre RHF energy agrees to 3.9e-8 Hartree at the default thresholds, inside the estimate of 7.4e-8, and the correlation energy to 3.5e-10; the ignored measurement gives 4.8e-11 and 2.1e-11 Hartree on the RHF energy at 1x1x1 and 2x1x1 with thresholds a thousand times tighter, 4.9e-11 and 3.1e-12 on the correlation energy, and 4.8e-9 and 1.6e-9 on the range-separated fit at its defaults.",
+      "crates/qemicore-gbloch/tests/molecular_limit.rs: H2 and water in growing cubic cells approach the molecular density-fitted RHF energy by the inverse-volume law whose coefficient is computed from the molecule.",
+      "crates/qemicore-gbloch/tests/parameters.rs: the energy moves by less than the reported estimate when eta is varied by a factor of eight and when each threshold is tightened by two or three decades; the change between two auxiliary sets approaches the change in the molecular code as the cell grows.",
+      "crates/qemicore-gbloch/tests/supercell.rs and tests/invariants.rs: supercell and k-mesh agree; translation and choice of cell change nothing; memory refusal, cancellation and thread-count bit identity.",
+      "crates/qemicore-gbloch/tests/pairs.rs: on a 3x1x1 mesh of the triclinic H2 + He cell the fit of the diagonal pairs holds the tensors of (k, k), the nuclear attraction, the retained counts and the estimates of the full fit bit for bit, at one third of the tensor bytes; every off-diagonal pair and every index beyond the mesh is refused; Hartree-Fock and MP2 refuse the diagonal fit; on a 3x3x3 mesh a budget of the formal bytes of every pair refuses the full fit and admits the diagonal one.",
+      "crates/qemicore-gbloch/tests/pair_storage.rs: with pair_storage Unique the tensor of every k-pair, rebuilt from the kept ones, equals the stored tensor of the default fit to 8.2e-14 on a 3x1x1 mesh of the triclinic H2 + He cell (4 of 9 tensors kept) and to 6.7e-15 for H2 in 6-31G on 2x2x2 (36 of 64), with the nuclear attraction to 1e-10 and the same retained counts; a pair held through a related one is refused by Fitted::block and read by Fitted::tensor; Hartree-Fock with either exchange contraction, MP2, a smeared hydrogen chain on 1x1x4, PBE on the diagonal pairs and PBE0 reach the energies of the default storage within 8.9e-16 Hartree; the lean storage gives the same bits on one, two and eight threads; the default storage read through Fitted::tensor is borrowed and is the bits of Fitted::block.",
+      "crates/qemicore-gbloch/tests/range_separated.rs: on a 2x1x1 mesh of the triclinic H2 + He cell the fitted integrals, the tensors element by element and the nuclear attraction of the range-separated fit approach those of a compensated fit at thresholds of 1e-11 by more than a decade for every two decades of threshold, with the same retained counts, and do not depend on omega (0.4, every primitive compact; 0.6; 1.0, a third of the auxiliary primitives diffuse) beyond that; Hartree-Fock and MP2 on that mesh, unrestricted Hartree-Fock on a hydrogen chain with one unpaired electron, PBE on the diagonal pairs and PBE0 give energies on the two fits that differ at the level of the lattice-sum estimates and by ten times less when the thresholds are tightened a hundredfold; the orbital exchange contraction reads the same tensors; the diagonal fit holds the bits of the full fit, the symmetry-unique storage rebuilds its tensors to 1e-10, and the fit is the same bits on one, two and eight threads; the bound falls with either cutoff and equals its two closed forms; H2 in a 6 Bohr cube in STO-3G on 2x2x2 reproduces the Hartree-Fock and MP2 energies of PySCF's range-separated fit to 1e-8 and 1e-9; settings refuse omega outside 0.1 to 3.",
+      "crates/qemicore-gbloch/tests/estimate.rs: at the default thresholds the reported estimate is above the measured error of the fitted integrals and of the nuclear attraction, the reference being the compensated fit with its short-range and reciprocal sums converged, and for the compensated fit by less than a factor of ten, on the triclinic H2 + He cell in STO-3G on 2x1x1, H2 in 6-31G on 2x2x2, a hydrogen chain in 6-31G on 1x1x4 and a helium atom with a diffuse s primitive of exponent 0.05 in a 7 Bohr cube; the range-separated fit of each is under its estimate as well; on the diffuse cell the estimate follows the error when the short-range threshold is loosened a hundredfold. Rock-salt LiH in full STO-3G is an ignored release-build measurement, and an ignored fingerprint of every tensor, nuclear attraction, retained count and Hartree-Fock history shows that nothing but the estimates moved when they were corrected. The energy against the same energy on the compensated fit with thresholds of 1e-12 is under the energy estimate reported with it, and the fit's part of that estimate within 200 times the change, for both fit schemes: Hartree-Fock on the triclinic cell, H2 in 6-31G and the diffuse helium; smeared restricted and unrestricted Hartree-Fock on the hydrogen chain; PBE and PBE0 on the triclinic cell. The parts of Fitted::energy_bound add up to what the state reports, the exchange part scales with its weight, and a diagonal fit gives the attraction and Hartree parts bit for bit and refuses the exchange part."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published periodic Hartree-Fock energy has been reproduced. The paper this fit follows reports its accuracy as figures of errors for a hydrogen crystal and silicon, not as tabulated energies."
+    },
+    "deviations": [
+      "Measured, triclinic H2 + He cell, STO-3G: varying eta from 0.1 to 0.8 moves the energy by at most 3e-8 Hartree against a reported energy estimate of 2.9e-6 (2.7e-7 before the short-range remainders were added over the translations); tightening the short-range threshold from 1e-9 to 1e-11 moves it by 4.5e-8.",
+      "Measured, H2 in 6-31G: replacing def2-universal-JKFIT by cc-pVDZ-RIFIT changes the periodic energy by -3.3e-5 Hartree in a 12 Bohr cube and -3.8e-5 in a 20 Bohr cube, against -4.3e-5 in the molecule.",
+      "Measured, triclinic H2 + He cell, STO-3G, 2x1x1 mesh, against the compensated fit at thresholds of 1e-11: the fitted integrals of the range-separated fit at omega = 0.6 are off by 1.2e-5, 1.8e-7 and 2.2e-9 Hartree at thresholds of 1e-5, 1e-7 and 1e-9 (reported estimates 1.5e-4, 2.3e-6 and 2.6e-8; 3.5e-5, 4.1e-7 and 4.7e-9 before the short-range remainders were added over the translations) and its nuclear attraction by 7.4e-5, 9.8e-7 and 9.6e-9; at thresholds of 1e-6, 1e-8 and 1e-10 its integrals are off by 1.4e-6, 2.0e-8 and 2.4e-10 where the compensated fit at the same thresholds is off by 6.7e-6, 5.9e-8 and 7.5e-10. At thresholds of 1e-7, omega = 0.4 gives 7.2e-7 and omega = 1.0 gives 4.4e-8.",
+      "Measured, energies on the range-separated fit less those on the compensated fit at the same thresholds, 1e-5 then 1e-7: Hartree-Fock on that mesh 7.7e-5 and 1.8e-6 Hartree, MP2 correlation 4.7e-8 and 2.6e-10, unrestricted Hartree-Fock of a hydrogen chain in 6-31G on 1x1x2 4.7e-5 and 2.6e-7, PBE 7.1e-5 and 1.7e-6, PBE0 7.3e-5 and 1.7e-6. At the default thresholds the fitted integrals of the two schemes differ by 1.8e-9 (H2 + He, 2x2x2), 9.5e-10 (H2 in 6-31G, 2x2x2) and 2.4e-8 Hartree (hydrogen chain in 6-31G, 1x1x4), and by 6.1e-7 for rock-salt LiH in full STO-3G, which belongs to the compensated fit (failure modes).",
+      "Measured against PySCF 2.13.0, pbc.df.RSDF with its own omega (0.3 for the three-centre integrals, 0.4 for the metric), H2 in a 6 Bohr cube, STO-3G over def2-universal-jkfit, 2x2x2, Madelung treatment of the exchange divergence, default thresholds here: Hartree-Fock energy +1.6e-10 Hartree, MP2 correlation energy +1.1e-11. PySCF's own two fits differ by 1.0e-11 on that Hartree-Fock energy.",
+      "Measured, the reported estimate against the error of the default fit, the reference being the compensated fit with short-range and reciprocal thresholds of 1e-12 and the same pair threshold (so the same retained counts); in Hartree, as error of the fitted integrals / error of the nuclear attraction / estimate before / estimate now. Compensated fit: triclinic H2 + He in STO-3G on 2x1x1 7.6e-9 / 3.7e-8 / 6.3e-9 / 8.7e-8; H2 in 6-31G on 2x2x2 1.5e-9 / 1.1e-8 / 3.9e-9 / 2.2e-8; hydrogen chain in 6-31G on 1x1x4 7.8e-8 / 1.1e-7 / 1.7e-8 / 3.0e-7; helium with a diffuse s primitive (exponent 0.05, 7 Bohr cube, zone centre) 8.0e-9 / 1.7e-8 / 5.4e-9 / 7.1e-8; rock-salt LiH in full STO-3G at the zone centre 6.1e-7 / 4.1e-7 / 4.5e-8 / 2.1e-6. The estimate before was below the larger error by factors of 5.8, 2.8, 6.4, 3.1 and 13; the estimate now is above it by factors of 2.4, 2.0, 2.8, 4.2 and 3.5. Range-separated fit at omega = 0.6, same reference: 2.2e-9 / 9.8e-9 / 5.0e-9 / 2.7e-8; 3.7e-10 / 1.1e-9 / 2.5e-9 / 5.0e-9; 1.8e-8 / 1.7e-8 / 1.1e-8 / 1.0e-7; 1.1e-9 / 2.3e-9 / 1.8e-9 / 9.1e-9; 1.2e-8 / 3.8e-8 / 7.9e-9 / 1.4e-7: before, below the larger error by up to 4.8; now above it by 2.7 to 5.8.",
+      "Measured, the same with the short-range threshold of the compensated fit at 1e-7: H2 + He 5.2e-7 / 3.0e-6 / 5.1e-7 / 6.5e-6; H2 in 6-31G 2.0e-7 / 1.6e-6 / 3.0e-7 / 2.0e-6; hydrogen chain 7.8e-6 / 8.2e-6 / 1.4e-6 / 2.6e-5; diffuse helium 6.5e-7 / 1.7e-6 / 4.6e-7 / 6.3e-6; rock-salt LiH 9.1e-4 / 3.2e-5 / 3.7e-6 / 2.0e-4, where the fitted integrals exceed the estimate by 4.6 (failure modes).",
+      "Measured, Hartree-Fock energy per cell on the default compensated fit less that on the converged one, against the energy estimate of the state, which weights the fit's estimate by the electron count N as N times 2N: H2 + He on 2x1x1 2.7e-8 against 2.9e-6 (2.7e-7 before); H2 in 6-31G on 2x2x2 9.0e-10 against 2.1e-7 (5.9e-8 before); diffuse helium 3.8e-9 against 6.2e-7; rock-salt LiH 1.8e-7 against 7.4e-5. The energy estimate was above the measured change before the correction and is one to two decades further above it now: the weighting, not the fit's estimate, is what is loose.",
+      "Measured after the weighting was replaced by Fitted::energy_bound (times 2), default thresholds, reference as above; in Hartree, as measured change of the energy per cell / the fit's part of the energy estimate now / the same with the weighting N times 2N. Compensated fit: Hartree-Fock on H2 + He 2x1x1 2.7e-8 / 1.0e-6 / 2.8e-6; H2 in 6-31G 2x2x2 9.0e-10 / 6.5e-8 / 1.8e-7; diffuse helium 3.8e-9 / 2.1e-8 / 5.7e-7; hydrogen chain 6-31G 1x1x4 with Fermi-Dirac occupations of width 0.02 4.2e-9 / 5.4e-7 / 5.9e-7, unrestricted with one unpaired electron 1.8e-6 / 7.8e-5 / 5.9e-7; PBE on H2 + He 2.6e-8 / 9.2e-7 / 2.8e-6, PBE0 2.6e-8 / 9.4e-7 / 2.8e-6. Range-separated fit: 3.3e-9 / 3.9e-7 / 8.6e-7; 1.0e-10 / 1.7e-8 / 4.0e-8; 6.0e-10 / 1.2e-8 / 7.3e-8; 2.3e-9 / 7.5e-8 / 2.0e-7 and 1.5e-8 / 2.2e-6 / 2.0e-7; 3.0e-9 / 3.5e-7 / 8.6e-7 and 3.1e-9 / 3.6e-7 / 8.6e-7. The part now is 5 to 165 times the change (half of that without the safety factor) and 1.1 to 28 times below the weighting, except for the unrestricted chain, where the weighting was below the measured change of the compensated fit by 2.9 and the bound, which holds the fitting coefficients of the pair densities of a metric that keeps 18 functions, is above it by 45.",
+      "Measured, rock-salt LiH in full STO-3G at the zone centre, release build, whole energy estimate (the cut of the orbital pairs included, about 5.6e-6 of it): compensated 1.8e-7 against 9.9e-6 (7.4e-5 with the weighting); compensated with the short-range threshold at 1e-7 2.1e-5 against 1.1e-3, where the fitted integrals exceed the integral-level estimate; range-separated 8.9e-10 against 6.0e-6, nearly all of it the pair term."
+    ]
+  },
+  "reference_deviations": [
+    "The metric is compensated on one side only and made Hermitian afterwards; the reference compensates both sides.",
+    "Linear dependence in the metric is removed by pivoted Cholesky, which drops whole auxiliary functions; the reference diagonalises the metric and drops eigenvectors.",
+    "No plane waves are added to the fitting basis: this is the Gaussian fit of the reference, not its mixed fit.",
+    "The lattice sums are cut term by term on estimates, not at one real-space distance.",
+    "Range-separated scheme: the attenuated three-centre and two-centre integrals are not evaluated with an attenuated Boys function but with the Coulomb kernels on each primitive less its Gaussian-smoothed copy, which is the same integral.",
+    "Range-separated scheme: one omega serves the metric and the three-centre integrals, and it is given, not chosen from a plane-wave budget; the reference uses two and chooses them.",
+    "Range-separated scheme: diffuse auxiliary primitives, as well as diffuse orbital pairs, are summed in reciprocal space alone, and the split is by primitive exponent against omega^2, not by a separate cutoff on the exponents; the reference attenuates every auxiliary function.",
+    "Range-separated scheme: the real-space sums are cut term by term on the same estimate as the compensated scheme, with the reduced exponent of the attenuated interaction, not at distances from the reference's distance-dependent bound."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "A fit of the diagonal pairs stores the pair (k, k) alone and has no slot for any other.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-gbloch/src/fitting.rs",
+          "literal": "Self::Diagonal => (ki == kj).then_some(ki),"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The bytes admitted are those of the pairs asked for.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-gbloch/src/fitting.rs",
+          "literal": "PairStorage::Every => formal_bytes_for(held, nk, naux, nbf)?,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The compensating Gaussian carries the multipole moment of the auxiliary function.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-gbloch/src/fitting.rs",
+          "literal": ".map(|&(alpha, c)| c * (eta / alpha).powf(power))"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "No pivot below the accuracy of the three-centre sums is kept.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-gbloch/src/fitting.rs",
+          "literal": "let floor = (settings.metric_threshold * largest).max(noise);"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A Cartesian auxiliary shell with l of 2 or more is refused when the cell is built.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-gbloch/src/cell.rs",
+          "literal": "auxiliary.shells.iter().find(|s| s.l >= 2 && !s.pure)"
+        }
+      ]
+    },
+    {
+      "field": "parameters",
+      "statement": "The default fit is the compensated one; the range-separated scheme is entered only when it is asked for.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-gbloch/src/fitting.rs",
+          "literal": "FitScheme::RangeSeparated { omega } => Some(omega * omega),"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The smoothed copy of a compact primitive has the reduced exponent and the multipole moment of the primitive.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-gbloch/src/fitting.rs",
+          "literal": "let moment = c * (reduced / alpha).powf(power);"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The remainder of the short-range sum is added over the translations of the orbital pair, for each auxiliary shell.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-gbloch/src/fitting.rs",
+          "literal": "work.tails[p] += setup.tail(pair_bound * setup.aux_mass[p], theta, reach.unwrap_or(0.0));"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The Hartree part of the energy bound weights the remainders of each auxiliary shell by the magnitude of the density's fitting coefficients.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-gbloch/src/fitting.rs",
+          "literal": "coulomb += value.abs() * left_out[held.aux_shell_of[pivot]];"
+        }
+      ]
+    }
+  ]
+}

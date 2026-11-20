@@ -1,0 +1,191 @@
+{
+ "schema": "qemicore.method-card/1",
+ "identity": {
+  "name": "Coulomb-matrix eigenvalue descriptor",
+  "aliases": [
+   "coulomb-eigenvalues",
+   "sorted Coulomb spectrum",
+   "reference descriptor of a learned rung"
+  ],
+  "module_path": "qemicore_uq::learned::descriptor",
+  "entry_points": [
+   "run()"
+  ],
+  "version_introduced": "0.1.0",
+  "phase": 2
+ },
+ "theory": {
+  "algorithm": "The Coulomb matrix of a molecule has half the 2.4th power of each nuclear charge on its diagonal and the bare nuclear repulsion of each pair off it. It is padded with zero rows and columns to the descriptor length, which adds zero eigenvalues, and its eigenvalues, from the tensor core's symmetric eigensolver, are sorted in descending signed order. The spectrum is unchanged by translation and rotation, which leave the distances, and by renumbering the atoms, which is an orthogonal similarity; sorted by signed value it is continuous in the geometry. On request the Jacobian with respect to the Cartesian coordinates is returned by the Hellmann-Feynman expression, the expectation of the matrix derivative in each eigenvector. That expression holds only for a simple eigenvalue, so the Jacobian is refused wherever two entries of the padded spectrum lie within a relative gap of each other, padding zeros included. The module also defines the contract every descriptor of a learned rung must satisfy and the (name, version, length) identity a rung is bound to.",
+  "equations": [
+   {
+    "latex": "M_{AA}=\\tfrac12 Z_A^{2.4},\\qquad M_{AB}=\\frac{Z_AZ_B}{|R_A-R_B|}",
+    "cites": "rupp2012"
+   },
+   {
+    "latex": "\\frac{\\partial\\lambda_k}{\\partial R_{A\\alpha}}=-2\\sum_{B\\neq A}v_{Ak}v_{Bk}\\,\\frac{Z_AZ_B\\,(R_A-R_B)_\\alpha}{|R_A-R_B|^3}",
+    "cites": "qemicore_delta_derivation"
+   }
+  ],
+  "equation_source": "The Coulomb matrix and its eigenvalue spectrum as a molecular representation are from Rupp, Tkatchenko, Mueller and von Lilienfeld (2012); the matrix elements are transcribed in atomic units. The ordering used here, descending signed order of the zero-padded matrix's spectrum, is this module's and is chosen for continuity; it is not claimed to be the paper's. The Jacobian is first-order perturbation theory for a simple eigenvalue of a symmetric matrix, derived in the module documentation."
+ },
+ "citations": [
+  {
+   "key": "rupp2012",
+   "reference": "M. Rupp, A. Tkatchenko, K.-R. Mueller and O. A. von Lilienfeld, \"Fast and Accurate Modeling of Molecular Atomization Energies with Machine Learning\", Phys. Rev. Lett. 108, 058301 (2012).",
+   "covers": "The Coulomb matrix, with its 0.5 Z^2.4 diagonal and Z_A Z_B / R_AB off-diagonal, and the use of its sorted eigenvalue spectrum, padded with zeros, as a descriptor invariant to translation, rotation and atom indexing. Not the ordering convention or the Jacobian used here."
+  },
+  {
+   "key": "qemicore_delta_derivation",
+   "reference": "Qemicore native derivation, module documentation of crates/qemicore-uq/src/learned.rs and its submodules, 2026-10-14.",
+   "covers": "The directional derivative blocks written through the squared distance, the noise-to-signal nugget, the nested-grid search, the leave-one-configuration-out block formula, the envelope statistic and its conformal threshold, the record-hash split and the rung file."
+  }
+ ],
+ "parameters": [
+  {
+   "name": "DIAGONAL_EXPONENT",
+   "summary": "Exponent of the nuclear charge on the Coulomb matrix's diagonal.",
+   "default": "2.4",
+   "units": "dimensionless",
+   "allowed_range": "Fixed; changing it changes the descriptor and must move VERSION.",
+   "effect": "Sets how strongly an element's identity, as opposed to its position, enters the spectrum.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/descriptor.rs",
+    "literal": "pub const DIAGONAL_EXPONENT: f64 = 2.4;"
+   }
+  },
+  {
+   "name": "DEGENERACY_GAP",
+   "summary": "Relative gap between two entries of the padded spectrum below which the Jacobian is refused.",
+   "default": "1e-8",
+   "units": "relative to the largest eigenvalue magnitude",
+   "allowed_range": "Fixed.",
+   "effect": "Larger refuses more near-degenerate geometries; smaller admits Jacobians whose eigenvectors are numerically arbitrary.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/descriptor.rs",
+    "literal": "pub const DEGENERACY_GAP: f64 = 1e-8;"
+   }
+  },
+  {
+   "name": "VERSION",
+   "summary": "Version of the map from a geometry to the feature vector.",
+   "default": "1",
+   "units": "integer",
+   "allowed_range": "Moves whenever run() would return a different number.",
+   "effect": "A rung refuses to load against another version, so a changed descriptor cannot be fed to an old model.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/descriptor.rs",
+    "literal": "pub const VERSION: u32 = 1;"
+   }
+  },
+  {
+   "name": "MAX_ATOMS",
+   "summary": "Most atoms, and so the longest descriptor.",
+   "default": "MAX_FEATURES",
+   "units": "integer",
+   "allowed_range": "1..=512 atoms.",
+   "effect": "Bounds the eigenproblem; a larger molecule is refused.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/descriptor.rs",
+    "literal": "pub const MAX_ATOMS: usize = MAX_FEATURES;"
+   }
+  }
+ ],
+ "conventions": {
+  "units": "Nuclear charges in units of e, positions in Bohr; features in Hartree-like atomic units (charge squared per Bohr); the Jacobian in feature units per Bohr.",
+  "signs": "Eigenvalues keep their sign; a Coulomb matrix is not positive definite in general.",
+  "orbital_phase_and_ordering": "No orbitals. Features are sorted in descending signed order, padding zeros where their value puts them; Jacobian rows are atoms in input order, x, y, z within an atom, and are independent of eigenvector phase.",
+  "normalization": "None: the spectrum is not scaled or centred.",
+  "frozen_core": "Not applicable: only nuclear charges and positions enter."
+ },
+ "error_term": {
+  "budget_terms": [],
+  "no_budget_term": "A descriptor is an input representation and computes no energy; the error of a rung built on it is measured by qemicore_uq::learned::calibrate.",
+  "estimation": "None. The eigenvalues are those of the tensor core's eigensolver."
+ },
+ "validity": {
+  "domain": [
+   "1 to 512 atoms with positive finite charges at distinct finite positions, in a descriptor at least as long as the molecule. The Jacobian additionally needs a padded spectrum with no two entries within 1e-8 of the largest of each other."
+  ],
+  "limitations": [
+   "Not injective: N eigenvalues cannot determine 3N-6 internal coordinates beyond four atoms, so distinct geometries can share a descriptor, and enantiomers always do.",
+   "No Jacobian at degenerate spectra: molecules with a threefold or higher axis at their symmetric geometry, and any geometry where an eigenvalue crosses zero in a padded descriptor. Gradient training through this descriptor is then refused, not approximated.",
+   "A whole-molecule descriptor of fixed length: not size-extensive, and molecules of different sizes are compared only through the zero padding.",
+   "A reference chosen because it needs nothing outside the tensor core; it is a weak descriptor by current standards and is not recommended for production rungs."
+  ],
+  "failure_modes": [
+   "No atoms, mismatched lengths, a non-positive or non-finite charge, a non-finite coordinate, coincident nuclei: InvalidInput. More atoms than the descriptor length or than 512, or a Jacobian at a degenerate spectrum: Unsupported. Eigensolver failures and cancellation propagate."
+  ]
+ },
+ "scaling": {
+  "formal_time": "O(n^2) to build the matrix, O(n^3) for the eigensolver, O(n^3) for the Jacobian.",
+  "formal_memory": "O(n^2) for the matrix and eigenvectors, O(3 n L) for the Jacobian of a length-L descriptor; the matrix is checked against the context budget.",
+  "measured": {
+   "not_yet": "No timing is claimed; the molecules run so far have at most five atoms."
+  }
+ },
+ "validation": {
+  "tests": [
+   "crates/qemicore-uq/tests/learned_descriptor.rs: a diatomic's spectrum and Jacobian against the 2x2 closed form; invariance under three permutations, a translation and four seeded rotations to 1e-10; the Jacobian of a five-atom molecule against central differences to 1e-7, its annihilation of rigid translations and its zero padding columns; refusal of the Jacobian for an equilateral triangle of equal atoms; malformed-input and ceiling refusals and cancellation.",
+   "crates/qemicore-uq/tests/learned_chemistry.rs and delta_ood.rs: a rung trained through the descriptor and its Jacobian on a diatomic, and the descriptor separating an unseen element from the training set."
+  ],
+  "benchmark_sets": {
+   "not_yet": "No molecular benchmark set has been described with it; it has been exercised on two- to five-atom fixtures."
+  },
+  "deviations": {
+   "not_yet": "Not compared with another implementation of the Coulomb-matrix spectrum; the ordering convention differs by design from sorting by magnitude."
+  }
+ },
+ "reference_deviations": [
+  "PySCF, ORCA and Gaussian ship no learned correction with a calibrated interval and an out-of-distribution refusal; there is no reference behaviour to deviate from. Original native Rust; no candle, burn, safetensors or any other added dependency, and no external program or data at build, test or run time."
+ ],
+ "claims": [
+  {
+   "field": "theory.algorithm",
+   "statement": "The spectrum is sorted in descending signed order with the padding zeros in place.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/descriptor.rs",
+     "function": "run",
+     "literal": "order.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "The Jacobian is refused at a degenerate spectrum.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/descriptor.rs",
+     "function": "jacobian",
+     "literal": "pair[0].0 - pair[1].0 <= DEGENERACY_GAP * scale"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "Eigenvalues come from the tensor core's symmetric eigensolver.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/descriptor.rs",
+     "function": "run",
+     "literal": "linalg::eigh(ctx, &matrix)?"
+    }
+   ]
+  },
+  {
+   "field": "validity.failure_modes",
+   "statement": "Coincident nuclei are refused by the non-finite repulsion they give.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/descriptor.rs",
+     "function": "run",
+     "literal": "if !value.is_finite() {"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,320 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "OpenQASM 3 circuit export and import",
+    "aliases": [
+      "OpenQASM 3",
+      "QASM",
+      "qasm3",
+      "stdgates.inc"
+    ],
+    "module_path": "qemicore_interop::qasm3",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The writer (export) emits one statement per circuit instruction: a single qubit register q and bit register c, the gates under their stdgates.inc names, Sxdg as `inv @ sx` and Ccz as `ctrl @ cz` because the standard library has neither, the global phase as one gphase statement, a conditioned gate as `if (c[i]) { ... }`, the bit-valued condition types.rst states; until 2026-10-18 it was `if (c[i] == 1) { ... }`, which mixes the special type bit with int, has no operator defined for it in the specification, and was refused by Qiskit's importer. The reader takes `c[i]`, `c[i] == 1` and `c[i] == true`. The reader (run) is a streaming lexer with one token of lookahead feeding a recursive-descent parser: comments, register declarations in both spellings laid out in declaration order, gate applications, both measurement spellings, reset, `if` with one gate or a braced list, and angle expressions evaluated with integers and floats kept apart as the language does. A gate application is first turned into a small circuit on local qubits - the gate itself when the circuit's set holds it, otherwise the gates of the set equal to it with their global phase (the built-in U as p, ry, p and a phase of theta/2; u3 as rz, ry, rz; cp, crx, cry, crz, ch and cswap as one control on p, rx, ry, rz, h and swap, which is how stdgates.inc defines them) - or, for cu, a controlled U with p(gamma - theta/2) on the control as stdgates.inc defines it; for a gate the program defined with `gate`, its body read again at each call with the parameters bound to the call's values and the qubit arguments as local qubits - and the modifiers are then applied to that circuit right to left: `inv @` reverses and inverts it, `ctrl @` controls each gate with qemicore_qir::control and turns its global phase into a phase gate on the control, `negctrl @` is that between two X on the control, `pow(k) @` writes it |k| times. The result is placed on the statement's operands, controls first. Statements are collected with their line and pushed through the circuit's own checked constructors at the end, so an operand error is reported with the line that wrote it. A barrier is read for its operands and writes nothing, since it changes no state and the circuit has no instruction for it. Anything outside the subset is refused by name and line and never skipped.",
+    "equations": [
+      {
+        "latex": "R_P(\\theta) = e^{-i\\theta P/2}, \\qquad p(\\lambda) = \\mathrm{diag}(1, e^{i\\lambda})",
+        "cites": "openqasm_spec"
+      },
+      {
+        "latex": "\\mathrm{gphase}(\\gamma):\\; U \\mapsto e^{i\\gamma} U",
+        "cites": "openqasm_spec"
+      },
+      {
+        "latex": "U(\\theta,\\phi,\\lambda) = \\frac{1}{2}\\begin{pmatrix} 1+e^{i\\theta} & -ie^{i\\lambda}(1-e^{i\\theta})\\\\ ie^{i\\phi}(1-e^{i\\theta}) & e^{i(\\phi+\\lambda)}(1+e^{i\\theta})\\end{pmatrix} = e^{i\\theta/2}\\, P(\\phi)\\, R_y(\\theta)\\, P(\\lambda)",
+        "cites": "openqasm_spec"
+      },
+      {
+        "latex": "\\mathrm{u3}(\\theta,\\phi,\\lambda) = e^{-i(\\theta+\\phi+\\lambda)/2}\\, U(\\theta,\\phi,\\lambda) = R_z(\\phi)\\, R_y(\\theta)\\, R_z(\\lambda)",
+        "cites": "openqasm_spec"
+      },
+      {
+        "latex": "\\mathrm{ctrl}\\,@\\,G = |0\\rangle\\langle 0| \\otimes 1 + |1\\rangle\\langle 1| \\otimes G, \\qquad \\mathrm{ctrl}\\,@\\,\\mathrm{gphase}(\\gamma) = p(\\gamma)",
+        "cites": "openqasm_spec"
+      },
+      {
+        "latex": "\\mathrm{cu}(\\theta,\\phi,\\lambda,\\gamma) = p(\\gamma-\\theta/2)_c\\,\\big(\\mathrm{ctrl}\\,@\\,U(\\theta,\\phi,\\lambda)\\big) = |0\\rangle\\langle 0|\\otimes 1 + e^{i\\gamma}|1\\rangle\\langle 1|\\otimes U_2(\\theta,\\phi,\\lambda)",
+        "cites": "openqasm_spec"
+      }
+    ],
+    "equation_source": "The OpenQASM 3 language specification, read on 2026-10-14 from the openqasm/openqasm repository on the branches stable/3.0, stable/3.1 and main, which agree on everything used here: source/language/gates.rst (sections 'Built-in gates' for the matrix of U and for gphase, and 'Quantum gate modifiers' for ctrl, negctrl, inv and pow), source/language/standard_library.rst (the action of every gate of stdgates.inc written out as a map of basis states, and the relation of u1, u2, u3 to U), source/language/insts.rst (measurement and reset) and examples/stdgates.inc. The second equalities of the third and fourth equations are this module's own algebra and are held by the tests on the matrices. Two places where that published text disagrees with itself are recorded under reference_deviations. The cu equation is examples/stdgates.inc's definition; the second equality, with U_2 the OpenQASM 2 matrix, is this module's algebra, and is the operator Qiskit 2.4.2 computed for its CUGate (tests/qiskit_files.rs)."
+  },
+  "citations": [
+    {
+      "key": "openqasm_spec",
+      "reference": "OpenQASM 3 language specification, https://openqasm.com and the openqasm/openqasm repository: source/language/gates.rst, standard_library.rst, insts.rst, types.rst and examples/stdgates.inc, branches stable/3.0, stable/3.1 and main as read on 2026-10-14.",
+      "covers": "The matrix of the built-in U and its global phase, gphase, the four gate modifiers and the order of control operands, the action of every gate of stdgates.inc, the relation u3 = exp(-i(theta+phi+lambda)/2) U, measurement and reset syntax, the register declarations and the constants pi, tau and euler."
+    },
+    {
+      "key": "cross2022",
+      "reference": "A. W. Cross, A. Javadi-Abhari, T. Alexander et al., \"OpenQASM 3: A Broader and Deeper Quantum Assembly Language\", ACM Transactions on Quantum Computing 3, 12 (2022).",
+      "covers": "The language as published: statement forms, gate modifiers, gphase and the standard gate library. The specification above, not this paper, is what the module was checked against."
+    },
+    {
+      "key": "cross2017",
+      "reference": "A. W. Cross, L. S. Bishop, J. A. Smolin and J. M. Gambetta, \"Open Quantum Assembly Language\", arXiv:1707.03429 (2017).",
+      "covers": "The OpenQASM 2 spellings the language keeps and this reader takes: qreg, creg, `measure q -> c`, CX, u1."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_NESTING",
+      "summary": "Deepest nesting of parentheses and unary signs in an angle expression, and the most gate modifiers on one gate. The parser recurses once per level, so this is what keeps hostile input from exhausting the stack.",
+      "default": "64",
+      "units": "levels",
+      "allowed_range": "a compile-time constant",
+      "effect": "Raising it admits deeper expressions at a deeper recursion; no real program comes near it.",
+      "code": {
+        "file": "crates/qemicore-interop/src/qasm3.rs",
+        "literal": "pub const MAX_NESTING: usize = 64;"
+      }
+    },
+    {
+      "name": "MAX_POWER",
+      "summary": "Largest |k| read in `pow(k) @`. The gate is written out |k| times, so this bounds what one statement can expand into.",
+      "default": "1024",
+      "units": "repetitions",
+      "allowed_range": "a compile-time constant",
+      "effect": "Raising it admits larger integer powers at a proportionally longer circuit; the expansion is admitted against the memory budget either way.",
+      "code": {
+        "file": "crates/qemicore-interop/src/qasm3.rs",
+        "literal": "pub const MAX_POWER: u32 = 1024;"
+      }
+    },
+    {
+      "name": "MAX_SOURCE_BYTES",
+      "summary": "Largest source text the reader accepts. A file handed to the wrong reader is refused by size before it is refused line by line.",
+      "default": "64 * 1024 * 1024",
+      "units": "bytes",
+      "allowed_range": "a compile-time constant shared by every reader of the crate",
+      "effect": "Raising it admits larger inputs at a proportionally larger admitted memory footprint; it changes no result for an input under it.",
+      "code": {
+        "file": "crates/qemicore-interop/src/text.rs",
+        "literal": "pub const MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;"
+      }
+    },
+    {
+      "name": "STDGATES",
+      "summary": "The gate names stdgates.inc defines, 32 of them (p, x, y, z, h, s, sdg, t, tdg, sx, rx, ry, rz, cx, cy, cz, cp, crx, cry, crz, ch, swap, ccx, cswap, cu, CX, phase, cphase, id, u1, u2, u3). A program that includes the file cannot define a gate of these names; the list equals the table Qiskit 2.4.2's exporter writes against (tests/qiskit_files.rs).",
+      "default": "32",
+      "units": "names",
+      "allowed_range": "a compile-time constant",
+      "effect": "Fixes which definitions are refused as redefinitions; it changes no reading of a call.",
+      "code": {
+        "file": "crates/qemicore-interop/src/qasm3.rs",
+        "literal": "pub const STDGATES: [&str; 32] = ["
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Angles in radians, as the language and the circuit both have them. The constants pi, tau and euler are the f64 constants of the Rust standard library.",
+    "signs": "R_P(theta) = exp(-i theta P / 2) and p(lambda) = diag(1, exp(i lambda)), as in qemicore_qir::circuit and as standard_library.rst writes them. The built-in U(theta, phi, lambda) is exp(i theta / 2) times the OpenQASM 2 matrix, and u3 is that OpenQASM 2 matrix times exp(-i(phi+lambda)/2), which has determinant one. `inv @ g` is the adjoint of g. gphase(gamma) multiplies the circuit by exp(i gamma) and is the circuit's global phase with the same sign; under a control it becomes p(gamma) on the control.",
+    "orbital_phase_and_ordering": "Not applicable in the sense of the schema: this module holds no orbitals. The ordering that matters is the qubits': qubit j of the circuit is q[j], which is bit j of a basis-state index, least significant first; the specification's convention that the n-th operand is n places from the right is the same one. Controls come first in an operand list, the outermost modifier's control first of all, and the target last. Several declared registers are laid out in declaration order.",
+    "normalization": "None. Angles are written in the shortest decimal form that reads back to the same bits and are not reduced modulo 2 pi or otherwise normalised; the one thing not carried is the sign of a zero global phase.",
+    "frozen_core": "Not applicable. Nothing is frozen or correlated here; the module moves text into structures and back."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A format conversion computes no energy. It is exact or it is refused, so it adds no interval to the error budget; what it could add is a wrong input, which is what the refusals and the bitwise round-trip tests are for.",
+    "estimation": "Nothing is estimated. Numbers are written in a decimal form that reads back to the same bits and read with a correctly rounded parser, so the conversion itself contributes no rounding; the tests hold that on the bits and not to a tolerance."
+  },
+  "validity": {
+    "domain": [
+      "Circuits of the logical gate set of qemicore_qir, with measurement, reset and gates conditioned on one classical bit, going to any consumer of OpenQASM 3.",
+      "Gate-level OpenQASM 3 programs over stdgates.inc and the built-in U and gphase, with the four gate modifiers, gate definitions and barriers, that use only what the module documentation lists, coming from any producer; in particular the programs Qiskit 2.4.2 writes with qasm3.dumps for unitary circuits, measurement, reset and if without else."
+    ],
+    "limitations": [
+      "cu is read as examples/stdgates.inc defines it, p(gamma - theta/2) on the control and ctrl @ U, which is what Qiskit 2.4.2 computes for the cu it writes. standard_library.rst describes it with another relative phase (exp(i gamma) U(theta, phi, lambda) on the controlled branch, U the OpenQASM 3 one); a program written to that description reads differently from its author's intent.",
+      "A gate outside the circuit's set is read as several gates of the set, so the import of U, u2, u3, cp, crx, cry, crz, ch, cswap and of most modified gates is not a fixed point of export: the circuit is equal as an operator, and the text written back names the gates it was read as.",
+      "`pow(k) @` is read for an integer k of magnitude up to MAX_POWER only; a fractional power is refused because a matrix has more than one root. A control on a gate that already spans three qubits is refused: the set has no four-qubit gate and a modifier has no ancilla.",
+      "A gate whose reading carries a global phase (U, or a modified gphase) is refused inside an `if`: a circuit has one unconditional global phase.",
+      "Subroutines, loops, classical variables and arithmetic on them, input parameters, timing, pragmas, calibrations and `else` branches are refused. A gate definition is read when it is called, and a body is checked then: a definition that is never called is checked only for its shape. A multi-qubit gate broadcast over registers and a measurement whose outcome is discarded are refused, though the language has both. A barrier writes nothing and is not exported back.",
+      "The exported text has been read by one external OpenQASM 3 parser, Qiskit 2.4.2's qasm3.loads (qiskit_qasm3_import 0.6.0, openqasm3 1.0.1), on 2026-10-18: six programs (Bell and GHZ with measurement, a Trotter step, a measured phase-estimation fragment, every gate of the set with a global phase, a measure/reset/if circuit) to Qiskit operators equal to ours to 1e-12 with no phase between them, and the dynamic one to our instruction list. Its experimental reader (loads_experimental) refuses `ctrl @ cz` with three operands and `reset`, limits of that reader. Cirq, pytket and vendor toolchains have not read it.",
+      "Three names outside stdgates.inc (cnot, sxdg, ccz) are read, which makes the reader more lenient than a strict validator of the language. CX is read as cx, as standard_library.rst says, although the published stdgates.inc defines it as ctrl @ U(pi, 0, pi), a controlled iX.",
+      "Qiskit 2.4.2 writes its UGate, U3Gate and U2Gate (the OpenQASM 2 matrix) as U, u3 and u2, whose specification phases differ by exp(i theta/2) and exp(-i(phi+lambda)/2); it drops a circuit's global phase and the global phase of each gate definition it writes. These are read as the specification says, so a Qiskit program reads to Qiskit's operator times a known global phase, which becomes a relative phase if such a gate is ever controlled."
+    ],
+    "failure_modes": [
+      "An unsupported construct: QError::Unsupported naming the construct and its line. Nothing is skipped, so a program either imports whole or not at all.",
+      "A malformed program: QError::InvalidInput with the line of the token that is wrong; for a missing semicolon that is the line of the token found in its place.",
+      "`rz(1/2)`: refused, because integer division truncates in the language and would silently give a zero angle.",
+      "Hostile nesting: refused at MAX_NESTING before the recursion can exhaust the stack.",
+      "A statement that expands into many gates (an integer power, a doubly controlled rotation): admitted against the memory budget as it is written out, and refused with QError::MemoryExceeded when it does not fit."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n) in the length of the text for a program of gates of the set: one pass of the lexer, one push per instruction. A modified or decomposed gate costs the number of gates it is written out as: at most five per control and |k| per power.",
+    "formal_memory": "O(number of instructions); the token stream is not materialised. Admitted against the context's budget at 32 bytes per source byte before parsing starts, and again at 128 bytes per instruction whenever one statement becomes several.",
+    "measured": {
+      "not_yet": "Never timed. The cost is one pass over the text, and nothing in a calculation waits on it; a measurement would be made if a multi-gigabyte input ever made it matter, which the source-size ceiling currently rules out."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-interop/tests/qasm3.rs: the_exported_program_is_the_documented_text, a golden program written by hand from the module documentation, compared byte for byte and read back.",
+      "crates/qemicore-interop/tests/qasm3.rs: a_condition_reads_the_same_in_each_spelling, the exported `if (c[0])` and the spellings `c[0] == 1` and `c[0] == true` read to one circuit.",
+      "crates/qemicore-interop/tests/qasm3.rs: export_then_import_is_the_identity_on_random_circuits, 300 random circuits over the whole gate set with measurement, reset and conditions; equality is checked on the bits of every angle and of the global phase, and the text is a fixed point.",
+      "crates/qemicore-interop/tests/qasm3.rs: every_angle_survives_bit_for_bit, both zeros, the subnormal and overflow edges and 500 doubles drawn from raw bits.",
+      "crates/qemicore-interop/tests/qasm3.rs: a_handwritten_program_reads_as_the_circuit_it_describes, a program using several registers, both declaration spellings, aliases and angle expressions, against a circuit built by hand through the circuit API.",
+      "crates/qemicore-interop/tests/qasm3.rs: inv_is_the_conjugate_transpose_of_every_one_qubit_gate, which checks the 2x2 matrix of the imported gate against the conjugate transpose computed in the test, independently of the names.",
+      "crates/qemicore-interop/tests/qasm3.rs: nesting_and_register_ceilings_are_enforced, including a depth that would overflow the stack if it were not refused; the_context_is_honoured for cancellation, the memory budget and the source ceiling.",
+      "crates/qemicore-interop/tests/qasm3.rs: mutated_programs_return_and_never_panic, 4000 fixed-seed mutations of exported programs; what is accepted must itself export and read back.",
+      "crates/qemicore-interop/tests/qasm3.rs: every_one_qubit_gate_is_the_matrix_the_specification_writes, the 2x2 matrix of every one-qubit gate of stdgates.inc and of the built-in U, u2 and u3 against the action typed from standard_library.rst and gates.rst, global phase included, to 1e-14.",
+      "crates/qemicore-interop/tests/qasm3.rs: the_builtin_u_reproduces_the_definitions_of_stdgates, each definition of stdgates.inc through U and gphase against the gate's own name, and the specification's base case inv @ U(theta, phi, lambda) = U(-theta, -lambda, -phi).",
+      "crates/qemicore-interop/tests/qasm3.rs: every_controlled_gate_is_the_block_matrix_of_its_definition, the 4x4 matrix of cx, cy, cz, cp, crx, cry, crz, ch and of `ctrl @` on every one-qubit gate against the block matrix built in the test from the one-qubit matrix; crz and cp are told apart on their entries.",
+      "crates/qemicore-interop/tests/qasm3.rs: three_qubit_gates_and_modifiers_act_as_the_specification_says, ccx, cswap, negctrl, mixed negctrl and ctrl, a doubly controlled rz and integer powers against permutation and diagonal matrices written from their definitions.",
+      "crates/qemicore-interop/tests/qasm3.rs: unsupported_constructs_are_refused_by_name_and_line and malformed_programs_name_the_line_that_is_wrong, 83 programs each with the line and the wording its refusal must carry.",
+      "crates/qemicore-interop/tests/qasm3.rs: a_statement_that_expands_is_admitted_against_the_budget, forty thousand gates from six hundred bytes of source, read under an ample budget and refused under a small one.",
+      "crates/qemicore-interop/tests/qiskit_files.rs: every_unitary_qiskit_program_reads_as_the_operator_qiskit_computed, eleven programs written by Qiskit 2.4.2's qasm3.dumps (Bell, GHZ, QFT as a definition and decomposed, rotations, stdgates, cu, barriers, custom gates, global phase, named registers) against the operator and statevector Qiskit computed, to 1e-12, with exactly the global phase its conventions predict and no other.",
+      "crates/qemicore-interop/tests/qiskit_files.rs: qiskits_cu_is_the_stdgates_inc_definition_of_cu and qiskits_extended_gates_read_as_its_operator_up_to_the_phases_its_definitions_drop, the first exact and the second up to the single global phase pi that Qiskit's dropped definition phases add up to.",
+      "crates/qemicore-interop/tests/qiskit_files.rs: qiskits_dynamic_programs_read_as_the_instructions_qiskit_recorded, what_qiskit_writes_and_this_reader_refuses_is_refused_by_name, our_stdgates_list_is_the_one_qiskit_maps_to_stdgates_inc, and our_export_of_2026_10_15_was_not_read_by_qiskits_experimental_reader, which pins the experimental reader's refusals of the 2026-10-15 export.",
+      "crates/qemicore-interop/tests/qasm3.rs: a_gate_definition_reads_as_its_body_with_its_parameters_bound, gate_definitions_are_refused_where_the_language_forbids_them, deep_and_wide_definitions_meet_the_ceilings and a_barrier_is_checked_and_writes_nothing.",
+      "crates/qemicore-interop/tests/qiskit_reads_ours.rs: the_exporter_still_writes_the_text_qiskit_read, qiskit_read_every_program, qiskit_built_the_operator_we_wrote (to 1e-12, global phase included), qiskit_read_the_dynamic_program_as_its_instructions and the_export_before_2026_10_18_was_refused_at_its_condition: six exported programs as read by Qiskit 2.4.2's qasm3.loads, from fixtures recorded once offline (tests/fixtures/qiskit_loads/README.md)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for a file format. In its place, programs written by one other program, Qiskit 2.4.2, are checked in with the operators Qiskit computed for them; no other producer's files are."
+    },
+    "deviations": {
+      "not_yet": "Measured against Qiskit 2.4.2 in both directions: its programs read to its operators to 1e-12 up to the global phases its exporter's conventions predict, and its full importer reads our programs to our operators to 1e-12 with no phase. Cirq and other toolchains have not been tried."
+    }
+  },
+  "reference_deviations": [
+    "Validated against one external implementation in both directions: programs written by Qiskit 2.4.2 read to the operators Qiskit computed, and programs written here are read by Qiskit 2.4.2's qasm3.loads to the operators computed here. Before 2026-10-18 the export wrote `if (c[i] == 1)`, which that importer refused ('conditions must be bit == const bool or bitarray == const int'); the export now writes `if (c[i])`.",
+    "The specification disagrees with itself about cu: standard_library.rst puts exp(i gamma) U(theta, phi, lambda) on the controlled branch, and examples/stdgates.inc puts exp(i(gamma - theta/2)) U(theta, phi, lambda) there. It is read as stdgates.inc defines it, which is what Qiskit 2.4.2 computes for the cu it writes; before 2026-10-15 it was refused.",
+    "The specification disagrees with itself about CX: standard_library.rst calls it an alias of cx and gates.rst defines the standard CNOT under that name, while examples/stdgates.inc defines it as ctrl @ U(pi, 0, pi), a controlled iX under the specification's own U. It is read as cx.",
+    "Before 2026-10-14 this module refused U, u2 and u3 on the unverified belief that the specification left the global phase of U open. It does not: gates.rst prints the matrix, and standard_library.rst states u3 = exp(-i(theta+phi+lambda)/2) U."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The two gates the standard library lacks are written with the language's own modifiers, so the exported text needs no gate definition.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/qasm3.rs",
+          "function": "spelling",
+          "literal": "Gate::Sxdg => \"inv @ sx\","
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/qasm3.rs",
+          "function": "spelling",
+          "literal": "Gate::Ccz => \"ctrl @ cz\","
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The built-in U is read as p(lambda), ry(theta), p(phi) with a global phase of theta/2, and u3 as rz, ry, rz with none.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/qasm3.rs",
+          "function": "gate_body",
+          "literal": "vec![Gate::Phase(third), Gate::Ry(first), Gate::Phase(second)],"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/qasm3.rs",
+          "function": "gate_body",
+          "literal": "\"u3\" => vec![Gate::Rz(third), Gate::Ry(first), Gate::Rz(second)],"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "cu is read as stdgates.inc defines it: the controlled U, and p(gamma - theta/2) on the control.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/qasm3.rs",
+          "function": "gate_shape",
+          "literal": "\"cu\" => (4, 1, 1),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/qasm3.rs",
+          "function": "cu_control_phase",
+          "literal": "angle(3) - angle(0) / 2.0"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "An inexact integer quotient in an angle is refused, not truncated.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/qasm3.rs",
+          "function": "combine",
+          "literal": "x.checked_rem(y) != Some(0)"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "Angles and the global phase are written in the shortest form that reads back to the same bits.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/qasm3.rs",
+          "function": "export",
+          "literal": "shortest(circuit.global_phase())"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/text.rs",
+          "function": "shortest",
+          "literal": "format!(\"{value:?}\")"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The reader is admitted against the context's memory budget before it parses.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/qasm3.rs",
+          "function": "run",
+          "literal": "text::admit(ctx, FORMAT, text, BYTES_PER_SOURCE_BYTE)?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "A defined gate is read by binding the call's parameters and reading its body as one more scope; a body can call only the definitions before its own.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/qasm3.rs",
+          "function": "expand",
+          "literal": "visible: index,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/qasm3.rs",
+          "function": "check_gate_name",
+          "literal": "format!(\"`{name}` is defined by stdgates.inc, which the program includes\"),"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A conditioned gate is exported with the bare bit as its condition, the form the specification states.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/qasm3.rs",
+          "function": "export",
+          "literal": "Some(c) => writeln!(out, \"if (c[{c}]) {{ {call} }}\"),"
+        }
+      ]
+    }
+  ]
+}

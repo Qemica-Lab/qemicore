@@ -1,0 +1,208 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Derivative Hamiltonians of the quantum-force cost model",
+    "aliases": [
+      "force_cost job",
+      "task.force_cost",
+      "skeleton derivative integrals over an active space"
+    ],
+    "module_path": "qemicore_workflow::force_cost",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "For every nuclear coordinate, assemble the derivative of the active-space Hamiltonian's integrals at fixed molecular-orbital coefficients, basis functions moving with their atoms. The integral layer contracts each derivative quartet with a density as it is computed and never forms the array, so each matrix element is recovered by polarisation of that quadratic form: with the pair density D^{pq} = (c_p c_q^T + c_q c_p^T)/2, the Coulomb contraction Q(D) and the full restricted contraction of the frozen core's density give the two-body and the core-mean-field one-body derivatives. Elements below a stated noise floor are set to zero. The result is handed to qemicore_estim::force_cost, which counts state preparations.",
+    "equations": [
+      {
+        "latex": "\\frac{\\partial h^{\\mathrm{act}}_{pq}}{\\partial x} = \\sum_{\\mu\\nu} C_{\\mu p} C_{\\nu q}\\,\\frac{\\partial (T+V)_{\\mu\\nu}}{\\partial x} + \\sum_i^{\\mathrm{core}} \\Big[ 2\\frac{\\partial (pq|ii)}{\\partial x} - \\frac{\\partial (pi|qi)}{\\partial x} \\Big]",
+        "cites": "pulay1969"
+      },
+      {
+        "latex": "\\frac{\\partial (pq|rs)}{\\partial x} = Q(D^{pq}+D^{rs}) - Q(D^{pq}) - Q(D^{rs}),\\quad \\frac{\\partial (pq|pq)}{\\partial x} = 2\\,Q(D^{pq}),\\quad Q(D)=\\tfrac12\\sum_{\\mu\\nu\\lambda\\sigma} D_{\\mu\\nu} D_{\\lambda\\sigma}\\,\\frac{\\partial(\\mu\\nu|\\lambda\\sigma)}{\\partial x}",
+        "cites": "qemicore_force_assembly"
+      }
+    ],
+    "equation_source": "The first equation is the derivative-integral part of the analytic energy gradient with the orbital coefficients held fixed (Pulay 1969), restricted to an active space with the frozen core folded into the one-body term. The second is the polarisation identity of a symmetric bilinear form, applied to the density-contracted two-electron gradient of qemicore_ints::gradient; it is derived in this module's documentation."
+  },
+  "citations": [
+    {
+      "key": "feynman1939",
+      "reference": "R. P. Feynman, \"Forces in molecules\", Phys. Rev. 56, 340 (1939).",
+      "covers": "The Hellmann-Feynman theorem: for an exact eigenstate the force is the expectation value of the derivative of the Hamiltonian. It is the reason a force can be read from measured reduced density matrices at all."
+    },
+    {
+      "key": "pulay1969",
+      "reference": "P. Pulay, \"Ab initio calculation of force constants and equilibrium geometries in polyatomic molecules. I. Theory\", Mol. Phys. 17, 197 (1969).",
+      "covers": "The analytic gradient in an atom-centred basis: the derivative integrals contracted with the density matrices, and the further terms of a finite, moving basis. Only the derivative-integral contraction is assembled here; the overlap-derivative term and the orbital response are not."
+    },
+    {
+      "key": "qemicore_force_assembly",
+      "reference": "Qemicore native derivation, module documentation of crates/qemicore-workflow/src/force_cost.rs, 2026-10-14.",
+      "covers": "Recovery of individual derivative integrals from density-contracted gradients by polarisation, the frozen-core cross term of the restricted two-electron form, and the noise floor."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_ORBITALS",
+      "summary": "Most active orbitals the derivative Hamiltonians are assembled over.",
+      "default": "8",
+      "units": "orbitals",
+      "allowed_range": "1 to 8",
+      "effect": "The assembly costs P(P+1)/2 two-electron gradient contractions for P = m(m+1)/2 orbital pairs, 666 at eight orbitals; a larger space is refused, at the door for a selection that states its size.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/force_cost.rs",
+        "literal": "pub const MAX_ORBITALS: usize = 8;"
+      }
+    },
+    {
+      "name": "NOISE_FLOOR",
+      "summary": "Derivative integrals smaller than this are set to zero.",
+      "default": "1e-12",
+      "units": "Hartree per Bohr",
+      "allowed_range": "fixed",
+      "effect": "An integral that vanishes by symmetry arrives as the rounding of a difference of gradients; the estimator counts which integrals are non-zero, so that rounding must not be counted.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/force_cost.rs",
+        "literal": "pub const NOISE_FLOOR: f64 = 1e-12;"
+      }
+    },
+    {
+      "name": "DEFAULT_TOLERANCE",
+      "summary": "The force tolerance when task.force_cost.tolerance is absent.",
+      "default": "1e-4",
+      "units": "Hartree per Bohr",
+      "allowed_range": "positive and finite, checked by the estimator",
+      "effect": "The count scales as the inverse square of the tolerance.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/force_cost.rs",
+        "literal": "pub const DEFAULT_TOLERANCE: f64 = 1e-4;"
+      }
+    },
+    {
+      "name": "DEFAULT_FAILURE_PROBABILITY",
+      "summary": "The probability that some component misses its tolerance, when the job gives none.",
+      "default": "0.05",
+      "units": "probability",
+      "allowed_range": "strictly between 0 and 1, checked by the estimator",
+      "effect": "Enters the count through a logarithm and a union bound over the components.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/force_cost.rs",
+        "literal": "pub const DEFAULT_FAILURE_PROBABILITY: f64 = 0.05;"
+      }
+    },
+    {
+      "name": "DEFAULT_OPTIMIZATION_STEPS",
+      "summary": "Geometry steps the count is multiplied out to when the job gives none.",
+      "default": "30",
+      "units": "steps",
+      "allowed_range": "at least 1",
+      "effect": "Plain arithmetic on the count of one force; it is the request's number, not a prediction.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/force_cost.rs",
+        "literal": "pub const DEFAULT_OPTIMIZATION_STEPS: u32 = 30;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Derivative integrals in Hartree per Bohr; coordinates in Bohr. Components are ordered atom by atom in input order, and x, y, z within an atom.",
+    "signs": "The derivative of the Hamiltonian's integrals with respect to a nuclear coordinate, not its negative: the force is minus the expectation value. The count does not depend on the sign.",
+    "orbital_phase_and_ordering": "Active orbitals in the order the job's active-space selection lists them, over the selection's own orbital coefficients; two-body integrals in chemists' notation, flat at ((p m + q) m + r) m + s. The count is invariant to the sign of an orbital.",
+    "normalization": "Spin-free integrals over spatial orbitals; the estimator maps them to qubits itself. Nothing is rescaled or renormalised.",
+    "frozen_core": "The orbitals the active space lists as core are doubly occupied and folded into the one-body derivative through their Coulomb and exchange; the derivative of the core's own energy is a classical number and is left out."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A cost model emits no energy or force and so no budget term: it takes a target precision and returns what meeting it costs.",
+    "estimation": "The derivative integrals are analytic and agree with a five-point finite difference of the value integrals to 1e-8 Hartree per Bohr in the test suite. The count and its confidence label are the estimator's."
+  },
+  "validity": {
+    "domain": [
+      "A task.prop = \"resource\" job on the all-electron restricted Hartree-Fock route in vacuum with dense integrals and an active space of at most eight orbitals."
+    ],
+    "limitations": [
+      "The derivative Hamiltonians hold the derivative-integral term only. The overlap-derivative (reorthonormalisation) term, the response of the orbital coefficients, the nuclear-repulsion derivative and the derivative of the core energy are not in them, and the result says so.",
+      "No state is prepared, so a central-limit estimate, which needs variances in the state, is refused by the estimator.",
+      "Effective core potentials, X2C, periodic cells, retained interactions, solvent, embedding charges, the enclosed active-space diagnostic and integral-direct or density-fitted Fock builds are refused.",
+      "The multiplied-out counts take one phase estimation at the job's precision per preparation; the precision a force needs of each preparation was not analysed."
+    ],
+    "failure_modes": [
+      "Typed refusals at the door for a job that cannot answer; the estimator's own refusals passed through unchanged as the job's error; memory admission and cancellation in every loop."
+    ]
+  },
+  "scaling": {
+    "formal_time": "P(P+1)/2 + 2P + 1 two-electron gradient contractions and 2P one-electron ones, P = m(m+1)/2, each of the cost of one nuclear gradient; then the estimator.",
+    "formal_memory": "P pair densities of nbf^2 and 3N derivative Hamiltonians of m^4 + m^2, admitted against the memory budget before allocation.",
+    "measured": {
+      "not_yet": "No timings have been taken; the test suite runs two and four active orbitals in the debug profile."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/force_cost_jobs.rs: the job's report equals qemicore_estim::force_cost::run on coefficients assembled independently by a five-point finite difference of the value integrals at fixed orbital coefficients, for H2 and for LiH with a frozen core, and the assembly agrees with those differences term by term.",
+      "The estimator's refusals (number-conserving shadows, a central-limit estimate without a state, a malformed tolerance) are the job's error unchanged; the multiplied-out counts are exact products.",
+      "Bitwise identity of the count and of every component across 1, 2 and 5 threads; cancellation, memory refusal and the orbital ceiling."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published table of quantum-force sample counts has been reproduced."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external package has been run: nothing external is available at build or test time."
+    }
+  },
+  "reference_deviations": [
+    "Classical packages contract derivative integrals with a density and never expose them; this module recovers the integrals themselves because the quantity of interest is the operator, not its expectation value."
+  ],
+  "claims": [
+    {
+      "field": "validity.limitations",
+      "statement": "An active space larger than the ceiling is refused, not truncated.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/force_cost.rs",
+          "function": "run",
+          "literal": "if m > MAX_ORBITALS {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/force_cost.rs",
+          "function": "validate_request",
+          "literal": "if active.orbitals as usize > MAX_ORBITALS {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "The estimator is called with no state, so its refusals of a central-limit estimate reach the job as its error.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/force_cost.rs",
+          "function": "attach",
+          "literal": "let report = estimator::run("
+        },
+        {
+          "kind": "present",
+          "file": "tests/tests/force_cost_jobs.rs",
+          "literal": "assert_eq!(result.error.as_ref(), Some(&direct), \"{request}\");"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Rounding of the polarisation identity is removed below the noise floor.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/force_cost.rs",
+          "function": "floored",
+          "literal": "if value.abs() < NOISE_FLOOR {"
+        }
+      ]
+    }
+  ]
+}

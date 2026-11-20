@@ -1,0 +1,186 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Single-factorization Bloch-orbital qubitization cost",
+    "aliases": [
+      "k-point single factorization",
+      "symmetry-adapted SF block encoding",
+      "Rubin et al. Appendix B"
+    ],
+    "module_path": "qemicore_resource::bloch::single_factorization",
+    "entry_points": [
+      "SingleFactorization"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Costs phase estimation on the qubitized walk for a Bloch-orbital Hamiltonian whose two-electron part is factorized once: a sum over the N_k momentum transfers Q and M auxiliary vectors n of the squares of two Hermitian one-body operators A and B built from the real and imaginary parts of the Cholesky or density-fitting tensor. The circuit prepares a register over (Q, n) and the one-body term, then block-encodes A or B twice around a reflection - one step of oblivious amplitude amplification, which halves lambda. Each block encoding prepares a state over a crystal momentum, two band indices and a real/imaginary flag by coherent alias sampling from a QROM on two registers; that QROM holds (M N_k + 1) N_k N^2/2 items, a factor N_k fewer than the supercell circuit, and dominates the cost. The source lists ten steps with the cost of each and no total; the step cost here is their sum, inverse steps costed as the forward ones apart from the QROM erasure.",
+    "equations": [
+      {
+        "latex": "\\lambda_V = \\frac12\\sum_{\\mathbf Q}\\sum_n^{M}\\Big(\\sum_{\\mathbf k,pq}|\\mathrm{Re}\\,L_{p\\mathbf k q(\\mathbf k\\ominus\\mathbf Q),n}|+|\\mathrm{Im}\\,L_{p\\mathbf k q(\\mathbf k\\ominus\\mathbf Q),n}|\\Big)^2",
+        "cites": "rubin2023"
+      },
+      {
+        "latex": "\\left\\lceil\\frac{MN_k+1}{k_{p1}}\\right\\rceil\\left\\lceil\\frac{P}{k_{p2}}\\right\\rceil+b_p(k_{p1}k_{p2}-1),\\qquad P=\\frac{N_kN^2}{2},\\quad b_p = 2n_k+4n_N+\\aleph_2+3",
+        "cites": "rubin2023"
+      },
+      {
+        "latex": "2\\lceil\\log\\mathcal I\\rceil+NN_k+n_{MN}+n_P+2n_k+2\\lceil\\log M\\rceil+2\\aleph_1+\\aleph_2+b_r+9+b_pk_{p1}k_{p2}+\\lceil\\log[(MN_k+1)/k_{p1}]\\rceil+\\lceil\\log[L/k_{p2}]\\rceil",
+        "cites": "rubin2023"
+      }
+    ],
+    "equation_source": "Appendix B 2 of Rubin et al., steps 1-10 with Eqs. (B7)-(B14), and Eq. (B15), read from arXiv:2302.05531v1 on 2026-10-14; each term of the step cost carries its step in a comment. Three readings are stated in the module docs: inverse steps cost what the forward steps cost apart from the QROM (said for step 5, read the same way for step 8); b_p is Eq. (B11) with 4 n_N, not the 2 n_N repeated under Eq. (B15), which Table VI settles; and Eq. (B15) is used as printed, with L = N_k N (N + 2)/4 in its last logarithm."
+  },
+  "citations": [
+    {
+      "key": "rubin2023",
+      "reference": "N. C. Rubin, D. W. Berry, F. D. Malone, A. F. White, T. Khattar, A. E. DePrince III, S. Sicolo, M. Kuhn, M. Kaicher, J. Lee and R. Babbush, \"Fault-tolerant quantum simulation of materials using Bloch orbitals\", PRX Quantum 4, 040303 (2023). Read as arXiv:2302.05531v1.",
+      "covers": "Section III B (Eq. (39), lambda_V) and Appendix B 2 (Eqs. (B7)-(B15)): the ten steps of the single-factorization walk with the cost of each, and the logical qubits. Table VI prints lambda, N, the mesh, Toffolis and qubits for eight SF rows; it does not print aleph, b_r or the precision."
+    },
+    {
+      "key": "lee2021",
+      "reference": "J. Lee, D. W. Berry, C. Gidney, W. J. Huggins, J. R. McClean, N. Wiebe and R. Babbush, \"Even More Efficient Quantum Computations of Chemistry Through Tensor Hypercontraction\", PRX Quantum 2, 030305 (2021).",
+      "covers": "Appendix B, whose step numbering the source follows, and the statement that seven rotation bits can typically be taken."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "rotation_bits",
+      "summary": "Bits b_r of the ancilla rotation in each equal-superposition preparation.",
+      "default": "7",
+      "units": "bits",
+      "allowed_range": "1 to 64",
+      "effect": "Enters each equal-superposition cost as 2 b_r and the qubit count once, as the phase-gradient register. The source leaves it a symbol; seven is the value Lee et al. call typical, and the value at which Table VI's single-factorization rows are met.",
+      "code": {
+        "file": "crates/qemicore-resource/src/bloch.rs",
+        "literal": "pub const DEFAULT_ROTATION_BITS: u32 = 7;"
+      }
+    },
+    {
+      "name": "max_mesh",
+      "summary": "Most k-points per axis accepted.",
+      "default": "1 << 10",
+      "units": "k-points",
+      "allowed_range": "1 to 1024 per axis",
+      "effect": "Bounds N_k; a larger mesh is refused rather than costed in arithmetic that might overflow.",
+      "code": {
+        "file": "crates/qemicore-resource/src/bloch.rs",
+        "literal": "pub const MAX_MESH: u64 = 1 << 10;"
+      }
+    },
+    {
+      "name": "max_items",
+      "summary": "Most items one QROM of these encodings may hold.",
+      "default": "1 << 62",
+      "units": "items",
+      "allowed_range": "1 to 2^62",
+      "effect": "Item counts are formed in 128-bit integers and refused above this, so no cost is ever a saturated number.",
+      "code": {
+        "file": "crates/qemicore-resource/src/bloch.rs",
+        "literal": "pub const MAX_ITEMS: u128 = 1 << 62;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "lambda and the precision in one energy unit of the caller's choice (Hartree in the source's tables). Counts are Toffolis and logical qubits.",
+    "signs": "All inputs and outputs are non-negative. Step totals are summed in signed arithmetic because individual terms such as 3 n - 3 eta + 2 b_r - 9 are differences; a negative total is a Numeric error.",
+    "orbital_phase_and_ordering": "Spin orbitals are indexed by band, crystal momentum and spin with the momentum as the more significant bits; the cost does not depend on the order. Modular momentum subtraction is component-wise on the N_x x N_y x N_z mesh.",
+    "normalization": "lambda is lambda_H1 of Eq. (26) plus lambda_V of Eq. (39), which already carries the factor one half from oblivious amplitude amplification. Both are inputs. lambda and the precision must both refer to the whole cell or both to one cell. One coefficient width is used for both aleph_1 and aleph_2.",
+    "frozen_core": "Not applicable to the count: N is whatever set of bands the caller's Hamiltonian keeps, and lambda must be the one-norm of that same Hamiltonian."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The precision is an input of a cost model that computes no energy. The k-mesh, basis-set and factorization-truncation terms a materials estimate needs are owned by the periodic stack.",
+    "estimation": "Only the phase-estimation precision enters, through ceil(pi lambda/(2 eps)). The source chooses its truncation thresholds by an MP2 error per cell, outside the cost formulas; finite-register errors (aleph, beth) are not bounded by the source and not by this module."
+  },
+  "validity": {
+    "domain": [
+      "An even number of spin orbitals per cell, at least four; a mesh of 1 to 1024 points per axis; at least one auxiliary vector per momentum transfer.",
+      "Coefficient and rotation widths of 1 to 64 bits; a positive finite lambda and precision; an Inputs whose spin-orbital count is N N_k."
+    ],
+    "limitations": [
+      "Table VI's four SF rows with an unequal mesh are not reproduced under Eq. (A12): Toffolis 2-5% and qubits 4-8% below the table. A declared momentum register of three times the widest component reproduces them; that rule is not printed in the source and is not the default.",
+      "aleph, b_r and the precision behind Table VI are not printed; the reproduction assumes 10 bits, 7 bits and 1.6 mHa.",
+      "Table III (diamond) prints no lambda and cannot be recomputed.",
+      "The same M is used for every momentum transfer.",
+      "Logical qubits exclude magic-state factories and routing."
+    ],
+    "failure_modes": [
+      "An Inputs with the wrong spin-orbital count, a zero rank or a momentum register narrower than Eq. (A12) is refused by name.",
+      "A count outside the range this build holds is a Numeric error; nothing is saturated."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(1) arithmetic and a search over at most 41 powers of two per QROM (625 pairs for a two-register QROM).",
+    "formal_memory": "O(1).",
+    "measured": {
+      "not_yet": "Nothing to measure: every evaluation is microseconds."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-resource/tests/bloch_tables.rs: table_vi_sf_rows_with_a_cubic_mesh_are_reproduced. Four rows: Toffolis to three printed figures, qubits within 7, the first row pinned to the qubit.",
+      "crates/qemicore-resource/tests/bloch_tables.rs: table_vi_sf_rows_with_an_unequal_mesh_need_a_wider_momentum_register. Four rows: the deviation under Eq. (A12) held with both numbers, and the reproduction with a declared register.",
+      "crates/qemicore-resource/tests/bloch_tables.rs: the_sf_step_is_the_sum_of_the_appendix_steps_by_hand. Steps 1-10 and Eq. (B15) by hand in the comments.",
+      "crates/qemicore-resource/tests/bloch_tables.rs: symmetry_adaptation_saves_about_the_square_root_of_the_k_points."
+    ],
+    "benchmark_sets": [
+      "Rubin et al. 2023, Table VI, SF rows R-3m [2,2,2] and [3,3,3] and P2/c [1,1,1] and [2,2,2]: Toffolis to three figures, logical qubits within 7 (exact at R-3m [2,2,2]), from the printed lambda, N and mesh with M = 4N, aleph = 10, b_r = 7, eps = 1.6 mHa."
+    ],
+    "deviations": [
+      "Table VI SF rows C2/m [2,2,1] and [4,4,2], P2_1/c [1,2,1] and [2,4,2] under Eq. (A12): Toffolis 2-5% low, qubits 4-8% low (388,924 against the printed 405,310 at C2/m [4,4,2]).",
+      "Logical qubits on the reproduced rows: 89,162, 404,730, 92,792 and 839,489 against the printed 89,162, 404,723, 92,786 and 839,487."
+    ]
+  },
+  "reference_deviations": [
+    "QROM splits are minimised over every power of two including one for each register.",
+    "The total is assembled from the source's itemised steps; the source prints no closed form."
+  ],
+  "claims": [
+    {
+      "field": "theory.equation_source",
+      "statement": "The inner output width carries four band indices.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/src/bloch/single_factorization.rs",
+          "literal": "let b_p = 2 * n_k + 4 * n_n + aleph_2 + 3;"
+        }
+      ]
+    },
+    {
+      "field": "theory.equation_source",
+      "statement": "Eq. (B15)'s last logarithm uses the L printed below it.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/src/bloch/single_factorization.rs",
+          "literal": "let printed_l = n_points * cell_n * (cell_n + 2) / 4;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The second block encoding iterates over M N_k values and pays four Toffolis for control.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/src/bloch/single_factorization.rs",
+          "literal": "let step_7 = block(outer_two_body)?.0 + 4;"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Every cost says which Table VI rows are and are not reproduced.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/src/bloch/single_factorization.rs",
+          "literal": "pub const TABLE_CHECK: &str = \"Rubin et al. Table VI, eight SF rows"
+        }
+      ]
+    }
+  ]
+}

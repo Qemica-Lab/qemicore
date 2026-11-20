@@ -1,0 +1,61 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native valence density-functional gradients on the general ECP model",
+    "aliases": ["def2 ECP RKS gradients", "def2 ECP UKS gradients"],
+    "module_path": "qemicore_dft::ecp::general::gradient",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Retain the actual checked sampled functional and physical atom-centred molecular grid through the general-model stationary KS gradient of qemicore_scf::model::ks::general::gradient. The molecular XC owner of the paired route supplies both the Fock term and its fixed-density nuclear response (AO motion, atom-owned point motion and Becke-weight derivatives, first functional derivatives only); the general directional terms supply the ECP-attraction and ion derivatives, and the ordinary analytic derivative integrals the kinetic, Coulomb, scaled exchange and Pulay contributions.",
+    "equations": [
+      {"latex": "dE_{xc}=\\sum_p (dw_p)e_p+w_p\\left[\\sum_\\sigma v_{\\rho_\\sigma}d\\rho_\\sigma+\\sum_{\\sigma\\tau}v_{\\sigma_{\\sigma\\tau}}d\\sigma_{\\sigma\\tau}\\right]", "cites": "qemicore_molecular_gradient_contract"}
+    ],
+    "equation_source": "Original composition of existing native Gaussian derivatives, checked XC first derivatives, Becke dual weights and the general stationary ECP gradient. No new functional, parameter dataset, external code or methodology is imported."
+  },
+  "citations": [
+    {"key": "qemicore_molecular_gradient_contract", "reference": "Qemicore contributors, native molecular XC/ECP gradient design note (2026-10-09).", "covers": "Original integration contract, existing first-derivative product rule, moving quadrature and owned resource boundary; not physical ECP transferability validation."}
+  ],
+  "parameters": [
+    {"name": "GRADIENT_BYTES", "summary": "Streamed fixed-density molecular XC gradient workspace.", "default": "1 << 20", "units": "bytes", "allowed_range": "one-MiB floor; Molecular::gradient_bytes raises it to nine AO-length and nine atom-length vectors plus 64 KiB past that", "effect": "Funds row contractions, Cartesian outputs and streamed Becke dual-weight scratch independently of point count.", "code": {"file": "crates/qemicore-dft/src/xc/sampled/molecular.rs", "literal": "pub(crate) const GRADIENT_BYTES: u64 = 1 << 20;"}}
+  ],
+  "conventions": {
+    "units": "Coordinates in Bohr, energy in Hartree and Cartesian gradients in Ha/Bohr.",
+    "signs": "Gradient is dE/dR; forces() returns its negative. Fixed-density basis, point and weight response are added once.",
+    "orbital_phase_and_ordering": "Actual Gaussian AO order, ordered sampled quadrature, functional object and captured metadata are retained.",
+    "normalization": "Physical nuclear identities determine the grid; one-spin valence densities determine XC; restricted channels are exactly equal.",
+    "frozen_core": "Only the explicit ECP cores are removed. No core-density reconstruction or nonlinear core correction."
+  },
+  "error_term": {
+    "budget_terms": ["numeric"],
+    "estimation": "Radial comparisons and stationarity checks are inherited diagnostics, not certified error bounds; grid, functional, basis, ECP transferability, core-correction, spin-orbit and stability errors remain unestimated."
+  },
+  "validity": {
+    "domain": ["Every molecule the general evaluator admits (s-g shells, no atom or AO envelope), reviewed grid elements, grid radial 1-90 and degree 5-41, the core guess and stationarity in [1e-12, 1e-10].", "Native or variationally consistent custom LDA/GGA/hybrid functionals (first derivatives only)."],
+    "limitations": ["No numerical-gradient fallback, density response solve, Hessian, spin-orbit or core correction."],
+    "failure_modes": ["Domain, guess and control violations are refused before grid construction.", "SCF, quadrature, component-mismatch, reconstruction, MEM_EXCEEDED and CANCELLED failures propagate without a partial vector."]
+  },
+  "scaling": {
+    "formal_time": "One SCF, 3N general directional assemblies and contractions, and one streamed O(points*n^2) XC nuclear-response pass with GGA Hessians.",
+    "formal_memory": "Maximum of grid/sampling/Hessian construction and retained grid/sampled tables/Hessians plus the native gradient's complete admission.",
+    "measured": {"not_yet": "No throughput benchmark; the validation gradients (28-31 AOs, about 62k points) run in a few seconds each."}
+  },
+  "validation": {
+    "tests": ["tests/tests/def2_ecp_ks_jobs.rs: HI (PBE, B3LYP), CsH (PBE) and SrH (UKS PBE) on qemicore's fine grid within 9.1e-7 Ha/Bohr of PySCF 2.13's analytic gradients with grid response on its level-9 grid, fed the same def2 basis and ECP numbers (tests/fixtures/ecp-ks).", "tests/tests/def2_ecp_optimization.rs: the f-shell centres AgH (RKS PBE), AuH (RKS B3LYP) and AgH+ (UKS B3LYP) on the fine grid within 8.9e-7 Ha/Bohr of PySCF's level-9 gradients with grid response (tests/fixtures/def2-ecp-opt)."],
+    "benchmark_sets": {"not_yet": "Tiny-system agreement with PySCF is not a physical accuracy benchmark."},
+    "deviations": {"not_yet": "No deviation benchmark against experiment or all-electron references has been measured."}
+  },
+  "reference_deviations": ["Original Apache-2.0 native code composition; BSD-3-Clause def2 data notices retained. No new dependency or runtime."],
+  "claims": [
+    {"field": "theory.algorithm", "statement": "The retained molecular XC owner supplies the Fock term and the explicit nuclear response to the general stationary driver.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-dft/src/ecp/general/gradient.rs", "function": "run", "literal": "Molecular::new("},
+      {"kind": "within", "file": "crates/qemicore-dft/src/ecp/general/gradient.rs", "function": "run", "literal": "native::run(ctx, mol, basis, sites, plan.settings, spin, &term)?"}
+    ]},
+    {"field": "scaling.formal_memory", "statement": "Admission includes persistent molecular owners and the complete native gradient peak before grid creation.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-dft/src/ecp/general/gradient.rs", "function": "work_plan", "literal": "let gradient_bytes = retained_bytes + native.memory_bytes;"},
+      {"kind": "within", "file": "crates/qemicore-dft/src/ecp/general/gradient.rs", "function": "run", "literal": "ctx.memory().check(plan.memory_bytes)?;"}
+    ]}
+  ]
+}

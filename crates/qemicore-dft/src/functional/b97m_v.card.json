@@ -1,0 +1,496 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "B97M-V and B97M-D4 (meta-GGA with no exact exchange, with VV10 nonlocal correlation or without it): the semilocal part and the declarations",
+    "aliases": [
+      "B97M-V",
+      "B97M-D4",
+      "Mardirossian-Head-Gordon 2015",
+      "B97M-type meta-GGA exchange",
+      "B97M-type meta-GGA correlation"
+    ],
+    "module_path": "qemicore_dft::functional::b97m_v",
+    "entry_points": [
+      "B97mD4",
+      "B97mV"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "B97M-V has four terms: meta-GGA exchange, same-spin and opposite-spin meta-GGA correlation, and VV10 nonlocal correlation; there is no exact exchange. This module evaluates the first three, which are functions of the spin densities, their gradient invariants and the kinetic-energy densities at a point, and declares the fourth through Functional::nonlocal_correlation for qemicore_dft::nonlocal_xc, which supplies it. Each semilocal term is a uniform-electron-gas energy density times a power series in two bounded variables, w = (t - 1)/(t + 1) with t the ratio of the uniform-gas to the actual kinetic-energy density, and u = gamma s^2/(1 + gamma s^2) with s the reduced spin-density gradient. Exchange is per spin: the LSDA exchange energy density, unattenuated, times a five-term series. Same-spin correlation is per spin: the PW92 correlation energy of that spin's density taken fully polarised, times a five-term series. Opposite-spin correlation is the PW92 energy minus the two same-spin parts, times a five-term series in spin-averaged variables. This is wB97M-V's form without the attenuation and with other coefficients, and the building blocks are wB97M-V's routines, called and not copied: w formed without dividing by tau, the gradient variable, the two uniform-gas correlation energy densities on the PW92 set with more digits, and the two-pass differentiation of the six-variable opposite-spin term in five-slot dual numbers. All three series start at one, so the functional is LSDA exchange plus PW92 correlation for the uniform gas. B97mD4 is the same semilocal part with no nonlocal correlation declared: B97M-V with VV10 removed, an ordinary meta-GGA that runs wherever SCAN does, to be completed by the caller with DFT-D4 and the damping row fitted for it. Evaluation without tau returns NaN in every field. Both state the same measured grid floor.",
+    "equations": [
+      {
+        "latex": "E_{xc} = E_x^{B97M\\text{-}V} + E_{c,ss}^{B97M\\text{-}V} + E_{c,os}^{B97M\\text{-}V} + E_{NLC}^{VV10}",
+        "cites": "mardirossian2015"
+      },
+      {
+        "latex": "E_x^{B97M\\text{-}V} = \\sum_\\sigma\\int e_{x,\\sigma}^{UEG}\\,g_x(w_{x,\\sigma},u_{x,\\sigma})\\,d\\mathbf r,\\qquad g = \\sum_{ij} c_{ij}\\,w^i u^j,\\quad w_\\sigma = \\frac{t_\\sigma - 1}{t_\\sigma + 1},\\quad t_\\sigma = \\frac{\\tau_\\sigma^{UEG}}{\\tau_\\sigma},\\quad u_\\sigma = \\frac{\\gamma s_\\sigma^2}{1 + \\gamma s_\\sigma^2}",
+        "cites": "mardirossian2015"
+      },
+      {
+        "latex": "g_x = 1 + 0.416\\,w + 1.308\\,u + 3.07\\,wu + 1.901\\,u^2",
+        "cites": "mardirossian2015"
+      },
+      {
+        "latex": "g_{css} = 1 - 5.668\\,w - 1.855\\,u^2 - 20.497\\,w^3u^2 - 20.364\\,w^4u^2",
+        "cites": "mardirossian2015"
+      },
+      {
+        "latex": "g_{cos} = 1 + 2.535\\,w + 1.573\\,u - 6.427\\,w^3u^2 - 6.298\\,u^3,\\qquad t_{\\alpha\\beta} = \\tfrac12(t_\\alpha + t_\\beta),\\quad s_{\\alpha\\beta}^2 = \\tfrac12(s_\\alpha^2 + s_\\beta^2)",
+        "cites": "mardirossian2015"
+      },
+      {
+        "latex": "E_{xc}^{B97M\\text{-}D4} = E_{xc}^{B97M\\text{-}V} - E_{NLC}^{VV10} + E_{disp}^{D4}",
+        "cites": "najibi2020"
+      }
+    ],
+    "equation_source": "Every formula and constant of the functional was typed from the copy of the cited paper deposited at eScholarship (item 55p9q3bg), read on 2026-11-16: the partition from Eq. (4), the exchange and correlation forms from Section 2.1 (Eqs. 13-23 for correlation), the fifteen linear coefficients from the final column of Table 3 and, as a second reading of the same numbers, the three series as printed in Eqs. (28)-(30), which a test evaluates by hand; the gammas, b and C from the caption of Table 3 and Section 2.4. Nothing was taken from another implementation. Not in the paper and load-bearing, all inherited from wB97M-V's routines and described in its card: w evaluated as (tau_UEG - tau)/(tau_UEG + tau), and the spin-averaged one as a ratio of products, so that tau = 0 is its limit w = 1; this crate's tau carries a factor one half the paper's does not; a spin channel below the density cutoff contributes no exchange and no same-spin correlation, and the opposite-spin term is dropped when either channel is; and the local correlation energy is PW92 with libxc's LDA_C_PW_MOD constants, which is what libxc's MGGA_XC_B97M_V is built on (measured) - the paper names PW92 and no digits, and the authors' code was not consulted (an unverified convention). There is no self-correlation correction in Eq. (16) and none is added. The definition of the D4 variant - the exchange-correlation part unchanged, the dispersion correction fitted to replace the nonlocal correlation component - is from the Introduction and Section 2 of the Najibi-Goerigk paper, read on 2026-11-16 as the accepted manuscript; its damping values are in supporting information that was not read and are dftd4's."
+  },
+  "citations": [
+    {
+      "key": "mardirossian2015",
+      "reference": "N. Mardirossian and M. Head-Gordon, \"Mapping the genome of meta-generalized gradient approximation density functionals: The search for B97M-V\", J. Chem. Phys. 142, 074111 (2015); read as the copy at eScholarship, item 55p9q3bg.",
+      "covers": "The functional: every formula and every constant, the uniform-gas limits, and the grids the measured floor is compared with."
+    },
+    {
+      "key": "najibi2020",
+      "reference": "A. Najibi and L. Goerigk, \"DFT-D4 counterparts of leading meta-generalized-gradient approximation and hybrid density functionals for energetics and geometries\", J. Comput. Chem. 41, 2562 (2020); read as the accepted manuscript at the University of Melbourne's Minerva Access repository.",
+      "covers": "The definition of the D4 variants: the VV10 functional's exchange and correlation unchanged, with a DFT-D4 correction fitted to replace the nonlocal correlation. The damping values are in its supporting information, which was not read; they are taken from dftd4 v4.3.0."
+    },
+    {
+      "key": "pw1992",
+      "reference": "J. P. Perdew and Y. Wang, \"Accurate and simple analytic representation of the electron-gas correlation energy\" (1992).",
+      "covers": "The local correlation energy both correlation terms are built on, and the uniform-gas limit the tests compare against."
+    },
+    {
+      "key": "libxc2018",
+      "reference": "S. Lehtola, C. Steigemann, M. J. T. Oliveira and M. A. L. Marques, \"Recent developments in libxc - A comprehensive library of functionals for density functional theory\" (2018).",
+      "covers": "The MGGA_XC_B97M_V reference values the semilocal part is checked against pointwise, and the LDA_C_PW_MOD constant set its local correlation takes."
+    },
+    {
+      "key": "vydrov2010",
+      "reference": "O. A. Vydrov and T. Van Voorhis, \"Nonlocal van der Waals density functional: The simpler the better\", J. Chem. Phys. 133, 244103 (2010); read as arXiv:1009.1421v2.",
+      "covers": "The nonlocal correlation B97M-V declares with b = 6 and C = 0.01; implemented in qemicore_dft::nonlocal, not here."
+    },
+    {
+      "key": "neumann1996",
+      "reference": "R. Neumann, R. H. Nobes and N. C. Handy, \"Exchange functionals and potentials\", Mol. Phys. 87, 1 (1996).",
+      "covers": "Self-consistency for a functional of the orbital kinetic-energy density by differentiating with respect to the density matrix, which is how the tau derivatives returned here enter the Kohn-Sham matrix."
+    },
+    {
+      "key": "caldeweyher2019",
+      "reference": "E. Caldeweyher, S. Ehlert, A. Hansen, H. Neugebauer, S. Spicher, C. Bannwarth and S. Grimme, \"A generally applicable atomic-charge dependent London dispersion correction\", J. Chem. Phys. 150, 154122 (2019).",
+      "covers": "DFT-D4, the correction the D4 variant is completed by; implemented in qemicore_dft::dispersion::d4, not here."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "VV10_B",
+      "summary": "The VV10 short-range damping parameter B97mV declares.",
+      "default": "6.0",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "Taken by the authors from wB97X-V without adjustment. Not declared by B97mD4.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "pub const VV10_B: f64 = 6.0;"
+      }
+    },
+    {
+      "name": "VV10_C",
+      "summary": "The VV10 parameter that sets the asymptotic C6, declared by B97mV.",
+      "default": "0.01",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "Taken by the authors from wB97X-V without adjustment. Not declared by B97mD4.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "pub const VV10_C: f64 = 0.01;"
+      }
+    },
+    {
+      "name": "GAMMA_X",
+      "summary": "gamma of the exchange gradient variable.",
+      "default": "0.004",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "Becke's 1986 value, taken over by the paper.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "const GAMMA_X: f64 = 0.004;"
+      }
+    },
+    {
+      "name": "GAMMA_CSS",
+      "summary": "gamma of the same-spin correlation gradient variable.",
+      "default": "0.2",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "Becke's 1997 value, taken over by the paper.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "const GAMMA_CSS: f64 = 0.2;"
+      }
+    },
+    {
+      "name": "GAMMA_COS",
+      "summary": "gamma of the opposite-spin correlation gradient variable.",
+      "default": "0.006",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "Becke's 1997 value, taken over by the paper.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "const GAMMA_COS: f64 = 0.006;"
+      }
+    },
+    {
+      "name": "CX_00",
+      "summary": "c_x,00, the coefficient of w^0 u^0.",
+      "default": "1.0",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "One of the fifteen linear coefficients of the fit: Table 3, final column, and Eqs. (28)-(30).",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "const CX_00: f64 = 1.0;"
+      }
+    },
+    {
+      "name": "CX_10",
+      "summary": "c_x,10, the coefficient of w^1 u^0.",
+      "default": "0.416",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "One of the fifteen linear coefficients of the fit: Table 3, final column, and Eqs. (28)-(30).",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "const CX_10: f64 = 0.416;"
+      }
+    },
+    {
+      "name": "CX_01",
+      "summary": "c_x,01, the coefficient of w^0 u^1.",
+      "default": "1.308",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "One of the fifteen linear coefficients of the fit: Table 3, final column, and Eqs. (28)-(30).",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "const CX_01: f64 = 1.308;"
+      }
+    },
+    {
+      "name": "CX_11",
+      "summary": "c_x,11, the coefficient of w^1 u^1.",
+      "default": "3.070",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "One of the fifteen linear coefficients of the fit: Table 3, final column, and Eqs. (28)-(30).",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "const CX_11: f64 = 3.070;"
+      }
+    },
+    {
+      "name": "CX_02",
+      "summary": "c_x,02, the coefficient of w^0 u^2.",
+      "default": "1.901",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "One of the fifteen linear coefficients of the fit: Table 3, final column, and Eqs. (28)-(30).",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "const CX_02: f64 = 1.901;"
+      }
+    },
+    {
+      "name": "CSS_00",
+      "summary": "c_css,00, the coefficient of w^0 u^0.",
+      "default": "1.0",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "One of the fifteen linear coefficients of the fit: Table 3, final column, and Eqs. (28)-(30).",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "const CSS_00: f64 = 1.0;"
+      }
+    },
+    {
+      "name": "CSS_10",
+      "summary": "c_css,10, the coefficient of w^1 u^0.",
+      "default": "-5.668",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "One of the fifteen linear coefficients of the fit: Table 3, final column, and Eqs. (28)-(30).",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "const CSS_10: f64 = -5.668;"
+      }
+    },
+    {
+      "name": "CSS_02",
+      "summary": "c_css,02, the coefficient of w^0 u^2.",
+      "default": "-1.855",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "One of the fifteen linear coefficients of the fit: Table 3, final column, and Eqs. (28)-(30).",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "const CSS_02: f64 = -1.855;"
+      }
+    },
+    {
+      "name": "CSS_32",
+      "summary": "c_css,32, the coefficient of w^3 u^2.",
+      "default": "-20.497",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "One of the fifteen linear coefficients of the fit: Table 3, final column, and Eqs. (28)-(30).",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "const CSS_32: f64 = -20.497;"
+      }
+    },
+    {
+      "name": "CSS_42",
+      "summary": "c_css,42, the coefficient of w^4 u^2.",
+      "default": "-20.364",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "One of the fifteen linear coefficients of the fit: Table 3, final column, and Eqs. (28)-(30).",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "const CSS_42: f64 = -20.364;"
+      }
+    },
+    {
+      "name": "COS_00",
+      "summary": "c_cos,00, the coefficient of w^0 u^0.",
+      "default": "1.0",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "One of the fifteen linear coefficients of the fit: Table 3, final column, and Eqs. (28)-(30).",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "const COS_00: f64 = 1.0;"
+      }
+    },
+    {
+      "name": "COS_10",
+      "summary": "c_cos,10, the coefficient of w^1 u^0.",
+      "default": "2.535",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "One of the fifteen linear coefficients of the fit: Table 3, final column, and Eqs. (28)-(30).",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "const COS_10: f64 = 2.535;"
+      }
+    },
+    {
+      "name": "COS_01",
+      "summary": "c_cos,01, the coefficient of w^0 u^1.",
+      "default": "1.573",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "One of the fifteen linear coefficients of the fit: Table 3, final column, and Eqs. (28)-(30).",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "const COS_01: f64 = 1.573;"
+      }
+    },
+    {
+      "name": "COS_32",
+      "summary": "c_cos,32, the coefficient of w^3 u^2.",
+      "default": "-6.427",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "One of the fifteen linear coefficients of the fit: Table 3, final column, and Eqs. (28)-(30).",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "const COS_32: f64 = -6.427;"
+      }
+    },
+    {
+      "name": "COS_03",
+      "summary": "c_cos,03, the coefficient of w^0 u^3.",
+      "default": "-6.298",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "One of the fifteen linear coefficients of the fit: Table 3, final column, and Eqs. (28)-(30).",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "const COS_03: f64 = -6.298;"
+      }
+    },
+    {
+      "name": "MINIMUM_RADIAL",
+      "summary": "Fewest radial shells per atom at which the semilocal part is integrated; refused below.",
+      "default": "75",
+      "units": "shells per atom",
+      "allowed_range": "a floor, not a default: any count at or above it is accepted",
+      "effect": "Measured as the exchange-correlation energy of Hartree-Fock/cc-pVTZ densities against 500 shells at degree 41: 60 shells leave 1.3e-5 Eh in water, 2.1e-5 in N2, 5.7e-5 in the nitrogen atom and 9.2e-5 in the atomisation energy of N2; 75 leave 9.8e-8, 2.5e-7, 2.9e-6 and 5.5e-6 and are the first count at which every entry is below 1e-5. The same measurement of wB97M-V reproduces its self-consistent table.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "pub const MINIMUM_RADIAL: usize = 75;"
+      }
+    },
+    {
+      "name": "MINIMUM_ANGULAR_DEGREE",
+      "summary": "Lowest angular degree at which the semilocal part is integrated; refused below.",
+      "default": "29",
+      "units": "polynomial degree",
+      "allowed_range": "a floor, not a default",
+      "effect": "At 150 radial shells against degree 77: degree 23 leaves 1.8e-5 Eh in N2 and in the triplet oxygen atom; degree 29 leaves 4.1e-6 in water, 2.4e-6 in N2 and 5.5e-6 in oxygen; degree 41 still 3.8e-6 in water; degree 53 1.3e-7 or less. The floor meets the 1e-5 criterion with less room than wB97M-V's does.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+        "literal": "pub const MINIMUM_ANGULAR_DEGREE: u32 = 29;"
+      }
+    },
+    {
+      "name": "DENSITY_CUTOFF",
+      "summary": "Density below which a spin channel's exchange and same-spin correlation, and the opposite-spin correlation of the pair, are not evaluated.",
+      "default": "1e-12",
+      "units": "electrons per cubic Bohr",
+      "allowed_range": "the functional layer's shared cutoff",
+      "effect": "Points below it contribute to the electron count and to nothing else, as for every functional here.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/mod.rs",
+        "literal": "pub const DENSITY_CUTOFF: f64 = 1e-12;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units. Densities in electrons per cubic Bohr, the gradient invariants in electrons squared per Bohr to the eighth, tau in Hartree per cubic Bohr, energy densities in Hartree per cubic Bohr.",
+    "signs": "The exchange series is positive over its whole domain, so the exchange energy density is non-positive. The correlation series are not sign-definite: the same-spin one runs from about -47 to +7 over the domain, so the correlation terms take either sign.",
+    "orbital_phase_and_ordering": "Not applicable to the functional. The quadrature forms tau from the density matrix and the basis gradients in the integral engine's atomic-orbital order.",
+    "normalization": "The energy density is per unit volume. tau_sigma is per spin and is half the sum of squared orbital gradients, where the paper's is the whole sum; the ratio t is the same. The functional reads sigma_aa and sigma_bb and not sigma_ab, whose derivative is returned as exactly zero.",
+    "frozen_core": "Not applicable: evaluated on the total density and total tau at every grid point with no core/valence distinction."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method",
+      "numeric"
+    ],
+    "estimation": "Not estimated by the functional layer, which emits no ErrorTerm. The numeric part is the quadrature: the functional states a grid floor, the integrator refuses below it, and the residual at and above the floor is measured (see the parameters). The method error is the functional's and, for B97mD4, that of the D4 correction the caller adds."
+  },
+  "validity": {
+    "domain": [
+      "B97mD4: molecular Kohn-Sham energies and analytic nuclear gradients, restricted and unrestricted, on atom-centred grids at or above the stated floor, for H through Kr, through the ordinary exchange-correlation contribution, as SCAN runs.",
+      "B97mV: the semilocal part of molecular Kohn-Sham single points, as one term of qemicore_dft::nonlocal_xc beside any Coulomb provider.",
+      "The full range of the variables: densities over eight decades, every polarisation including full, reduced gradients from zero to the tail, and kinetic ratios from the tail to beyond the uniform gas. All are covered by tests."
+    ],
+    "limitations": [
+      "B97mV is not the functional by itself: the nonlocal correlation is declared and not evaluated, and the ordinary exchange-correlation contribution refuses it by name. It has no analytic nuclear gradient, because VV10 has none here.",
+      "B97mD4 is not B97M-D4 until the caller adds DFT-D4 with the B97M-D4 damping row (qemicore_dft::dispersion::d4 resolves it from the functional's name).",
+      "No response kernel: linearize keeps its refusing default, so coupled-perturbed Kohn-Sham, analytic Hessians, polarisabilities, TDA and TDDFT and stability analysis refuse both.",
+      "Not available in the sampled-basis quadrature (so not with effective core potentials), not in the plane-wave engine, and not as a component of a user mixture.",
+      "The coefficients are the paper's printed three to five figures.",
+      "The angular quadrature error is a few microhartree up to degree 41, an order of magnitude above wB97M-V's on the same grids; energy differences wanted to a microhartree need degree 53."
+    ],
+    "failure_modes": [
+      "A caller that evaluates either functional without tau gets NaN in every field. Callers must ask needs_kinetic and nonlocal_correlation first; every consumer in this crate does, and refuses by name.",
+      "A grid below the floor is refused with QError::Unsupported naming the functional.",
+      "A negative tau is outside the functional's domain: w has a pole at tau = -tau_UEG and nothing is clamped (wB97M-V's card).",
+      "Finite differences of the energy lose more figures than wB97M-V's: the series reach forty in magnitude, so the terms that cancel are larger than their sum. A relative step of 2e-4 with a fourth-order difference agrees with the analytic derivatives to 4.4e-9."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(1) per grid point: four dual-number evaluations (two exchange channels, two same-spin channels) and two of the opposite-spin term, as wB97M-V. The quadrature around it is a meta-GGA's on the blocked route.",
+    "formal_memory": "O(1) per point in the functional.",
+    "measured": {
+      "not_yet": "Not in the performance harness's recorded set."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dft/src/functional/b97m_v/tests.rs: the_uniform_gas_is_lsda_exchange_and_pw92_correlation - exchange is the LSDA's to 1e-13 and correlation PW92's to 1e-11 over six densities and four polarisations; the_series_are_the_printed_equations - the three series against Eqs. (28)-(30) evaluated by hand at w = u = 1 and at w = -0.5, u = 0.25.",
+      "derivatives_match_finite_differences: all seven derivatives of each of the three terms and of their sum against fourth-order differences over 706 points (worst 4.4e-9 among derivatives of ordinary size); exchanging_the_spins_exchanges_the_derivatives; noise_in_the_inputs_never_produces_a_non_finite_value.",
+      "the_functionals_declare_their_other_terms: neither declares a range separation and both report zero exact exchange; B97mV declares b = 6, C = 0.01 and is refused by composite::refuse, B97mD4 declares nothing and is admitted; the two semilocal parts are equal to the bit; both state the (75, 29) floor and return NaN without tau.",
+      "crates/qemicore-dft/tests/libxc_points.rs: wb97x_v_and_b97m_v_semilocal_parts_are_libxcs - against libxc 7.0.0's MGGA_XC_B97M_V (through PySCF 2.13, whose eval_xc also leaves out VV10) at thirty-eight points down to n = 1e-8 and up to s = 60, each field against its own size: the energy density to 2.1e-15 and the derivatives to 1.1e-11; wb97x_v_and_b97m_v_at_full_polarisation_are_libxcs - the occupied channel at four fully polarised points, the derivatives to 7.4e-10.",
+      "crates/qemicore-dft/tests/b97_family_scf.rs: self_consistent_water_and_its_cation_are_pyscfs, the_fock_matrix_is_the_derivative_of_the_energy_with_the_nonlocal_term, the_nuclear_gradient_of_b97m_d4_is_the_derivative_of_its_scf_energy, the_helium_dimer_is_bound_by_the_nonlocal_term and each_route_refuses_what_it_would_run_incompletely."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. The paper's datasets were computed in aug-cc-pVQZ-class bases and none has been run here."
+    },
+    "deviations": [
+      "Self-consistent water and its doublet cation in 6-31G against PySCF 2.13 (libxc 7.0.0, unpruned (200, 1454) grid, VV10 on unpruned (75, 302); a one-time fixture, crates/qemicore-dft/tests/b97_family_scf/README.md), qemicore minus PySCF in Hartree, grids as (radial, degree) semilocal / nonlocal. B97M without VV10 (PySCF's b97m-v with nlc off): -3.4e-6 and -4.2e-6 at the (75, 29) floor, +1.1e-7 and +2.3e-7 on (200, 53); PySCF's own (75, 302) grid stands 3.1e-6 from its (200, 1454). B97M-V: -3.4e-6 and -4.2e-6 on (75, 29) / (75, 29), +1.0e-7 and +2.2e-7 on (200, 53) / (75, 29), and +1.5e-5 and +1.3e-5 on the (24, 11) nonlocal grid the test runs, which is that grid's error in the VV10 energy.",
+      "The helium dimer in aug-cc-pVDZ without counterpoise correction, (99, 29) semilocal and (40, 17) nonlocal grids, optimised build, interaction energy in kcal/mol: +0.122 at 2.4 Angstrom, -0.023 at 2.8, -0.033 at 3.0, -0.030 at 3.2, -0.017 at 3.6, +0.011 at 5.0 (the last is the noise of the semilocal quadrature on that grid, larger than wB97X-V's). Without the VV10 energy: +0.172, +0.004, -0.015, -0.017, -0.011, +0.014. A well of 0.033 near 3.0, beside an accepted 0.022 at 2.97 (recalled, not read)."
+    ]
+  },
+  "reference_deviations": [
+    "Pointwise against libxc 7.0.0 through PySCF 2.13 (crates/qemicore-dft/tests/libxc_points.rs), a one-time fixture; nothing external runs in the tests. The semilocal part agrees with MGGA_XC_B97M_V to 2.1e-15 in the energy density and 1.1e-11 in the derivatives, each against its own size, at thirty-eight points.",
+    "Two differences remain predictable outside the fixture: no threshold is applied to tau or to the reduced gradient, and the opposite-spin term is dropped below a spin density of 1e-12 where other codes use their own cutoffs."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Only B97mV declares nonlocal correlation, and neither functional declares exact exchange of any kind.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+          "function": "nonlocal_correlation",
+          "literal": "b: VV10_B,"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+          "literal": "fn range_separation"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+          "literal": "fn exact_exchange"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The semilocal terms are built from wB97M-V's routines with this functional's own series, and there is no attenuation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+          "function": "same_spin_channel",
+          "literal": "unpack(polarised_correlation(channel.rho) * same_spin_series(channel.w, u))"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+          "function": "opposite_spin",
+          "literal": "opposite_spin_uniform(rho) * opposite_spin_series(w, u)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+          "function": "opposite_spin_correlation",
+          "literal": "two_passes(density, kinetic, opposite_spin)"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+          "literal": "attenuation_dual"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "There are no second derivatives, and both functionals state the grid floor.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+          "literal": "fn linearize"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/functional/b97m_v.rs",
+          "literal": "Some(GRID_FLOOR)"
+        }
+      ]
+    }
+  ]
+}

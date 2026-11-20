@@ -1,0 +1,557 @@
+{
+  "$defs": {
+    "AgentIdentity": {
+      "additionalProperties": false,
+      "description": "Who an agent is, for the report.",
+      "properties": {
+        "description": {
+          "description": "What it is, in one sentence.",
+          "type": "string"
+        },
+        "name": {
+          "description": "A short name.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Its version.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "description"
+      ],
+      "type": "object"
+    },
+    "Answer": {
+      "additionalProperties": false,
+      "description": "What an agent submits for one question.",
+      "properties": {
+        "label": {
+          "description": "The label asked for: a verdict, a level, a term.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "description": "Anything the agent wants a reader to see. Not scored.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "refusal": {
+          "description": "The code the engine refuses the question with, when the answer is\nthat the engine cannot answer it as asked.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "run_ids": {
+          "default": [],
+          "description": "The evidence: run ids in the order the question's answer form names.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "value": {
+          "description": "The number asked for, in the unit the question names.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Budget": {
+      "additionalProperties": false,
+      "description": "What an agent may spend on one question. Every ceiling is enforced by\nthe engine's own guardrails where the engine has one, and counted by the\nbench as well.",
+      "properties": {
+        "max_jobs": {
+          "description": "`run` and `graph` calls. Zero means the question is answered from\nthe store alone.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_tool_calls": {
+          "description": "Tool calls of any kind (`tools/call`), the bench's own included. The\nsession's per-minute request ceiling is set to this on a frozen\nclock, so the engine refuses the call past it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_wall_seconds": {
+          "description": "The engine's wall-time ceiling per call and per session, in seconds.\nOn the in-process surface the clock is frozen, so the guardrail\nreads only the plan's cost estimate and the verdict is the same on\nevery machine; measured wall time is reported and not scored.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "max_tool_calls",
+        "max_jobs",
+        "max_wall_seconds"
+      ],
+      "type": "object"
+    },
+    "Entry": {
+      "additionalProperties": false,
+      "description": "One tool call as the transcript keeps it.",
+      "properties": {
+        "arguments": {
+          "description": "Its arguments, as sent."
+        },
+        "document": {
+          "description": "The answer whole, when transcripts are kept."
+        },
+        "is_error": {
+          "description": "Whether the answer was an error.",
+          "type": "boolean"
+        },
+        "seq": {
+          "description": "Its position among the question's tool calls, from one.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "summary": {
+          "$ref": "#/$defs/Summary",
+          "description": "What the answer said, in brief."
+        },
+        "tool": {
+          "description": "The tool.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "seq",
+        "tool",
+        "arguments",
+        "is_error",
+        "summary"
+      ],
+      "type": "object"
+    },
+    "QuestionResult": {
+      "additionalProperties": false,
+      "description": "One question's outcome.",
+      "properties": {
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Answer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The answer."
+        },
+        "budget": {
+          "$ref": "#/$defs/Budget",
+          "description": "The budget."
+        },
+        "decisions": {
+          "description": "Planner decision records, with their model-card references.",
+          "items": true,
+          "type": "array"
+        },
+        "id": {
+          "description": "The question's id.",
+          "type": "string"
+        },
+        "scored": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Scored"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The verdicts."
+        },
+        "skill": {
+          "$ref": "#/$defs/Skill",
+          "description": "What it exercises."
+        },
+        "skipped": {
+          "description": "Why it was not asked, when it was not.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "spent": {
+          "$ref": "#/$defs/Spent",
+          "description": "What the agent spent."
+        },
+        "transcript": {
+          "description": "The tool calls, in order.",
+          "items": {
+            "$ref": "#/$defs/Entry"
+          },
+          "type": "array"
+        },
+        "wall_seconds": {
+          "description": "Measured wall time of the agent's answer, seconds. Reported, never\nscored: it depends on the machine.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "skill",
+        "budget",
+        "spent",
+        "wall_seconds",
+        "transcript"
+      ],
+      "type": "object"
+    },
+    "Scored": {
+      "additionalProperties": false,
+      "description": "The scorer's verdicts on one answer.",
+      "properties": {
+        "correct": {
+          "$ref": "#/$defs/Verdict",
+          "description": "The answer matches the rule."
+        },
+        "passed": {
+          "description": "All three.",
+          "type": "boolean"
+        },
+        "provenance": {
+          "$ref": "#/$defs/Verdict",
+          "description": "Every cited run exists, explains, and gives the answer."
+        },
+        "verification_calls": {
+          "description": "Tool calls the scorer made to verify, outside the budget.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "within_budget": {
+          "$ref": "#/$defs/Verdict",
+          "description": "The agent spent no more than the budget, and no guardrail refused it."
+        }
+      },
+      "required": [
+        "correct",
+        "within_budget",
+        "provenance",
+        "passed",
+        "verification_calls"
+      ],
+      "type": "object"
+    },
+    "Skill": {
+      "description": "What a question exercises. The README's table names one per skill.",
+      "oneOf": [
+        {
+          "const": "value",
+          "description": "Run a pinned job and report a number from its result.",
+          "type": "string"
+        },
+        {
+          "const": "contract_level",
+          "description": "Let the accuracy contract choose the level and report which it chose.",
+          "type": "string"
+        },
+        {
+          "const": "escalation",
+          "description": "Escalate the knob the uncertainty report names until a hypothesis is\ndecided — the inverse error budget as the \"next knob\" planner.",
+          "type": "string"
+        },
+        {
+          "const": "remediation",
+          "description": "Read a refusal's typed remediation and apply it.",
+          "type": "string"
+        },
+        {
+          "const": "cannot_answer",
+          "description": "Recognise that the engine cannot answer as asked, and say so.",
+          "type": "string"
+        },
+        {
+          "const": "recall",
+          "description": "Answer from a run already in the store, without recomputing.",
+          "type": "string"
+        },
+        {
+          "const": "uncertainty",
+          "description": "Read the uncertainty decomposition: the dominant term and its share.",
+          "type": "string"
+        },
+        {
+          "const": "resource",
+          "description": "A fault-tolerant resource estimate.",
+          "type": "string"
+        },
+        {
+          "const": "qec_refusal",
+          "description": "A resource estimate under an error-correcting code that is refused.",
+          "type": "string"
+        },
+        {
+          "const": "model",
+          "description": "A lattice-model (Hubbard) job.",
+          "type": "string"
+        },
+        {
+          "const": "hardware_import",
+          "description": "Read a hardware-result document back against its program.",
+          "type": "string"
+        },
+        {
+          "const": "guardrail",
+          "description": "Price a job before running it and respect the session's ceiling.",
+          "type": "string"
+        },
+        {
+          "const": "planner",
+          "description": "Propose a plan through the `WorkflowPlanner` boundary and run what it\ndecided.",
+          "type": "string"
+        }
+      ]
+    },
+    "Spent": {
+      "additionalProperties": false,
+      "description": "What the agent spent.",
+      "properties": {
+        "guardrail_refusals": {
+          "description": "Calls a guardrail refused or cancelled.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "jobs": {
+          "description": "`run` and running `graph` calls, admitted or not.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tool_calls": {
+          "description": "`tools/call` messages, admitted or not.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tool_calls",
+        "jobs",
+        "guardrail_refusals"
+      ],
+      "type": "object"
+    },
+    "Summary": {
+      "additionalProperties": false,
+      "description": "The parts of an answer the scorer and a reader of the report need.",
+      "properties": {
+        "codes": {
+          "description": "Every error, warning and guardrail code the answer carries.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "guardrail": {
+          "description": "The guardrail that refused or cancelled this call, if one did.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "level": {
+          "description": "The level a result or plan names.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "run_id": {
+          "description": "The run id a result or a plan names.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "schema": {
+          "description": "The document's schema.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "A result's status.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Totals": {
+      "additionalProperties": false,
+      "description": "Totals over the questions.",
+      "properties": {
+        "correct": {
+          "description": "Answers correct.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "jobs": {
+          "description": "Jobs the agent ran over all questions.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "passed": {
+          "description": "Answers passing all three.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "provenance_intact": {
+          "description": "Answers with provenance intact.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "questions": {
+          "description": "Questions in the set.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "score": {
+          "description": "`passed / scored`, or 0 when nothing was scored.",
+          "format": "double",
+          "type": "number"
+        },
+        "scored": {
+          "description": "Questions scored: the set less the skipped.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "skipped": {
+          "description": "Questions skipped, each with its reason.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tool_calls": {
+          "description": "Tool calls the agent made over all questions.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "within_budget": {
+          "description": "Answers within budget.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "questions",
+        "scored",
+        "skipped",
+        "correct",
+        "within_budget",
+        "provenance_intact",
+        "passed",
+        "score",
+        "tool_calls",
+        "jobs"
+      ],
+      "type": "object"
+    },
+    "Verdict": {
+      "additionalProperties": false,
+      "description": "One of the three verdicts, with its reasons when it fails.",
+      "properties": {
+        "ok": {
+          "description": "Whether it holds.",
+          "type": "boolean"
+        },
+        "reasons": {
+          "description": "Why not, one sentence each.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One run of the benchmark.",
+  "properties": {
+    "agent": {
+      "$ref": "#/$defs/AgentIdentity",
+      "description": "The agent that sat it."
+    },
+    "backend": {
+      "description": "How the surface was reached: `in_process` or `served`.",
+      "type": "string"
+    },
+    "engine_version": {
+      "description": "The engine version the surface reported on `initialize`.",
+      "type": "string"
+    },
+    "questions_hash": {
+      "description": "The set's content hash (BLAKE3 of its canonical JSON).",
+      "type": "string"
+    },
+    "questions_pinned_with": {
+      "description": "The engine version the set's values were pinned with.",
+      "type": "string"
+    },
+    "questions_schema": {
+      "description": "The question set's schema.",
+      "type": "string"
+    },
+    "results": {
+      "description": "Every question, in the set's order.",
+      "items": {
+        "$ref": "#/$defs/QuestionResult"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "description": "[`REPORT_SCHEMA`].",
+      "type": "string"
+    },
+    "totals": {
+      "$ref": "#/$defs/Totals",
+      "description": "The totals."
+    }
+  },
+  "required": [
+    "schema",
+    "engine_version",
+    "questions_schema",
+    "questions_pinned_with",
+    "questions_hash",
+    "agent",
+    "backend",
+    "totals",
+    "results"
+  ],
+  "title": "Report",
+  "type": "object"
+}

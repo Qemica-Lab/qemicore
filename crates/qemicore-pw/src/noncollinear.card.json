@@ -1,0 +1,335 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Non-collinear spin-density functional ground state with spinor plane waves",
+    "aliases": [
+      "non-collinear magnetism",
+      "noncollinear DFT",
+      "two-component spinor Kohn-Sham",
+      "local spin frame exchange-correlation",
+      "non-collinear spin polarisation",
+      "spin-orbit coupling in plane waves",
+      "fully relativistic norm-conserving pseudopotentials",
+      "j-dependent Kleinman-Bylander projectors"
+    ],
+    "module_path": "qemicore_pw::noncollinear",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "The self-consistent cycle of qemicore_pw::scf with two-component spinor bands. Each band is one coefficient vector over twice the plane-wave sphere, spin up then spin down, holding at most one electron. The bands give the spin-density matrix, carried as the charge n and the magnetisation vector m (m_x = 2 Re psi_up* psi_down, m_y = 2 Im psi_up* psi_down, m_z = |psi_up|^2 - |psi_down|^2). The Hamiltonian is T + V_nl + v + B.sigma: kinetic and Kleinman-Bylander terms act on each component alike when there is no spin-orbit coupling, and the local 2x2 potential is applied by transforming both components to real space, multiplying point by point and transforming back (four transforms per band). Exchange-correlation is evaluated in the local spin frame: at each grid point n_up = (n + s)/2 and n_down = (n - s)/2 with s = |m| are handed to the collinear spin-polarised grid evaluation of qemicore_pw::xc (gradients, divergence and core correction unchanged), and its two potentials are rotated back to v = (v_up + v_down)/2 and B = (v_up - v_down)/2 m/s. When every starting moment lies along one axis u (parallel or antiparallel), s takes the sign of m.u (Quantum ESPRESSO's sign feature), so a collinear arrangement in any direction reproduces the collinear spin densities exactly; where |m| is at most 1e-12 the field is zero. The start is the superposed atomic densities scaled to the electron count plus a magnetisation built from each atom's own atomic density times its starting moment vector over that density's charge. Each k point of the full, unreduced mesh is diagonalised by block Davidson on spinor vectors, starting from scalar trial bands taken once with spin up and once with spin down along the common axis (or z); the kinetic preconditioner acts on both components. One Fermi level fills all spinor states. The four fields (n, m_x, m_y, m_z) are mixed by one Pulay-Kerker step, and the cycle stops on the energy change, the larger of the integrated charge and magnetisation-vector residuals and the eigensolver tolerance, as the collinear cycle does. The direct energy of the output state and the Harris-Foulkes energy of the input state, whose double counting is the integral of (V_H + v_xc) n plus B.m, are both reported. Spin-orbit coupling (Options::spin_orbit): run loads the bundled fully relativistic PseudoDojo 0.4 PBE set, whose projectors carry j = l +- 1/2 and couple through D_ij P_lj with P_lj the projector on total angular momentum j inside l x 1/2 (the spin-angle functions summed over m_j). On real harmonics times spin P_l,l+1/2 = ((l+1) + L.sigma)/(2l+1) and P_l,l-1/2 = (l - L.sigma)/(2l+1), because L.sigma is l and -(l+1) on the two j; the operator is therefore split exactly into a spin-independent part with coupling w_j D_ij (w = (l+1)/(2l+1) or l/(2l+1), half the spin trace of P_lj), applied to each component through the ordinary projector columns, and a spin-orbit part s_j D_ij L.sigma (s = +-1/(2l+1)) that mixes the components through the same columns. L_a = -i A_a on real harmonics, with A_a real antisymmetric, (A_a)_mm' = integral of Y_lm (r x grad Y_lm')_a over the sphere, evaluated by a three-point Gauss-Legendre times eight-point azimuthal rule that is exact for these integrands. The couplings depend on the atoms only and are built once per run. Without spin-orbit coupling, fully relativistic species (run_with_species) give the exact j-average of their operator. With spin-orbit coupling and every starting moment zero the run is held time-reversal invariant: the magnetisation, and with it the field, is set to zero each cycle, because rounding in the eigenvectors of filled Kramers pairs otherwise seeds a spurious moment that keeps the residual from converging.",
+    "equations": [
+      {
+        "latex": "\\hat H=\\tfrac12|k+G|^2+V_{NL}+v(r)\\,\\mathbb 1+\\mathbf B(r)\\cdot\\boldsymbol\\sigma,\\qquad n=\\mathrm{tr}\\,\\rho_{\\alpha\\beta},\\ \\mathbf m=\\mathrm{tr}\\,\\boldsymbol\\sigma\\rho,\\ \\rho_{\\alpha\\beta}(r)=\\sum_{nk}w_kf_{nk}\\psi_{nk\\alpha}(r)\\psi^*_{nk\\beta}(r)",
+        "cites": "vonbarth1972"
+      },
+      {
+        "latex": "n_{\\uparrow,\\downarrow}=\\tfrac12(n\\pm s),\\ s=\\pm|\\mathbf m|,\\qquad v=\\tfrac12(v_\\uparrow+v_\\downarrow),\\quad \\mathbf B=\\tfrac12(v_\\uparrow-v_\\downarrow)\\,\\mathbf m/s",
+        "cites": "kubler1988"
+      },
+      {
+        "latex": "s=\\mathrm{sign}(\\mathbf m\\cdot\\hat u)\\,|\\mathbf m|\\ \\text{when all starting moments lie along }\\hat u,\\qquad \\mathbf B=0\\ \\text{where}\\ |\\mathbf m|\\le10^{-12}",
+        "cites": "qe_noncollinear_source"
+      },
+      {
+        "latex": "E_{HF}=\\sum_{nk}w_kf_{nk}\\varepsilon_{nk}-\\int(V_H+v_{xc})[n_{in},\\mathbf m_{in}]\\,n_{in}-\\int\\mathbf B[n_{in},\\mathbf m_{in}]\\cdot\\mathbf m_{in}+E_H[n_{in}]+E_{xc}[n_{in},\\mathbf m_{in}]+E_{Ewald}",
+        "cites": "harris1985"
+      },
+      {
+        "latex": "V_{NL}=\\sum_{a,l,j}\\sum_{ik}|\\beta_i^a\\rangle D_{ik}P_{lj}\\langle\\beta_k^a|,\\quad P_{l,l\\pm1/2}=\\frac{l+\\tfrac12\\pm\\tfrac12\\pm\\mathbf L\\cdot\\boldsymbol\\sigma}{2l+1}=w_j+s_j\\,\\mathbf L\\cdot\\boldsymbol\\sigma",
+        "cites": "dalcorso2005"
+      },
+      {
+        "latex": "\\mathbf L=-i\\mathbf A,\\quad (A_a)_{mm'}=\\int Y_{lm}\\,(\\mathbf r\\times\\nabla Y_{lm'})_a\\,d\\Omega,\\qquad V_{SO}(u,d)=(K_zu+(K_x-iK_y)d,\\ (K_x+iK_y)u-K_zd)",
+        "cites": "dalcorso2005"
+      }
+    ],
+    "equation_source": "The spin-density matrix and the spin-density functional of a non-collinear state are von Barth and Hedin (1972). The local-spin-frame evaluation, diagonalising the density matrix at each point, evaluating the collinear functional and rotating the potential back, is the scheme of Kubler, Hock, Sticht and Williams (1988), which the reference was read for by its abstract and a scanned copy. The gradient-corrected form, the sign of s along a fixed axis when the starting moments are parallel and the 1e-12 threshold on |m| were read from the Quantum ESPRESSO sources compute_rho.f90, gradcorr.f90 and compute_ux.f90 (read, not copied; no code or data was taken). Counting antiparallel starting moments as sharing the axis, and the 1e-6 tolerance on the sine of the angle, are this implementation's own choices. The Harris-Foulkes expression is that of qemicore_pw::scf with the B.m double counting added, which follows from the band energies holding the integral of v n + B.m. The fully relativistic nonlocal operator with projectors coupled through spin-angle functions is that of Dal Corso and Mosca Conte (2005), cited from its abstract and the Quantum ESPRESSO source upflib/upf_spinorb.f90 (read 2026-10-18 for the role of fcoef, the projector on j in the spin-orbital product space; no code was taken). The closed form of that projector through L.sigma, the split into w_j and s_j, and the real-harmonic matrices of L were derived here and are checked by the tests (L algebra, eigenvalues of L.sigma, recombination of the two parts into the file's D on each j). The time-reversal-invariant mode is this implementation's choice; that Quantum ESPRESSO does the same for a spin-orbit run without starting magnetisation (its domag = .false.) is recalled, not re-read for this change."
+  },
+  "citations": [
+    {
+      "key": "vonbarth1972",
+      "reference": "U. von Barth and L. Hedin, \"A local exchange-correlation potential for the spin polarized case: I\", J. Phys. C: Solid State Phys. 5, 1629 (1972).",
+      "covers": "Spin-density functional theory with the full 2x2 spin-density matrix, of which a non-collinear state is the general case."
+    },
+    {
+      "key": "kubler1988",
+      "reference": "J. Kubler, K.-H. Hock, J. Sticht and A. R. Williams, \"Density functional theory of non-collinear magnetism\", J. Phys. F: Met. Phys. 18, 469 (1988).",
+      "covers": "The local spin frame: the density matrix diagonalised point by point, the collinear local functional evaluated there and the potential rotated back."
+    },
+    {
+      "key": "qe_noncollinear_source",
+      "reference": "Quantum ESPRESSO source files PW/src/compute_rho.f90, PW/src/gradcorr.f90 and PW/src/compute_ux.f90, develop branch, https://gitlab.com/QEF/q-e (read 2026-10-18).",
+      "covers": "The gradient-corrected functional in the local frame, the sign of the local magnetisation along a fixed axis when all starting moments are parallel, and the 1e-12 threshold below which no field is applied. Read for the method only."
+    },
+    {
+      "key": "giannozzi2009",
+      "reference": "P. Giannozzi et al., \"QUANTUM ESPRESSO: a modular and open-source software project for quantum simulations of materials\", J. Phys.: Condens. Matter 21, 395502 (2009).",
+      "covers": "The program whose non-collinear implementation is followed for the gradient-corrected local frame."
+    },
+    {
+      "key": "harris1985",
+      "reference": "J. Harris, \"Simplified method for calculating the energy of weakly interacting fragments\", Phys. Rev. B 31, 1770 (1985).",
+      "covers": "The energy functional of an input density evaluated from band energies, here with the magnetisation as a second input field."
+    },
+    {
+      "key": "pulay1980",
+      "reference": "P. Pulay, \"Convergence acceleration of iterative sequences. The case of SCF iteration\", Chem. Phys. Lett. 73, 393 (1980).",
+      "covers": "Residual minimisation over an iteration history, applied to the charge and the three magnetisation components together."
+    },
+    {
+      "key": "kerker1981",
+      "reference": "G. P. Kerker, \"Efficient iteration scheme for self-consistent pseudopotential calculations\", Phys. Rev. B 23, 3082 (1981).",
+      "covers": "Wavevector-dependent damping of the residual, applied alike to the charge and the magnetisation."
+    },
+    {
+      "key": "vansetten2018",
+      "reference": "M. J. van Setten, M. Giantomassi, E. Bousquet, M. J. Verstraete, D. R. Hamann, X. Gonze and G.-M. Rignanese, \"The PseudoDojo: Training and grading a 85 element optimized norm-conserving pseudopotential table\", Comput. Phys. Commun. 226, 39 (2018).",
+      "covers": "The bundled scalar-relativistic and fully relativistic PseudoDojo 0.4 PBE standard tables (H to Ar); the fully relativistic one supplies the j-labelled projectors of spin-orbit coupling."
+    },
+    {
+      "key": "dalcorso2005",
+      "reference": "A. Dal Corso and A. Mosca Conte, \"Spin-orbit coupling with ultrasoft pseudopotentials: Application to Au and Pt\", Phys. Rev. B 71, 115106 (2005), doi:10.1103/PhysRevB.71.115106.",
+      "covers": "Spin-orbit coupling in a plane-wave code through fully relativistic pseudopotentials whose projectors are coupled by spin-angle functions of total angular momentum j; here specialised to norm-conserving data."
+    },
+    {
+      "key": "hamann2013",
+      "reference": "D. R. Hamann, \"Optimized norm-conserving Vanderbilt pseudopotentials\", Phys. Rev. B 88, 085117 (2013).",
+      "covers": "The ONCVPSP generator of both bundled tables, including the fully relativistic version whose atomic eigenvalues per j are the reference of the splitting tests."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "VANISHING_MAGNETISATION",
+      "summary": "Magnetisation magnitude at or below which a grid point carries no exchange-correlation field.",
+      "default": "1e-12",
+      "units": "Bohr magnetons per cubic Bohr",
+      "allowed_range": "fixed",
+      "effect": "Where the direction of m is undefined the field is zero; v_up - v_down is itself of order |m| there, so the cut changes the field by about the threshold times the spin stiffness of the functional.",
+      "code": {
+        "file": "crates/qemicore-pw/src/noncollinear/frame.rs",
+        "literal": "pub const VANISHING_MAGNETISATION: f64 = 1e-12;"
+      }
+    },
+    {
+      "name": "COLLINEAR_TOLERANCE",
+      "summary": "Largest sine of the angle between two starting moments that counts them as lying along one axis.",
+      "default": "1e-6",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Within it the local-frame magnetisation is signed along the common axis, so a gradient-corrected functional sees the collinear spin densities; beyond it s = |m|, which has a kink where m vanishes.",
+      "code": {
+        "file": "crates/qemicore-pw/src/noncollinear.rs",
+        "literal": "pub const COLLINEAR_TOLERANCE: f64 = 1e-6;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: energies in Hartree, lengths in Bohr, densities in electrons per cubic Bohr, the magnetisation density in Bohr magnetons per cubic Bohr (one electron spin is one Bohr magneton, g = 2 and the sign of the electron's charge absorbed), starting and reported moments in Bohr magnetons, Cartesian.",
+    "signs": "m points along the spin (m_z = n_up - n_down), and B enters the Hamiltonian as +B.sigma, so B = de_xc/dm lowers the energy of a spin along -B. The entropy term -sigma S is negative or zero for Fermi-Dirac and Gaussian smearing.",
+    "orbital_phase_and_ordering": "A spinor band holds the spin-up coefficients over the sphere of its k point, then the spin-down ones over the same sphere. Bands ascend in energy at each k point of the full mesh, in mesh order; there is one channel. Phases and the rotation within a degenerate set are whatever the eigensolver returns.",
+    "normalization": "Each spinor band is normalised over both components and holds at most one electron; occupations are per state in [0, 1] (outside it only for Methfessel-Paxton and cold smearing). k weights sum to one. The charge integrates to the electron count; the starting charge and magnetisation are scaled by the same factor.",
+    "frozen_core": "Not applicable in the molecular sense: core electrons are replaced by the norm-conserving pseudopotential (scalar-relativistic, or fully relativistic with spin-orbit coupling), and only the valence electrons its header declares are treated. Where a file carries a nonlinear core correction, its model core density enters the exchange-correlation functional unpolarised, half to each local spin."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The engine returns energies, not intervals. The cutoff and k-point errors are those of qemicore_pw::scf and are measured, if at all, by its ladder; the gradient-corrected local frame neglects the gradient of the magnetisation direction, an approximation whose error is not estimated; and without spin_orbit the pseudopotentials are scalar-relativistic, so spin-orbit coupling is absent rather than approximated; with it, the splitting carries the cutoff and box error of the run (measured for argon: +2.2% at 7 Bohr / 8 Ha, +1.3% at 8 Bohr / 20 Ha against the generating atom).",
+    "estimation": "The difference between the direct and Harris-Foulkes energies and the final charge and magnetisation residuals are returned with every cycle and measure self-consistency error only. Nothing else is estimated inside a run."
+  },
+  "validity": {
+    "domain": [
+      "Crystals periodic in all three directions with the bundled H to Ar pseudopotentials (scalar-relativistic, or fully relativistic with spin-orbit coupling), LDA or GGA functionals, any starting moment vector per atom up to its valence charge, fixed or smeared occupations, regular k meshes used in full."
+    ],
+    "limitations": [
+      "Spin-orbit coupling only through the bundled fully relativistic PseudoDojo 0.4 PBE set (H to Ar, light elements whose 3p splittings are a few mHa); the fully relativistic table has no published Delta or GBRV validation, only cutoff hints, and every test here runs far below those hints. Without spin-orbit coupling the energy is exactly invariant under a rigid rotation of every moment; with it no magnetic anisotropy energy has been validated.",
+      "For a gradient-corrected functional the local frame ignores the gradient of the magnetisation direction (the Quantum ESPRESSO approximation), and with starting moments that do not share one axis s = |m| has a kink wherever m vanishes.",
+      "No constraint or penalty holds a moment direction; a moment relaxes freely, and directions the energy does not distinguish (a rigid rotation) stay where the start put them.",
+      "The full k mesh is used, unreduced: no time-reversal or space-group reduction is applied to a non-collinear state.",
+      "Densities of states and linear response take a collinear qemicore_pw::scf ground state and so do not accept a non-collinear one; there is no warm start from an earlier state. Forces, stress and bands of a converged non-collinear state are in qemicore_pw::forces, stress and bands (run_noncollinear).",
+      "Hybrid and meta-GGA functionals, DFT+U and slabs are refused.",
+      "With spin-orbit coupling and every starting moment zero the magnetisation is held at zero (time reversal), so a state that would polarise spontaneously (an open-shell atom such as chlorine) stays non-magnetic unless a starting moment is given; a warning reports bands that split a Kramers pair.",
+      "Fully relativistic species reach the collinear cycle, its forces and stress and linear response only through their j-averaged operator; spin-orbit coupling exists in this module and in the non-collinear forces, stress and bands alone.",
+      "A magnetic state with spin-orbit coupling whose moment the anisotropy turns converges slowly or not at all: the moment moves a little each cycle (by 1e-5 for NH2 and 1e-4 for H next to HCl in 80 cycles at 3 Ha, measured) and the run stops at its iteration limit; a moment along a direction no torque acts on (the axis of a linear molecule) converges.",
+      "The unoccupied bands of a cycle whose field keeps one axis (every moment collinear, no spin-orbit coupling) are not guaranteed to be the lowest: the spin sectors along that axis do not mix, and a sector that loses its trial vectors early is not refilled (measured: a tilted hydrogen atom at 4 Ha keeps an empty level at 0.063 Hartree while the minority 1s at -0.092 is missed; qemicore_pw::bands::run_noncollinear finds it). The occupied levels and the energy are unaffected with fixed occupations."
+    ],
+    "failure_modes": [
+      "Hybrid functionals, functionals of the kinetic-energy density, Hubbard shells, space-group reduction, slabs, wires and isolated cells, spin-orbit coupling with a scalar-relativistic species, a mixture of scalar- and fully relativistic species, and a cutoff below the source's low hint unless allowed return UNSUPPORTED, each by name.",
+      "Settings whose spin is not Spin::NonCollinear, a moment list without one finite vector per atom no longer than its valence charge, inconsistent electron counts, fixed filling of a fractional electron count, more spinor bands than twice the plane waves and an over-occupied top band return INVALID_INPUT; so does a site-moment radius that is not below half the smallest lattice-plane spacing.",
+      "Memory beyond the budget returns MEM_EXCEEDED before any projector is built; cancellation is honoured inside the cycle and the eigensolver.",
+      "Non-convergence is not an error: the state is returned with converged = false and its history."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per cycle and k point, a block Davidson solve on vectors of length 2 N_pw, each application four FFTs of the dense grid plus twice the nonlocal work of a collinear band; about twice a collinear polarised run with the same bands, and up to twice again from the unreduced mesh.",
+    "formal_memory": "N_k N_bands 2 N_pw complex coefficients times the Davidson subspace, the projectors of each k point, and four grid fields per k point plus the mixer's history of four fields.",
+    "measured": [
+      "Unoptimised debug build on an Apple-silicon laptop with two threads, 2026-10-18: a hydrogen atom in a 7 Bohr box at 4 Ha converges in 10 cycles, about 3 s; two hydrogen atoms in a 6 x 6 x 10 Bohr box at 3 Ha in 13 cycles, about 7 s.",
+      "Same machine, 2026-10-18, spin-orbit coupling: argon in a 7 Bohr box at 8 Ha (10 cycles) about 23 s in a debug build and 1.5 s optimised; chlorine at the same size, smeared, 18 cycles, about 35 s debug and 2.4 s optimised; the spin-orbit term adds the projector work of one more nonlocal application per band."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-pw/tests/noncollinear.rs: the hydrogen atom with its moment along z equals the collinear polarised atom of qemicore_pw::scf in energy (to 1e-10 Ha as printed, asserted 1e-7), majority eigenvalue and moment, for SVWN and for PBE; the transverse moments are zero.",
+      "crates/qemicore-pw/tests/noncollinear.rs: two hydrogen atoms 4.8 Bohr apart with opposite moments along z and along a generic direction give the same energy to ten digits, the same eigenvalues to 1e-6 and site moments that are the rotated images of each other to 1e-5; the total moment vanishes.",
+      "crates/qemicore-pw/tests/noncollinear.rs: H2 started with moments at right angles converges to zero magnetisation (integrated |m| below 1e-5) and to the unpolarised energy of qemicore_pw::scf to 1e-7, with every spatial level a degenerate spinor pair.",
+      "crates/qemicore-pw/tests/noncollinear.rs: a smeared hydrogen atom with a tilted moment is bitwise identical on one and three threads and keeps its starting direction to 1e-6.",
+      "crates/qemicore-pw/tests/noncollinear.rs: the FFT-applied spinor operator equals the explicit matrix built from Fourier coefficients to 1e-12 with silicon and oxygen projectors and a field that is not collinear; with no field every scalar eigenvalue appears twice.",
+      "crates/qemicore-pw/tests/noncollinear.rs: hybrid and meta-GGA functionals, DFT+U, space-group reduction, slabs, wrong spin settings and malformed moments are refused by name, and a spin-orbit flag on scalar-relativistic data is refused with the reason.",
+      "crates/qemicore-pw/tests/spin_orbit.rs: argon at 6 Bohr / 6 Ha with the fully relativistic operator j-averaged (no L.sigma) against the scalar-relativistic table: 3p and 3s levels within 3e-4 Ha (measured 1.0e-4 and 1.2e-4; the two tables' generating atoms differ by 2.5e-5 and 7e-5 Ha), the p level sixfold; with spin-orbit coupling the j-weighted centre (4 e_3/2 + 2 e_1/2)/6 stays within 1e-4 Ha of the averaged level (measured 9e-6) and the total energy within 1e-3 Ha (measured 4e-5).",
+      "crates/qemicore-pw/tests/spin_orbit.rs: argon at 7 Bohr / 8 Ha, Gamma: the 3p j = 1/2 pair lies below the j = 3/2 quartet by 6.60 mHa against the 6.45 mHa of the generating fully relativistic atom recorded in the file (asserted within 5%), every level is a Kramers pair to 1e-7 and the state is time-reversal invariant; the generators' splittings order S < Cl < Ar.",
+      "crates/qemicore-pw/tests/spin_orbit.rs (ignored, about 35 s debug): smeared chlorine at 7 Bohr / 8 Ha splits by 4.82 mHa against its generator's 4.55 mHa (within 8%; the generator's occupations are j-weighted), below argon's, with three electrons in the quartet.",
+      "crates/qemicore-pw/tests/spin_orbit.rs: chlorine and argon in an oblique cell without an inversion centre: the FFT-applied operator with spin-orbit coupling equals its explicit matrix to 1e-12 under a non-collinear field; without a field the spectrum at -k equals that at k to 1e-10 (time reversal) while the spin pairs at k split by up to 5e-4 Ha, and the j-averaged operator keeps them paired.",
+      "crates/qemicore-pw/tests/spin_orbit.rs: the fully relativistic hydrogen atom with a tilted moment, spin-orbit coupling and smearing is bitwise identical on one and three threads.",
+      "crates/qemicore-pw/tests/spin_orbit.rs: spin-orbit coupling with scalar-relativistic species, and a mixture of the two kinds with or without it, are refused by name; the spin-independent and L.sigma couplings recombine into the file's D on each j.",
+      "crates/qemicore-pw/src/noncollinear/orbit.rs (unit tests): the real-harmonic A_a are antisymmetric with [A_x, A_y] = -A_z and sum of A_a^2 = -l(l+1) for l <= 2, and L.sigma satisfies (L.sigma)^2 = L^2 - L.sigma with zero trace, so its eigenvalues are l and -(l+1)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set is run: the tests use hydrogen in small boxes far below the cutoff hints, and assert agreement between runs, not values."
+    },
+    "deviations": {
+      "not_yet": "No non-collinear or spin-orbit result has been compared with another code's; the splitting reference is the generating atom recorded in each fully relativistic file, not an independent all-electron calculation."
+    }
+  },
+  "reference_deviations": [
+    "Quantum ESPRESSO uses the signed local magnetisation only when the starting moments are parallel; here antiparallel ones count too.",
+    "Production codes reduce the k mesh by the magnetic symmetry and offer constrained moments; neither is implemented here, and spin-orbit coupling is limited to the bundled light-element fully relativistic set.",
+    "Quantum ESPRESSO applies spin-orbit coupling of norm-conserving data through fcoef built from Clebsch-Gordan coefficients and complex harmonics; here the same projector is written in closed form through L.sigma on real harmonics, which is equal in exact arithmetic."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The local-frame spin densities are (n + s)/2 and (n - s)/2.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/noncollinear/frame.rs",
+          "function": "local_densities",
+          "literal": ".map(|(r, s)| 0.5 * (r + s))"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The field is half the local potential difference along m/s.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/noncollinear/frame.rs",
+          "function": "evaluate",
+          "literal": "0.5 * (v_up[j] - v_down[j]) * magnetisation[axis][j] / signed[j]"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The spin-up image holds (v + B_z) psi_up + (B_x - i B_y) psi_down.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/noncollinear/spinor.rs",
+          "function": "apply_one",
+          "literal": "(v + z) * ar + x * br + y * bi,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The k mesh is built without time-reversal reduction.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/noncollinear.rs",
+          "function": "run_with_species",
+          "literal": "kpoints::build(ctx, crystal, settings.kmesh, &[], false, Length::bohr(1e-6))"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The Harris-Foulkes energy removes the double counting of the input state, B.m included.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/noncollinear.rs",
+          "function": "solve",
+          "literal": "band_energy - fields_in.hxc_integral + fields_in.hartree + fields_in.xc_energy + ewald"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The spin-independent weight and L.sigma coefficient of j = l + 1/2 are (l+1)/(2l+1) and 1/(2l+1).",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/species.rs",
+          "function": "j_weights",
+          "literal": "((l + 1.0) / size, 1.0 / size)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The spin-up image of the spin-orbit term is -i a_z u - (i a_x + a_y) d per coupled column.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/noncollinear/orbit.rs",
+          "function": "weights",
+          "literal": "w[0] += Complex::new(0.0, -az) * u + Complex::new(-ay, -ax) * d;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A_a is integrated from Y_lm times (r x grad Y_lm')_a.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/noncollinear/orbit.rs",
+          "function": "angular_momentum",
+          "literal": "z * g[0] - x * g[2],"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "run loads the fully relativistic species when spin-orbit coupling is requested.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/noncollinear.rs",
+          "function": "run",
+          "literal": "Species::bundled_relativistic(ctx, z)"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "With spin-orbit coupling and zero starting moments the magnetisation is held at zero.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/noncollinear.rs",
+          "function": "solve",
+          "literal": "field.fill(0.0);"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Spin-orbit coupling with a scalar-relativistic species is refused by name.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/noncollinear.rs",
+          "function": "check_species",
+          "literal": "spin–orbit coupling with the scalar-relativistic pseudopotential of {}"
+        }
+      ]
+    }
+  ]
+}

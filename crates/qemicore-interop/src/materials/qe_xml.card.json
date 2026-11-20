@@ -1,0 +1,265 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Quantum ESPRESSO data-file-schema.xml reader",
+    "aliases": [
+      "QE XML output",
+      "qes schema reader",
+      "data-file-schema parser"
+    ],
+    "module_path": "qemicore_interop::materials::qe_xml",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The text is parsed by the crate's own XML subset reader (materials::xml), which holds a bound on its tree against the memory budget. The root must be `espresso`, a prefixed root must bind its prefix to the schema's namespace, and a `Units` attribute, where present, must name Hartree. `step` elements are counted and not read. From `output`: the convergence flags, the species, the cell vectors and Cartesian atomic positions, `etot` and every other child of `total_energy` under its own name, the band structure (flags, band counts, electron count, Fermi and band-edge levels, and for each `ks_energies` the k-point, its weight, and the `eigenvalues` and `occupations` vectors whole), and the forces. Vector sizes are checked against one another, `nks` and `nbnd` before the arrays are admitted from their declared sizes and filled; each vector must hold exactly the numbers it declares.",
+    "equations": [
+      {
+        "latex": "F_{a\\alpha} = v_{3a+\\alpha}, \\quad a = 0,\\dots,N_{\\mathrm{at}}-1,\\ \\alpha = 0,1,2",
+        "cites": "qeschemas"
+      }
+    ],
+    "equation_source": "No working equation beyond the reading of the `forces` matrix: with rank 2, dims `3 nat` and order `F`, the list v is taken with the first index fastest, so each consecutive three numbers are one atom's force. The schema allows the orders F and C and defines neither; that reading is the usual meaning of the letter and was not verified against documentation."
+  },
+  "citations": [
+    {
+      "key": "qeschemas",
+      "reference": "Quantum ESPRESSO Foundation, repository QEF/qeschemas on GitHub, file PW_CPV/qes_current_master.xsd, datecode 250521, in tree 02afc7df576658492a9b2f1aa47218a3b153ebd9, read on 2026-10-14: the XML schema of the data file, not a paper.",
+      "covers": "Every element, attribute and type the reader follows: espressoType, outputType, atomic_speciesType, atomic_structureType, total_energyType, band_structureType, ks_energiesType, vectorType, matrixType and the types they name."
+    },
+    {
+      "key": "qewiki",
+      "reference": "Quantum ESPRESSO developer documentation, wiki of the repository QEF/q-e on GitLab, page \"Format of data files\", section \"Format of xml file\", as served on 2026-10-14.",
+      "covers": "The one statement of units relied on: \"All physical quantities have a rather obvious and unambiguous meaning and are in atomic (Hartree) units.\" The schema itself states none."
+    },
+    {
+      "key": "giannozzi2009",
+      "reference": "P. Giannozzi et al., \"QUANTUM ESPRESSO: a modular and open-source software project for quantum simulations of materials\", J. Phys.: Condens. Matter 21, 395502 (2009).",
+      "covers": "The program whose data file is read; cited as the program's reference, not for the file layout."
+    },
+    {
+      "key": "giannozzi2017",
+      "reference": "P. Giannozzi et al., \"Advanced capabilities for materials modelling with Quantum ESPRESSO\", J. Phys.: Condens. Matter 29, 465901 (2017).",
+      "covers": "The later reference of the same program, the one contemporary with the schema-based XML file."
+    },
+    {
+      "key": "xml2008",
+      "reference": "T. Bray, J. Paoli, C. M. Sperberg-McQueen, E. Maler and F. Yergeau (eds.), \"Extensible Markup Language (XML) 1.0 (Fifth Edition)\", W3C Recommendation, 26 November 2008.",
+      "covers": "The rules of the XML subset both readers go through (materials::xml): characters, names, attribute values, comments, references, line ends, well-formedness. Read on 2026-10-14; sections are cited in that module's documentation."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_SPECIES",
+      "summary": "Most species a file may list; each atom's label is looked up among them and their names are checked for repeats.",
+      "default": "1024",
+      "units": "species",
+      "allowed_range": "a compile-time constant",
+      "effect": "Raising it admits files with more species at a proportionally larger lookup per atom; it changes no result for a file under it.",
+      "code": {
+        "file": "crates/qemicore-interop/src/materials/qe_xml.rs",
+        "literal": "pub const MAX_SPECIES: usize = 1024;"
+      }
+    },
+    {
+      "name": "MAX_ENERGY_TERMS",
+      "summary": "Most children `total_energy` may hold; names are checked for repeats against one another and the ceiling keeps that check small.",
+      "default": "64",
+      "units": "elements",
+      "allowed_range": "a compile-time constant; the schema lists thirteen children",
+      "effect": "Raising it admits larger blocks at a quadratic cost in the repeat check; it changes no result for a block under it.",
+      "code": {
+        "file": "crates/qemicore-interop/src/materials/qe_xml.rs",
+        "literal": "pub const MAX_ENERGY_TERMS: usize = 64;"
+      }
+    },
+    {
+      "name": "MAX_DEPTH",
+      "summary": "Deepest nesting of XML elements the shared reader accepts; a deeper document is refused by name and line before it costs memory.",
+      "default": "64",
+      "units": "nested elements",
+      "allowed_range": "a compile-time constant of materials::xml",
+      "effect": "Raising it admits deeper documents; the reader is iterative, so the ceiling bounds its stack of open elements and nothing else.",
+      "code": {
+        "file": "crates/qemicore-interop/src/materials/xml.rs",
+        "literal": "pub const MAX_DEPTH: usize = 64;"
+      }
+    },
+    {
+      "name": "MAX_SOURCE_BYTES",
+      "summary": "Largest source text the reader accepts. A file handed to the wrong reader is refused by size before it is refused line by line.",
+      "default": "64 * 1024 * 1024",
+      "units": "bytes",
+      "allowed_range": "a compile-time constant shared by every reader of the crate",
+      "effect": "Raising it admits larger inputs at a proportionally larger reserved tree; it changes no result for an input under it.",
+      "code": {
+        "file": "crates/qemicore-interop/src/text.rs",
+        "literal": "pub const MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units, unconverted, on the statement of the program's developer wiki (the schema states no units): energies and eigenvalues in hartree, cell vectors, positions and alat in bohr, forces in hartree per bohr. Not stated in the schema or on that page, and kept as written under names that carry no unit: the k-point coordinates (generally described as in units of 2 pi / alat; not verified) and the k-point weights. A species' mass is not read because its unit is not stated. A file whose root `Units` attribute is present and does not name Hartree is refused.",
+    "signs": "Every value keeps the sign it is written with.",
+    "normalization": "None. Occupations and k-point weights are kept as written and never summed or rescaled; the schema does not say whether a filled band of a run without spin polarisation reads 1 or 2, nor what the weights sum to.",
+    "frozen_core": "Not applicable: the file records a pseudopotential calculation; the reader keeps each species' label and pseudopotential file name as written.",
+    "orbital_phase_and_ordering": "No orbitals are read. Atoms are in file order, which is the order of the forces; an `index` attribute, where present, must equal the atom's position counted from one. With `lsda` true each k-point's `eigenvalues` vector holds both spin channels: the schema does not state their order, so the vector is returned whole in file order with nbnd_up and nbnd_dw beside it and is not split (the generally described layout, spin up first, was not verified). The two numbers of `two_fermi_energies` are returned as the pair the file holds."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Reading a file computes nothing: the record reports numbers another program computed, with that program's error and none added.",
+    "estimation": "Nothing is estimated. Numbers are read with a correctly rounded parser from the decimals in the file; no arithmetic is done on them."
+  },
+  "validity": {
+    "domain": [
+      "data-file-schema.xml files written by pw.x under the qes-1.0 schema, for the structure, total energy and its listed terms, band energies and occupations, Fermi and band-edge levels and forces of the `output` element."
+    ],
+    "limitations": [
+      "Validated on two fixtures typed by hand from the schema, not on a file written by Quantum ESPRESSO: no such file was read and the program cannot be run here.",
+      "Only `output` is read. `input` and every `step` (the intermediate configurations of a relaxation or dynamics run) are passed over; steps are counted.",
+      "Spin-polarised (`lsda`) eigenvalue vectors are not split into channels, because the schema does not state their order; `nbnd` is cross-checked against the vector length only without `lsda`.",
+      "Forces are read in one layout only, rank 2 with dims `3 nat` and order F; stress, magnetization, symmetries, the basis set and the functional are not read.",
+      "Positions are read as Cartesian `atomic_positions`; `crystal_positions` and `wyckoff_positions` are refused by name.",
+      "The XML subset has no DTDs, entities beyond the five predefined, CDATA sections, mixed content or non-ASCII names; each is refused by name and line. Namespaces are not processed beyond requiring a prefixed root to bind the schema's namespace."
+    ],
+    "failure_modes": [
+      "A token that is not a finite decimal, the schema's INF and NaN included: QError::InvalidInput at the line of the token, inside a vector that runs over many lines.",
+      "A vector that holds more or fewer numbers than its `size`, or sizes that differ between k-points, or counts that disagree (ntyp, nat, nks, nbnd): QError::InvalidInput naming the element and its line.",
+      "A file with no `output`, as a run that did not finish leaves it: refused. A file whose scf did not converge reads, with scf_converged false; a caller that ignores that field takes the energy of an unconverged run.",
+      "A two-chemical-potential calculation, a root bound to another namespace, units that do not name Hartree, or forces in another layout: QError::Unsupported with the line."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n) in the length of the file: one survey pass, one parse, and two passes over the `ks_energies` elements.",
+    "formal_memory": "O(elements) for the tree, bounded before it is built from the counts of `<`, `=` and `&` and reserved while the file is read; plus 16 bytes per band value, admitted from the declared sizes before any vector is read, with each vector then held to its declared size.",
+    "measured": {
+      "not_yet": "Never timed. The cost is linear in a text of at most 64 MiB and nothing in a calculation waits on it; a measurement would be made if a file near the ceiling made it matter."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-interop/tests/qe_xml.rs: a_file_without_spin_polarisation_reads_field_by_field and with_lsda_each_vector_is_returned_whole, two hand-written fixtures against every field typed by hand, the `output` values distinct from those of `input` and `step`.",
+      "crates/qemicore-interop/tests/qe_xml.rs: malformed_numbers_and_shapes_are_refused_with_their_line and missing_sections_and_other_layouts_are_refused_by_name, each refusal with its line number.",
+      "crates/qemicore-interop/tests/qe_xml.rs: what_the_schema_leaves_optional_may_be_absent and text_that_is_not_the_xml_read_is_refused_by_the_xml_reader.",
+      "crates/qemicore-interop/tests/qe_xml.rs: the_reader_honours_its_context (cancellation, a starved budget, the band admission to the byte, a false `size`) and mutated_files_return_and_never_panic (4500 fixed-seed mutations)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for a file format. The validation that would take its place is a corpus of data files written by pw.x across versions and calculation types, and none is checked in: nothing here was run against a real file."
+    },
+    "deviations": {
+      "not_yet": "No file produced by Quantum ESPRESSO has been read. The fixtures are hand-written and their numbers illustrative; comparison with qeschema on real files is the validation this reader lacks, and the first things it would settle are the k-point unit and the spin layout of the eigenvalue vectors."
+    }
+  },
+  "reference_deviations": [
+    "Narrower than the qeschema package, which validates and decodes the whole document against the XSD: here a fixed set of paths is read and the rest passed over without validation.",
+    "Does not split spin channels or convert k-point coordinates; a reader that does either relies on knowledge of the program beyond what the schema states.",
+    "Refuses the schema's INF and NaN, which are valid lexical forms of its `double`."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The result is read from the one `output` element, and `step` elements are only counted.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/qe_xml.rs",
+          "function": "run",
+          "literal": "let steps = root.named(\"step\").count();"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/qe_xml.rs",
+          "function": "run",
+          "literal": "let output = root.optional(\"output\")?.ok_or_else(|| {"
+        }
+      ]
+    },
+    {
+      "field": "conventions.units",
+      "statement": "A `Units` attribute that does not name Hartree is refused, and a prefixed root must bind the schema's namespace.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/qe_xml.rs",
+          "function": "run",
+          "literal": "&& !units.to_ascii_lowercase().contains(\"hartree\")"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/qe_xml.rs",
+          "function": "run",
+          "literal": "if bound != Some(NAMESPACE) {"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "Forces are read only as rank 2, dims `3 nat`, order F.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/qe_xml.rs",
+          "function": "forces",
+          "literal": "&& extents.next() == Some(Some(atoms))"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/qe_xml.rs",
+          "function": "forces",
+          "literal": "&& order == Some(\"F\");"
+        }
+      ]
+    },
+    {
+      "field": "conventions.orbital_phase_and_ordering",
+      "statement": "The band count is checked against the vector length only without lsda, and lsda with noncolin is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/qe_xml.rs",
+          "function": "band_structure",
+          "literal": "if !lsda"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/qe_xml.rs",
+          "function": "band_structure",
+          "literal": "if lsda && noncolin {"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The band arrays are admitted against the memory budget before any vector is read, and a vector cannot outgrow its declared size.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/qe_xml.rs",
+          "function": "band_structure",
+          "literal": "xml::admit_rows(ctx, total, 2 * size_of::<f64>())?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/qe_xml.rs",
+          "function": "vector",
+          "literal": "xml::reals(element, decimal, size, &mut values)?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A calculation with two chemical potentials is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/qe_xml.rs",
+          "function": "run",
+          "literal": "\"a calculation with two chemical potentials (`two_chem`)\","
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,150 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Pivoted Cholesky decomposition of the two-electron integrals",
+    "aliases": ["CD", "incomplete Cholesky", "Cholesky vectors"],
+    "module_path": "qemicore_ints::cholesky",
+    "entry_points": ["decompose()", "decompose_vectors()", "decompose_direct()"],
+    "version_introduced": "0.0.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Pivoted incomplete Cholesky decomposition of the integral supermatrix M[(mu nu),(lambda sigma)] = (mu nu|lambda sigma) over all nbf^2 ordered product pairs, without permutational packing. Each step takes the largest remaining diagonal as the pivot, keeping the first index among equal values; forms the pivot column of the residual by subtracting what the earlier vectors already carry; scales it by the inverse square root of the pivot diagonal; and lowers every remaining diagonal by the square of the new entry, clamped at zero. It stops when the largest remaining diagonal is at or below the threshold, or when every pair has been a pivot. Three entry points share that rule. decompose() reads columns from a dense nbf^4 array. decompose_vectors() reads the diagonal and the pivot columns of the Gram matrix of supplied nbf x nbf factors and never forms a four-index array. decompose_direct() takes the diagonal from the diagonal shell quartets and each pivot column from the quartet blocks of the pivot's shell pair, Schwarz-screened, and never holds the array either. Each returns the vectors (rank x nbf^2, row-major), the pivot sequence, the largest remaining diagonal, the trace of the remaining diagonal and the remaining diagonal itself.",
+    "equations": [
+      {"latex": "(\\mu\\nu|\\lambda\\sigma)\\approx\\sum_{P=1}^{L}L^{P}_{\\mu\\nu}L^{P}_{\\lambda\\sigma}", "cites": "beebe1977"},
+      {"latex": "L^{P}_{q}=\\frac{M_{q\\pi_P}-\\sum_{R<P}L^{R}_{q}L^{R}_{\\pi_P}}{\\sqrt{d_{\\pi_P}}},\\qquad d_{q}\\leftarrow\\max\\left(d_{q}-(L^{P}_{q})^{2},\\,0\\right),\\qquad \\pi_P=\\arg\\max_{q}d_{q}", "cites": "koch2003"},
+      {"latex": "\\left|M-LL^{T}\\right|_{pq}\\le\\sqrt{d_{p}\\,d_{q}}\\le\\max_{p}d_{p}\\quad\\text{if } M-LL^{T}\\succeq 0", "cites": "koch2003"}
+    ],
+    "equation_source": "Written as implemented in decompose_pairs() and decompose_direct(), with q a product-pair index mu*nbf+nu and pi_P the P-th pivot. The clamp in the second line and the first-index tie rule are this code's, not the literature's. The third line is the Cauchy-Schwarz inequality for a positive semidefinite residual; it is stated with its premise because the code does not verify that premise."
+  },
+  "citations": [
+    {"key": "beebe1977", "reference": "N. H. F. Beebe and J. Linderberg, \"Simplifications in the generation and transformation of two-electron integrals in molecular calculations\", Int. J. Quantum Chem. 12, 683 (1977).", "covers": "Cholesky decomposition of the positive semidefinite two-electron integral matrix, truncated at a threshold: the factorized form of the first equation."},
+    {"key": "koch2003", "reference": "H. Koch, A. Sánchez de Merás and T. B. Pedersen, \"Reduced scaling in electronic structure calculations using Cholesky decompositions\", J. Chem. Phys. 118, 9481 (2003).", "covers": "The incomplete decomposition driven by the largest remaining diagonal, which evaluates only the pivot columns, and the remaining diagonal as the control on the integral error. The dense, factor and integral-direct paths here are one-step, full-pair variants written for this code, not a transcription of that paper's implementation."},
+    {"key": "haser1989", "reference": "M. Häser and R. Ahlrichs, \"Improvements on the direct SCF method\", J. Comput. Chem. 10, 104 (1989).", "covers": "Schwarz screening of shell quartets by the Cauchy-Schwarz bound, which decompose_direct() applies to the bra shell pairs of each pivot column at the dense assembly's threshold."}
+  ],
+  "parameters": [
+    {
+      "name": "threshold",
+      "summary": "The decomposition stops when the largest remaining diagonal is at or below this value. It is the number a job supplies as engine.cholesky_threshold, or as the cholesky_threshold of an engine.interaction request (spectral, thc, or the family of an automatic one).",
+      "default": "1e-6",
+      "units": "Hartree",
+      "allowed_range": "Any positive finite f64 at this layer; zero, negative and non-finite values are refused. There is no job default: an absent engine.cholesky_threshold means no factorization, and DEFAULT_THRESHOLD is a named conventional value for callers, not one a job receives without asking. Individual job families may accept a narrower interval and state it in their own capability record.",
+      "effect": "Lowering it raises the rank, the vector storage and the work, and lowers the residual-diagonal indicator. Two thresholds give two different approximate Hamiltonians, which is why the job-level setting is part of a job's identity.",
+      "code": {"file": "crates/qemicore-ints/src/cholesky.rs", "literal": "pub const DEFAULT_THRESHOLD: f64 = 1e-6"}
+    },
+    {
+      "name": "screening",
+      "summary": "Schwarz threshold for the bra shell pairs of an integral-direct pivot column, passed to decompose_direct() by its caller.",
+      "default": "1e-12",
+      "units": "Hartree",
+      "allowed_range": "Whatever the caller's Screening carries; this module does not validate it. The default shown is Screening::default(), which the engine.cholesky_threshold path passes. The retained-interaction paths (engine.interaction: spectral, thc and automatic) pass a zero threshold, that is, no screening.",
+      "effect": "A bra shell pair whose Schwarz product with the pivot's shell pair falls below it is left at zero in that column, as the dense assembly leaves it. Raising it removes quartet evaluations and adds an error the residual diagonal does not see.",
+      "code": {"file": "crates/qemicore-ints/src/engine.rs", "literal": "Self { threshold: 1e-12 }"}
+    },
+    {
+      "name": "column_cache_bytes",
+      "summary": "Bytes of integral-direct pivot columns kept between pivots before the oldest shell pair's columns are dropped.",
+      "default": "64 << 20",
+      "units": "bytes",
+      "allowed_range": "A compile-time constant, not a job setting. The most recent shell pair's columns are always kept, even when they alone exceed it.",
+      "effect": "A cost control only: a larger cache re-evaluates fewer shell pairs when their pivots do not arrive in a run. It does not change a single vector.",
+      "code": {"file": "crates/qemicore-ints/src/cholesky.rs", "literal": "const COLUMN_CACHE_BYTES: usize = 64 << 20"}
+    }
+  ],
+  "conventions": {
+    "units": "Integrals, the threshold, the residual indicator and the residual trace in Hartree; vector entries in square-root Hartree.",
+    "signs": "The pivot entry of each vector is the positive square root of the remaining diagonal there, so vector signs are determined by the input rather than chosen. The reported remaining diagonal is clamped to be non-negative.",
+    "orbital_phase_and_ordering": "Chemists' notation (mu nu|lambda sigma) in the basis-function order of the supplied BasisSet or array. A product pair has index mu*nbf+nu over all nbf^2 ordered pairs, so (mu nu) and (nu mu) are both stored. Vectors are row-major, rank x nbf^2, in the order their pivots were chosen; the pivot sequence is returned. decompose_vectors() works in whatever basis its factors are given in.",
+    "normalization": "No normalization is applied: the supermatrix is approximated by the plain product of the vectors with themselves. compression is nbf^2 divided by the rank, the ratio of dense to factorized storage over ordered pairs.",
+    "frozen_core": "None at this layer: the decomposition is of the integrals it is given. Projection to an active space and the recompression of the projected factors through decompose_vectors() belong to the callers."
+  },
+  "error_term": {
+    "budget_terms": ["factorization"],
+    "estimation": "This module emits no ErrorTerm of its own. It returns residual (the largest remaining diagonal), residual_trace and remaining_diagonal. If the tensor-minus-factor residual is positive semidefinite, Cauchy-Schwarz makes residual a bound on every integral element. That premise is not verified here, the remaining diagonal is clamped and the arithmetic is ordinary f64, so these numbers are an exact-arithmetic truncation model and not an outward-rounded enclosure of the stored factors. Callers build the factorization term from them: qemicore_resource::budget::factorization_bound from the remaining diagonal when no array is held, and a measured difference when one is. The result schema documents the factorization block of an energy job as a diagnostic rather than a budget term."
+  },
+  "validity": {
+    "domain": [
+      "Real finite two-electron integrals in chemists' order: a dense nbf^4 array (decompose), a BasisSet with at least one function, evaluated by the native kernel within its angular-momentum ceiling (decompose_direct), or finite square nbf x nbf factors whose Gram matrix is to be recompressed (decompose_vectors)."
+    ],
+    "limitations": [
+      "Positive semidefiniteness is assumed, not certified. Only a non-finite diagonal or one below minus the threshold is refused; an indefinite array with an acceptable diagonal is decomposed without complaint, and the residual indicator then bounds nothing.",
+      "The dense and integral-direct factorizations agree to rounding and not bit for bit, and symmetry-equivalent pairs that tie at the last bit can be chosen in a different order.",
+      "All nbf^2 ordered pairs are carried and every vector is held in memory; there is no packed-pair, shell-block, two-step or out-of-core variant. decompose() needs the nbf^4 array it compresses, so it saves no memory by itself.",
+      "Only the growing vectors are checked against the memory budget, and in the dense and factor paths the diagonal with them.",
+      "The integral-direct diagonal, the shell-pair Schwarz bounds, the column cache and the quartet blocks a new shell pair's columns are scattered from are allocated without a memory-budget check.",
+      "build_g() in the same file contracts a closed-shell Fock contribution from the vectors and is exercised only by this module's own test: the Repulsion builders, the self-consistent-field driver and the workflow executor do not call it. No derivative of the vectors is provided."
+    ],
+    "failure_modes": [
+      "QError::InvalidInput for a zero, negative or non-finite threshold, in decompose_vectors() for a zero dimension or factors that are not finite nbf x nbf matrices, and in decompose_direct() for a basis without functions; QError::Numeric in decompose() for a zero dimension or an array that is not nbf^4 entries, and in every path for a diagonal element that is non-finite or below minus the threshold; QError::Unsupported from decompose_direct() for a shell above the native kernel's angular-momentum ceiling; QError::MemoryExceeded when the vectors outgrow the budget, consulted as the rank grows. Cancellation is checked before every pivot. An empty input is therefore refused by all three entry points, though not under one variant: Numeric from decompose(), where a zero dimension is one case of an array that is not nbf^4 entries, and InvalidInput from the other two."
+    ]
+  },
+  "scaling": {
+    "formal_time": "For rank L over n = nbf functions: O(L^2 n^2) for the residual-column updates and O(L n^2) for the pivot searches, in every path. decompose() adds O(L n^2) reads of the held array; decompose_vectors() adds O(L K n^2) to evaluate L Gram columns from K factors; decompose_direct() adds one diagonal quartet per shell pair and, for each distinct pivot shell pair not in the cache, one quartet block per surviving bra shell pair.",
+    "formal_memory": "L n^2 doubles for the vectors plus O(n^2) for the diagonals. decompose() also borrows the n^4 array. decompose_direct() adds the shell-pair Schwarz bounds and the column cache. Between pivots the cache settles at no more than the larger of COLUMN_CACHE_BYTES and one shell pair's columns (its function-pair count times n^2 doubles). That is not the peak: a new shell pair's columns are built and pushed before anything is evicted, and the quartet blocks they are scattered from, one per surviving unique bra shell pair and so a little over half the columns' size when nothing is screened, are held beside them. The transient is therefore the settled cache plus about one and a half times one shell pair's columns, none of it checked against the budget.",
+    "measured": {"not_yet": "No timing or scaling exponent has been fitted. One memory-admission fact is recorded at job level, not for this module alone: water in cc-pVDZ at 1e-6 factorizes integral-directly under a 2 MiB ceiling that refuses the dense job (it_fits_where_the_array_does_not in tests/tests/cholesky_direct.rs and tests/tests/resource_direct.rs). Those two tests failed earlier on 2026-10-11 with MEM_EXCEEDED, for a reason outside this module: the reference diagnostics held one integral workspace while reserving another. That was repaired the same day and both pass again."}
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-ints/src/cholesky.rs unit tests. the_reported_residual_bounds_every_integral checks every element of a synthetic positive definite supermatrix against the reported residual at 1e-2, 1e-4 and 1e-8, and that the residual is at or below the threshold. a_real_integral_array_decomposes_within_its_bound does the same for water STO-3G at 1e-8 and propagates the bound through build_g against the dense builder. tightening_the_threshold_raises_the_rank, a_full_rank_factorization_is_exact and a_rank_deficient_matrix_stops_at_its_rank cover the rank; a_negative_diagonal_is_refused and a_non_positive_threshold_is_refused the refusals; the_pivot_sequence_is_reproducible repeat-run bit identity.",
+      "the_direct_decomposition_matches_the_dense_one (water in STO-3G and 6-31G* at 1e-8): same rank and pivot set, vectors within 1e-10 where the pivot order agrees, reconstructions within twice the threshold of each other, and every element within the direct residual of the exact array. vector_recompression_matches_dense_pivots_and_residuals holds decompose_vectors to the bits of decompose on the same Gram matrix; vector_recompression_handles_zero_and_invalid_inputs covers the empty interaction, a zero dimension in the dense and factor entry points, malformed factors and a one-byte memory limit. a_zero_dimension_is_refused_under_each_entry_points_variant holds decompose() to NUMERIC for a zero dimension and for an array one entry short or one entry long of nbf^4, and decompose_vectors() to INVALID_INPUT for a zero dimension. an_empty_basis_is_refused_directly, a_shell_above_the_ceiling_is_refused_directly and a_non_positive_threshold_is_refused_directly hold the integral-direct entry point to its three argument refusals by error code, on an empty BasisSet and on water STO-3G.",
+      "Job level: a_direct_job_factorizes_to_the_same_rank in tests/tests/cholesky_direct.rs (dense and integral-direct jobs give the same rank and residual), the_estimate_over_the_vectors_is_the_estimate_over_the_array in tests/tests/resource_direct.rs (the estimate over the vectors has the ranks and Toffoli counts of the estimate over the array, and its one-norm to 1e-6 relative), and tests/tests/hamiltonian_engineering.rs (reachability of the factorization from a public job under all three Fock builds, residual at or below the requested threshold, and a serialized result that, wall time removed, is the same bytes at 1, 2 and 8 workers). The memory-ceiling tests in the first two files are not cited: see scaling.measured."
+    ],
+    "benchmark_sets": {"not_yet": "No benchmark set is run: no published table of Cholesky ranks or of decomposition errors against threshold is reproduced."},
+    "deviations": ["Against the dense array on the tested molecules the element error stays within the reported residual plus 1e-12; the dense and integral-direct vectors differ by less than 1e-10 where their pivot orders agree."]
+  },
+  "reference_deviations": {"not_yet": "Not compared against PySCF, OpenMolcas or any other Cholesky implementation. Ranks are not expected to coincide with codes that decompose over packed pairs or shell blocks, use a two-step algorithm, or define the threshold on a different quantity."},
+  "claims": [
+    {"field": "theory.algorithm", "statement": "The pivot is the largest remaining diagonal, and equal values keep the earlier index.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-ints/src/cholesky.rs", "function": "decompose_pairs", "literal": "if v > bv { (i, v) } else { (bi, bv) }"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/cholesky.rs", "function": "decompose_direct", "literal": "|(bi, bv), (i, v)| if v > bv { (i, v) } else { (bi, bv) }"}
+    ]},
+    {"field": "theory.algorithm", "statement": "The decomposition stops at the threshold or when every pair has been a pivot, in the dense and the integral-direct path alike.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-ints/src/cholesky.rs", "function": "decompose_pairs", "literal": "if largest <= threshold || pivots.len() == npair"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/cholesky.rs", "function": "decompose_direct", "literal": "if largest <= threshold || pivots.len() == npair"}
+    ]},
+    {"field": "theory.algorithm", "statement": "The dense and the factor entry points run one pivot rule and one accumulation order.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-ints/src/cholesky.rs", "function": "decompose", "literal": "decompose_pairs(ctx, nbf, threshold, |p, q| eri[p * npair + q])"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/cholesky.rs", "function": "decompose_vectors", "literal": "decompose_pairs(ctx, nbf, threshold, |p, q| {"}
+    ]},
+    {"field": "error_term.estimation", "statement": "The remaining diagonal is clamped at zero as it is updated, so the reported residual is a model value and not an enclosure.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-ints/src/cholesky.rs", "function": "decompose_pairs", "literal": "diagonal[q] = (diagonal[q] - entry * entry).max(0.0);"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/cholesky.rs", "function": "decompose_direct", "literal": "diagonal[q] = (diagonal[q] - entry * entry).max(0.0);"}
+    ]},
+    {"field": "validity.limitations", "statement": "The only test of the supplied supermatrix is its diagonal: non-finite or below minus the threshold is refused.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-ints/src/cholesky.rs", "function": "decompose_pairs", "literal": ".find(|(_, d)| !d.is_finite() || **d < -threshold)"}
+    ]},
+    {"field": "validity.failure_modes", "statement": "The vector storage is checked against the memory budget as the rank grows, and cancellation before every pivot.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-ints/src/cholesky.rs", "function": "decompose_pairs", "literal": "ctx.memory().check(bytes)?;"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/cholesky.rs", "function": "decompose_direct", "literal": "ctx.memory().check(bytes)?;"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/cholesky.rs", "function": "decompose_direct", "literal": "ctx.check_cancelled()?;"}
+    ]},
+    {"field": "parameters.screening", "statement": "An integral-direct column keeps a bra shell pair only when its Schwarz product with the pivot's shell pair reaches the screening threshold.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-ints/src/cholesky.rs", "function": "pair_columns", "literal": ".filter(|&(i, j)| bounds[i * ns + j] * ket_bound >= screening)"}
+    ]},
+    {"field": "parameters.threshold", "statement": "A job that does not set the threshold gets no factorization rather than a default one.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-workflow/src/settings.rs", "function": "resolve_cholesky", "literal": "None => Ok(None),"}
+    ]},
+    {"field": "validity.limitations", "statement": "The Repulsion builders, the self-consistent-field driver and the workflow executor do not route through the Cholesky contraction in this file.", "evidence": [
+      {"kind": "absent", "file": "crates/qemicore-ints/src/repulsion.rs", "literal": "cholesky::build_g"},
+      {"kind": "absent", "file": "crates/qemicore-scf/src/driver.rs", "literal": "cholesky::build_g"},
+      {"kind": "absent", "file": "crates/qemicore-workflow/src/execute.rs", "literal": "cholesky::build_g"}
+    ]},
+    {"field": "parameters.screening", "statement": "The engine.cholesky_threshold path passes the default screening to the integral-direct factorization; the retained-interaction paths pass a zero threshold.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-workflow/src/execute.rs", "function": "execute_identified", "literal": "&basis,\n                    threshold,\n                    qemicore_ints::Screening::default(),"},
+      {"kind": "within", "file": "crates/qemicore-workflow/src/interaction.rs", "function": "with_provider", "literal": "cholesky::decompose_direct(&work, &input.basis, threshold, Screening { threshold: 0.0 })"},
+      {"kind": "within", "file": "crates/qemicore-workflow/src/interaction/automatic.rs", "function": "calculate", "literal": "family.cholesky_threshold,\n        Screening { threshold: 0. },"},
+      {"kind": "within", "file": "crates/qemicore-workflow/src/interaction/ensemble/provider.rs", "function": "run", "literal": "controls.spec().cholesky_threshold,\n                Screening { threshold: 0. },"}
+    ]},
+    {"field": "validity.failure_modes", "statement": "The integral-direct path refuses a basis without functions and a shell above the native angular-momentum ceiling before any integral, so the pivot search that starts from the first diagonal element always has one; the dense and factor entry points refuse a zero dimension before they reach the shared pivot loop.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-ints/src/cholesky.rs", "function": "decompose_direct", "literal": "if basis.n_functions() == 0 {\n        return Err(QError::InvalidInput {\n            field: \"basis\".into(),"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/cholesky.rs", "function": "decompose_direct", "literal": "crate::backend::native::check_angular_momentum(basis)?;"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/cholesky.rs", "function": "decompose_direct", "literal": "(0, &diagonal[0]),"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/cholesky.rs", "function": "decompose", "literal": "if nbf == 0 || nbf.checked_pow(4) != Some(eri.len()) {"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/cholesky.rs", "function": "decompose_vectors", "literal": "if nbf == 0\n        || nbf"}
+    ]},
+    {"field": "scaling.formal_memory", "statement": "A new shell pair's columns enter the cache before the oldest are dropped, and are scattered from quartet blocks held beside them.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-ints/src/cholesky.rs", "function": "columns", "literal": "self.entries.push(((k, l), columns));\n        while self.bytes > COLUMN_CACHE_BYTES && self.entries.len() > 1 {"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/cholesky.rs", "function": "pair_columns", "literal": "for (&(i, j), block) in bra.iter().zip(&blocks) {"}
+    ]}
+  ]
+}

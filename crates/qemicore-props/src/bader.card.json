@@ -1,0 +1,177 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native regular-grid weighted attraction basins",
+    "aliases": [
+      "Bader grid core",
+      "Yu-Trinkle flux weights"
+    ],
+    "module_path": "qemicore_props::bader",
+    "entry_points": [
+      "partition_grid()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Positive uphill fluxes use shared Voronoi face area divided by sample separation. Legacy orthogonal grids retain their fixed six-face axis metric; explicit Bravais periodic grids use native Wigner–Seitz faces and original-basis integer offsets. Reverse propagation in ascending density is the transpose of the descending basin-weight recurrence. Exact face-connected plateaus are well mixed with summed uphill flux, an explicit Qemicore extension. Periodic wrapping preserves every image face even when several faces reach one sample. Every sink remains explicit; no atom labels or normalization are inferred.",
+    "equations": [
+      {
+        "latex": "J_{ij}=\\frac{(A_{ij}/d_{ij})[\\rho_j-\\rho_i]_+}{\\sum_k(A_{ik}/d_{ik})[\\rho_k-\\rho_i]_+},\\qquad w_i^A=\\sum_j J_{ij}w_j^A",
+        "cites": "yu2011bader"
+      },
+      {
+        "latex": "I_A=\\sum_i V f_i w_i^A",
+        "cites": "yu2011bader"
+      }
+    ],
+    "equation_source": "Yu and Trinkle Eqs. (1), (6), (7), on regular equal-volume orthogonal or Bravais Voronoi grids. Reverse integration, exact well-mixed plateaus, normalized positive fluxes, numerical face resolution and closed finite-box boundaries are Qemicore choices. No author code, paper text or dataset is copied."
+  },
+  "citations": [
+    {
+      "key": "yu2011bader",
+      "reference": "M. Yu and D. R. Trinkle, Accurate and efficient algorithm for Bader charge integration, J. Chem. Phys. 134, 064111 (2011), doi:10.1063/1.3553716; https://arxiv.org/abs/1010.4916.",
+      "covers": "Positive face fluxes, fractional basin weights and weighted integration on discrete grids; not Qemicore's plateau or finite-box policy."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_POINTS",
+      "summary": "Structural ceiling on the supplied grid size, not a recommended quadrature resolution.",
+      "default": "2_097_152",
+      "units": "samples",
+      "allowed_range": "At least two samples per axis, with total no larger than this ceiling.",
+      "effect": "Larger grids cost more memory and sorting work; callers must separately establish box and spacing convergence.",
+      "code": {
+        "file": "crates/qemicore-props/src/bader.rs",
+        "literal": "pub const MAX_POINTS: usize = 2_097_152;"
+      }
+    },
+    {
+      "name": "task.bader.spacing",
+      "summary": "Independent isotropic molecular sampling step, not an accuracy target.",
+      "default": "0.2",
+      "units": "Bohr",
+      "allowed_range": "Finite positive typed length within representable grid bounds.",
+      "effect": "Smaller steps increase point count cubically and require independent convergence checks.",
+      "code": {
+        "file": "crates/qemicore-common/src/schema/bader.rs",
+        "literal": "spacing: Length::bohr(0.2)"
+      }
+    },
+    {
+      "name": "task.bader.padding",
+      "summary": "Margin outside the nuclear bounding box before constructing sample positions.",
+      "default": "5.0",
+      "units": "Bohr",
+      "allowed_range": "Finite positive typed length within representable grid bounds.",
+      "effect": "Larger padding can reduce density truncation while increasing memory and sampling work.",
+      "code": {
+        "file": "crates/qemicore-common/src/schema/bader.rs",
+        "literal": "padding: Length::bohr(5.0)"
+      }
+    },
+    {
+      "name": "task.bader.association_radius",
+      "summary": "Geometric acceptance radius for every maximum-plateau sample, not a basin radius.",
+      "default": "0.5",
+      "units": "Bohr",
+      "allowed_range": "Finite positive typed length; ambiguous overlaps are unresolved.",
+      "effect": "Changing this radius changes atom association, not basin integration or electron normalization.",
+      "code": {
+        "file": "crates/qemicore-common/src/schema/bader.rs",
+        "literal": "association_radius: Length::bohr(0.5)"
+      }
+    },
+    {
+      "name": "MAX_BASINS",
+      "summary": "Structural bound on molecular report cardinality; the sampled-grid core remains separate.",
+      "default": "4096",
+      "units": "basins",
+      "allowed_range": "Molecular reports refuse more sinks rather than merging or dropping them.",
+      "effect": "Bounds serialized diagnostics, not a physical maximum count or an accuracy cutoff.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/bader.rs",
+        "literal": "const MAX_BASINS: usize = 4096;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Grid origin and steps are typed lengths converted to Bohr. Reference density is electrons per Bohr cubed. An integrated field acquires a factor of Bohr cubed.",
+    "signs": "Reference density is finite and nonnegative, with at least one positive sample. Integrated fields may be signed. Spin density is an optional caller-supplied signed field, not an implicit population model.",
+    "orbital_phase_and_ordering": "Third ordered lattice axis fastest. Exact density ties and basin identifiers use flat index. Legacy neighbors retain axis/minus/plus order; Bravais faces use lexicographic original-basis integer offsets.",
+    "normalization": "Each sample represents its full equal-volume cell. Closed-box missing faces carry zero outward flux. Explicit periodic grids retain all oriented image faces without endpoint duplication or wrapped-neighbor deduplication. Actual Bravais period vectors, not vector lengths substituted into a Cartesian metric, define images. No electron normalization, vacuum cutoff, nearest-nucleus mapping or plateau splitting.",
+    "frozen_core": "No core reconstruction or effective-charge correction is implicit; callers must provide the desired physical density before interpreting atomic charges."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The numerical partition alone does not supply a Hartree error or a certified per-atom population uncertainty.",
+    "estimation": "Plateau and boundary-maximum metadata are diagnostics, not error bounds. The workflow::bader::convergence supplied-density controller and opt-in task.bader_convergence job path (under verification) measure independent box/spacing stability; neither produces a continuum charge certificate or missing-tail correction. Ordinary molecular jobs keep fixed-grid defaults."
+  },
+  "validity": {
+    "domain": [
+      "Legacy axis-aligned closed or periodic grids, or explicit fully periodic regular Bravais grids admitted by the bounded native Voronoi constructor. At least two samples per axis, finite nonnegative density and representable positive uphill weights."
+    ],
+    "limitations": [
+      "The separate workflow::bader::charges adapter and task.charges=bader sample native Gaussian SCF-reference densities for at most 128 atoms and report at most 4096 basins. Atom assignment requires every maximum-plateau sample to fall within exactly one atom radius, all naming the same atom. Boundary, ambiguous and multiple maxima remain unresolved; raw populations are preserved and atomic charges are null. This geometric convention is not certified physical topology.",
+      "Exact plateaus use an explicit well-mixed extension; a uniform positive density is a single degenerate basin, not a physical atomic maximum. Zero tails are not discarded.",
+      "No nonuniform/local-adaptive point grid, automatically generated periodic electronic state, core reconstruction or physical charge certificate. Bravais geometry has numerical resolution and search/face work ceilings and is not a certified polyhedral enclosure. The separate supplied-density adapter, explicit spacing/phase controller and PERIODIC-BADER jobs consume actual grid geometry. Finite-box enlargement remains separate from refinement; nonzero periodic expansion is refused.",
+      "Generic real/dual field integration holds density topology and weights fixed; it does not differentiate moving basin boundaries. Ordinary molecular jobs use real AO density matrices. workflow::bader::x2c::charges instead consumes the retained scalar RKB picture-changed total, with geometry/metric-count checks, the same finite-box partition/association/refinement and independently funded output. Optional X2C task.charges=bader jobs expose x2c.bader with density/Hamiltonian provenance, bounded admission, reports and complete optional native cache audit. Its density label is explicit and all spin fields are absent. Four-component spin observables and physical charge validation remain open; the KS energy/XC model is unchanged."
+    ],
+    "failure_modes": [
+      "Malformed inputs, nonfinite scalar channels, wrong output length or mismatched memory contexts are refused. Memory is reserved through construction and retained until partition drop. Integration scratch is additional and released on every exit. Positive flux underflow, arithmetic overflow and cancellation return errors; discard partial output on error."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Fixed bottom-up sorting costs O(N log N); face graph construction and each reverse integration are linear passes apart from union-find operations. No speedup over other implementations is claimed.",
+    "formal_memory": "O(N) retained partition storage plus one O(N) generic field scratch vector; caller-owned density and buffers are additional. No O(N times basin count) weight table is allocated. Bravais geometry has a separately retained shared 4096-byte owner and a quoted temporary construction peak; clones/uniform refinements share it, anisotropic reconstruction needs explicit parent funding.",
+    "measured": {
+      "not_yet": "No production timing or published scaling benchmark is claimed; the numerical and resource contracts are covered by native tests."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-workflow/tests/x2c_bader_jobs.rs and cli/qemicore-cli/tests/x2c_bader.rs cover all five public HF/KS families, native totals and provenance, point/Gaussian nuclei, dense/direct unchanged energies and Hamiltonian identity, combined properties, bounded cold/hot admission, raw refinement stops, stale-cache checks and full native audit, stage cancellation, reports and standalone JSON/TOML requests.",
+      "crates/qemicore-workflow/tests/bader_x2c.rs: independent scalar sample/partition agreement, point/Gaussian nuclei, all five native HF/KS total densities including occupied beta, ordinary-lift fixed/refined byte equality, all refinement corners and stops, unresolved basins, exact/short/occupied/ancestor funding, typed input/metric guards, stage-entry/exit cancellation and worker identity.",
+      "tests/tests/bader.rs compares reverse integration against an independent dense forward weight recurrence with anisotropic spacing, exact plateau flux fractions, analytic symmetric Gaussian integrals and grid refinement.",
+      "All seven crates/qemicore-props/tests/bader_periodic.rs cases pass: periodic forward weights, seam plateaus, two-face multiplicity, translation, signed/dual conservation, refinement and resource checks. tests/tests/representation_fields.rs additionally composes native complex plane-wave density sampling with two periodic basins against independent trigonometric density and half-population/volume identities.",
+      "Further tests cover signed fields, constant/zero-tail plateaus, scale and thread invariance, dual fixed-partition derivatives, retained/exact scratch admission, malformed inputs, overflow/underflow and cancellation.",
+      "workflow::bader unit tests check every plateau sample and ambiguous, outside, boundary and multiple-maximum association. tests/tests/bader_workflow.rs exercises native-density agreement, public requests, reference-density spin/method paths, null assignments, reports, planning, cache validation and thread behavior. cli/qemicore-cli/tests/bader.rs checks standalone JSON/TOML requests, reports and cache with empty PATH.",
+      "Bravais integration: crates/qemicore-props/tests/bader_bravais.rs and crates/qemicore-workflow/tests/periodic_density/bravais.rs cover independent analytic FCC/BCC forward fluxes, actual-cell images, shared ownership, complete phase geometry, supplied plane-wave jobs and cache corruption."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No experimental or published molecular/crystal Bader charges have been reproduced; smooth analytic densities do not establish chemical accuracy."
+    },
+    "deviations": [
+      "The finite closed-box and well-mixed exact-plateau conventions are explicit extensions; Qemicore does not claim the paper's general-grid convergence rates for all inputs."
+    ]
+  },
+  "reference_deviations": [
+    "Pure native Rust over supplied samples; no chemistry engine, Python runtime, external executable, downloaded data or author code is required."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Only strictly uphill neighbors receive propagated integral contributions.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-props/src/bader.rs",
+          "literal": "self.density[j] > self.density[i]"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Partition and integration must share one memory budget.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/bader.rs",
+          "function": "integrate_into",
+          "literal": "std::ptr::eq(ctx.memory(), self.ctx.memory())"
+        }
+      ]
+    }
+  ]
+}

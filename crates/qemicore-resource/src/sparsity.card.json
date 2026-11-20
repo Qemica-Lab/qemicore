@@ -1,0 +1,40 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {"name": "Native ordered Hamiltonian coefficient sparsity", "aliases": ["coefficient threshold profiles"], "module_path": "qemicore_resource::sparsity", "entry_points": ["analyze_sparsity()"], "version_introduced": "0.1.0", "phase": 1},
+  "theory": {
+    "algorithm": "Visit ordered one-body coefficients and streamed chemists' integral rows once. Accumulate total, retained and discarded absolute sums and nonzero counts at every supplied threshold. Dense and factor-reconstructed sources share the traversal. No operator is modified.",
+    "equations": [
+      {"latex": "L=2\\sum_{pq}|h_{pq}|+2\\sum_{pqrs}|(pq|rs)|", "cites": "berry2019"},
+      {"latex": "D(\\tau)=2\\sum_{0<|h_{pq}|<\\tau}|h_{pq}|+2\\sum_{0<|(pq|rs)|<\\tau}|(pq|rs)|", "cites": "berry2019"}
+    ],
+    "equation_source": "The spin-summed fermionic Hamiltonian of Berry et al. Eq. (1), reindexed to chemists' integrals. The two spin terms and four two-electron spin combinations with prefactor one half give the weights used by Qemicore's existing raw-monomial lambda. Threshold statistics and their triangle expression are direct coefficient bookkeeping, not the paper's LCU circuit normalization or sparse-oracle cost formula."
+  },
+  "citations": [{"key": "berry2019", "reference": "D. W. Berry, C. Gidney, M. Motta, J. R. McClean and R. Babbush, \"Qubitization of Arbitrary Basis Quantum Chemistry Leveraging Sparsity and Low Rank Factorization\", Quantum 3, 208 (2019).", "covers": "Spin-summed arbitrary-basis electronic Hamiltonian, Eq. (1); not a claim of implementing the paper's sparse circuit."}],
+  "parameters": [
+    {"name": "max_entries", "summary": "Maximum ordered one- plus two-body entries per analysis.", "default": "100_000_000", "units": "entries", "allowed_range": "Positive u64, subject to checked dimension and address-space limits.", "effect": "Refuses an oversized traversal before provider work; does not limit factor-reconstruction FLOPs or wall time.", "code": {"file": "crates/qemicore-resource/src/sparsity.rs", "literal": "pub const DEFAULT_MAX_ENTRIES: u64 = 100_000_000"}},
+    {"name": "max_thresholds", "summary": "Maximum simultaneously profiled threshold values.", "default": "64", "units": "profiles", "allowed_range": "One through sixty-four distinct finite nonnegative thresholds in Hartree.", "effect": "Bounds retained profile storage while leaving threshold choice explicit.", "code": {"file": "crates/qemicore-resource/src/sparsity.rs", "literal": "pub const MAX_THRESHOLDS: usize = 64"}}
+  ],
+  "conventions": {
+    "units": "Thresholds and coefficient sums in Hartree. Channel sums are unweighted spatial sums; the separate discarded monomial expression carries the spin prefactors.",
+    "signs": "Absolute values are used without assuming positive coefficients. Equality with a threshold is retained. Positive and negative zero both count as zero.",
+    "orbital_phase_and_ordering": "Ordered p,q and p,q,r,s entries in one caller-asserted orthonormal spatial basis, including symmetry duplicates and coefficients multiplying identically zero fermionic monomials. Not unique integrals, Pauli strings or oracle terms.",
+    "normalization": "No density or coefficient normalization and no operator modification. Normal-ordered h is not encoding-corrected T-prime. Nuclear and electronic core scalars are excluded from profiles.",
+    "frozen_core": "Active resource profiles use the actual selected Hamiltonian, including the already-folded core mean field in h; they do not refold the scalar or certify active-space selection."
+  },
+  "error_term": {"budget_terms": [], "no_budget_term": "No Hamiltonian is pruned; hypothetical discarded weight must not be added to the unchanged job's budget.", "estimation": "The triangle expression is evaluated numerically, without outward rounding, symmetry enforcement or a physical energy-accuracy claim. Existing basis, factorization and active-space errors remain separate."},
+  "validity": {
+    "domain": ["Finite real scalar-generic one-body coefficients and complete real chemists' integral rows, in an explicitly ordered basis."],
+    "limitations": ["No Hermiticity, positive-semidefiniteness or physical representability certificate is inferred from coefficients. Counts do not predict sparse circuit costs.", "Derivatives follow selected absolute-value and threshold branches; zero and threshold crossings are nondifferentiable. No differentiated SCF or discrete count derivative is supplied.", "Factor profiles describe their reconstructed Hamiltonian, not exact ERIs. Localized-orbital optimization and automatic sparsification are not performed."],
+    "failure_modes": ["Shape, threshold, work-count, memory and finite-arithmetic checks fail with typed errors; incomplete row callbacks are detected with poisoned output buffers. Cancellation is checked during traversal and factor reconstruction."]
+  },
+  "scaling": {"formal_time": "O(K n^4) statistics for K thresholds; factor reconstruction adds O(L n^4) independently of K.", "formal_memory": "O(n^2+K) streamed row and profile storage, with retained native results reserved until drop. Borrowed inputs, provider scratch and later caller-owned documents are additional.", "measured": {"not_yet": "No calibrated traversal timing or production sparse-circuit benchmark is claimed."}},
+  "validation": {"tests": [
+    "Native tests cover hand-counted profiles, threshold equality and exact zeros, ordered duplicates, dense/factor reconstruction and legacy lambda bit agreement, dual derivatives, malformed providers, overflow, work and memory admission, live cancellation and concurrent repeatability.",
+    "Retained-interaction adapter (2026-09-25, bounded cohort verified): interaction_jobs/sparsity_jobs.rs and sparsity_oracle.rs cover native replay, independent dense coefficient counts, unchanged norm/result bits, full/active spectral and THC providers, four selectors, zero/equality cases, canonical thresholds, allocation/factory/spectral coexistence, cache/audit, memory/entry limits and cancellation. All 33 integration, 31 focused unit, six standalone CLI and seven legacy-profile tests pass outside the checkout with empty PATH, along with strict lint, documentation, workspace and metadata checks. Standalone CLI cases cover JSON/TOML and 1/2/8 threads. These compiled snapshots predate the retained-reference property extension and do not verify it. This composes existing project-owned Apache-2.0 code without importing a new methodology, data, dependency, runtime or script. Existing notices and scoped rights-review limits apply; no expanded patent clearance is claimed."
+  ], "benchmark_sets": {"not_yet": "No claim of reproducing a published molecule's sparse-oracle table or selecting a chemically accurate threshold."}, "deviations": ["Raw ordered monomial statistics are deliberately distinguished from symmetry-compressed, Pauli or optimized sparse-oracle representations."]},
+  "reference_deviations": ["Standalone native coefficient analysis, not an external chemistry engine, circuit compiler or runtime data service."],
+  "claims": [
+    {"field": "conventions.signs", "statement": "An entry exactly at the threshold is retained.", "evidence": [{"kind": "within", "file": "crates/qemicore-resource/src/sparsity.rs", "function": "add", "literal": "if absolute >= cut.threshold_ha"}]},
+    {"field": "validity.failure_modes", "statement": "Every provider row is poisoned before the callback must overwrite it.", "evidence": [{"kind": "within", "file": "crates/qemicore-resource/src/sparsity.rs", "function": "analyze_sparsity", "literal": "values.fill(T::from_f64(f64::NAN))"}]}
+  ]
+}

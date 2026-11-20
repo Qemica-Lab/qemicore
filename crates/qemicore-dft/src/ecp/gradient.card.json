@@ -1,0 +1,150 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native molecular valence ECP density-functional gradients",
+    "aliases": [
+      "valence ECP RKS gradients",
+      "valence ECP UKS gradients"
+    ],
+    "module_path": "qemicore_dft::ecp::gradient",
+    "entry_points": [
+      "Contribution",
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Retain the actual checked sampled functional and physical atom-centred molecular grid through a common-finest-mesh native stationary ECP KS gradient. Retain spatial Gaussian gradients even for LDA and native Hessians for GGA. Combine fixed-density AO motion, atom-owned point motion and dual Becke-weight derivatives using only first functional derivatives, then add the native hybrid integral and unshifted Pulay terms once. Reevaluate raw XC energy and valence electron count at the converged spin densities.",
+    "equations": [
+      {
+        "latex": "dE_{xc}=\\sum_p (dw_p)e_p+w_p\\left[\\sum_\\sigma v_{\\rho_\\sigma}d\\rho_\\sigma+\\sum_{\\sigma\\tau}v_{\\sigma_{\\sigma\\tau}}d\\sigma_{\\sigma\\tau}\\right]",
+        "cites": "qemicore_molecular_gradient_contract"
+      }
+    ],
+    "equation_source": "Original composition of existing native Gaussian derivatives, checked XC first derivatives, Becke dual weights and stationary ECP gradient kernels. No new functional, parameter dataset, external code or methodology is imported."
+  },
+  "citations": [
+    {
+      "key": "qemicore_molecular_gradient_contract",
+      "reference": "Qemicore contributors, native molecular XC/ECP gradient design note (2026-10-09).",
+      "covers": "Original integration contract, existing first-derivative product rule, moving quadrature and owned resource boundary; not physical ECP transferability validation."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "GRADIENT_BYTES",
+      "summary": "Streamed fixed-density molecular XC gradient workspace.",
+      "default": "1 << 20",
+      "units": "bytes",
+      "allowed_range": "fixed one-MiB floor within inherited at-most-32 atom/AO domain",
+      "effect": "Funds row contractions, Cartesian outputs and streamed Becke dual-weight scratch independently of point count.",
+      "code": {
+        "file": "crates/qemicore-dft/src/xc/sampled/molecular.rs",
+        "literal": "pub(crate) const GRADIENT_BYTES: u64 = 1 << 20;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Coordinates in Bohr, energy in Hartree and Cartesian gradients in Ha/Bohr.",
+    "signs": "Gradient is dE/dR; native forces() returns its negative. Fixed-density basis, point and weight response are added once, separately from native integral and unshifted energy-weighted overlap terms.",
+    "orbital_phase_and_ordering": "Retain actual Gaussian AO order, ordered sampled quadrature, functional object and captured metadata. A functional display name is never used to reconstruct its composition.",
+    "normalization": "Physical nuclear identities determine the grid; actual one-spin valence densities determine XC. Restricted channels are exactly equal. Electron diagnostics are not renormalized. LDA receives zero sigma invariants despite retained spatial AO gradients.",
+    "frozen_core": "Only explicit ECP cores are removed. No core-density reconstruction, nonlinear core correction or all-electron absolute energy is implied."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "Native radial comparisons and stationarity checks are inherited, not certified physical error bounds. Grid/functional/basis/ECP transferability, omitted core corrections, spin-orbit, stability and supplied-functional consistency remain unestimated."
+  },
+  "validity": {
+    "domain": [
+      "Inherited extended-envelope native Cartesian/pure s/p/d model domain, at most 32 atoms/shells/AOs, valid valence occupations and reviewed physical grid metadata. Grid radial count 1-90 and angular degree 5-41.",
+      "Native or variationally consistent custom fixed LDA/GGA/hybrid Functional implementations; only first derivatives are required. Native gradient stationarity defaults to 1e-11/256 iterations and permits 1e-12 through 1e-10. Smooth full-rank stationary branches and fixed pruning/cutoff topology are required."
+    ],
+    "limitations": [
+      "Native Rust molecular gradient API and bounded public ECP-RKS/UKS analytic-gradient jobs; Public KS Cartesian optimization reuses this gradient; response properties and physical validation remain open. Public paired KS gradients on Fe run since 2026-11-04, validated on the LANL2DZ FeCl2+ sextet against PySCF analytic gradients with grid response (tests/tests/ecp_fe_ks_jobs.rs); Fe optimization still refuses by name. No numerical-gradient fallback, automatic level shift, density response solve, spin-orbit or core correction is supplied.",
+      "Functional-owned persistent data and caller inputs require separate funding. Memory admission is not allocator sandboxing or process-RSS prediction. Finite checks cannot prove an arbitrary functional's variational consistency; cutoff/pruning boundaries and root switches are not differentiated.",
+      "Scoped numerical agreement is not physical DFT accuracy, transferability or patent clearance."
+    ],
+    "failure_modes": [
+      "Invalid controls, metadata, nonfinite functional values, unequal closed-spin coefficients, malformed densities and active negative spin densities are refused. Native SCF/radial/reference identity and energy reconstruction guards remain mandatory.",
+      "Complete construction/gradient peak is admitted before grid construction. Insufficient or occupied/ancestor budgets and cancellation propagate without a partial vector. Grid/XC/Hessian owners refund after diagnostics; native output retains 16 MiB until drop."
+    ]
+  },
+  "scaling": {
+    "formal_time": "One native SCF followed by native Cartesian integral traversal and streamed O(points*n^2) first-derivative XC contractions, including per-point Becke response. No displaced SCF or second functional kernel is used in production.",
+    "formal_memory": "Maximum of conservative grid/sampling/Hessian construction and retained grid/sampled tables/Hessians plus complete native gradient admission, including both callback quotas. Source-owned Hessian admission counts every possible parallel point task, component list and pure-transform scratch; it is conservatively retained and quoted for LDA too. Streamed molecular gradient scratch is one MiB under inherited 32-atom/AO limits.",
+    "measured": {
+      "not_yet": "No throughput or large-system scaling claim is made."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dft/tests/ecp_gradient.rs and guards: two-step independently reconverged paired NaH LDA/GGA/hybrid/custom/open/empty-beta energies; force signs, translation, first-derivative-only functionals, worker bits, exact/short/occupied/ancestor budgets, malformed functionals, unsupported elements, invalid controls and cancellation.",
+      "Existing native ECP energies, sampled XC and molecular derivative units remain regression checks.",
+      "tests/tests/ecp_ks_gradient_jobs.rs and cli/qemicore-cli/tests/ecp_jobs/ks.rs: public/native parity, independent two-step energies, canonical composition and gradient provenance, exact admission, late cancellation, full cache replay/tampering and standalone JSON/TOML/report/worker flows.",
+      "tests/tests/ecp_ks_optimization.rs and modules: independent native trial/final parity, nonzero restricted/open/empty-beta searches and restart, constrained/custom/shift/worker behavior, complete memory/callback/cache admission and cancellation; standalone CLI JSON/TOML/report/cache/cycle-limit coverage."
+    ],
+    "benchmark_sets": {
+      "not_yet": "Licensed paired NaH fixtures establish numerical identities, not physical transferability benchmarks."
+    },
+    "deviations": {
+      "not_yet": "No external-engine deviation claim."
+    }
+  },
+  "reference_deviations": [
+    "Original Apache-2.0 native code composition; BSD-3-Clause paired data notices retained. No new dependency, script, numerical resource, imported implementation or external chemistry runtime."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The actual owned molecular XC contribution supplies both Fock and explicit nuclear response to the stationary native driver.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/ecp/gradient.rs",
+          "function": "run",
+          "literal": "Molecular::new("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/ecp/gradient.rs",
+          "function": "run",
+          "literal": "native::run(ctx, mol, basis, sites, plan.settings, spin, &term)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/ecp/gradient.rs",
+          "function": "nuclear_terms",
+          "literal": "self.xc.gradient_terms(ctx, p, self.closed)?.total()"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "Admission includes persistent molecular owners and the complete native gradient peak before grid creation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/ecp/gradient.rs",
+          "function": "work_plan",
+          "literal": "let gradient_bytes = retained_bytes + native.memory_bytes;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/ecp/gradient.rs",
+          "function": "work_plan",
+          "literal": "basis_eval::hessian_workspace_bytes(ctx, basis, energy.max_points)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/ecp/gradient.rs",
+          "function": "run",
+          "literal": "ctx.memory().check(plan.memory_bytes)?;"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,237 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Lattice model on a periodic cluster and its restricted Hartree-Fock mean field",
+    "aliases": [
+      "lattice RHF",
+      "Hubbard-Kanamori lattice model",
+      "k-space Hartree-Fock of a tight-binding model"
+    ],
+    "module_path": "qemicore_embed::lattice",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A lattice model is n real orthonormal orbitals per cell on an L1 x L2 x L3 cluster that is periodic or antiperiodic along each axis, with real hoppings t_ij(R), on-site density-density integrals U_ij = (ii|jj), on-site exchange and pair-hopping integrals J_ij = (ij|ji) = (ij|ij), and inter-site density-density integrals V_ij(R). It is written down directly (hubbard: chain, square or cubic, one or several orbitals, U, U', J, nearest-neighbour V), or imported from a qemicore_wannier model (from_model): H(R) divided by its Wigner-Seitz degeneracy and folded onto the cluster, which is the Wannier-interpolated Hamiltonian at the cluster's k points, with the model's U, J and V tables and its error terms carried along; complex hoppings are refused. supercell merges cells so that a multi-site fragment is one cell. bands diagonalises H(k) = sum_R t(R) exp(2 pi i k.R) at the cluster's momenta k_d = (m_d + s_d)/L_d (s_d = 1/2 across an antiperiodic boundary) with the native Hermitian Jacobi eigensolver, and a Gaussian-broadened density of states is formed from the levels. run is restricted Hartree-Fock with translational symmetry: the Fock blocks F(R) = t(R) + G(R) are built from the real-space density blocks D(R), the lowest N_cells n_e / 2 levels over the whole mesh are filled, D(R) is recomputed by the inverse Bloch sum and mixed linearly until its largest change is below the convergence threshold. A Fermi level that is degenerate on the mesh (gap below GAP_TOLERANCE) is an open shell and is refused, as is an electron count that is not an even whole number.",
+    "equations": [
+      {
+        "latex": "H=\\sum_{c,R}\\sum_{ij}t_{ij}(R)\\,a^\\dagger_{c,i\\sigma}a_{c+R,j\\sigma}+\\tfrac12\\sum_{pqrs}(pq|rs)\\,a^\\dagger_{p\\sigma}a^\\dagger_{r\\tau}a_{s\\tau}a_{q\\sigma},\\quad (ii|jj)=U_{ij},\\ (ij|ji)=(ij|ij)=J_{ij},\\ (i0\\,i0|jR\\,jR)=V_{ij}(R)",
+        "cites": "kanamori1963"
+      },
+      {
+        "latex": "H_{ij}(k)=\\sum_R t_{ij}(R)e^{2\\pi i k\\cdot R},\\qquad D_{ij}(R)=\\frac1N\\sum_k D_{ij}(k)e^{-2\\pi i k\\cdot R}",
+        "cites": "hubbard1963"
+      },
+      {
+        "latex": "G_{pq}(0)=\\sum_{rs}[2(pq|rs)-(pr|qs)]D_{rs}(0)+\\delta_{pq}\\,2\\sum_{R,r}V_{pr}(R)D_{rr}(0),\\qquad G_{pq}(R)=-V_{pq}(R)D_{pq}(R)",
+        "cites": "kanamori1963"
+      },
+      {
+        "latex": "E_{cell}=2\\sum_R\\sum_{pq}\\left[t(R)+\\tfrac12 G(R)\\right]_{pq}D_{pq}(R)",
+        "cites": "hubbard1963"
+      }
+    ],
+    "equation_source": "Written from the definition of the model in this repository's chemists' notation; the mean-field potential is the closed-shell Hartree-Fock contraction of the listed integrals and is established by a dense real-space Hartree-Fock on the same cluster in the unit tests, not by a lineage. No external code is transcribed."
+  },
+  "citations": [
+    {
+      "key": "hubbard1963",
+      "reference": "J. Hubbard, \"Electron correlations in narrow energy bands\", Proc. R. Soc. Lond. A 276, 238 (1963).",
+      "covers": "The one-band lattice model with nearest-neighbour hopping and on-site repulsion, and its Bloch representation."
+    },
+    {
+      "key": "kanamori1963",
+      "reference": "J. Kanamori, \"Electron Correlation and Ferromagnetism of Transition Metals\", Prog. Theor. Phys. 30, 275 (1963).",
+      "covers": "The multi-orbital on-site interaction with intra-orbital U, inter-orbital U', Hund's exchange J and pair hopping."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "convergence",
+      "summary": "Largest change of any real-space density element between two iterations at which the lattice mean field is converged.",
+      "default": "1e-10",
+      "units": "electrons (density-matrix element)",
+      "allowed_range": "positive finite",
+      "effect": "Tightening it costs iterations; loosening it leaves the Fock matrix the embeddings start from inconsistent with its density by about that amount.",
+      "code": {
+        "file": "crates/qemicore-embed/src/lattice.rs",
+        "literal": "convergence: 1e-10,"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Fock builds allowed before SCF_NO_CONV is returned; never a partially converged energy.",
+      "default": "200",
+      "units": "iterations",
+      "allowed_range": "at least 1",
+      "effect": "Raising it allows slower convergence before the refusal; it does not change a converged result.",
+      "code": {
+        "file": "crates/qemicore-embed/src/lattice.rs",
+        "literal": "max_iterations: 200,"
+      }
+    },
+    {
+      "name": "mixing",
+      "summary": "Fraction of the newly computed density taken at each iteration.",
+      "default": "0.5",
+      "units": "dimensionless",
+      "allowed_range": "(0, 1]",
+      "effect": "Smaller values damp charge sloshing between orbitals at the cost of more iterations; one is plain Roothaan iteration.",
+      "code": {
+        "file": "crates/qemicore-embed/src/lattice.rs",
+        "literal": "mixing: 0.5,"
+      }
+    },
+    {
+      "name": "GAP_TOLERANCE",
+      "summary": "Smallest gap between the highest filled and lowest empty level of the mesh, relative to max(1, largest |level|), that still counts as a closed shell.",
+      "default": "1e-8",
+      "units": "relative energy",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Below it the reference is refused as open-shell rather than filled by an arbitrary choice among degenerate levels.",
+      "code": {
+        "file": "crates/qemicore-embed/src/lattice.rs",
+        "literal": "pub const GAP_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "MAX_LATTICE_ORBITALS",
+      "summary": "Most orbitals the whole cluster may hold; the embeddings build a dense real-space density of that dimension.",
+      "default": "2048",
+      "units": "orbitals",
+      "allowed_range": "fixed implementation constant",
+      "effect": "A larger cluster is refused by name instead of allocating a dense matrix nobody admitted.",
+      "code": {
+        "file": "crates/qemicore-embed/src/lattice.rs",
+        "literal": "pub const MAX_LATTICE_ORBITALS: usize = 2048;"
+      }
+    },
+    {
+      "name": "MAX_CELL_ORBITALS",
+      "summary": "Most orbitals one cell may hold, a merged cell included.",
+      "default": "16",
+      "units": "orbitals",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Bounds the n^4 on-site integral table and the Hermitian eigenproblem at each k point.",
+      "code": {
+        "file": "crates/qemicore-embed/src/lattice.rs",
+        "literal": "pub const MAX_CELL_ORBITALS: usize = 16;"
+      }
+    },
+    {
+      "name": "SYMMETRY_TOLERANCE",
+      "summary": "Largest asymmetry accepted between a hopping or interaction table and the transpose of its reverse, relative to the largest element; also the largest imaginary part of an imported hopping.",
+      "default": "1e-8",
+      "units": "relative",
+      "allowed_range": "fixed implementation constant",
+      "effect": "A model beyond it is refused as not Hermitian, or as complex, rather than symmetrised silently.",
+      "code": {
+        "file": "crates/qemicore-embed/src/lattice.rs",
+        "literal": "pub const SYMMETRY_TOLERANCE: f64 = 1e-8;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies in whatever unit the hoppings are given in; a model imported from qemicore_wannier is in Hartree. Momenta in reciprocal fractional coordinates, lattice vectors in cells.",
+    "signs": "t_ij(R) = <i,0|h|j,R>, so a hopping amplitude t enters as -t. H(k) = sum_R t(R) exp(+2 pi i k.R). Chemists' notation for the two-electron integrals. The density is per spin, D_ij(R) = <a+_{jR} a_{i0}>.",
+    "orbital_phase_and_ordering": "Cluster orbitals are ordered cell by cell with the last axis fastest, orbital by orbital within a cell; a merged cell orders its sub-cells the same way. k points are ordered with the last axis fastest. Eigenvector phases are those of the Hermitian Jacobi solver and enter only through projectors.",
+    "normalization": "Orbitals are orthonormal by assumption; a Wannier model's functions are. The density is normalised so that 2 tr D(0) is the electron count per cell.",
+    "frozen_core": "Not applicable: every orbital of the model is in the mean field, and nothing is frozen."
+  },
+  "error_term": {
+    "budget_terms": [
+      "downfolding"
+    ],
+    "estimation": "The mean field emits no term of its own. A model imported from qemicore_wannier carries that model's typed terms (interpolation, hamiltonian.boundary, hubbard.*, screening.*, downfolding.total) unchanged on Lattice::inherited, and every embedding result repeats them; a model written down directly has none. The finite cluster is not turned into a term here: the embeddings measure it by running two sizes."
+  },
+  "validity": {
+    "domain": [
+      "Real tight-binding models with on-site density-density, exchange and pair-hopping integrals and inter-site density-density integrals, on periodic or antiperiodic clusters of up to 2048 orbitals with up to 16 per cell, at fillings that give a closed shell on the cluster."
+    ],
+    "limitations": [
+      "Restricted and translation-invariant only: no spin polarisation, no antiferromagnetic or charge-ordered solutions beyond what a merged cell with a symmetric start reaches, no smearing and no finite temperature.",
+      "Real hoppings only; a Wannier model in a complex gauge or without time-reversal symmetry is refused.",
+      "Only the integral classes listed exist: no three- or four-centre terms, and exchange between cells is the Fock term of the density-density V only.",
+      "An inter-site interaction whose vector folds onto the home cell of the chosen cluster is refused, so a cluster of one cell along an axis cannot carry V along it.",
+      "Plain linear mixing; no DIIS. A model whose Hartree-Fock oscillates needs a smaller mixing."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED for an electron count on the cluster that is not an even whole number, for a degenerate Fermi level (named open-shell, with the cluster sizes that close a half-filled chain), for more orbitals than the ceilings, and for complex hoppings. INVALID_INPUT for tables of the wrong size, non-finite elements, a repeated lattice vector, a hopping or inter-site table without its transposed reverse, an inter-site vector that folds onto the home cell, a filling outside [0, 2n] and settings out of range. SCF_NO_CONV at the iteration limit. NUMERIC for a density with an imaginary part or a non-finite energy. CANCELLED propagates."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N_k n^3) per iteration for the eigenproblems plus O(N_k n^2) per density block and O(n^4) for the on-site potential, with N_k the number of cells.",
+    "formal_memory": "O(N_k n^2) for the Bloch densities and eigenvectors; nothing scales with the square of the cluster.",
+    "measured": {
+      "not_yet": "No performance benchmark is claimed. The five integration tests and two unit tests, clusters of up to 144 cells, take a few hundredths of a second in an unoptimised build."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-embed/tests/lattice.rs: cosine bands of chain, square and cubic clusters with periodic and antiperiodic boundaries to 1e-13; norm and second moment 2 t^2 z of the density of states; closed-form Hartree-Fock energies of the half-filled one-band ring (band energy + U/4, Fermi level U/2) and of two half-filled degenerate orbitals (U/2 + U' - J/2) to 1e-10; a hand-written Wannier model with boundary degeneracies imported with bands equal to qemicore_wannier::interpolate::bands at the cluster's k points to 1e-12 on its own mesh and a finer one, interactions and error terms carried, the Hubbard reduction, and the refusal of complex hoppings; refusals of odd electron counts, open shells, non-Hermitian models, self-image interactions, oversized models and bad settings; cancellation.",
+      "crates/qemicore-embed/src/lattice.rs (unit tests): the k-space mean field equals a dense real-space Hartree-Fock of the same cluster (the crate's own closed-shell solver over an integral array written from the Hamiltonian's definition) to 1e-8 for one band with U and V, two orbitals with crystal field, U', J, V and inter-orbital hopping, and across antiperiodic boundaries in one and two dimensions; a merged cell has the same dense Hamiltonian element by element."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published benchmark set applies to a model definition and its Hartree-Fock; the references are closed forms and a dense solve of the same Hamiltonian."
+    },
+    "deviations": {
+      "not_yet": "No deviation from a reference implementation is recorded: every comparison made agrees to the tolerance stated in the tests."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "No comparison with another lattice-model code was made. The conventions that differ between codes are stated: the hopping sign, the Kanamori integrals in chemists' notation with pair hopping equal to J, and Wannier hoppings divided by the Wigner-Seitz degeneracy."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Levels come from the native Hermitian eigensolver at every k point, and an open shell is returned as such rather than filled.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/lattice.rs",
+          "function": "determinant",
+          "literal": "hermitian::eigh(ctx, &lattice.bloch(blocks, shift, *k))?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/lattice.rs",
+          "function": "determinant",
+          "literal": "return Ok(None);"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "An open shell and a complex Wannier model are refused by name.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/lattice.rs",
+          "function": "run",
+          "literal": "open_shell(lattice, \"the Fock matrix\")"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/lattice.rs",
+          "function": "real_hoppings",
+          "literal": "a Wannier model with complex hoppings"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "A downfolded model's error terms are carried onto the lattice.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/lattice.rs",
+          "function": "from_model",
+          "literal": "inherited: model.errors.clone(),"
+        }
+      ]
+    }
+  ]
+}

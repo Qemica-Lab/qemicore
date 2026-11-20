@@ -1,0 +1,278 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Stress tensor in a plane-wave basis at fixed plane-wave number",
+    "aliases": [
+      "stress theorem",
+      "Nielsen-Martin stress",
+      "cell derivative"
+    ],
+    "module_path": "qemicore_pw::stress",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "sigma = (1/Omega) dE/d(epsilon) for a homogeneous strain at fixed fractional positions, fixed plane-wave coefficients and a fixed set of integer reciprocal vectors. Six parts: kinetic, from the change of |k+G|^2; Hartree; local pseudopotential, from the volume factor and the derivative of the form factor with |G|; exchange-correlation, with the volume term, the gradient-direction term of a gradient-corrected functional and the core form-factor term; nonlocal, from the strain derivative of every projector column (the volume factor, the solid-harmonic gradient and the radial derivative); and the Ewald stress. Kinetic and nonlocal parts are accumulated per k point and spin and folded in index order. On a mesh reduced by the space group every part is averaged over the group; otherwise the tensor is returned as computed. For a functional of the kinetic-energy density the exchange-correlation part gains the strain derivative of tau at fixed coefficients: the volume factor, -delta (1/Omega) int v_tau tau, and the change of the gradient directions, -(1/Omega) int v_tau sum w f Re[d_a psi* d_b psi], accumulated per k point and spin from three transforms per band and folded in index order; a modelled core kinetic-energy density adds the form-factor term of the core density with v_tau for V_xc. For a hybrid ground state the exchange-correlation part is that of the semilocal part of the functional and a seventh part is added, the strain derivative of the exact-exchange energy at fixed coefficients (`qemicore_pw::exchange::Exchange::stress`): a volume term -delta E_x, the stretch of every pair-density wavevector K -> (1 - epsilon) K through the kernel's derivative in K^2, and, for the truncated Coulomb kernel, the change of the Spencer-Alavi radius with the supercell volume, dR_c/d(epsilon_ab) = delta_ab R_c/3; the pair densities of every occupied band with every occupied source are transformed once per band and folded in index order. The functional passed must be the one the hybrid state was computed with. For a non-collinear ground state (`qemicore_pw::noncollinear`, `run_noncollinear`) the kinetic and nonlocal parts sum both components of every spinor through the same strained projector columns (with spin-orbit coupling the L.sigma couplings are fixed numbers between columns of one atom, so the j-dependent operator is strained through its columns only); Hartree and local parts see the total charge; and the exchange-correlation part is the collinear one taken of the local-frame densities (n + s)/2 and (n - s)/2. A strain at fixed coefficients scales the charge and the magnetisation alike, hence s and both local-frame densities, and the energy the non-collinear cycle computes is the collinear grid energy of those two densities, so its strain derivative is the volume term, the gradient-direction term and the core form-factor term of that evaluation, with no term for the direction of m, whose gradient the local frame does not see. Nothing is symmetrised.",
+    "equations": [
+      {
+        "latex": "\\sigma^{kin}_{\\alpha\\beta}=-\\frac1\\Omega\\sum_{nk}w_kf_{nk}\\sum_G(k+G)_\\alpha(k+G)_\\beta|c_G|^2,\\qquad \\sigma^{H}_{\\alpha\\beta}=-\\delta_{\\alpha\\beta}\\frac{E_H}\\Omega+4\\pi\\sum_{G\\ne0}|\\rho(G)|^2\\frac{G_\\alpha G_\\beta}{G^4}",
+        "cites": "nielsen1985"
+      },
+      {
+        "latex": "\\sigma^{loc}_{\\alpha\\beta}=-\\delta_{\\alpha\\beta}\\frac{E_{loc}}\\Omega-\\frac1\\Omega\\sum_{G\\ne0}\\mathrm{Re}\\Bigl[\\rho^*(G)\\sum_ae^{-iG\\cdot\\tau_a}\\tilde v_a'(|G|)\\Bigr]\\frac{G_\\alpha G_\\beta}{|G|}",
+        "cites": "nielsen1985"
+      },
+      {
+        "latex": "\\sigma^{xc}_{\\alpha\\beta}=\\frac{\\delta_{\\alpha\\beta}}\\Omega\\Bigl[E_{xc}-\\int v_{xc}(\\rho+\\rho_c)\\Bigr]-\\frac1N\\sum_j\\sum_s\\frac{\\partial e}{\\partial(\\partial_\\alpha\\rho_s)}\\partial_\\beta\\rho_s+\\sigma^{core}_{\\alpha\\beta}",
+        "cites": "white1994"
+      },
+      {
+        "latex": "\\sigma^{\\tau}_{\\alpha\\beta}=-\\frac{\\delta_{\\alpha\\beta}}\\Omega\\int v_\\tau\\,(\\tau+\\tau_c)-\\frac1\\Omega\\int v_\\tau\\sum_{nk}w_kf_{nk}\\,\\mathrm{Re}\\bigl[\\partial_\\alpha\\psi^*_{nk}\\partial_\\beta\\psi_{nk}\\bigr]-\\frac1\\Omega\\sum_{G\\ne0}\\mathrm{Re}\\Bigl\\{v_\\tau(G)^*\\sum_ae^{-iG\\cdot\\tau_a}\\tilde t_{c,a}'(|G|)\\Bigr\\}\\frac{G_\\alpha G_\\beta}{|G|}",
+        "cites": "sun2011"
+      },
+      {
+        "latex": "\\sigma^{x}_{\\alpha\\beta}=\\frac{\\alpha}{\\Omega}\\Bigl\\{-\\delta_{\\alpha\\beta}E_x-\\frac{1}{2\\Omega N^2}\\sum_{nk}W_{nk}\\sum_{mq}w_qf_{mq}\\sum_K|P_{mq,nk}(K)|^2\\Bigl[-2\\frac{\\partial v}{\\partial K^2}K_\\alpha K_\\beta+\\delta_{\\alpha\\beta}\\frac{R_c}{3}\\frac{\\partial v}{\\partial R_c}\\Bigr]\\Bigr\\},\\quad \\tfrac{4\\pi}{3}R_c^3=N_k\\Omega",
+        "cites": "spencer2008"
+      }
+    ],
+    "equation_source": "The stress theorem and the kinetic, Hartree, local and nonlocal reciprocal-space terms are Nielsen and Martin (1985). The gradient-corrected and core-correction terms were derived here as exact derivatives of the discrete exchange-correlation sum, in the spirit of White and Bird (1994), so that the tensor is the derivative of the energy this crate computes at a fixed integer basis. The kinetic-energy-density terms were derived here as exact strain derivatives of the grid sum; Sun et al. (2011) state that their meta-GGA virial stress was tested through lattice constants and give no expression. The exact-exchange term was derived here as the exact strain derivative of the exchange energy the plane-wave engine evaluates, with the truncated kernel of Spencer and Alavi (2008) and its radius tied to the supercell volume; it is checked against finite differences of that energy."
+  },
+  "citations": [
+    {
+      "key": "nielsen1985",
+      "reference": "O. H. Nielsen and R. M. Martin, \"Quantum-mechanical theory of stress and force\", Phys. Rev. B 32, 3780 (1985).",
+      "covers": "The stress theorem and the reciprocal-space stress terms of a plane-wave pseudopotential calculation."
+    },
+    {
+      "key": "white1994",
+      "reference": "J. A. White and D. M. Bird, \"Implementation of gradient-corrected exchange-correlation potentials in Car-Parrinello total-energy calculations\", Phys. Rev. B 50, 4954 (1994).",
+      "covers": "Gradient-corrected potentials on an FFT grid that are the exact derivative of the discretised energy."
+    },
+    {
+      "key": "louie1982",
+      "reference": "S. G. Louie, S. Froyen and M. L. Cohen, \"Nonlinear ionic pseudopotentials in spin-density-functional calculations\", Phys. Rev. B 26, 1738 (1982).",
+      "covers": "The nonlinear core correction: a model core density inside the exchange-correlation functional."
+    },
+    {
+      "key": "kleinman1982",
+      "reference": "L. Kleinman and D. M. Bylander, \"Efficacious Form for Model Pseudopotentials\", Phys. Rev. Lett. 48, 1425 (1982).",
+      "covers": "The separable nonlocal pseudopotential as a sum of projectors."
+    },
+    {
+      "key": "sun2011",
+      "reference": "J. Sun, M. Marsman, G. I. Csonka, A. Ruzsinszky, P. Hao, Y.-S. Kim, G. Kresse and J. P. Perdew, \"Self-consistent meta-generalized gradient approximation within the projector-augmented-wave method\", Phys. Rev. B 84, 035117 (2011).",
+      "covers": "The self-consistent meta-GGA whose stress terms are derived here."
+    },
+    {
+      "key": "spencer2008",
+      "reference": "J. Spencer and A. Alavi, \"Efficient calculation of the exact exchange energy in periodic systems using a truncated Coulomb potential\", Phys. Rev. B 77, 193110 (2008).",
+      "covers": "The spherical truncation of the exchange interaction at the radius of the sphere of the supercell volume. Not read; the formula and the radius are taken from Sundararaman and Arias, arXiv:1302.6204, Eq. (18), and the reference from the citations of that paper and of a 2013 APS abstract."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "empty_band_weight",
+      "summary": "Bands whose weight is exactly this value are skipped in the kinetic and nonlocal sums.",
+      "default": "0.0",
+      "units": "electrons",
+      "allowed_range": "Fixed.",
+      "effect": "Unoccupied bands contribute nothing; fractional weights are kept.",
+      "code": {
+        "file": "crates/qemicore-pw/src/stress.rs",
+        "literal": "if weight == 0.0 {"
+      }
+    },
+    {
+      "name": "zero_wavevector_guard",
+      "summary": "The radial part of a projector's strain derivative is dropped at |k+G| equal to this value, where its direction is undefined and its slope vanishes.",
+      "default": "0.0",
+      "units": "inverse Bohr",
+      "allowed_range": "Fixed.",
+      "effect": "Avoids a 0/0 at the Gamma point; nothing is lost because the radial slope is proportional to |k+G|.",
+      "code": {
+        "file": "crates/qemicore-pw/src/stress.rs",
+        "literal": "let along = if length > 0.0 {"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree per cubic Bohr (1 Hartree/Bohr^3 = 29421.02 GPa).",
+    "signs": "sigma = (1/Omega) dE/d(epsilon): positive under tension. The pressure is minus one third of the trace. This matches the convention of `qemicore_pbc::ewald`.",
+    "orbital_phase_and_ordering": "Cartesian tensor indices. Fractional positions and integer reciprocal vectors are held fixed under strain.",
+    "normalization": "Per unit volume of the current cell. With smearing the derivative is of the free energy.",
+    "frozen_core": "Not applicable in the molecular sense: core electrons are not frozen orbitals but are replaced by the norm-conserving pseudopotential, and only the valence electrons its header declares are treated. Where a file carries a nonlinear core correction, its model core density enters the exchange-correlation functional only."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The stress carries no budget term. The Pulay stress, the difference between this fixed-basis derivative and the derivative at fixed cutoff, is not estimated here and vanishes only as the basis converges.",
+    "estimation": "None is made. In tests the tensor contracted with a strain agrees with a fourth-order finite difference of the energy at a fixed integer basis to better than 2e-7 Hartree per cubic Bohr (to the tenth decimal in the runs recorded)."
+  },
+  "validity": {
+    "domain": [
+      "Any converged ground state of `qemicore_pw::scf` on a fully periodic cell without a nonzero Hubbard U: local and gradient-corrected functionals, functionals of the kinetic-energy density and the hybrids of `qemicore_pw::exchange`, core correction, smearing, collinear spin, with or without space-group reduction.",
+      "Any converged ground state of `qemicore_pw::noncollinear` (`run_noncollinear`) with the LDA or GGA functional it was run with, with or without spin-orbit coupling."
+    ],
+    "limitations": [
+      "It is the derivative at a fixed set of plane waves, not at fixed cutoff. Using it to relax a cell at an unconverged cutoff gives a cell biased by the Pulay stress; no correction is applied.",
+      "No decomposition by atom. Symmetrised only with the space-group setting.",
+      "No stress for a slab (the Ewald sum has no cell derivative for an open direction and the dipole term is not differentiated) and none with a nonzero Hubbard U (the strain derivative of the atomic-orbital projectors is not implemented).",
+      "The exact-exchange term follows the minimum image of each pair-density component; where two images are equally short the energy has a kink in the strain and the first image's one-sided derivative is used, with no check against a pair density weighted there.",
+      "For a non-collinear state the stress is that of the local-frame exchange-correlation energy the cycle computes (Quantum ESPRESSO's approximation for gradient-corrected functionals, which ignores the gradient of the moment direction); a magnetic state with spin-orbit coupling has a stress only where its cycle converges (see qemicore_pw::forces)."
+    ],
+    "failure_modes": [
+      "An unconverged ground state returns INVALID_INPUT; a slab and a state with a nonzero Hubbard U return UNSUPPORTED; a functional with exact exchange for a semilocal ground state returns UNSUPPORTED.",
+      "Transform memory beyond the budget returns MEM_EXCEEDED; cancellation returns CANCELLED.",
+      "A hybrid ground state with a functional other than its own (a different exact-exchange fraction or screening) returns INVALID_INPUT.",
+      "For a non-collinear state, a hybrid or meta-GGA functional returns UNSUPPORTED (the cycle refuses both) and an unconverged state INVALID_INPUT."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N_grid N_atoms) for the form-factor terms, one exchange-correlation evaluation, and O(9 x bands x k points x N_projectors x N_pw) with a direct radial integration per projector and plane wave. A hybrid adds (occupied bands x reduced k points x spins) x (occupied states x full-mesh points) FFTs, one per pair, about half the cost of one application of the exchange operator to the occupied bands.",
+    "formal_memory": "Nine complex columns per projector per k point while that k point is processed.",
+    "measured": {
+      "not_yet": "Not timed separately; the radial derivatives are recomputed on every call."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-pw/tests/forces_stress.rs: silicon with displaced atoms, PBE with core correction, under a generic strain with a trace and a shear in every plane: analytic and fourth-order finite difference agree to the tenth decimal (3.695784e-4 Hartree per cubic Bohr); the finite difference holds the integer basis fixed through the reference lattice.",
+      "crates/qemicore-pw/tests/forces_stress.rs: fcc aluminium with Gaussian smearing under the same generic strain equals the finite difference of the free energy; the tensor is symmetric to 1e-9 without being symmetrised.",
+      "crates/qemicore-pw/tests/scf.rs: the stress is bitwise identical on 1, 2 and 8 threads.",
+      "crates/qemicore-pw/tests/symmetry.rs: every part of the stress from the irreducible wedge equals the full-mesh one to 1e-8 for diamond silicon, fcc aluminium and displaced silicon; on a shifted mesh the symmetrised tensor loses its shear. crates/qemicore-pw/tests/slab.rs and hubbard.rs: the refusals.",
+      "crates/qemicore-pw/tests/metagga.rs: under the same generic strain at fixed plane waves the SCAN stress equals the fourth-order finite difference of the energy to 2e-7 for displaced silicon with the core correction and the modelled core kinetic-energy density (observed 2e-8), for two hydrogen atoms with both electrons in one spin channel (2e-10) and, as the derivative of the free energy, for smeared aluminium with fractional occupations (below 1e-9); a functional linear in tau, whose new terms are its whole difference from SVWN, agrees in all ten printed digits; two spin channels with no moment give the unpolarised tensor, the wedge the full-mesh tensor, and 1, 2 and 8 threads the same bits.",
+      "crates/qemicore-pw/src/exchange/tests.rs: the exact-exchange strain derivative at fixed coefficients equals a fourth-order finite difference of the exchange energy to 1e-8 relative on a skewed cell with a time-reversal partner in its mesh, for the truncated kernel (radius following the volume) and the screened one; a truncated kernel frozen at the unstrained radius gives a derivative about half as large, so the radius term is tested; the kernel slopes equal difference quotients of the kernels.",
+      "crates/qemicore-pw/tests/hybrid_derivatives.rs: the PBE0 stress of H2 off-centre in a 6 Bohr box at 3 Ha (Gamma), contracted with the generic strain, equals the fourth-order finite difference of the PBE0 energy at fixed plane waves (asserted to 2e-8, observed 1e-12 Hartree per cubic Bohr; the exact-exchange part is 80 % of the contraction); ignored by default (37 s in debug), the same for displaced silicon at Gamma and 2.2 Ha (observed 3e-11, exact exchange 0.00029 of -0.00031); the semilocal functional is refused for a hybrid state; 1, 2 and 3 threads give the same bits.",
+      "crates/qemicore-pw/tests/noncollinear_derivatives.rs: NH2 with a tilted moment (PBE in the local frame, nitrogen's core correction) in an oblique 6 Bohr box at 3 Ha, contracted with a generic strain, equals a second-order central difference of the energy at a fixed integer basis at a strain step of 1e-4 (asserted to 2e-7, observed 6e-9 Hartree per cubic Bohr).",
+      "crates/qemicore-pw/tests/noncollinear_derivatives.rs: hydrogen chloride with spin-orbit coupling in the same box, the same check (observed 1e-9), the nonlocal part nonzero.",
+      "crates/qemicore-pw/tests/noncollinear_derivatives.rs: NH2 with its moment along z gives the stress of the collinear doublet to 1e-11 Hartree per cubic Bohr, exchange-correlation part included; (ignored, about 90 s debug) the tilted antiparallel hydrogen pair against a fourth-order difference. Spinor stress is bitwise identical on 1 and 3 threads."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No stress benchmark is run and no equilibrium volume has been located from the pressure."
+    },
+    "deviations": {
+      "not_yet": "No comparison with another code's stress is recorded."
+    }
+  },
+  "reference_deviations": [
+    "Production codes usually report stress at fixed cutoff with or without a Pulay correction; this one reports the fixed-basis derivative and says so."
+  ],
+  "claims": [
+    {
+      "field": "validity.failure_modes",
+      "statement": "An unconverged ground state is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/stress.rs",
+          "function": "run",
+          "literal": "require_converged(ground, \"stresses\")?"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The gradient-direction term comes from the same exchange-correlation evaluation as the potential.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/stress.rs",
+          "function": "run",
+          "literal": "let mut exchange = evaluated.gradient_stress;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The ion-ion part is the Ewald stress computed with the system.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/stress.rs",
+          "function": "run",
+          "literal": "let ewald = system.ions.stress;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A slab and a state with a nonzero U are refused before any term is evaluated.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/stress.rs",
+          "function": "run",
+          "literal": "if system.slab.is_some() {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/stress.rs",
+          "function": "run",
+          "literal": "if ground.hubbard_potential.is_some() {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The gradient-direction term of tau is accumulated per k point and spin by the kinetic module.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/stress.rs",
+          "function": "run",
+          "literal": "kinetic::potential_stress("
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The exact-exchange stress carries the volume dependence of the truncation radius.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/exchange.rs",
+          "function": "strain_derivative",
+          "literal": "value += power - radius / 3.0 * swell;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A hybrid ground state needs the functional it was computed with.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/stress.rs",
+          "function": "same_hybrid",
+          "literal": "hybrid.fraction.to_bits() == report.fraction.to_bits()"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The non-collinear exchange-correlation stress is the collinear evaluation of the local-frame densities.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/stress.rs",
+          "function": "run_noncollinear",
+          "literal": "let spins = crate::noncollinear::frame::local_densities(&ground.density, &signed);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Both spinor components are strained through the same projector columns with the coefficients of V_nl psi.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/stress.rs",
+          "function": "spinor_kinetic_and_nonlocal",
+          "literal": "crate::noncollinear::spinor::nonlocal_coefficients(block, orbit, up, down);"
+        }
+      ]
+    }
+  ]
+}

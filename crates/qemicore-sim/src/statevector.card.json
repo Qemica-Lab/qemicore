@@ -1,0 +1,275 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Dense statevector simulator",
+    "aliases": [
+      "statevector",
+      "state-vector simulator",
+      "Schrodinger simulator"
+    ],
+    "module_path": "qemicore_sim::statevector",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The state of n qubits is held as all 2^n complex amplitudes and each instruction of a qemicore_qir circuit is applied to it exactly, to rounding. A gate on target qubit t pairs amplitude i (bit t clear) with amplitude i + 2^t and replaces the pair by the gate's 2x2 matrix applied to it; controls restrict this to indices whose control bits are set. Each kernel shape (dense 2x2, diagonal, phase on one half, exchange) is a type whose pair update is inlined into a sweep compiled once per shape. The array is cut into chunks_exact blocks of 2^(t+1) amplitudes; from t = 2 up a block's two halves are zipped, and at t = 0 and t = 1 the blocks are walked as fixed-size arrays. No loop carries a bounds check. A measurement sums the squared weight of each outcome, draws once from the seeded stream, zeroes the half not observed and rescales the other so the squared norm is unchanged. Reset is a measurement followed by X when it read 1. The circuit's global phase is applied at the end. There are no SIMD intrinsics (the workspace forbids unsafe and stable Rust has no portable vector type), and whether the compiler vectorises the kernels was checked on aarch64-apple-darwin in the release profile: it does not. The emitted assembly holds no two-wide f64 arithmetic in any kernel; the interleaved complex products compile to unrolled scalar fmul/fadd, and two rewritings meant to coax the vectoriser (a lane-pair product and a four-amplitude de-interleaved form) were tried, still compiled to scalar code, and were removed.",
+    "equations": [
+      {
+        "latex": "\\begin{pmatrix}\\psi'_{i}\\\\ \\psi'_{i+2^t}\\end{pmatrix} = \\begin{pmatrix}u_{00}&u_{01}\\\\u_{10}&u_{11}\\end{pmatrix}\\begin{pmatrix}\\psi_{i}\\\\ \\psi_{i+2^t}\\end{pmatrix},\\qquad i \\wedge 2^t = 0,\\ i \\wedge c = c",
+        "cites": "nielsen2000"
+      },
+      {
+        "latex": "p_b = \\sum_{i:\\, i_q = b} |\\psi_i|^2,\\qquad \\text{outcome } 1 \\iff r\\,(p_0+p_1) < p_1,\\qquad \\psi \\to \\sqrt{\\tfrac{p_0+p_1}{p_b}}\\;\\Pi_b\\psi",
+        "cites": "nielsen2000"
+      },
+      {
+        "latex": "\\langle P\\rangle = i^{\\,n_Y}\\sum_i (-1)^{|i\\wedge z|}\\;\\overline{\\psi_{i\\oplus x}}\\;\\psi_i",
+        "cites": "nielsen2000"
+      }
+    ],
+    "equation_source": "The pairwise update and the measurement rule are the standard ones (Nielsen and Chuang, chapters 2 and 4) written for this crate's bit order. The rescaling by sqrt((p0+p1)/p_b) rather than 1/sqrt(p_b) is this implementation's choice: it leaves the squared norm where rounding has put it instead of resetting it to one. The Pauli expectation is the symplectic form of qemicore_ops::PauliString::apply_basis."
+  },
+  "citations": [
+    {
+      "key": "nielsen2000",
+      "reference": "M. A. Nielsen and I. L. Chuang, \"Quantum Computation and Quantum Information\", Cambridge University Press, 2000.",
+      "covers": "The circuit model, the projective measurement postulate and the gate definitions. The conventions that differ between texts - bit order, the sign and half-angle of rotations, the phase gate - are fixed by qemicore_qir::circuit and restated on this card, not taken from the book."
+    },
+    {
+      "key": "steele2014",
+      "reference": "G. L. Steele Jr., D. Lea and C. H. Flood, \"Fast splittable pseudorandom number generators\", Proceedings of the 2014 ACM International Conference on Object Oriented Programming Systems Languages and Applications (OOPSLA '14), 2014.",
+      "covers": "The SplitMix64 generator the measurement stream is drawn from (crates/qemicore-sim/src/rng.rs). The implementation is checked against the reference stream for seed 1234567 in rng.rs. It does not cover the draw discipline - one draw per Measure and per Reset whether or not the outcome was random - which is this crate's own rule."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "parallel_threshold_qubits",
+      "summary": "Registers of at least this many qubits apply gates through rayon; smaller ones run serially, where the task overhead would exceed the work.",
+      "default": "16",
+      "units": "qubits",
+      "allowed_range": "any usize; usize::MAX forces the serial path and 0 the parallel one",
+      "effect": "Changes wall-clock only. The amplitudes, the outcomes and every reduction are bitwise the same on either path, which the thread-identity test checks.",
+      "code": {
+        "file": "crates/qemicore-sim/src/statevector.rs",
+        "literal": "pub const PARALLEL_THRESHOLD_QUBITS: usize = 16;"
+      }
+    },
+    {
+      "name": "grain",
+      "summary": "Amplitudes per parallel task and per partial sum of a reduction. A constant, never derived from the thread count, because it fixes the order in which a reduction adds.",
+      "default": "1 << 12",
+      "units": "amplitudes",
+      "allowed_range": "not adjustable at run time",
+      "effect": "A larger grain means fewer, longer tasks. Changing it would change the last bits of every probability and expectation value, on every machine alike.",
+      "code": {
+        "file": "crates/qemicore-sim/src/statevector.rs",
+        "literal": "const GRAIN: usize = 1 << 12;"
+      }
+    },
+    {
+      "name": "max_qubits",
+      "summary": "The largest register the backend will allocate.",
+      "default": "30",
+      "units": "qubits",
+      "allowed_range": "0 to 30",
+      "effect": "Each qubit doubles memory and time: 30 qubits is 16 GiB of amplitudes. The memory budget of the context usually refuses first.",
+      "code": {
+        "file": "crates/qemicore-sim/src/statevector.rs",
+        "literal": "pub const MAX_QUBITS: usize = 30;"
+      }
+    },
+    {
+      "name": "norm_tolerance",
+      "summary": "How far the squared norm of caller-supplied amplitudes may be from one before from_amplitudes refuses them.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "not adjustable",
+      "effect": "The vector is refused, never rescaled, so this bounds the norm error a caller can introduce.",
+      "code": {
+        "file": "crates/qemicore-sim/src/statevector.rs",
+        "literal": "pub const NORM_TOLERANCE: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "seed",
+      "summary": "Seed of the measurement stream. None takes the seed of the execution context.",
+      "default": "None",
+      "units": "dimensionless",
+      "allowed_range": "any u64",
+      "effect": "Selects the measurement trajectory. The same seed gives the same outcomes at every thread count and on the stabilizer and matrix-product backends.",
+      "code": {
+        "file": "crates/qemicore-sim/src/statevector.rs",
+        "literal": "seed: None,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Amplitudes are dimensionless complex numbers; angles are radians; probabilities are fractions of the stored squared norm.",
+    "signs": "Rotations are exp(-i theta P / 2). Phase(theta) is diag(1, e^{i theta}) and differs from Rz(theta) by the global phase e^{i theta / 2}, which the circuit carries and this backend applies. A measurement outcome true is the bit 1, the eigenvalue -1 of Z. An inner product conjugates its left argument.",
+    "orbital_phase_and_ordering": "Not applicable in the molecular sense: there are no orbitals here. The ordering that matters is of qubits: qubit j is bit j of a basis-state index, least significant first, the convention of qemicore_ops and qemicore_qir, so a Pauli sum and a circuit over one register agree without relabelling.",
+    "normalization": "A state built here has unit norm to rounding. Collapse rescales the surviving half so the squared norm equals what it was before the measurement, so rounding drift is preserved and visible rather than repaired. Expectation values are the bilinear form of the stored amplitudes and are not divided by the squared norm. Caller-supplied amplitudes further than 1e-10 from unit norm are refused.",
+    "frozen_core": "Not applicable. Frozen core is a choice made when a Hamiltonian is built; a simulator executes the circuit it is given and never sees orbitals. The field is here because the card schema requires it of every method."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The simulator is exact to floating-point rounding and makes no approximation that an energy interval could describe. It emits amplitudes, outcomes and expectation values, not an energy with an uncertainty; the sampling error of an estimate built from its shots belongs to whoever builds the estimate.",
+    "estimation": "No error term is estimated. Rounding error is observed, not modelled: every gate is checked against the same operator applied as a Pauli sum by qemicore_ops to 1e-14 on four qubits and 1e-13 on fourteen."
+  },
+  "validity": {
+    "domain": [
+      "Any circuit over the logical gate set of qemicore_qir on at most 30 qubits, including mid-circuit measurement, reset and gates conditioned on one classical bit.",
+      "Reference results for validating the other backends: the stabilizer and matrix-product simulators are checked against this one."
+    ],
+    "limitations": [
+      "Memory and time are exponential in the qubit count: sixteen bytes times 2^n. There is no distributed or out-of-core path.",
+      "No GPU path. An optional cuda feature (cudarc, cuBLAS, cuTENSOR, cuQuantum) is not implemented: it needs an external dependency and hardware this build does not have.",
+      "Scalar kernels: no intrinsics, and the compiler was checked not to vectorise them on aarch64 (see theory). No gate fusion and no cache blocking. At 20 qubits (16 MiB) the default thread pool adds little or nothing over one thread for most kernels in the measurements taken, which were on a loaded machine.",
+      "One trajectory per run. A circuit with mid-circuit measurement must be run once per seed to sample its outcome distribution; sample() draws only from the final state.",
+      "Noiseless. There is no noise channel and no density matrix."
+    ],
+    "failure_modes": [
+      "More than 30 qubits: refused as Unsupported before anything is allocated.",
+      "Amplitudes that do not fit the memory budget of the context: refused as MemoryExceeded with the byte count.",
+      "A measurement of a state with zero or non-finite norm: refused as Numeric rather than dividing by zero.",
+      "Cancellation: checked before every instruction and returned as Cancelled."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(2^n) per gate, per measurement and per Pauli-string expectation value; O(2^n + shots log 2^n) to sample.",
+    "formal_memory": "16 * 2^n bytes for the state; 8 * 2^n more while sampling.",
+    "measured": [
+      "Release build, crates/qemicore-sim/examples/gate_throughput.rs, 20 qubits, Apple M4 Pro (14 threads) with other builds running (load average 12 to 20): serial path H 1.6e3, Rz 2.8e3, T 5.4e3, X 3.9e3, Cx 5.4e3 gates/s (1.7 to 5.7 G amplitudes/s); 3.1e3 gates/s for the five in equal numbers. H by target: 1.3e3 at target 0, 1.6e3 to 1.7e3 from target 1 up.",
+      "The default pool on the same run: H 2.9e3, Rz 3.2e3, T 3.4e3, X 3.2e3, Cx 3.9e3 gates/s - no consistent gain at 20 qubits on that loaded machine; repeated runs under heavier load varied by a factor of two either way. No thread-scaling curve has been taken on an idle machine.",
+      "Against the kernels before this revision, the two binaries alternated twice on the same machine at load average 12: serial H 1.57e3 -> 1.63e3 (about the same), Rz 2.37e3 -> 2.84e3, T 4.07e3 -> 5.28e3, X 3.02e3 -> 4.10e3 gates/s. Cx is not compared: it was timed with a different control and target then.",
+      "Debug test suite: the 22-qubit closed-form test takes about 3.6 s and 72 MB peak resident memory; 24 qubits (256 MiB of amplitudes) was not attempted under the 300 MB test budget."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-sim/tests/statevector.rs: every_gate_matches_its_pauli_sum_on_every_operand_placement - all 20 gates on every ordered operand tuple of 4 qubits against the gate written as a Pauli sum and applied by qemicore_ops::PauliSum::apply, serial and parallel paths.",
+      "crates/qemicore-sim/tests/statevector.rs: gates_match_their_pauli_sums_across_grain_boundaries - the same on 14 qubits with operands on both sides of the grain boundary, and serial equal to parallel bit for bit.",
+      "crates/qemicore-sim/tests/statevector.rs: bell_ghz_and_w_states_have_their_closed_form_amplitudes and the_fourier_transform_of_a_basis_state_is_a_plane_wave - closed forms.",
+      "crates/qemicore-sim/tests/statevector.rs: pauli_rotation_circuits_match_the_pauli_algebra_and_exact_evolution - exp(-i theta P / 2) circuits against cos - i sin P and against qemicore_ops::fock::evolve_exact.",
+      "crates/qemicore-sim/tests/statevector.rs: expectation_values_match_qemicore_ops - against PauliSum::apply, fock::expectation and PauliSum::to_matrix.",
+      "crates/qemicore-sim/tests/statevector.rs: measurement_follows_the_born_rule_and_collapses, teleportation_delivers_the_state_on_every_branch, sampling_draws_from_the_born_distribution_and_is_reproducible.",
+      "crates/qemicore-sim/tests/statevector.rs: results_are_bitwise_identical_at_every_thread_count - 16 qubits on 1, 2 and 8 threads and the serial path.",
+      "crates/qemicore-sim/tests/statevector.rs: the_ceiling_the_budget_and_cancellation_are_enforced and malformed_input_is_refused.",
+      "crates/qemicore-sim/src/statevector/shard.rs: two_halves_are_the_whole_update - the lowering, kernels and half-pair updates re-exposed for a register held in pieces (qemicore_dist's sharded statevector): a five-qubit register split by its top qubit, with Ry, CX, T, CY, Rz and CCX on that qubit applied as two halves, equals apply_gate bit for bit.",
+      "crates/qemicore-sim/tests/statevector.rs: a_twenty_two_qubit_register_matches_its_closed_form - 22 qubits (64 MiB): Ry on every qubit, Cz between q and q + 11, Cx from 21 - q onto q, T and Rz, every one of the 2^22 amplitudes against its product closed form to 1e-14."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for simulators in this repository. Cross-simulator checks (QuEST, cuQuantum) need those engines, which this build does not bind."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external simulator has been run. Agreement is established against qemicore_ops only, which shares the bit-order convention and none of the code."
+    }
+  },
+  "reference_deviations": [
+    "Qubit 0 is the least significant bit of the basis-state index. Qiskit uses the same order; Cirq and most textbooks print qubit 0 leftmost, as the most significant.",
+    "Collapse preserves the pre-measurement squared norm instead of renormalising to exactly one, so the norm of a long run carries its rounding drift.",
+    "Reset consumes a random draw even when the qubit was already in a definite state, so that the stream position depends only on the instruction count."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "There are no vector intrinsics in the kernel: vectorisation is left to the compiler.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-sim/src/statevector.rs",
+          "literal": "std::arch"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-sim/src/statevector.rs",
+          "literal": "core::arch"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-sim/src/statevector.rs",
+          "literal": "target_feature"
+        }
+      ]
+    },
+    {
+      "field": "parameters.grain",
+      "statement": "Reductions are computed as one partial per fixed grain, collected in grain order and folded serially, so they do not depend on the thread count.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-sim/src/statevector.rs",
+          "literal": "fn per_grain<T: Send>"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/statevector.rs",
+          "function": "norm_squared",
+          "literal": ".fold(0.0, |acc, x| acc + x)"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "Collapse rescales by the square root of the total weight over the kept weight, preserving the squared norm.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/statevector.rs",
+          "function": "collapse",
+          "literal": "(total / kept).sqrt()"
+        }
+      ]
+    },
+    {
+      "field": "reference_deviations",
+      "statement": "A measurement draws once before looking at the state, so the draw is consumed whether or not the outcome was certain.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/statevector.rs",
+          "function": "measure",
+          "literal": "let draw = rng.next_f64();"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/statevector.rs",
+          "function": "reset",
+          "literal": "let outcome = self.measure(qubit, rng)?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "The qubit ceiling is checked, and the amplitudes admitted against the budget, before the array is allocated.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/statevector.rs",
+          "function": "dimension",
+          "literal": "if qubits > MAX_QUBITS {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/statevector.rs",
+          "function": "basis",
+          "literal": "admit(ctx, bytes_of(dim, size_of::<Complex>()))?;"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "The circuit's global phase is applied to the returned amplitudes.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/statevector.rs",
+          "function": "evolve",
+          "literal": "state.apply_global_phase(circuit.global_phase())?;"
+        }
+      ]
+    }
+  ]
+}

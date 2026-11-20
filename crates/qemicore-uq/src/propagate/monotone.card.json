@@ -1,0 +1,129 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Exact interval propagation through a monotone map by endpoint mapping",
+    "aliases": [
+      "endpoint mapping",
+      "Boltzmann-factor interval"
+    ],
+    "module_path": "qemicore_uq::propagate::monotone",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A quantity propagated by the linear route is mapped through a function the caller declares increasing or decreasing. The output interval is the image of the argument's two endpoints, reported with both sides because it is asymmetric about the mapped value. The declared direction is checked at the endpoints, the centre and 64 evenly spaced interior probes, and any contradiction is refused. Each source's share of an output side is its Euler share of the argument side that maps onto it; each contribution also records the image of that source's interval alone. A named helper applies prefactor*exp(-E/kT).",
+    "equations": [
+      {
+        "latex": "f\\ \\text{monotone on}\\ [x-m,\\,x+p]\\ \\Rightarrow\\ f([x-m,\\,x+p])=[\\min(f(x-m),f(x+p)),\\ \\max(f(x-m),f(x+p))]",
+        "cites": "moore_1966"
+      },
+      {
+        "latex": "k=A\\,e^{-E/k_BT}:\\quad k_{\\mathrm{upper}}/k=e^{m/k_BT},\\qquad k/k_{\\mathrm{lower}}=e^{p/k_BT}",
+        "cites": "qemicore_propagation_derivation"
+      }
+    ],
+    "equation_source": "Endpoint images of a monotone function are elementary interval analysis; the inheritance of the dominant-term report through the map is a Qemicore convention stated in the module documentation."
+  },
+  "citations": [
+    {
+      "key": "moore_1966",
+      "reference": "R. E. Moore, Interval Analysis, Prentice-Hall, Englewood Cliffs, 1966.",
+      "covers": "The image of an interval under a monotone function is the interval of the endpoint images; dependency between occurrences of one variable must be tracked for sharp enclosures."
+    },
+    {
+      "key": "qemicore_propagation_derivation",
+      "reference": "Qemicore native derivation, module documentation of crates/qemicore-uq/src/propagate.rs and its submodules, 2026-10-13.",
+      "covers": "Signed per-identity source model, coherent combination of shared sources, composition through the schema Budget total, Euler-share dominant-term report and its inheritance through a monotone map."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "PROBES",
+      "summary": "Interior points at which the declared direction is checked.",
+      "default": "64",
+      "units": "integer",
+      "allowed_range": "Fixed.",
+      "effect": "A map that reverses between two adjacent probes is not detected; the probe is evidence of monotonicity, not proof.",
+      "code": {
+        "file": "crates/qemicore-uq/src/propagate/monotone.rs",
+        "literal": "pub const PROBES: usize = 64;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "The argument and its interval are in the argument's unit; the output and its interval are in the unit the map returns. For the Boltzmann helper the energy and kT share one unit.",
+    "signs": "A source carries two signed deviations, at its upper and at its lower extreme; intervals are reported as non-negative minus and plus magnitudes about the value.",
+    "orbital_phase_and_ordering": "No orbitals. Sources keep order of first appearance; the dominant-term report is sorted by fraction, largest first, ties in declaration order.",
+    "normalization": "Side shares sum to one on each side of nonzero width; fractions sum to one whenever the interval has nonzero width and the budget is complete.",
+    "frozen_core": "Not applicable: no electronic structure is evaluated here."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Propagation creates no error term of its own: it carries the caller's typed terms to another quantity and reports which of them dominates.",
+    "estimation": "No term is estimated. Given a genuinely monotone map the interval is exact; the argument's interval is whatever the linear route composed."
+  },
+  "validity": {
+    "domain": [
+      "A quantity from the linear route with a complete or incomplete budget, and a map that is finite and monotone in the declared direction across the argument's interval."
+    ],
+    "limitations": [
+      "Monotonicity is declared and probed, not proven.",
+      "The result cannot be chained into a further propagation: per-source effects are not jointly exact after a nonlinear map. Compose the maps instead.",
+      "Own-effect intervals of the contributions do not sum to the total under a convex or concave map; the fractions do."
+    ],
+    "failure_modes": [
+      "An argument from another route, a non-finite map value, a probe contradicting the declared direction, a non-positive kT or prefactor and cancellation return errors."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(64 + number of sources) evaluations of the map.",
+    "formal_memory": "O(number of sources).",
+    "measured": {
+      "not_yet": "No production timing is claimed; inputs are a handful of species and terms."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-uq/src/propagate/monotone.rs unit tests: exact endpoint images in both directions, refusal of a turning map and of a wrong declared direction, non-finite maps, chaining refusal, incomplete budgets.",
+      "crates/qemicore-uq/tests/propagate_exact.rs: the factors 5.4 and 29 for +-1 and +-2 kcal/mol at 298.15 K and 298 K computed from SI constants in the test, and seeded Monte-Carlo samples never leaving the mapped interval while reaching both endpoints."
+    ],
+    "benchmark_sets": {
+      "not_yet": "Propagation is arithmetic on supplied terms; no chemical benchmark set applies to it."
+    },
+    "deviations": {
+      "not_yet": "No measured coverage on real chemical error terms; coverage is tested on synthetic independent terms only."
+    }
+  },
+  "reference_deviations": [
+    "PySCF, ORCA and Gaussian report no propagated interval on a derived answer; there is no reference behaviour to deviate from."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The declared direction is probed and a contradiction is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-uq/src/propagate/monotone.rs",
+          "function": "run",
+          "literal": "return Err(not_monotone(label, direction, x));"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Only a linear-route quantity may be mapped.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-uq/src/propagate/monotone.rs",
+          "function": "run",
+          "literal": "argument.route != Route::Linear"
+        }
+      ]
+    }
+  ]
+}

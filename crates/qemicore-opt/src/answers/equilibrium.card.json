@@ -1,0 +1,146 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Equilibrium constants, van 't Hoff dependence and Boltzmann populations",
+    "aliases": [
+      "equilibrium constant",
+      "K_p and K_c",
+      "conformer populations"
+    ],
+    "module_path": "qemicore_opt::answers::equilibrium",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "For a stoichiometry with signed integer coefficients and one record per species at a common temperature, the reaction free energy, enthalpy and entropy are the coefficient-weighted sums, with the free energy's error sources combined linearly (shared identities cancelling). The thermodynamic constant K = exp(-DeltaG/k_B T) refers each species to its own stated standard state; K_c multiplies it by the product of the standard concentrations to the coefficients, and K_p by the product of the standard pressures in bar when every species is a gas. Intervals are mapped through the exponential by its endpoints. The van 't Hoff slope is reported and a helper extrapolates K at constant reaction enthalpy. Populations of conformers are Boltzmann weights with degeneracies; their intervals are first order, with an analytic gradient and a rigorous bound on the second-order remainder.",
+    "equations": [
+      {
+        "latex": "\\Delta G^\\circ=\\sum_i\\nu_iG_i^\\circ,\\qquad K=e^{-\\Delta G^\\circ/k_BT},\\qquad K_c=K\\prod_i(c_i^\\circ)^{\\nu_i},\\qquad K_p=K\\prod_i(p_i^\\circ)^{\\nu_i}",
+        "cites": "mcquarrie_1976"
+      },
+      {
+        "latex": "\\frac{d\\ln K}{dT}=\\frac{\\Delta H^\\circ}{k_BT^2},\\qquad p_i=\\frac{g_ie^{-G_i/k_BT}}{\\sum_jg_je^{-G_j/k_BT}},\\qquad \\frac{\\partial p_i}{\\partial G_j}=-\\frac{p_i(\\delta_{ij}-p_j)}{k_BT}",
+        "cites": "mcquarrie_1976"
+      },
+      {
+        "latex": "\\left|\\frac{\\partial^2p_i}{\\partial G_j\\partial G_k}\\right|\\le\\frac{1}{4(k_BT)^2}",
+        "cites": "qemicore_answers_derivation_equilibrium"
+      }
+    ],
+    "equation_source": "Textbook statistical thermodynamics; the standard-state bookkeeping per species and the curvature bound on a population are written out in the module documentation."
+  },
+  "citations": [
+    {
+      "key": "mcquarrie_1976",
+      "reference": "D. A. McQuarrie, Statistical Mechanics, Harper and Row, New York, 1976.",
+      "covers": "Equilibrium constants from standard free energies and partition functions, K_p and K_c, the van 't Hoff relation, Boltzmann populations, the Sackur-Tetrode entropy and ideal Fermi-Dirac gases."
+    },
+    {
+      "key": "qemicore_answers_derivation_equilibrium",
+      "reference": "Qemicore native derivation, module documentation of crates/qemicore-opt/src/answers/equilibrium.rs, 2026-10-14.",
+      "covers": "Per-species standard-state factors for K_c and K_p, and the bound on every second derivative of a Boltzmann population."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "CURVATURE_BOUND",
+      "summary": "Bound on every second derivative of a population, in units of 1/(k_B T)^2.",
+      "default": "0.25",
+      "units": "1/(k_B T)^2",
+      "allowed_range": "Fixed; follows from p_i p_j <= 1/4.",
+      "effect": "Makes the reported second-order remainder of a population's interval a rigorous bound.",
+      "code": {
+        "file": "crates/qemicore-opt/src/answers/equilibrium.rs",
+        "literal": "pub const CURVATURE_BOUND: f64 = 0.25;"
+      }
+    },
+    {
+      "name": "CONDITION_TOLERANCE",
+      "summary": "Relative agreement required of the species' temperatures.",
+      "default": "1e-9",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "Records at different temperatures are refused rather than combined.",
+      "code": {
+        "file": "crates/qemicore-opt/src/answers.rs",
+        "literal": "pub const CONDITION_TOLERANCE: f64 = 1e-9;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies in Hartree per molecule, entropy in Hartree/K, temperature in Kelvin. K is dimensionless; K_c is in (mol/L)^(sum of coefficients); K_p is in bar^(sum of coefficients). Populations are fractions.",
+    "signs": "Products have positive coefficients and reactants negative. Intervals on constants are asymmetric and reported as minus and plus.",
+    "orbital_phase_and_ordering": "No orbitals. Species and error sources keep the order they were supplied in; the dominant-term report is sorted by fraction, largest first.",
+    "normalization": "K refers each species to the standard state its record states; the list is repeated on the result. Populations sum to one; their first-order intervals are not clipped to [0, 1].",
+    "frozen_core": "Not applicable: no electronic structure is evaluated; energies arrive as plain data."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The relation adds no error term of its own to the budget: it propagates the terms supplied on its input free energies and reports which dominates. Model error of the relation itself (see limitations) is not estimated.",
+    "estimation": "Intervals on the constants are exact for the stated sources. Population intervals are first-order estimates with a bounded remainder."
+  },
+  "validity": {
+    "domain": [
+      "Any stoichiometry with at least one reactant and one product, each species once, all records at one temperature; ideal gases and ideal solutions. Up to 64 conformers for populations."
+    ],
+    "limitations": [
+      "Ideal behaviour throughout: activity and fugacity coefficients are one.",
+      "The van 't Hoff extrapolation holds the reaction enthalpy constant and carries no interval.",
+      "Population intervals are first-order; the remainder bound says by how much they may be exceeded.",
+      "Conformer free energies must share one standard state; this is not checked, since only plain energies are supplied."
+    ],
+    "failure_modes": [
+      "A zero coefficient, a reaction without both sides, a duplicated species, records at different temperatures, malformed records, a zero degeneracy, an overflowing constant, more than 64 conformers and cancellation return errors."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(species x sources) for a constant; O(n^2) for the populations of n conformers.",
+    "formal_memory": "O(species x sources).",
+    "measured": {
+      "not_yet": "No production timing is claimed; every call is arithmetic on a handful of records."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/tests/answers_equilibrium.rs: K against exp(-DeltaG/RT) from SI constants; K_p and K_c against the ideal-gas law at one bar and one atmosphere, and against records explicitly converted to 1 M; the van 't Hoff slope against a central difference of constants built from fresh thermo records; closure of a three-step cycle in value and interval; two- and three-state populations by hand, the first-order interval against the exact two-state interval within the reported bound, and cancellation of a common error; refusals."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No experimental or computed chemical benchmark set is run through this relation; the inputs of the end-to-end tests are synthetic and labelled so."
+    },
+    "deviations": {
+      "not_yet": "No comparison with measured equilibrium constants."
+    }
+  },
+  "reference_deviations": [
+    "Quantum chemistry programs report reaction free energies at their default standard state (often 1 atm) and leave K_p versus K_c to the user; here each record carries its standard state and both constants are derived from it."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The constants' intervals are the free energy's carried through the exponential by endpoint mapping.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/answers/equilibrium.rs",
+          "function": "run",
+          "literal": "monotone::boltzmann(ctx, \"K\", &free_energy, kt, 1.0)?"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Population intervals use the first-order route with a supplied curvature bound.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/answers/equilibrium.rs",
+          "function": "populations",
+          "literal": "curvature_bound: Some(CURVATURE_BOUND / (kt * kt)),"
+        }
+      ]
+    }
+  ]
+}

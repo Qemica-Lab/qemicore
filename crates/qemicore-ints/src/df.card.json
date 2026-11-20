@@ -1,0 +1,151 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Density fitting of the two-electron integrals in the Coulomb metric",
+    "aliases": ["DF", "RI", "resolution of the identity"],
+    "module_path": "qemicore_ints::df",
+    "entry_points": ["fit()"],
+    "version_introduced": "0.0.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Every orbital product mu nu is expanded in a fixed auxiliary basis by minimizing the Coulomb self-repulsion of the fitting error. fit() evaluates the two-centre metric (P|Q) with the native kernel; diagonalizes it; discards eigen-directions whose eigenvalue is at or below METRIC_THRESHOLD times the largest diagonal element of the metric; and then evaluates the three-centre integrals (mu nu|P) a slab of orbital pairs at a time, contracting each slab with the canonical inverse square root U d^(-1/2) of what remains and scattering it into the tensor before the next slab is computed, so the unfitted integrals are never held whole. The three-centre integrals come from a kernel of their own (backend/native/mcmurchie_davidson/three_centre.rs): the Hermite expansion of an orbital shell pair, with normalization and the spherical transform folded in, is built once and reused for every auxiliary shell and for every member pair of a generally contracted family; the expansion of each auxiliary shell is built once per fit; and a block is two small products around one Hermite Coulomb table. A shell-pair by auxiliary-shell block whose Schwarz bound is at or below PAIR_NEGLECT is left zero. The result is a three-index tensor B, retained directions x nbf^2, whose product with itself is the fitted four-index integral. fit_packed() is the same fit into triangular pair storage, retained directions x nbf(nbf+1)/2, which unpacks to fit()'s tensor bit for bit. The retained index is a metric eigen-direction, not an auxiliary function. The counts of auxiliary functions offered and directions retained are both returned.",
+    "equations": [
+      {"latex": "\\mu\\nu\\approx\\sum_{P}c^{\\mu\\nu}_{P}\\,P,\\qquad c^{\\mu\\nu}=\\arg\\min_{c}\\Big(\\mu\\nu-\\sum_{P}c_{P}P\\,\\Big|\\,\\mu\\nu-\\sum_{P}c_{P}P\\Big)", "cites": "whitten1973"},
+      {"latex": "(\\mu\\nu|\\lambda\\sigma)\\approx\\sum_{PQ}(\\mu\\nu|P)\\,[J^{+}]_{PQ}\\,(Q|\\lambda\\sigma),\\qquad J_{PQ}=(P|Q)", "cites": "vahtras1993"},
+      {"latex": "B^{k}_{\\mu\\nu}=\\sum_{Q}(\\mu\\nu|Q)\\,U_{Qk}\\,d_{k}^{-1/2}\\quad\\left(d_{k}>\\tau\\max_{P}J_{PP}\\right),\\qquad(\\mu\\nu|\\lambda\\sigma)\\approx\\sum_{k}B^{k}_{\\mu\\nu}B^{k}_{\\lambda\\sigma}", "cites": "vahtras1993"}
+    ],
+    "equation_source": "Written as implemented in fit(). J = U d U^T is the eigendecomposition of the metric, tau is METRIC_THRESHOLD and J^+ is the inverse restricted to the retained eigen-directions. The cited papers give the Coulomb-metric fit and its three-index form; the eigenvalue cutoff, its scale and the canonical rather than symmetric or Cholesky inverse root are this code's choices. The contraction with the inverse root is one fused multiply-add chain over the auxiliary index, ascending, per element (gemm Order::Fused)."
+  },
+  "citations": [
+    {"key": "whitten1973", "reference": "J. L. Whitten, \"Coulombic potential energy integrals and approximations\", J. Chem. Phys. 58, 4496 (1973).", "covers": "Expanding orbital-product charge distributions in an auxiliary set by minimizing the Coulomb self-repulsion of the fitting error: the criterion of the first equation."},
+    {"key": "dunlap1979", "reference": "B. I. Dunlap, J. W. D. Connolly and J. R. Sabin, \"On some approximations in applications of Xα theory\", J. Chem. Phys. 71, 3396 (1979).", "covers": "Fitting the density in the Coulomb metric as a variational approximation to the Coulomb energy, which is the reason that metric is the one used here."},
+    {"key": "vahtras1993", "reference": "O. Vahtras, J. Almlöf and M. W. Feyereisen, \"Integral approximations for LCAO-SCF calculations\", Chem. Phys. Lett. 213, 514 (1993).", "covers": "The same expansion applied to the four-index integrals of a self-consistent-field calculation with the Coulomb metric, giving the three-index form with the inverse metric of the second and third equations."},
+    {"key": "weigend2008", "reference": "F. Weigend, J. Comput. Chem. 29, 167-175 (2008), doi:10.1002/jcc.20702. Cited as recorded with the vendored def2-universal-JKFIT data in data/basis/def2-universal-jkfit.qbas and data/basis/manifest.toml.", "covers": "The def2-universal-JKFIT auxiliary set, the default for a density-fitted Fock build and the set the heuristic energy allowance is stated for. The data are a Basis Set Exchange export; data/basis/README.md and LICENSE.BSE carry that attribution."},
+    {"key": "weigend2002", "reference": "F. Weigend, A. Köhn and C. Hättig, \"Efficient use of the correlation consistent basis sets in resolution of the identity MP2 calculations\", J. Chem. Phys. 116, 3175 (2002).", "covers": "The cc-pVXZ-RIFIT auxiliary sets this module's unit tests fit over. They are fitted for correlation integrals, which is why those tests hold single integrals only to the milli-Hartree."}
+  ],
+  "parameters": [
+    {
+      "name": "metric_threshold",
+      "summary": "Eigenvalue floor for the fitting metric: eigen-directions at or below it are discarded before the inverse square root is taken.",
+      "default": "1e-10",
+      "units": "dimensionless, relative to the largest diagonal element of the metric",
+      "allowed_range": "A compile-time constant, not a job setting.",
+      "effect": "Raising it discards more near-linearly-dependent auxiliary directions: fewer retained functions and a coarser fit, in exchange for less amplified rounding. The number discarded is reported as offered minus retained.",
+      "code": {"file": "crates/qemicore-ints/src/df.rs", "literal": "pub const METRIC_THRESHOLD: f64 = 1e-10"}
+    },
+    {
+      "name": "pair_neglect",
+      "summary": "Schwarz threshold of the three-centre integrals: a shell-pair by auxiliary-shell block whose bound sqrt(max (mu nu|mu nu)) sqrt(max (P|P)) is at or below it is left zero.",
+      "default": "1e-14",
+      "units": "Hartree, on a single three-centre integral",
+      "allowed_range": "A compile-time constant, not a job setting.",
+      "effect": "Every neglected integral is at or below the threshold in magnitude (Cauchy-Schwarz for the Coulomb kernel). Its effect on an energy is measured, not bounded: on alanine dipeptide RHF/cc-pVDZ over def2-universal-JKFIT it neglects 11,148 of 1,499,232 blocks (0.74%) and moves the converged energy by 3.2e-12 Ha; 1e-12 neglects 1.07% and moves it by 8.9e-12 Ha, 1e-10 neglects 1.68% and moves it by 1.35e-11 Ha. A molecule a few bonds across neglects nothing. It bought no measurable time on that molecule.",
+      "code": {"file": "crates/qemicore-ints/src/df.rs", "literal": "pub const PAIR_NEGLECT: f64 = 1e-14"}
+    },
+    {
+      "name": "auxiliary",
+      "summary": "The auxiliary basis fit() is given. The function takes any BasisSet; this is the set a density-fitted Fock build uses when engine.auxiliary is absent.",
+      "default": "def2-universal-JKFIT",
+      "units": "basis-set name",
+      "allowed_range": "Any BasisSet with at least one function and no shell above the native kernel's angular-momentum ceiling at this layer; fit() refuses one that breaks either condition. Which vendored set may fill which role is decided by the workflow settings, which refuse a correlation-fitted set in the Fock slot.",
+      "effect": "The auxiliary set fixes the rank and the accuracy together; there is no threshold to tighten. A set fitted for one kind of integral reproduces another kind worse.",
+      "code": {"file": "crates/qemicore-scf/src/driver.rs", "literal": "pub const DEFAULT_AUXILIARY: &str = \"def2-universal-JKFIT\""}
+    },
+    {
+      "name": "fitting_error_per_atom",
+      "summary": "Energy allowance the self-consistent-field driver budgets per atom for a density-fitted Fock build. A heuristic, labelled as one on the term; not a bound and not computed by fit().",
+      "default": "1e-4",
+      "units": "Hartree per atom",
+      "allowed_range": "A compile-time constant in the driver, not a job setting.",
+      "effect": "Sets the width of the heuristic factorization term of a fitted energy. It does not change the fit or the energy.",
+      "code": {"file": "crates/qemicore-scf/src/driver.rs", "literal": "pub const FITTING_ERROR_PER_ATOM: f64 = 1e-4"}
+    }
+  ],
+  "conventions": {
+    "units": "Integrals and the metric in Hartree; entries of the fitted tensor in square-root Hartree.",
+    "signs": "The sign of each retained direction is the eigensolver's, and every product of the tensor with itself is invariant to it. Metric eigenvalues at or below the cutoff, including any that rounding has made negative, are discarded rather than inverted.",
+    "orbital_phase_and_ordering": "Chemists' notation. The tensor is row-major, retained directions x nbf^2, with entry k*nbf^2 + mu*nbf + nu in the basis-function order of the orbital BasisSet; both (mu nu) and (nu mu) are stored, bitwise equal. fit_packed() stores the mu >= nu half at k*nbf(nbf+1)/2 + mu(mu+1)/2 + nu. The first index runs over retained metric eigen-directions in the eigensolver's order, not over auxiliary functions.",
+    "normalization": "The canonical inverse square root U d^(-1/2) is used without the back-rotation that would make it symmetric, so the tensor times its transpose is the pseudo-inverse form of the second equation and nothing else is rescaled. compression is nbf^2 divided by the retained count, and is below one when the auxiliary set is larger than the product space.",
+    "frozen_core": "None at this layer: the fit is over all orbital basis functions, and any core or active-space restriction is applied by the consumer."
+  },
+  "error_term": {
+    "budget_terms": ["factorization"],
+    "estimation": "fit() emits no ErrorTerm and computes no error estimate: the error depends on what the auxiliary set was fitted for and on which integrals the consumer touches, and neither is known from the fit. The self-consistent-field driver budgets a fitted Fock build with a factorization term of FITTING_ERROR_PER_ATOM times the atom count and ConfidenceBasis::Heuristic. That allowance was chosen to cover the fitted-minus-dense energy differences asserted in tests/tests/density_fitting.rs; it is not a bound, and an auxiliary set that fits a molecule's products poorly can exceed it. A fitted correlation energy carries its own heuristic term, described on the MP2 card."
+  },
+  "validity": {
+    "domain": [
+      "Real Gaussian orbital and auxiliary basis sets within the native kernel's angular-momentum ceiling, each with at least one function, in memory. fit() refuses a basis that breaks either condition before any integral is evaluated. Any pairing is accepted here; whether the auxiliary set suits the consumer is not something fit() can tell."
+    ],
+    "limitations": [
+      "No error bound and no error estimate come out of the fit. The Cholesky residual bounds every integral element in exact arithmetic under its positive-semidefinite premise; nothing here bounds an integral or an energy even conditionally.",
+      "The fitted tensor is held in memory whole (square from fit(), triangular from fit_packed()); there is no sparse or out-of-core path. The three-centre integrals are screened by the primitive-pair cutoff of the native kernel and by the Schwarz bound at PAIR_NEGLECT, and by nothing distance-dependent. three_centre(), the unfitted integrals for a consumer that fits locally, still returns the full square array.",
+      "The metric and its eigenvectors, auxiliary count squared, are not charged to the memory budget; the fitted tensor and the two slabs beside it are checked against it above the accounting threshold. fit_peak_bytes() and fit_packed_peak_bytes() quote the whole peak, metric copies included, and packed_bytes() the triangular tensor alone, which is what the SCF drivers hold (Repulsion::FittedPacked) and what the workflow's plan charges a fitted Fock build.",
+      "No derivative of the fitted tensor is provided, and attenuated or range-separated metrics are not implemented."
+    ],
+    "failure_modes": [
+      "QError::Numeric when the orbital or the auxiliary basis has no functions, when every metric eigenvalue is at or below the cutoff, or when the eigensolver rejects the metric; QError::Unsupported, naming the orbital or the auxiliary basis, when it carries a shell above the native kernel's angular-momentum ceiling; QError::MemoryExceeded when the fitted tensor with its slab scratch would exceed the budget. The empty-basis and ceiling refusals come before any integral. Cancellation is checked per shell pair of the metric, before the inversion, and per slab and per shell-pair task of the three-centre stage."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n^2 N) three-centre integrals and O(N^2) metric integrals for n orbital and N auxiliary functions, O(N^3) for the metric eigendecomposition, and O(n^2 N K) for the contraction to K retained directions.",
+    "formal_memory": "K n^2 doubles for the fitted tensor (K n(n+1)/2 from fit_packed()), two slabs of at most about 2^20 doubles each (fewer when all pairs' integrals are fewer) for the integrals being fitted and their fitted image, and O(N^2) for the metric and its eigenvectors. Before 2026-11-15 the unfitted array (n^2 N), its shell-pair blocks (half that again) and the tensor were held together, about 2.5 tensors.",
+    "measured": {"not_yet": "No scaling exponent has been fitted, and no crossover against the dense build has been measured. One timing exists: alanine dipeptide in cc-pVDZ (200 functions) over def2-universal-JKFIT (974 auxiliary functions), one thread, crates/qemicore-ints/examples/df_timing.rs, 2026-11-15 on a laptop other jobs were also using (load 8 to 12 on 14 cores): the fit took 2.5 s (metric and three-centre integrals 0.7 s, metric eigendecomposition 0.9 s, contraction and scatter 0.9 s) and peaked at 366 MB resident, against 6.9 to 7.8 s (3.2 to 3.5 s, 0.9 s, 2.9 s) and 843 MB for the whole-array fit it replaced, timed in the same session."}
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-ints/src/backend/native/mcmurchie_davidson/three_centre.rs unit tests hold the dedicated kernel to the four-centre route (three_centre_block) element by element within 5e-14 (measured 1.8e-15 to 4.0e-15 on integrals up to 7.2): generally contracted cc-pVDZ shells against spherical cc-pVDZ-RIFIT, the same with every shell Cartesian, and cc-pVTZ f shells against def2-universal-JKFIT. the_lower_hermite_degrees_of_a_spherical_shell_cancel checks, for l = 0 to 6, that a spherical shell's Hermite expansion has no weight below degree l beyond 1e-13 of its top degree, the premise on which a spherical auxiliary shell keeps one degree. neglected_blocks_are_below_the_threshold_and_kept_blocks_keep_their_bits stretches a helium atom 14 Bohr from water and holds every neglected element at or below the threshold and every kept element to its bits. crates/qemicore-ints/src/df.rs unit tests. the_fit_is_the_reference_integrals_times_the_inverse_root rebuilds water cc-pVDZ over cc-pVDZ-RIFIT the old way (whole array from three_centre_block, then the inverse root) and holds the tensor within 1e-11 of it and symmetric in mu nu to the bit; the_slab_length_changes_no_bit hands the integrals over in more than ten slabs and in one and compares bits; packed_storage_round_trips_to_the_bit compares fit_packed() unpacked with fit(), fit() packed with fit_packed(), their fitted integrals, and one worker with the default pool; the_quoted_peak_is_the_tensor_and_bounded_scratch recomputes fit_peak_bytes for 200 functions over 974. the_raw_ingredients_fitted_over_everything_are_the_fit recomputes the tensor from three_centre() and inverse_root() with the fused chain and compares bits. the_fit_reproduces_the_exact_integrals compares every fitted integral of water STO-3G over cc-pVDZ-RIFIT with the native engine's exact four-centre array and holds the worst below 5e-3. the_fit_keeps_the_integral_symmetries checks the three index permutations to 1e-12. the_fit_does_not_depend_on_the_thread_count compares the bits of the tensor for water cc-pVDZ on one worker and on the default pool. near_null_metric_directions_are_discarded_and_counted checks the offered and retained counts. an_empty_orbital_basis_is_refused and an_empty_auxiliary_basis_is_refused hold fit() to QError::Numeric on a BasisSet without shells on either side; a_shell_above_the_ceiling_is_refused_in_the_orbital_basis and a_shell_above_the_ceiling_is_refused_in_the_auxiliary_basis raise one shell of water STO-3G or of cc-pVDZ-RIFIT one above the kernel's ceiling and hold fit() to QError::Unsupported with the basis named.",
+      "tests/tests/density_fitting.rs, job level over def2-universal-JKFIT: fitted RHF on water and methane in cc-pVDZ within 1e-4 Ha per atom of the dense energy and more than 1e-9 Ha from it, with a heuristic factorization term that covers the difference; UHF and ROHF on the hydroxyl radical within 2e-4 Ha; the fit reported on the result; fitted and dense as two job identities; the refusals of the settings; and the size-dependent default.",
+      "tests/tests/hamiltonian_engineering.rs: a public density-fitted job reports the fit with its retained and offered counts and its heuristic term, and the serialized result of a density-fitted resource job, wall time removed, is the same bytes at 1, 2 and 8 workers."
+    ],
+    "benchmark_sets": {"not_yet": "No fitting-error benchmark over a set of molecules is run. The two-molecule energy comparison in tests/tests/density_fitting.rs is a regression check, and no published fitting-error statistics are reproduced."},
+    "deviations": ["Fitted minus dense RHF energy over def2-universal-JKFIT on water and methane in cc-pVDZ is asserted below 1e-4 Ha per atom; the worst single integral of water STO-3G over cc-pVDZ-RIFIT is asserted below 5e-3 Ha."]
+  },
+  "reference_deviations": {"not_yet": "Not compared against the density-fitted energies of PySCF, Psi4 or ORCA. Two choices are known in advance to differ between codes and to move a fitted energy in its last digits: the metric cutoff, here relative to the largest diagonal element, and the canonical eigenvalue inverse, where others use a Cholesky factor of the metric."},
+  "claims": [
+    {"field": "parameters.metric_threshold", "statement": "The metric cutoff is METRIC_THRESHOLD times the largest diagonal element of the metric, not its largest eigenvalue.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-ints/src/df.rs", "function": "fit_into", "literal": "linalg::sqrt_inv_sym(&ctx, &metric, METRIC_THRESHOLD * largest(&metric))"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/df.rs", "function": "largest", "literal": ".map(|i| metric.get(i, i))"}
+    ]},
+    {"field": "conventions.normalization", "statement": "Eigen-directions at or below the cutoff are dropped, and the inverse root is the canonical one restricted to what is kept.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-tensor/src/linalg.rs", "function": "sqrt_inv_sym", "literal": "let kept: Vec<usize> = (0..n).filter(|&i| values[i] > threshold).collect();"}
+    ]},
+    {"field": "theory.algorithm", "statement": "The result carries both the directions retained and the auxiliary functions offered.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-ints/src/df.rs", "function": "fit_into", "literal": "Ok((kept, naux, b))"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/df.rs", "function": "fit", "literal": "let (naux, naux_offered, b) = fit_into("}
+    ]},
+    {"field": "conventions.orbital_phase_and_ordering", "statement": "Both orderings of an orbital pair are filled from one fitted value.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-ints/src/df.rs", "function": "fit", "literal": "(mu * nbf + nu, Some(nu * nbf + mu))"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/df.rs", "function": "fit_into", "literal": "slab[mirror] = value;"}
+    ]},
+    {"field": "validity.failure_modes", "statement": "An orbital or an auxiliary basis without functions is refused, and the fitted tensor is checked against the memory budget together with its two slabs.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-ints/src/df.rs", "function": "fit_into", "literal": "if nbf == 0 {\n        return Err(QError::Numeric {\n            operation: \"df::fit\".into(),\n            message: \"the orbital basis has no functions\".into(),"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/df.rs", "function": "fit_into", "literal": "if naux == 0 {\n        return Err(QError::Numeric {\n            operation: \"df::fit\".into(),\n            message: \"the auxiliary basis has no functions\".into(),"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/df.rs", "function": "fit_into", "literal": "check_budget(&ctx, kept * stride + 2 * slab_doubles(nbf, naux))?;"}
+    ]},
+    {"field": "validity.failure_modes", "statement": "Both bases are held to the native kernel's angular-momentum ceiling by the kernel's own check, with the refusal naming which basis carries the shell, and that happens before the metric or any three-centre integral is evaluated.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-ints/src/df.rs", "function": "fit_into", "literal": "check_ceiling(basis, \"orbital\")?;\n    check_ceiling(auxiliary, \"auxiliary\")?;\n    let aux_offsets = auxiliary.shell_offsets();\n\n    let metric = metric_matrix(&ctx, auxiliary, &aux_offsets)?;"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/df.rs", "function": "check_ceiling", "literal": "check_angular_momentum(basis).map_err(|error| match error {"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/df.rs", "function": "check_ceiling", "literal": "what: format!(\"{what} in the {role} basis\"),"},
+      {"kind": "absent", "file": "crates/qemicore-ints/src/df.rs", "literal": "const MAX_ANGULAR_MOMENTUM"}
+    ]},
+    {"field": "parameters.pair_neglect", "statement": "A block is neglected when the product of its two Schwarz bounds is at or below PAIR_NEGLECT, and the fit passes that constant to the kernel.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-ints/src/df.rs", "function": "fit_into", "literal": "Plan::new(&ctx, basis, auxiliary, &diagonal(&metric), PAIR_NEGLECT)?"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson/three_centre.rs", "function": "evaluate", "literal": ".extend(bounds.iter().map(|&q| q * qk > self.neglect));"}
+    ]},
+    {"field": "theory.algorithm", "statement": "Each slab of integrals is contracted with the inverse root by one fused chain per element and scattered before the next slab is evaluated; the packed fit is the same routine with another placement.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-ints/src/df.rs", "function": "fit_into", "literal": "for_each_slab(&ctx, &plan, naux, SLAB_DOUBLES, |rows, values| {"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/df.rs", "function": "fit_into", "literal": "Order::Fused,"},
+      {"kind": "within", "file": "crates/qemicore-ints/src/df.rs", "function": "fit_packed", "literal": "(pair_index(mu, nu), None)"}
+    ]},
+    {"field": "error_term.estimation", "statement": "The energy allowance of a fitted Fock build is a per-atom constant times the atom count, emitted as a heuristic factorization term.", "evidence": [
+      {"kind": "present", "file": "crates/qemicore-scf/src/driver.rs", "literal": "error_estimate: FITTING_ERROR_PER_ATOM * mol.atoms.len() as f64,"},
+      {"kind": "within", "file": "crates/qemicore-scf/src/driver.rs", "function": "error_term", "literal": "kind: TermKind::Factorization,"},
+      {"kind": "within", "file": "crates/qemicore-scf/src/driver.rs", "function": "error_term", "literal": "basis: ConfidenceBasis::Heuristic,"}
+    ]},
+    {"field": "citations.weigend2008", "statement": "The reference given for the default auxiliary set is the one recorded with the vendored data.", "evidence": [
+      {"kind": "present", "file": "data/basis/manifest.toml", "literal": "citation      = \"Weigend, Florian, J. Comput. Chem. 29, 167-175 (2008), doi:10.1002/jcc.20702\""},
+      {"kind": "present", "file": "data/basis/def2-universal-jkfit.qbas", "literal": "Weigend, Florian, J. Comput. Chem. 29, 167-175 (2008), doi:10.1002/jcc.20702"}
+    ]}
+  ]
+}

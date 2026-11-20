@@ -1,0 +1,34 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {"name": "Native Mayer and Lowdin-Wiberg bond indices", "aliases": ["Mayer bond order", "Lowdin-Wiberg bond order"], "module_path": "qemicore_props::bond_order", "entry_points": ["mayer_into()", "wiberg_into()"], "version_introduced": "0.1.0", "phase": 1},
+  "theory": {
+    "algorithm": "Contract total and spin-difference AO densities with overlap for Mayer indices. Symmetrically orthogonalize total density with the native positive-semidefinite overlap square root for Lowdin-Wiberg indices. Pack every unordered atom pair without thresholds.",
+    "equations": [
+      {"latex": "B_{AB}^{M}=\\sum_{\\mu\\in A,\\nu\\in B}[(PS)_{\\mu\\nu}(PS)_{\\nu\\mu}+(RS)_{\\mu\\nu}(RS)_{\\nu\\mu}]", "cites": "orca61population"},
+      {"latex": "B_{AB}^{WL}=\\sum_{\\mu\\in A,\\nu\\in B}[(S^{1/2}PS^{1/2})_{\\mu\\nu}]^2", "cites": "orca61population"}
+    ],
+    "equation_source": "ORCA 6.1 manual population analysis, equations 5.10, 5.12 and 5.13. Only mathematical conventions are used; no ORCA implementation or runtime is incorporated."
+  },
+  "citations": [{"key": "orca61population", "reference": "ORCA 6.1 Manual, Population Analysis, sections 5.1.2 and 5.1.4. https://www.faccts.de/docs/orca/6.1/manual/contents/spectroscopyproperties/population.html", "covers": "Explicit spin-dependent Mayer and total-density Lowdin-Wiberg conventions."}],
+  "parameters": [{"name": "symmetry_tolerance", "summary": "Relative leading-value symmetry tolerance.", "default": "1e-9", "units": "dimensionless", "allowed_range": "Fixed native policy.", "effect": "Rejects malformed supplied matrices; does not bound physical bond-index accuracy.", "code": {"file": "crates/qemicore-props/src/bond_order.rs", "literal": "pub const SYMMETRY_TOLERANCE: f64 = 1e-9"}}],
+  "conventions": {
+    "units": "Dimensionless indices; Tr(PS) in electrons and relative max-element overlap-root residual dimensionless.",
+    "signs": "P=P_alpha+P_beta, R=P_alpha-P_beta. Mayer includes both contractions and retains negative values. Lowdin-Wiberg squares total density only, including open shells.",
+    "orbital_phase_and_ordering": "Explicit per-function atom owners; unordered zero-based atom pairs in lexicographic order, excluding atomic diagonals. Native workflow follows embedded AO ordering.",
+    "normalization": "No density normalization or bond threshold. Root eigenvalues below -1e-10 are refused; smaller negative roundoff is clamped to zero. No overlap-rank truncation. Orthogonalized density is numerically symmetrized.",
+    "frozen_core": "Workflow indices use SCF reference density even for correlated energies; no implicit ECP core reconstruction or relativistic picture change."
+  },
+  "error_term": {"budget_terms": [], "no_budget_term": "Population indices are basis-dependent partitions, not observables or Hartree error estimates.", "estimation": "Overlap-root residual is a numerical diagnostic, not a bound on bond-index or chemical accuracy."},
+  "validity": {
+    "domain": ["Finite real symmetric conforming density and overlap matrices with explicit valid atom owners. Native root requires positive-semidefinite overlap within its stated roundoff policy."],
+    "limitations": ["Not an NBO/NAO analysis or bond classifier. No physical representability certificate for supplied densities.", "Scalar-generic contractions propagate supplied tangents; the f64 overlap root does not provide its own derivative or SCF response.", "Native molecular jobs only; periodic and X2C task allowlists refuse this option."],
+    "failure_modes": ["Typed invalid-input, numeric, memory and cancellation failures. Requested unavailable diagnostics retain converged energy with a warning; cancellation propagates."]
+  },
+  "scaling": {"formal_time": "O(n^3 + atoms^2), including native eigendecomposition and serial matrix products.", "formal_memory": "O(n^2 + atoms^2), with rounded MiB scratch and retained-result admission; borrowed input matrices are additional.", "measured": {"not_yet": "No production timing benchmark is claimed."}},
+  "validation": {"tests": ["Native unit tests cover analytic closed- and open-shell two-function indices, filled spaces, negative Mayer indices, interleaved owners, Mayer atom-local rescaling, supplied density/metric dual tangents, memory admission, live cancellation and concurrent repeatability.", "Workflow regressions cover default identity and energy preservation, H2 and H2+ RHF/UHF/ROHF, MP2 reference labeling, reports, stale cache blocks and numerical cache audit."], "benchmark_sets": {"not_yet": "No published molecular bond-index benchmark or chemical accuracy claim."}, "deviations": ["Lowdin-Wiberg is explicitly total-density-only; no optional spin-corrected or natural-orbital convention."]},
+  "reference_deviations": ["Native standalone Rust with embedded basis data; no external chemistry executable, library service or runtime download."],
+  "claims": [
+    {"field": "conventions.signs", "statement": "Mayer combines the total-density and spin-density contributions without clamping negative values.", "evidence": [{"kind": "within", "file": "crates/qemicore-props/src/bond_order.rs", "function": "analyze", "literal": "mayer: finite(mayer[i].charge + mayer[i].spin)?"}]},
+    {"field": "conventions.orbital_phase_and_ordering", "statement": "Indices retain the caller's atom labels in strictly increasing unordered pairs.", "evidence": [{"kind": "within", "file": "crates/qemicore-props/src/bond_order.rs", "function": "analyze", "literal": "atoms: [a, b]"}]}
+  ]
+}

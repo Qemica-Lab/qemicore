@@ -1,0 +1,259 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Hadamard test",
+    "aliases": [
+      "single-ancilla overlap estimation",
+      "interferometric expectation value",
+      "time-series signal estimation",
+      "Chebyshev moment estimation"
+    ],
+    "module_path": "qemicore_estim::hadamard_test",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Estimates <psi|V|psi> for a unitary V with one ancilla. The ancilla is put in |+>, V is applied controlled on it, and the ancilla is measured in the X basis (after H) for the real part and in the Y basis (after S-dagger, H) for the imaginary part; each shot reads +1 or -1. V is a word (U-dagger)^back P U^power in one base unitary U with an optional Pauli string P on the system. Three base unitaries: Exact, exp(-iH time) applied by exact diagonalisation - an oracle with no circuit, whose ancilla distribution is computed from the exact overlap; Trotter, the product formula of qemicore_qir::trotter in its native controlled form, simulated gate by gate, powers repeating one fixed step; Walk, the controlled qubitization walk of qemicore_qir::walk with the selection register prepared in |L>, whose powers give the Chebyshev moments <psi|T_k(H/lambda)|psi>. In circuit mode the probability that the ancilla reads 1 is taken from the simulated final state and shots are drawn from it with a seeded generator; the other qubits are not measured. Analytic mode returns the expectation itself. For a product formula on a system small enough to diagonalise, the deviation of the measured value from exact evolution and the Frobenius distance of the lowered step from exp(-iH time) are reported as separate, labelled quantities and never folded into the estimate.",
+    "equations": [
+      {
+        "latex": "\\langle X_a\\rangle + i\\langle Y_a\\rangle = \\langle\\psi|V|\\psi\\rangle \\quad\\text{on}\\quad \\tfrac{1}{\\sqrt2}\\big(|0\\rangle|\\psi\\rangle + |1\\rangle V|\\psi\\rangle\\big)",
+        "cites": "cleve1998"
+      },
+      {
+        "latex": "V = (U^\\dagger)^{b}\\, P\\, U^{k},\\qquad \\langle\\psi|V|\\psi\\rangle = \\langle U^{b}\\psi|P|U^{k}\\psi\\rangle",
+        "cites": "cleve1998"
+      },
+      {
+        "latex": "\\langle L,\\psi|W^{k}|L,\\psi\\rangle = \\langle\\psi|T_k(H/\\lambda)|\\psi\\rangle",
+        "cites": "low2019"
+      },
+      {
+        "latex": "\\mathrm{Var}(\\bar x) = (1-\\mu^2)/N \\quad\\text{for } N \\text{ shots of a } \\pm1 \\text{ outcome with mean } \\mu",
+        "cites": "hoeffding1963"
+      },
+      {
+        "latex": "|\\theta_k^{S} - \\theta_{k'}^{U}| \\le 2\\arcsin\\!\\big(\\tfrac12\\|S-U\\|\\big) \\quad\\text{for unitary } S, U",
+        "cites": "bauer1960"
+      }
+    ],
+    "equation_source": "The interferometric identity is elementary and is re-derived in the module documentation. The Chebyshev-moment identity follows from the invariant planes of the walk operator as stated in qemicore_qir::walk; it is checked here against the three-term recurrence applied with PauliSum::apply. The eigenphase statement is the Bauer-Fike theorem for a normal matrix (condition number one) with the chord between two points of the unit circle turned into an angle; it is written out in the documentation of solver::TrotterTerm."
+  },
+  "citations": [
+    {
+      "key": "cleve1998",
+      "reference": "R. Cleve, A. Ekert, C. Macchiavello and M. Mosca, \"Quantum algorithms revisited\", Proc. R. Soc. Lond. A 454, 339 (1998).",
+      "covers": "The single-ancilla interferometric circuit with phase kickback from a controlled unitary. The module derives the two quadratures itself."
+    },
+    {
+      "key": "kitaev1995",
+      "reference": "A. Yu. Kitaev, \"Quantum measurements and the Abelian stabilizer problem\", arXiv:quant-ph/9511026 (1995).",
+      "covers": "The origin of phase estimation by controlled unitaries on one ancilla. No algorithm of the paper is reproduced."
+    },
+    {
+      "key": "low2019",
+      "reference": "G. H. Low and I. L. Chuang, \"Hamiltonian Simulation by Qubitization\", Quantum 3, 163 (2019).",
+      "covers": "The qubitization walk whose invariant planes make its powers Chebyshev polynomials of H/lambda. The lowering used is that of qemicore_qir::walk."
+    },
+    {
+      "key": "childs2021",
+      "reference": "A. M. Childs, Y. Su, M. C. Tran, N. Wiebe and S. Zhu, \"Theory of Trotter error with commutator scaling\", Phys. Rev. X 11, 011020 (2021).",
+      "covers": "Product-formula error theory. No bound from the paper is evaluated here: the error is measured on the lowered circuit instead, and only where the system is small enough."
+    },
+    {
+      "key": "bauer1960",
+      "reference": "F. L. Bauer and C. T. Fike, \"Norms and exclusion theorems\", Numer. Math. 2, 137 (1960).",
+      "covers": "The eigenvalue perturbation theorem behind the energy bound of the product-formula term."
+    },
+    {
+      "key": "hoeffding1963",
+      "reference": "W. Hoeffding, \"Probability inequalities for sums of bounded random variables\", J. Am. Stat. Assoc. 58, 13 (1963).",
+      "covers": "The tail bound the solvers built on this module use for sums of +/-1 shots. This module itself reports plug-in standard errors and exact single-shot variances."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "readout",
+      "summary": "Whether the expectation value is returned exactly or as the mean of sampled shots.",
+      "default": "Readout::Analytic",
+      "units": "enumeration",
+      "allowed_range": "Analytic or Sampled { shots } with 1 to 2^32 shots per quadrature",
+      "effect": "Sampled spends 2 * shots state preparations per word and returns a standard error; analytic spends none and is the infinite-shot limit.",
+      "code": {
+        "file": "crates/qemicore-estim/src/hadamard_test.rs",
+        "literal": "readout: Readout::Analytic,"
+      }
+    },
+    {
+      "name": "max_depth",
+      "summary": "Most controlled applications of the base unitary in one circuit.",
+      "default": "1 << 20",
+      "units": "applications",
+      "allowed_range": "0 to 1048576",
+      "effect": "A word deeper than this is refused. Simulation cost in circuit mode is linear in the depth.",
+      "code": {
+        "file": "crates/qemicore-estim/src/hadamard_test.rs",
+        "literal": "pub const MAX_DEPTH: u64 = 1 << 20;"
+      }
+    },
+    {
+      "name": "max_exact_qubits",
+      "summary": "Largest system the exact-evolution oracle and the measured product-formula term are available for.",
+      "default": "10",
+      "units": "qubits",
+      "allowed_range": "1 to 10",
+      "effect": "Above it a system carries no spectrum: the oracle is refused and the product-formula term is not reported.",
+      "code": {
+        "file": "crates/qemicore-estim/src/exact.rs",
+        "literal": "pub const MAX_EXACT_QUBITS: usize = 10;"
+      }
+    },
+    {
+      "name": "max_register",
+      "summary": "Largest simulated register: system, ancilla and the registers of the unitary.",
+      "default": "20",
+      "units": "qubits",
+      "allowed_range": "2 to 20",
+      "effect": "A larger register is refused before anything is allocated.",
+      "code": {
+        "file": "crates/qemicore-estim/src/measure.rs",
+        "literal": "pub const MAX_QUBITS: usize = 20;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies are in the unit of the Hamiltonian's coefficients, Hartree throughout this workspace, and evolution times in its inverse. Depth is a count of controlled applications of the base unitary in one circuit. Repetitions are shots: one preparation of the state, one circuit, one readout of the ancilla (or of every qubit for a Pauli measurement). Total evolution time is evolution time summed over shots.",
+    "signs": "The base unitary of an evolution is exp(-iH time), so <psi|U^k|psi> = sum_k p_k exp(-i E_k k time). The ancilla outcome 0 is the value +1 and outcome 1 the value -1. The controlled unitary is |0><0| x 1 + |1><1| x U with its phase exact: an identity term c of H appears as the phase exp(-i c time) on the ancilla, so the measured signal is that of H with its offset.",
+    "orbital_phase_and_ordering": "Qubit j is bit j of a basis-state index, least significant first, and spin orbital j is qubit j under the Jordan-Wigner mapping of qemicore_ops, spin orbital 2p being the alpha spin of spatial orbital p. The system occupies the lowest qubits of every simulated register; the ancilla and the registers of the unitary follow. No orbital phase is fixed here: the state is whatever vector the caller supplies.",
+    "normalization": "The initial state must be normalised to 1e-10 and is refused otherwise, never rescaled. For the walk, lambda is the one-norm of all coefficients of H including the identity term, as qemicore_qir::block_encoding defines it.",
+    "frozen_core": "Not applicable. The module works on a qubit Hamiltonian and a state vector and never sees orbitals; a frozen core, if any, was applied when the Hamiltonian was built. The field is present because the card schema requires it of every method."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The result carries its own error statement (a half-width with a failure probability, or a first-order standard-deviation bound), its assurance label and the product-formula term as separate fields of solver::Solution, but does not emit a typed budget term: how a statistical term composes with the algorithmic terms of a quantum energy is decided where the job is assembled, which this crate does not own.",
+    "estimation": "Sampled values carry plug-in standard errors sqrt((1 - mean^2)/shots) per quadrature and the exact single-shot variances 1 - mu^2. The product-formula deviation |<psi|V|psi>_formula - <psi|V|psi>_exact| and the Frobenius distance of the lowered step from exact evolution are measured, not bounded a priori, and only when the system carries its spectrum."
+  },
+  "validity": {
+    "domain": [
+      "Any Hermitian Pauli sum on up to 20 qubits less the ancilla and the registers of the unitary, with a normalised initial state supplied as a state vector.",
+      "Exact evolution on up to 10 qubits; product formulas of the orders qemicore_qir::trotter offers; the LCU qubitization walk."
+    ],
+    "limitations": [
+      "A simulation: the initial state is a classical state vector, not a preparation circuit, and no noise model is applied.",
+      "The exact unitary is an oracle. It has no circuit, and a depth quoted for it is a count of applications of a unitary nobody has compiled.",
+      "The product-formula term exists only up to 10 qubits. Beyond that a product-formula result is the result for the formula's effective Hamiltonian and no correction or bound accompanies it.",
+      "One control level: the controlled unitaries are the native ones of qemicore_qir. A word mixes one base unitary and one Pauli string; general circuits are not accepted.",
+      "Sampling draws only the ancilla's outcome from its exact marginal; outcomes are independent between circuits."
+    ],
+    "failure_modes": [
+      "A zero or non-finite evolution time, zero shots, a non-Hermitian Hamiltonian, a state on another register, a Pauli string outside the system: InvalidInput naming the field.",
+      "The exact unitary on a system without its spectrum, a register above 20 qubits, a word deeper than 2^20, more than 2^32 shots: Unsupported.",
+      "Register copies over the memory budget: MemoryExceeded. Cancellation: Cancelled."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Circuit mode: O(depth * gates per step * 2^register) per word, plus O(shots) to draw. Oracle mode: O(levels) per pure power and O(4^n) per word with a Pauli string, after one O(8^n) diagonalisation when the system is built.",
+    "formal_memory": "Three copies of the register, 16 * 2^register bytes each, reserved while a word is simulated; 16 * 4^n bytes for the eigenvectors of a system with a spectrum.",
+    "measured": {
+      "not_yet": "No timings have been taken in either profile. The test suite runs in the debug profile on one to six system qubits (fifteen for one thread-identity run and for refusals) and says nothing about throughput."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-estim/tests/hadamard_test.rs: the_exact_spectrum_is_an_eigendecomposition - eigen-residuals under PauliSum::apply for real and complex Hamiltonians, the trace, and the closed-form ground energy of the six-site Ising ring.",
+      "crates/qemicore-estim/tests/hadamard_test.rs: the_oracle_is_exact_evolution - powers and words with a Pauli string and a backward run against qemicore_ops::fock::evolve_exact, to 1e-12.",
+      "crates/qemicore-estim/tests/hadamard_test.rs: the_circuit_agrees_with_the_product_formula_to_rounding - gate-by-gate simulation of the controlled formula against fock::evolve_trotter (independent of qemicore_qir) for orders 1 and 2 on H2, the Ising ring and a random complex Pauli sum, to 1e-10.",
+      "crates/qemicore-estim/tests/hadamard_test.rs: the_trotter_term_is_the_measured_error_of_the_lowered_circuit - the reported distance equals the Frobenius distance of the circuit qemicore_qir::trotter::run lowers from fock::evolve_exact, bounds the signal deviation at powers 1, 2, 5, and falls as steps^-order for orders 1, 2, 4.",
+      "crates/qemicore-estim/tests/hadamard_test.rs: walk_powers_are_chebyshev_moments - moments 0 to 6 against the Chebyshev recurrence with PauliSum::apply, to 1e-10.",
+      "crates/qemicore-estim/tests/hadamard_test.rs: sampled_tests_have_binomial_statistics - means within five sigma at 1e2, 1e4, 1e6 shots, binomial standard errors, cost accounting, seed reproducibility.",
+      "crates/qemicore-estim/tests/hadamard_test.rs: results_are_bitwise_identical_at_one_two_and_eight_threads - a sixteen-qubit register through the parallel path of the simulator.",
+      "crates/qemicore-estim/tests/hadamard_test.rs: refusals_ceilings_cancellation_and_memory - every refusal above, the register and spectrum ceilings, cancellation and the memory budget."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no external benchmark set for early-fault-tolerant energy estimators in this repository. Every reference is exact and native: dense diagonalisation and exact evolution through qemicore_ops and qemicore_tensor, the closed-form ground energy of the transverse-field Ising ring, and the closed-form levels of minimal-basis H2."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external package has been run, by design: nothing external is available at build or test time. Agreement is established against qemicore_ops, qemicore_qir and closed forms only."
+    }
+  },
+  "reference_deviations": [
+    "The exact unitary is a classical oracle with no gate-level counterpart; other packages that offer a Hadamard test require a circuit for the controlled unitary.",
+    "Only the ancilla's outcome is sampled, from the exact marginal of the simulated state, where a shot-based simulator would sample the whole register and discard the rest. The marginal distribution is the same."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The imaginary quadrature is measured after S-dagger then H on the ancilla.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/hadamard_test.rs",
+          "function": "quadratures",
+          "literal": "imaginary.apply_gate(Gate::Sdg, &[self.ancilla])?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/hadamard_test.rs",
+          "function": "quadratures",
+          "literal": "imaginary.apply_gate(Gate::H, &[self.ancilla])?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The ancilla reads 1 with probability (1 - mu)/2, clamped against rounding.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/hadamard_test.rs",
+          "function": "quadrature",
+          "literal": "let p = (0.5 * (1.0 - mu)).clamp(0.0, 1.0);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The product-formula term is the distance of the lowered, uncontrolled step from exact evolution.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/hadamard_test.rs",
+          "function": "trotter_term",
+          "literal": "let matrix = unitary::matrix(ctx, &formula.lower(ctx, false)?)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/hadamard_test.rs",
+          "function": "trotter_term",
+          "literal": "let distance = oracle.spectrum.distance_to_evolution(ctx, &matrix, time)?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Only the exact evolution is treated as commuting with the Hamiltonian.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/hadamard_test.rs",
+          "function": "commutes_with_hamiltonian",
+          "literal": "matches!(self.unitary, Unitary::Exact { .. })"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "The energy bound of the product-formula term is the chord turned into an angle and divided by the time.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/solver.rs",
+          "function": "new",
+          "literal": "2.0 * (distance / 2.0).asin() / time.abs()"
+        }
+      ]
+    }
+  ]
+}

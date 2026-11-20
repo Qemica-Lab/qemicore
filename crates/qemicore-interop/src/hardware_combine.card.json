@@ -1,0 +1,219 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Hamiltonian expectation from several hardware-result documents",
+    "aliases": [
+      "combination across programs",
+      "hardware energy",
+      "grouped measurement import",
+      "readout-mitigated import"
+    ],
+    "module_path": "qemicore_interop::hardware_combine",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "programs groups the Hamiltonian's strings with qemicore_estim::pauli_estimation::plan and writes one program per group - the state preparation (a unitary on the Hamiltonian's register), the group's basis change, c[j] = measure q[j] for every qubit - exported as OpenQASM 3 or QIR and kept with its Submission (program hash of the exact text). Calibration programs are added when mitigation counts its rates: all zeros and all ones for the tensored model, every basis state for the full matrix. The grouping is deterministic, so the same preparation, Hamiltonian and options rebuild the same texts and hashes. run matches every circuit of every document to a program by hash (HardwareResult::answer checks format and registers), refuses a circuit that answers none of them, a group or calibration answered twice and a group answered by none, converts counts to outcomes in the document's bit order and reads each group through qemicore_estim::readout_mitigation::combine. Readout models are built per (document, layout): reported per-bit rates from the document's calibration through the circuit's layout (asymmetric when both prob_meas1_prep0 and prob_meas0_prep1 are given, else the averaged readout_error taken as both, flagged), or rates or a full matrix counted from the calibration programs in the same document on the same layout. The calibration age (completed, else submitted, minus calibration.taken) is reported and refused above max_calibration_age_s. The report gives <H>, its total standard error, the shot noise, the calibration sampling error when counted, the raw value, each group's part and amplification, each calibration applied, and four named error terms. readout_model builds the same correction for one program a caller exported itself, carried to its classical bits by its measurement map.",
+    "equations": [
+      {
+        "latex": "\\langle H\\rangle = c_0 + \\sum_g \\bar w_g,\\qquad \\sigma^2 = \\sum_g \\frac{s_{w_g}^2}{n_g} + \\sum_{\\mathrm{cal}} \\mathrm{Var}_{\\mathrm{cal}}",
+        "cites": "crawford2021"
+      },
+      {
+        "latex": "w_g(b) = \\sum_{k\\in g} c_k s_k \\prod_{q\\in m_k} \\frac{(-1)^{b_q} - d_q}{a_q}\\quad\\text{(tensored)},\\qquad w_g = M^{-\\mathsf T} o_g\\quad\\text{(full)}",
+        "cites": "bravyi2021readout"
+      },
+      {
+        "latex": "\\mathrm{age} = t(\\texttt{completed}) - t(\\texttt{calibration.taken}),\\quad t = \\text{seconds since 1970-01-01T00:00:00Z}",
+        "cites": "rfc3339"
+      }
+    ],
+    "equation_source": "The first equation is the grouped estimator with independent groups and a first-order calibration term that is correlated across the groups sharing a calibration (sensitivities are summed before squaring); the second is qemicore_estim::readout_mitigation's per-shot value, derived on its card. The third converts RFC 3339 date-times with the days-from-civil count of the proleptic Gregorian calendar; the epoch values are checked in the module's unit test against values computed with Python's datetime."
+  },
+  "citations": [
+    {
+      "key": "bravyi2021readout",
+      "reference": "S. Bravyi, S. Sheldon, A. Kandala, D. C. Mckay and J. M. Gambetta, \"Mitigating measurement errors in multi-qubit experiments\", Phys. Rev. A 103, 042605 (2021), arXiv:2006.14044; title, authors and journal reference read from the arXiv abstract page on 2026-10-19.",
+      "covers": "The tensor-product readout-noise model and mitigation by the inverse noise matrix, applied here through qemicore_estim::readout_mitigation to each group's counts; the abstract only was read."
+    },
+    {
+      "key": "crawford2021",
+      "reference": "O. Crawford, B. van Straaten, D. Wang, T. Parks, E. Campbell and S. Brierley, \"Efficient quantum measurement of Pauli operators in the presence of finite sampling error\", Quantum 5, 385 (2021).",
+      "covers": "The grouped estimator of a Pauli sum, one setting per group with its sample mean and variance, which the combination applies across documents. Nothing else from the paper is used here."
+    },
+    {
+      "key": "rfc3339",
+      "reference": "G. Klyne and C. Newman, \"Date and Time on the Internet: Timestamps\", RFC 3339, IETF (July 2002), https://www.rfc-editor.org/rfc/rfc3339, as read on 2026-10-18.",
+      "covers": "The date-time grammar the calibration age is computed from: full-date T partial-time with Z or a numeric offset."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "mitigation",
+      "summary": "The readout correction: none, tensored from reported rates, tensored from calibration programs, or the full matrix from 2^n calibration programs.",
+      "default": "Mitigation::None",
+      "units": "enumeration",
+      "allowed_range": "None, Tensored(Reported), Tensored(Programs), Full (at most MAX_FULL_BITS qubits)",
+      "effect": "Decides which calibration programs are exported and how each group's counts are read; without it the report carries a readout_bias term that is not estimated.",
+      "code": {
+        "file": "crates/qemicore-interop/src/hardware_combine.rs",
+        "literal": "mitigation: Mitigation::None,"
+      }
+    },
+    {
+      "name": "max_calibration_age_s",
+      "summary": "Oldest a reported calibration may be, in seconds before the job completed.",
+      "default": "None",
+      "units": "seconds",
+      "allowed_range": "None (report only) or a non-negative number",
+      "effect": "A calibration older than the limit is refused as stale_calibration; one without both timestamps is refused as undated_calibration while a limit is set.",
+      "code": {
+        "file": "crates/qemicore-interop/src/hardware_combine.rs",
+        "literal": "max_calibration_age_s: None,"
+      }
+    },
+    {
+      "name": "export",
+      "summary": "The text format of the programs.",
+      "default": "Export::Openqasm3",
+      "units": "enumeration",
+      "allowed_range": "Openqasm3 or Qir(V1 | V2)",
+      "effect": "Changes the texts and so every program hash; a document must answer the texts in the format it was given.",
+      "code": {
+        "file": "crates/qemicore-interop/src/hardware_combine.rs",
+        "literal": "export: Export::Openqasm3,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "<H> and its errors in the Hamiltonian's units (Hartree in this workspace); ages in seconds; rates dimensionless.",
+    "signs": "An outcome bit 1 is the eigenvalue -1 of Z. A calibration age is positive when the calibration preceded the job's completion.",
+    "orbital_phase_and_ordering": "Program qubit j is measured into c[j]; outcome bit j is c[j] whatever the document's clbit_order. Program qubit j ran on physical qubit layout[j], and reported calibration entries are found by physical qubit. Groups are reported in plan order, calibrations in the order first used.",
+    "normalization": "Standard errors use unbiased per-shot sample variances; the total is the quadrature sum of shot noise and, when quantified, calibration sampling.",
+    "frozen_core": "Not applicable: the module holds no orbitals; the Hamiltonian is a qubit operator."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The report carries its error statement as named terms beside the value instead of emitting a typed budget term: how a hardware-sampled energy composes with the algorithmic and model terms of a quantum calculation is decided where the job is assembled (qemicore-workflow), which this crate does not own.",
+    "estimation": "Four named terms: shot_noise (per-shot sample variance of every group's mitigated part, groups independent, the amplification inside it), mitigation_amplification (the part of the shot noise the inverse adds, in quadrature, shown and not added again), calibration_sampling (first-order, correlated across groups sharing a calibration; not quantified for vendor-reported rates), calibration_staleness (named, not converted to an energy: the age is reported and limited). Without mitigation a readout_bias term is named and not estimated."
+  },
+  "validity": {
+    "domain": [
+      "One qubit Hamiltonian with real coefficients and one state-preparation unitary, measured by qubit-wise or fully commuting groups through programs exported by this module and run by any adapter that writes the qemicore.hardware-result document.",
+      "Groups split over any number of documents, jobs and layouts; each document's calibration applied to its own circuits."
+    ],
+    "limitations": [
+      "Only synthetic documents have been read: counts sampled from the statevector with seeded readout flips. No device document has been combined.",
+      "Readout errors only; gate errors and drift are not mitigated. A stale calibration is reported and limited, not corrected.",
+      "Reported rates need a layout; documents without one are refused for reported mitigation. Calibration programs must run in the same document and on the same layout as the groups they correct.",
+      "One Hamiltonian per call; several observables or several preparations are not combined.",
+      "A vendor's averaged readout_error loses the asymmetry of the two rates; the report flags it (assumed_symmetric)."
+    ],
+    "failure_modes": [
+      "QError::InvalidInput with field hardware_combine:<name> for no_documents, bad_preparation, program_collision, circuit_hash_mismatch, duplicate_coverage, missing_group, missing_calibration, missing_readout_calibration, calibration_without_layout, undated_calibration, stale_calibration, full_needs_identity_measurement and too_many_bits_for_full.",
+      "The hardware reader's refusals (register_mismatch, ambiguous_answer, no_counts) for an entry whose hash matches.",
+      "ill_conditioned and uninformative_readout from qemicore_estim::readout_mitigation."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Linear in the documents' circuits and distinct outcomes, plus the grouping of the Hamiltonian and the per-group cost of qemicore_estim::readout_mitigation (O(8^n) once per full calibration).",
+    "formal_memory": "The documents, one histogram per group and one model per (document, layout).",
+    "measured": {
+      "not_yet": "Never timed; the four-qubit H2 tests with two documents run in well under a second in the debug profile."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-interop/tests/hardware_combine.rs: h2_energy_from_two_jobs_with_and_without_mitigation - minimal-basis H2 prepared by a four-gate circuit (energy equal to the exact ground state to 1e-10), five groups split over two documents on two layouts, 20000 shots each with seeded asymmetric flips, written and read back through the hardware reader: the raw energy misses by more than five standard errors, tensored (reported and counted) and full mitigation recover it within four; the error terms and calibration reports are checked.",
+      "crates/qemicore-interop/tests/hardware_combine.rs: every_refusal_is_named - each refusal above by its name, including ill_conditioned for a coin-flip readout.",
+      "crates/qemicore-interop/tests/hardware_combine.rs: the_programs_are_reproducible and one_program_gets_its_readout_model - identical texts and hashes when rebuilt, every qubit measured into its own bit, and the single-program model carried through a measurement map.",
+      "crates/qemicore-interop/src/hardware_combine.rs: timestamps_become_seconds_since_1970."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No device or vendor-simulator documents; the documents are synthetic, in the format the Qiskit adapter writes."
+    },
+    "deviations": {
+      "not_yet": "Only statistical agreement with the exact energy at four standard errors is asserted."
+    }
+  },
+  "reference_deviations": [
+    "The program set is this module's own; no vendor's estimator primitive (Qiskit's Estimator, for one) was compared."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Every program measures qubit j into classical bit j.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/hardware_combine.rs",
+          "function": "measure_all",
+          "literal": "circuit.measure(q, q)?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A circuit that answers no program, a group answered twice and a group answered by none are refused by name.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/hardware_combine.rs",
+          "function": "match_documents",
+          "literal": "refused(Refusal::CircuitHashMismatch {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/hardware_combine.rs",
+          "function": "match_documents",
+          "literal": "return Err(duplicate(first, format!(\"group {g}\")));"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/hardware_combine.rs",
+          "function": "run",
+          "literal": "refused(Refusal::MissingGroup {"
+        }
+      ]
+    },
+    {
+      "field": "parameters.max_calibration_age_s",
+      "statement": "A calibration older than the limit is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/hardware_combine.rs",
+          "function": "checked_age",
+          "literal": "if age_s > limit_s {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The averaged readout_error is taken as both rates only when the asymmetric pair is missing, and flagged.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/hardware_combine.rs",
+          "function": "reported_rates",
+          "literal": "symmetric = true;"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The groups are combined by qemicore_estim::readout_mitigation::combine.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/hardware_combine.rs",
+          "function": "run",
+          "literal": "readout_mitigation::combine(&programs.plan, 0, &counts, &mitigators)?"
+        }
+      ]
+    }
+  ]
+}

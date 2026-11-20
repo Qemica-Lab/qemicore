@@ -1,0 +1,59 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native finite-Fourier quantum hindered rotor",
+    "aliases": ["one-dimensional supplied-potential torsional spectrum"],
+    "module_path": "qemicore_opt::thermo::rotor",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Project a caller-supplied constant-inertia periodic Hamiltonian into a normalized real Fourier basis. Assemble exact finite Fourier couplings, scale the nonconstant matrix, diagonalize with the existing native symmetric solver and measure eigenpair residuals. Keep the potential offset separate. Ground-shifted finite-level Boltzmann sums provide log partition, mean energy, entropy, heat capacity and Helmholtz energy. Existing RRHO calculations are unchanged.",
+    "equations": [
+      {"latex": "H=-\\frac{1}{2I}\\frac{d^2}{d\\theta^2}+A+\\sum_{n=1}^{N}(a_n\\cos n\\theta+b_n\\sin n\\theta)", "cites": "rmg_hindered_rotor"},
+      {"latex": "\\ln Q=\\ln\\sum_j e^{-(E_j-E_0)/(kT)}-\\ln\\sigma-\\frac{E_0}{kT}", "cites": "qemicore_rotor_derivation"}
+    ],
+    "equation_source": "The one-dimensional rotor model and Fourier potential are described by the RMG reference. Real-basis matrix elements, scaled native solution and thermal moments are independently derived in Qemicore; no upstream code or prose is copied."
+  },
+  "citations": [
+    {"key": "rmg_hindered_rotor", "reference": "RMG-Py documentation, Torsional degrees of freedom, https://reactionmechanismgenerator.github.io/RMG-Py/reference/statmech/hinderedrotor.html (reviewed 2026-10-01).", "covers": "One-dimensional constant-inertia quantum rotor and Fourier potential convention. Upstream software/documentation license is MIT; no implementation or data is imported."},
+    {"key": "qemicore_rotor_derivation", "reference": "Qemicore native Fourier rotor derivation and rights review, 2026-10-01, crates/qemicore-opt/src/thermo/rotor.rs.", "covers": "Independent real Fourier basis transformation, offset-separated eigenproblem, finite-state thermal moments and admission/refusal contracts. Original Apache-2.0 implementation; no universal patent-clearance claim."}
+  ],
+  "parameters": [
+    {"name": "MAX_CUTOFF", "summary": "Maximum absolute Fourier wave number.", "default": "128", "units": "integer", "allowed_range": "Explicit cutoff 1..=128 and no smaller than any active harmonic.", "effect": "The matrix dimension is 2*cutoff+1. A finite cutoff is not a basis-convergence certificate.", "code": {"file": "crates/qemicore-opt/src/thermo/rotor.rs", "literal": "pub const MAX_CUTOFF: u32 = 128;"}},
+    {"name": "MAX_HARMONICS", "summary": "Maximum supplied cosine/sine harmonic pairs.", "default": "64", "units": "pairs", "allowed_range": "0..=64, with finite Hartree coefficients.", "effect": "Bounds the supplied model, not physical surface accuracy.", "code": {"file": "crates/qemicore-opt/src/thermo/rotor.rs", "literal": "pub const MAX_HARMONICS: usize = 64;"}},
+    {"name": "MAX_RESIDUAL", "summary": "Maximum normalized eigenpair residual component.", "default": "1e-10", "units": "relative to maximum assembled matrix entry", "allowed_range": "Fixed acceptance guard.", "effect": "Refuses a failed algebraic solve; does not bound neglected Fourier states or physical errors.", "code": {"file": "crates/qemicore-opt/src/thermo/rotor.rs", "literal": "const MAX_RESIDUAL: f64 = 1e-10;"}}
+  ],
+  "conventions": {
+    "units": "Potential coefficients, levels and energies in Hartree; inertia in electron-mass Bohr squared; angle in radians; temperature in Kelvin; entropy and heat capacity in Hartree/K.",
+    "signs": "The supplied constant potential offset is not shifted to a computed minimum. A reported ground energy is a ZPE only when the physical potential minimum defines zero.",
+    "orbital_phase_and_ordering": "No electronic orbitals. Real basis is constant, cosine one, sine one, cosine two, sine two, and so on; eigenvalues are ascending.",
+    "normalization": "Basis functions are normalized on 0..2*pi. Full finite-state sums are divided by the explicit compatible symmetry number; no second degeneracy multiplier is applied. This conventional divisor is not quantum permutation-sector or nuclear-spin counting and can give negative low-temperature entropy.",
+    "frozen_core": "No electronic model or core treatment. Existing RRHO modes are not replaced by this standalone API."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A finite torsional model is not an electronic-energy uncertainty estimate or a certified thermochemical correction.",
+    "estimation": "The measured normalized-matrix residual tests algebraic solution only. No basis-tail bound, convergence verdict, potential uncertainty or physical accuracy certificate is supplied."
+  },
+  "validity": {
+    "domain": ["One constant positive finite inertia, one real finite Fourier potential, cutoff 1..=128, at most 64 harmonics and compatible symmetry divisor 1..=64. Finite positive representable kT is required for statistics."],
+    "limitations": ["No automatic torsion recognition, inertia construction, surface scan/fitting, ordinary-job integration, coupled rotors, angle-dependent inertia or quantum nuclear-spin/permutation sectors. Explicit mode composition is a separate adapter, not part of this spectrum solver.", "Finite-basis sums can miss thermally populated states; small matrix residuals and finite outputs do not establish convergence. No physical molecular benchmark is claimed."],
+    "failure_modes": ["Malformed inputs, incompatible harmonics/symmetry, exhausted memory, cancellation, nonfinite arithmetic and excessive normalized eigenpair residual return errors. No partial spectrum is returned."]
+  },
+  "scaling": {
+    "formal_time": "O(d cubed) dense eigensolve and residual evaluation for d=2*cutoff+1; O(d) per temperature.",
+    "formal_memory": "Dense workspace quote ceil_MiB(80*d*d+4096), reserved before allocation. Inputs and returned levels after the call are caller-owned; thermal evaluation allocates no arrays.",
+    "measured": {"not_yet": "No production timing or large-molecule model is claimed."}
+  },
+  "validation": {
+    "tests": ["crates/qemicore-opt/src/thermo/rotor/tests.rs: independent free-rotor spectra and thermal sums, direct angular quadrature of cosine/sine matrix elements, angular-origin and energy-offset invariance, cosine-barrier basis refinement, thermodynamic derivatives, symmetry counting, resource/domain/cancellation refusals and independent worker-bit comparisons. The maximum cutoff/harmonic case also checks trace, energy-scale covariance and exact admission. All seven core cases and 30 legacy thermochemistry cases pass with empty PATH and normal stacks; strict native lint and warnings-denied documentation pass (2026-10-01). This core checkpoint does not validate later adapters."],
+    "benchmark_sets": {"not_yet": "No physical rotor fixture or external-engine dataset is imported."},
+    "deviations": {"not_yet": "No measured physical thermochemistry agreement; finite-basis model only."}
+  },
+  "reference_deviations": ["Original real-basis dense native implementation, not RMG's implementation, units, default basis size, fitting workflow or external dependency stack."],
+  "claims": [
+    {"field": "validity.failure_modes", "statement": "Assembly is preceded by workspace reservation.", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/thermo/rotor.rs", "function": "run", "literal": "Reservation::new(ctx, bytes)?"}]}
+  ]
+}

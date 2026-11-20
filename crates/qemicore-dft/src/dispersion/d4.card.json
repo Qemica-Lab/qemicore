@@ -1,0 +1,372 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "DFT-D4 dispersion correction with EEQ charges and Becke-Johnson damping",
+    "aliases": [
+      "D4",
+      "DFT-D4",
+      "D4(EEQ)-ATM",
+      "Grimme D4"
+    ],
+    "module_path": "qemicore_dft::dispersion::d4",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "An additive, density-independent correction that depends on the nuclear positions and the total charge. Atomic charges come from the electronegativity-equilibration model (EEQ-2019): a bordered linear system with Gaussian-smeared Coulomb couplings, electronegativities shifted by the square root of a capped error-function coordination number, and the total-charge constraint; it is solved by LU with partial pivoting. A second coordination number, error-function counted and weighted by the electronegativity difference, sets Gaussian weights over each element's reference systems (several Gaussians per reference when references share a rounded CN), and each weight is scaled by a charge function zeta(q) comparing the atom's EEQ charge with the reference's. Reference polarizabilities at 23 imaginary frequencies are rebuilt from the vendored tables (each minus a charge-scaled count of hydride polarizabilities, clipped at zero), and reference C6 follow from the Casimir-Polder integral by dftd4's 23-point trapezoid. Pair C6 are the weighted double sums; C8 follows through <r4>/<r2>. The two-body energy uses rational (Becke-Johnson) damping; the Axilrod-Teller-Muto three-body term uses charge-free C6, the Becke-Johnson radii and exponent alp/3 on the ratio of radius and distance products, and is on by default because the D4 rows were fitted with it. The analytic gradient differentiates every explicit distance, chains dC6/dCN through the coordination number, and chains dC6/dq through the charges by one adjoint solve of the EEQ system against the explicit derivatives of its matrix and right-hand side, so the charge response is exact. Every constant and rule was read from dftd4 v4.3.0, multicharge v0.5.0 and mctc-lib v0.6.1. Serial throughout.",
+    "equations": [
+      {
+        "latex": "E^{(2)} = -\\sum_{A<B} C_6^{AB}\\left[\\frac{s_6}{r^6+R_0^6}+\\frac{s_8 Q_{AB}}{r^8+R_0^8}\\right],\\quad R_0 = a_1\\sqrt{Q_{AB}}+a_2",
+        "cites": "caldeweyher2019"
+      },
+      {
+        "latex": "C_6^{AB} = \\sum_{a,b} W_{Aa}W_{Bb}\\,\\frac{3}{\\pi}\\int_0^\\infty \\alpha_{Aa}(i\\omega)\\alpha_{Bb}(i\\omega)\\,d\\omega,\\quad W_{Aa} = \\zeta(q_A)\\frac{\\sum_g e^{-6g(\\mathrm{CN}_A-\\mathrm{CN}_{Aa})^2}}{\\sum_{c,g} e^{-6g(\\mathrm{CN}_A-\\mathrm{CN}_{Ac})^2}}",
+        "cites": "caldeweyher2019"
+      },
+      {
+        "latex": "\\begin{pmatrix}A & 1\\\\ 1^T & 0\\end{pmatrix}\\begin{pmatrix}q\\\\ \\mu\\end{pmatrix} = \\begin{pmatrix}x\\\\ Q\\end{pmatrix},\\quad A_{ij} = \\frac{\\mathrm{erf}(\\gamma_{ij} r_{ij})}{r_{ij}},\\ A_{ii} = \\eta_i + \\sqrt{2/\\pi}/R_i,\\ x_i = -\\chi_i + \\kappa_i\\sqrt{\\mathrm{CN}'_i}",
+        "cites": "caldeweyher2019"
+      }
+    ],
+    "equation_source": "The model is that of Caldeweyher et al. (2019); the equations above were written from the dftd4 v4.3.0, multicharge v0.5.0 and mctc-lib v0.6.1 sources (model/d4.f90, reference.f90, damping/rational.f90, damping/atm.f90, model/eeq.f90, model/type.F90, ncoord/erf.f90, ncoord/erf/dftd4.f90, ncoord/type.f90), read on 2026-10-15, not from the paper, which was not opened."
+  },
+  "citations": [
+    {
+      "key": "caldeweyher2019",
+      "reference": "E. Caldeweyher, S. Ehlert, A. Hansen, H. Neugebauer, S. Spicher, C. Bannwarth and S. Grimme, \"A generally applicable atomic-charge dependent London dispersion correction\", J. Chem. Phys. 150, 154122 (2019).",
+      "covers": "The D4 model with EEQ charges and the d4.bj-eeq-atm damping rows of PBE, PBE0, B3LYP, BLYP, SCAN and Hartree-Fock (DOI 10.1063/1.5090222 in the vendored parameters.toml rows; BLYP line 66, HF line 137)."
+    },
+    {
+      "key": "axilrod1943",
+      "reference": "B. M. Axilrod and E. Teller, \"Interaction of the van der Waals type between three atoms\", J. Chem. Phys. 11, 299 (1943).",
+      "covers": "The triple-dipole three-body form; its damping here is dftd4's."
+    },
+    {
+      "key": "dftd4",
+      "reference": "dftd4 v4.3.0, https://github.com/dftd4/dftd4, commit d5f891808c2145becdcce742f67ecc7e711067d7 (LGPL-3.0-or-later); multicharge v0.5.0, https://github.com/grimme-lab/multicharge, commit 6a5d63f9e9e29dcf13cc47cc27f33bf9015681bf (Apache-2.0); mctc-lib v0.6.1, https://github.com/grimme-lab/mctc-lib, commit c86c80002e74e7cfc48b7cc9878dd9caa85d4e70 (Apache-2.0).",
+      "covers": "The vendored tables, the method constants and rules, and the reference values the tests reproduce. The extended rows (data/dispersion/d4bj-parameters-extended.txt) are the d4.bj-eeq-atm rows of the same parameters.toml with the DOIs it attaches: 10.1063/1.5090222 for the GGA, meta-GGA, hybrid, B2PLYP, DSD-BLYP and DSD-PBEP86 rows, 10.1063/5.0041008 and 10.1063/5.0086040 for r2SCAN and its hybrids, 10.1002/jcc.26411 for wB97X-D4, wB97M-D4 and B97M-D4, and 10.1021/acs.jpca.9b03157 for the revDSD/revDOD rows. Those papers were not opened, except the last."
+    },
+    {
+      "key": "santra2019",
+      "reference": "G. Santra, N. Sylvetsky and J. M. L. Martin, \"Minimally empirical double-hybrid functionals trained against the GMTKN55 database: revDSD-PBEP86-D4, revDOD-PBE-D4, and DOD-SCAN-D4\", J. Phys. Chem. A 123, 5129 (2019).",
+      "covers": "The revDSD-BLYP, revDSD-PBEP86 and revDOD-PBEP86 D4 rows (its Table 4: s8 = 0, a1 and a2 fixed, s6 fitted), which were compared with the vendored decimals. The table does not state s9; dftd4 lists the rows under bj-eeq-atm, so s9 = 1 here."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "s9",
+      "summary": "Three-body scale. parameters_for_functional sets the vendored default 1.0; Parameters::two_body_only sets 0. The value is read from the vendored file's default row; parameters_for_functional copies it (s9: table.s9).",
+      "default": "1.0",
+      "units": "dimensionless",
+      "allowed_range": "any finite value",
+      "effect": "The D4 rows were fitted with it on; removing it changes the energy by the three-body term and leaves a model the rows were not fitted for.",
+      "code": {
+        "file": "data/dispersion/d4bj-parameters.txt",
+        "literal": "default line 6 s6 1.0 s9 1.0 alp 16.0"
+      }
+    },
+    {
+      "name": "cutoffs.coordination",
+      "summary": "Pair cutoff of the D4 coordination number.",
+      "default": "30.0",
+      "units": "Bohr",
+      "allowed_range": "positive and finite",
+      "effect": "None for molecules smaller than it.",
+      "code": {
+        "file": "crates/qemicore-dft/src/dispersion/d4.rs",
+        "literal": "coordination: 30.0"
+      }
+    },
+    {
+      "name": "cutoffs.two_body",
+      "summary": "Pair cutoff of the two-body sum.",
+      "default": "60.0",
+      "units": "Bohr",
+      "allowed_range": "positive and finite",
+      "effect": "None below 60 Bohr; beyond it the energy jumps by the dropped terms and the gradient does not see the jump.",
+      "code": {
+        "file": "crates/qemicore-dft/src/dispersion/d4.rs",
+        "literal": "two_body: 60.0"
+      }
+    },
+    {
+      "name": "cutoffs.three_body",
+      "summary": "A triple contributes only if all three distances are within it.",
+      "default": "40.0",
+      "units": "Bohr",
+      "allowed_range": "positive and finite",
+      "effect": "As for the two-body cutoff, for the three-body term.",
+      "code": {
+        "file": "crates/qemicore-dft/src/dispersion/d4.rs",
+        "literal": "three_body: 40.0"
+      }
+    },
+    {
+      "name": "MAX_ATOMS",
+      "summary": "Atom ceiling, enforced before any allocation.",
+      "default": "1000",
+      "units": "atoms",
+      "allowed_range": "1 to 1000",
+      "effect": "Bounds the (N+1)^2 EEQ matrix and its factors and the O(N^3) solve and three-body loop.",
+      "code": {
+        "file": "crates/qemicore-dft/src/dispersion/d4.rs",
+        "literal": "pub const MAX_ATOMS: usize = 1000;"
+      }
+    },
+    {
+      "name": "MAX_ELEMENT_D4",
+      "summary": "Heaviest element accepted (radon).",
+      "default": "86",
+      "units": "atomic number",
+      "allowed_range": "1 to 86",
+      "effect": "The vendored D4 and EEQ tables were converted for H-Rn only.",
+      "code": {
+        "file": "crates/qemicore-dft/src/dispersion/data.rs",
+        "literal": "pub const MAX_ELEMENT_D4: u32 = 86;"
+      }
+    },
+    {
+      "name": "ga, gc, wf",
+      "summary": "Charge-scaling height and steepness and the Gaussian weighting factor of the model.",
+      "default": "3.0",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the model (gc = 2.0, wf = 6.0); not user controls",
+      "effect": "Part of the model's definition; r2SCAN-3c's modified ga/gc are not offered.",
+      "code": {
+        "file": "crates/qemicore-dft/src/dispersion/d4.rs",
+        "literal": "const GA: f64 = 3.0;"
+      }
+    },
+    {
+      "name": "EEQ cn_max",
+      "summary": "Cap of the EEQ coordination number.",
+      "default": "8.0",
+      "units": "dimensionless",
+      "allowed_range": "fixed by EEQ-2019",
+      "effect": "Part of the charge model; not a user control.",
+      "code": {
+        "file": "crates/qemicore-dft/src/dispersion/eeq.rs",
+        "literal": "const CN_MAX: f64 = 8.0;"
+      }
+    },
+    {
+      "name": "DampingOverride",
+      "summary": "Explicit s6, s8, a1, a2 and s9 in place of a vendored row or on top of one (resolve_parameters). With s6, s8, a1 and a2 all given no row is needed and the functional name is ignored; with fewer, the given values replace those of the functional's row, which must exist. s9 left out of a complete override is the vendored default (1.0, the table's s9). alp is not overridable.",
+      "default": "table.s9",
+      "units": "dimensionless (a2 in Bohr)",
+      "allowed_range": "any finite values; an incomplete override without a functional row is refused",
+      "effect": "An empty override is the row lookup exactly, and an override carrying a row's own values reproduces its energy, gradient and Hessian bit for bit. Otherwise the energy, the analytic gradient (charge response included) and the finite-difference Hessian are those of the overridden parameters: all three take the same Parameters value.",
+      "code": {
+        "file": "crates/qemicore-dft/src/dispersion/d4.rs",
+        "literal": "parameters_for_functional,\n        table.s9,\n        table.alp,"
+      }
+    },
+    {
+      "name": "EXTENDED",
+      "summary": "The functional names resolved through the extended table, beyond the six curated rows: BP86, revPBE, revPBE0, revPBE38, TPSS, TPSSh, TPSS0, r2SCAN, r2SCANh, r2SCAN0, r2SCAN50, the D4 refits of the VV10 functionals under their own names (wB97X-D4, wB97M-D4, B97M-D4), and the double hybrids B2PLYP, DSD-BLYP, DSD-PBEP86, revDSD-BLYP, revDSD-PBEP86 and revDOD-PBEP86 (the 2019 D4 refits). A name may carry -D4.",
+      "default": "20",
+      "units": "rows",
+      "allowed_range": "fixed by the vendored file",
+      "effect": "A double-hybrid row carries its own s6 below one; every other row takes the default s6 = 1. All rows have the three-body term on (s9 = 1), as dftd4 lists them. A revDSD/revDOD row belongs to the D4 refit of the functional (functional::double_hybrid), whose mixing coefficients differ from the D3(BJ) refit's, so the D3(BJ) name does not resolve here. dftd4 v4.3.0 has no revDOD-BLYP row.",
+      "code": {
+        "file": "crates/qemicore-dft/src/dispersion/d4.rs",
+        "literal": "pub const EXTENDED: [(&str, &str); 20] = ["
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: positions in Bohr, energy in Hartree, gradient in Hartree/Bohr, C6 in Hartree Bohr^6, charges in e. Tabulated covalent radii (Angstrom) are converted with CODATA 2018, as mctc-lib v0.6.1 does (src/mctc/io/convert.f90 lines 26-35).",
+    "signs": "The two-body energy is negative, the three-body energy usually positive; the gradient is dE/dR. Charges are positive for cations; they sum to the total charge passed in.",
+    "orbital_phase_and_ordering": "Not applicable: no orbitals. Atoms in input order; the gradient, charges and coordination numbers follow it.",
+    "normalization": "The Gaussian weights of each atom sum to one before charge scaling. A weight that is not finite, or a normaliser below sqrt(tiny), goes to the reference(s) of largest CN with zero derivative, as dftd4 does. The three-body C6 are evaluated at zero charge.",
+    "frozen_core": "Not applicable: there are no orbitals or electrons in the model."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The correction emits no ErrorTerm. D4's method error is characterised in the literature and not quantified here; the numerical agreement with the reference implementation is measured in the tests.",
+    "estimation": "Not estimated: no D4 method-error model exists in the error budget."
+  },
+  "scaling": {
+    "formal_time": "O(N^3) for the dense EEQ solve and the three-body term; O(N^2) for coordination numbers, C6 and the two-body term; serial.",
+    "formal_memory": "O(N^2): the bordered EEQ matrix, its LU factors, and the C6 matrices with and without charges and their derivatives.",
+    "measured": {
+      "not_yet": "Not timed. The test suite, up to 42 atoms with gradients and finite differences, runs in about 0.25 s in the debug profile."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dft/tests/dispersion_d4.rs: eeq_charges_reproduce_the_multicharge_validation_cases (multicharge test/validation 01_h3+, 02_heada, 03_etlicl-: charges, capped CNs, EEQ energy), coordination_numbers_charges_and_c6_reproduce_the_upstream_properties_test (dftd4 app/03-properties.json: D4 CNs, charges, the full 32x32 C6 matrix).",
+      "crates/qemicore-dft/tests/dispersion_d4.rs: scan_energy_and_gradient_reproduce_the_upstream_application_test (dftd4 app/02-gradient.json, SCAN-D4 nitralin, 42 atoms), b3lyp_reproduces_the_upstream_pair_analysis_total (app/04-pair-analysis.json, caffeine), pbe_and_blyp_reproduce_the_upstream_interface_tests (python/dftd4/test_interface.py lines 154 and 266).",
+      "crates/qemicore-dft/tests/dispersion_crosscheck.rs: the BLYP and HF rows, and PBE as a control, against dftd4 4.2.0 loading the rows by name on the S22 water dimer and benzene (energies and every gradient component); dispersion_hessian.rs: hessian() against Richardson extrapolation and second differences of the energy, symmetry and translational invariance.",
+      "crates/qemicore-dft/tests/dispersion_d4.rs: the_gradient_is_the_derivative_of_the_energy_including_the_charge_response (central differences, neutral and anionic, with and without three-body, worst 1e-10 Eh/Bohr), energy_is_invariant_and_forces_balance_under_rigid_motion, charges_sum_to_the_total_charge_and_the_correction_adds_exactly, curated_names_resolve_three_body_is_on_and_others_are_refused, malformed_inputs_ceiling_memory_and_cancellation_are_refused.",
+      "crates/qemicore-dft/tests/dispersion_override.rs: an_empty_override_is_the_lookup, an_override_with_the_looked_up_values_reproduces_the_lookup_bitwise (energy, gradient and Hessian bits on water, complete and partial overrides), an_override_changes_the_energy_and_the_gradient_consistently (central differences of the overridden energy against the analytic gradient to 1.5e-13 Eh/Bohr, and of the gradient against a Hessian column), incomplete_and_invalid_overrides_are_refused, every_extended_row_resolves_and_gives_a_finite_energy_and_gradient, names_carry_their_model_and_the_vv10_functionals_stay_refused; crates/qemicore-dft/src/dispersion/data.rs: the_extended_tables_parse_and_keep_upstream_values, damaged_extended_text_is_refused_not_guessed."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No interaction-energy benchmark set has been run with a DFT energy plus this correction."
+    },
+    "deviations": [
+      "Against dftd4's application reference files: SCAN-D4 nitralin energy to 4e-14 Eh and gradient to 6e-16 Eh/Bohr, caffeine B3LYP-D4 energy to 1.8e-13, D4 CNs to 9e-16, charges to 3e-12 and C6 to 5e-12 relative. Against multicharge's validation files: charges to 1.3e-12, capped CNs to 7.7e-11, EEQ energies to 6e-13. Against the older Python interface tests (tolerance 1e-7 there): 2.4e-9 (PBE) and 4.3e-9 (BLYP) Eh, cause not established."
+    ]
+  },
+  "reference_deviations": {
+    "not_yet": "Compared against the upstream projects' published test values and, for the BLYP, HF and PBE rows, against dftd4 4.2.0's Python interface on two molecules (dispersion_crosscheck.rs); no external engine is run at test time."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The three-body term uses charge-free C6, Becke-Johnson radii and exponent alp/3.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d4.rs",
+          "function": "run",
+          "literal": "let zero = vec![0.0; n];"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d4.rs",
+          "function": "run",
+          "literal": "parameters.alp / 3.0,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The charge response enters the gradient through one adjoint solve of the EEQ system.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d4.rs",
+          "function": "run",
+          "literal": "eeq::add_charge_gradient("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/eeq.rs",
+          "function": "add_charge_gradient",
+          "literal": "lu_solve(&solution.lu, &solution.pivots, &mut lambda);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Reference polarizabilities subtract charge-scaled hydride contributions and are clipped at zero.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d4.rs",
+          "function": "element_model",
+          "literal": "a[k] = (r.ascale * (r.alpha[k] - r.hcount * scale * sec[k])).max(0.0);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The D4 coordination number carries the electronegativity factor k4 exp(-(|dEN| + k5)^2/k6).",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d4.rs",
+          "function": "en_factor",
+          "literal": "K4 * (-((a.en - b.en).abs() + K5).powi(2) / K6).exp()"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The EEQ coordination number is capped at 8 by a softplus and the diagonal is eta + sqrt(2/pi)/R.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/eeq.rs",
+          "function": "solve",
+          "literal": "let capped = (1.0 + CN_MAX.exp()).ln() - (1.0 + (CN_MAX - raw[i]).exp()).ln();"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/dispersion/eeq.rs",
+          "literal": "const CN_MAX: f64 = 8.0;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Serial: no rayon in the D4 or EEQ modules.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/dispersion/d4.rs",
+          "literal": "rayon"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/dispersion/eeq.rs",
+          "literal": "rayon"
+        }
+      ]
+    },
+    {
+      "field": "validity",
+      "statement": "Workspace is admitted against the memory budget before allocation and the atom ceiling is enforced there.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d4.rs",
+          "function": "run",
+          "literal": "ctx.memory().check(bytes)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d4.rs",
+          "function": "workspace_bytes",
+          "literal": "if atoms == 0 || atoms > MAX_ATOMS {"
+        }
+      ]
+    },
+    {
+      "field": "parameters",
+      "statement": "parameters_for_functional takes s9 from the vendored default row.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d4.rs",
+          "function": "parameters_for_functional",
+          "literal": "s9: table.s9,"
+        }
+      ]
+    },
+    {
+      "field": "parameters",
+      "statement": "An extended row's own s6 is used where the upstream row gives one, with the three-body term at the table default.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d4.rs",
+          "function": "parameters_for_functional",
+          "literal": "s6: row.s6.unwrap_or(table.s6),"
+        }
+      ]
+    }
+  ],
+  "validity": {
+    "domain": [
+      "Finite molecules of H to Rn, up to 1000 atoms, any total charge, at geometries without coincident atoms.",
+      "As a correction to PBE, PBE0, B3LYP, BLYP, SCAN or Hartree-Fock with the curated rows; to the functionals of the extended table (BP86, revPBE, revPBE0, revPBE38, TPSS, TPSSh, TPSS0, r2SCAN, r2SCANh, r2SCAN0, r2SCAN50, wB97X-D4, wB97M-D4, B97M-D4, B2PLYP and the DSD/revDSD/revDOD double hybrids), whose decimals are the upstream file's but which were not cross-checked by running the upstream library; or to any functional with explicit parameters (DampingOverride); its Hessian by central differences of the analytic gradient (hessian()). No row exists for a local functional (SVWN)."
+    ],
+    "limitations": [
+      "Molecules only: no periodic EEQ (Ewald) or lattice sums, no stress.",
+      "The Hessian is central differences of the analytic gradient (step 1e-4 Bohr), not an analytic second derivative; no D4S, EEQ-BC or GFN2 charge models; no r2SCAN-3c modified ga/gc; no many-body (MBD) variant.",
+      "wB97M-V, wB97X-V and B97M-V are refused: they carry VV10 nonlocal correlation. Their D4 refits without VV10 are separate functionals, reachable only under their own names; a bare wB97X is refused as ambiguous (dftd4 has a separate row for the 2008 functional, which is not vendored).",
+      "Hard cutoffs as upstream: the energy is not continuous beyond 30 Bohr (CN), 40 Bohr (three-body) or 60 Bohr (two-body).",
+      "The older Python interface reference values of dftd4 differ at the 8e-8 relative level for reasons not established; the newer application reference files agree to 1e-13.",
+      "Several functionals with a vendored row are not implemented in this crate (r2SCAN, TPSS, revPBE, the wB97X/B97M refits): the row is data for a functional supplied elsewhere."
+    ],
+    "failure_modes": [
+      "Elements above Rn or Z = 0, more than 1000 atoms, coincident atoms, non-finite coordinates, parameters or cutoffs: refused by name before any work.",
+      "A singular EEQ system (not met in practice; refused as NUMERIC rather than solved by a fallback)."
+    ]
+  }
+}

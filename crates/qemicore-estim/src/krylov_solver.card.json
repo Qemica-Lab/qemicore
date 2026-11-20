@@ -1,0 +1,287 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Quantum Krylov impurity and active-space solver behind the solver seam",
+    "aliases": [
+      "quantum impurity solver",
+      "quantum Krylov solver",
+      "multireference real-time Krylov",
+      "quantum Krylov Green's function",
+      "QuantumKrylov"
+    ],
+    "module_path": "qemicore_estim::krylov_solver",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "Implements qemicore_wannier::solver::Solver as a QuantumSimulated solver, so that quantum defect embedding and both DMFT loops (through AsImpurity) can hand it the problem they hand exact diagonalisation. The problem's integrals are mapped to qubits by qemicore_ops::jordan_wigner::hamiltonian (spin orbital 2p + sigma is qubit 2p + sigma). Every quantity comes from real-time Krylov spaces {U^k psi_m} with U = exp(-iH tau): the overlap and Hamiltonian matrices of the space are formed from the simulated vectors and the thresholded generalised eigenproblem of qemicore_estim::subspace is solved for Ritz pairs. The time step of a space in a sector is 0.9 times 2 pi over the width of Gershgorin's interval for the sector's block of H, so that the sector's eigenphases fill most of the circle without aliasing, and a space holds twice the sector's dimension of vectors (capped at 64), oversampling the time axis so that the cyclic subspace stays above the threshold. References are Slater determinants in the eigenbasis of the one-body matrix: the aufbau determinant of a sector for a ground state; for the k lowest states of a sector the k + 1 determinants of lowest orbital-energy sum, so that open-shell determinants put the triplet's S_z = 0 member in the space. Grand-canonically the sectors with N_up - N_down in {0, 1} are searched, as exact diagonalisation searches them, and sectors within the degeneracy tolerance of the lowest are averaged with equal weight. The Ritz vector is assembled on the simulator, and the spin-summed one-body density matrix, double occupancies and <S^2> are its expectation values (on a device the transition elements of Hadamard tests of (U-dagger)^j P U^k). The Green's function: for each ground state and spin, the particle part from d+ Psi and the hole part from d Psi each span one more Krylov space in the neighbouring sector, and the resolvent projected on it is the sum over its Ritz poles E_i with residues |c_i-dagger S e_0|^2, times <chi|chi>, at z + E_0 or -z + E_0, on the Matsubara or the real axis. Exact-statevector mode: no shot is sampled; the circuits a device would run for the Krylov matrices are counted. The exact evolution is an oracle that diagonalises the 2^q Hamiltonian; a product formula of qemicore_qir::trotter can be simulated gate by gate instead, with its distance to the exact step measured. A finite temperature is refused by name before any work, so that the registry falls back to the classical default.",
+    "equations": [
+      {
+        "latex": "S_{(m,j),(m',k)}=\\langle U^j\\psi_m|U^k\\psi_{m'}\\rangle,\\quad H_{(m,j),(m',k)}=\\langle U^j\\psi_m|H|U^k\\psi_{m'}\\rangle,\\quad U=e^{-iH\\tau}",
+        "cites": "stair2020"
+      },
+      {
+        "latex": "S=V\\Lambda V^\\dagger,\\quad X=V_{\\lambda_i>\\epsilon\\lambda_{\\max}}\\Lambda^{-1/2},\\quad X^\\dagger HX\\,y=E\\,y,\\quad c=Xy",
+        "cites": "epperly2022"
+      },
+      {
+        "latex": "\\langle\\chi|(z-H)^{-1}|\\chi\\rangle\\approx\\langle\\chi|\\chi\\rangle\\sum_i\\frac{|c_i^\\dagger S e_0|^2}{z-E_i},\\qquad \\chi=d^\\dagger_\\sigma\\Psi\\ \\text{or}\\ d_\\sigma\\Psi",
+        "cites": "haydock1972"
+      },
+      {
+        "latex": "\\tau=\\frac{0.9\\cdot2\\pi}{\\max_i(h_{ii}+\\sum_{j\\ne i}|h_{ij}|)-\\min_i(h_{ii}-\\sum_{j\\ne i}|h_{ij}|)}",
+        "cites": "parrish2019"
+      }
+    ],
+    "equation_source": "The multireference real-time Krylov matrices follow the cited quantum Krylov papers in this crate's notation (crates/qemicore-estim/src/krylov.rs for one reference). The pole sum is the resolvent projected on the Krylov space, written here for a real-time basis: in a polynomial basis it is the continued fraction of the recursion method, which the exact-diagonalisation solver uses. The time-step rule is this module's own choice from Gershgorin's theorem; the cited paper uses real-time bases with a step chosen by the caller. Nothing is transcribed from external code; the comparisons with exact diagonalisation in the tests establish the implementation."
+  },
+  "citations": [
+    {
+      "key": "parrish2019",
+      "reference": "R. M. Parrish and P. L. McMahon, \"Quantum filter diagonalization: quantum eigendecomposition without full quantum phase estimation\", arXiv:1909.08925 (2019).",
+      "covers": "A subspace of real-time-evolved states with the generalised eigenproblem solved classically; the time step is this module's own rule."
+    },
+    {
+      "key": "stair2020",
+      "reference": "N. H. Stair, R. Huang and F. A. Evangelista, \"A multireference quantum Krylov algorithm for strongly correlated electrons\", J. Chem. Theory Comput. 16, 2236 (2020).",
+      "covers": "The real-time Krylov basis built on several reference determinants, used here for the excited states of a sector; the references are chosen by orbital-energy sum in the one-body eigenbasis, not as in the paper."
+    },
+    {
+      "key": "epperly2022",
+      "reference": "E. N. Epperly, L. Lin and Y. Nakatsukasa, \"A theory of quantum subspace diagonalization\", SIAM J. Matrix Anal. Appl. 43, 1263 (2022).",
+      "covers": "Thresholding the overlap spectrum as the regularisation of the subspace problem. Only the procedure is taken; no error theorem of the paper is asserted."
+    },
+    {
+      "key": "haydock1972",
+      "reference": "R. Haydock, V. Heine and M. J. Kelly, Electronic structure based on the local atomic environment for tight-binding bands, Journal of Physics C: Solid State Physics 5, 2845-2858 (1972).",
+      "covers": "A diagonal resolvent element from a Krylov space started on the vector itself; here the space is a real-time one and the resolvent is its Ritz pole sum."
+    },
+    {
+      "key": "bauer2016",
+      "reference": "B. Bauer, D. Wecker, A. J. Millis, M. B. Hastings and M. Troyer, Hybrid Quantum-Classical Approach to Correlated Materials, Physical Review X 6, 031045 (2016).",
+      "covers": "The impurity problem of a DMFT loop as the step handed to a quantum computer, with its Green's function from the prepared ground state; this module is such a solver on a simulator."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_qubits",
+      "summary": "The qubit budget: problems with more spin orbitals are refused before any work, so that the registry falls back to the classical default.",
+      "default": "DEFAULT_QUBITS",
+      "units": "qubits",
+      "allowed_range": "1 to MAX_QUBITS (10, the exact oracle's ceiling)",
+      "effect": "Raising it to ten admits five orbitals; each extra orbital multiplies the statevector by four.",
+      "code": {
+        "file": "crates/qemicore-estim/src/krylov_solver.rs",
+        "literal": "max_qubits: DEFAULT_QUBITS,"
+      }
+    },
+    {
+      "name": "DEFAULT_QUBITS",
+      "summary": "The default qubit budget: an impurity with three bath levels.",
+      "default": "8",
+      "units": "qubits",
+      "allowed_range": "fixed implementation constant",
+      "effect": "What max_qubits defaults to.",
+      "code": {
+        "file": "crates/qemicore-estim/src/krylov_solver.rs",
+        "literal": "pub const DEFAULT_QUBITS: usize = 8;"
+      }
+    },
+    {
+      "name": "evolution",
+      "summary": "How exp(-iH tau) is realised: the exact oracle or a product formula simulated gate by gate.",
+      "default": "Evolution::Exact",
+      "units": "enumeration",
+      "allowed_range": "Exact or Trotter { order, steps } with order and steps at least one",
+      "effect": "A product formula changes the Krylov basis, not the projected operator: Ritz values stay Rayleigh quotients of H, and the formula's measured distance is reported as krylov.trotter.",
+      "code": {
+        "file": "crates/qemicore-estim/src/krylov_solver.rs",
+        "literal": "evolution: Evolution::Exact,"
+      }
+    },
+    {
+      "name": "dimension",
+      "summary": "Most Krylov vectors of one space; None takes OVERSAMPLING times the sector's dimension, capped at 64.",
+      "default": "None",
+      "units": "vectors",
+      "allowed_range": "None, or 1 to 64",
+      "effect": "Fewer vectors make the Ritz values approximations from above and the Green's function a coarser pole sum.",
+      "code": {
+        "file": "crates/qemicore-estim/src/krylov_solver.rs",
+        "literal": "dimension: None,"
+      }
+    },
+    {
+      "name": "OVERSAMPLING",
+      "summary": "Krylov vectors per state of the sector when the dimension is not given.",
+      "default": "2",
+      "units": "vectors per state",
+      "allowed_range": "fixed implementation constant",
+      "effect": "At one vector per state the small directions of the cyclic subspace fall below the threshold where two eigenphases are close; at two the tests' Green's functions agree with exact diagonalisation to 1e-13.",
+      "code": {
+        "file": "crates/qemicore-estim/src/krylov_solver.rs",
+        "literal": "pub const OVERSAMPLING: usize = 2;"
+      }
+    },
+    {
+      "name": "TIME_FRACTION",
+      "summary": "The time step is this fraction of 2 pi over the width of the sector's Gershgorin interval.",
+      "default": "0.9",
+      "units": "dimensionless",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Smaller steps crowd the eigenphases into an arc and make the basis close to dependent; at one the extreme eigenvalues can alias.",
+      "code": {
+        "file": "crates/qemicore-estim/src/krylov_solver.rs",
+        "literal": "pub const TIME_FRACTION: f64 = 0.9;"
+      }
+    },
+    {
+      "name": "threshold",
+      "summary": "Relative threshold on the overlap eigenvalues of each Krylov space.",
+      "default": "subspace::DEFAULT_THRESHOLD",
+      "units": "dimensionless",
+      "allowed_range": "0 (inclusive) to 1 (exclusive)",
+      "effect": "Suited to exact matrices; sampled matrices, which this module does not produce, would need one near their noise.",
+      "code": {
+        "file": "crates/qemicore-estim/src/krylov_solver.rs",
+        "literal": "threshold: subspace::DEFAULT_THRESHOLD,"
+      }
+    },
+    {
+      "name": "degeneracy_tolerance",
+      "summary": "Sectors whose lowest Ritz value is within this of the lowest, relative to max(1, |E|), are averaged with it.",
+      "default": "1e-8",
+      "units": "relative energy",
+      "allowed_range": "non-negative finite",
+      "effect": "As for exact diagonalisation, whose default it matches.",
+      "code": {
+        "file": "crates/qemicore-estim/src/krylov_solver.rs",
+        "literal": "degeneracy_tolerance: 1e-8,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "The Hamiltonian's energy unit; evolution times in its inverse. Energies exclude the Hamiltonian's constant core_energy, as the solver seam requires.",
+    "signs": "U = exp(-iH tau). G(z) = sum over Ritz poles of residue / (z - (E_i - E_0)) for the particle part and residue / (z + (E_i - E_0)) for the hole part, spin-averaged, so Im G < 0 on the upper half plane.",
+    "orbital_phase_and_ordering": "Spin orbital 2p is p-up and 2p + 1 p-down; spin orbital j is qubit j, bit j of a basis index, under the Jordan-Wigner mapping of qemicore_ops; the ladder operators carry the sign of the occupied spin orbitals below them, as in qemicore_wannier::active_ed.",
+    "normalization": "Ritz vectors are normalised; the particle and hole weights of each spin, times the residues the kept spaces hold, add up to one, and the deviation is the green.krylov term.",
+    "frozen_core": "Not applicable: the solver sees an active or impurity Hamiltonian; any core was folded into it by the caller."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "Exact-statevector mode: no shot noise. solver.residual (Bound) is the largest |H Psi - E Psi| of the states returned and the ground manifold, read off the simulated state (on a device, the energy variance), a Weinstein distance to an eigenvalue. krylov.convergence (Heuristic) is how much the last direction kept lowered the ground Ritz value, with the directions the threshold dropped. krylov.trotter (Bound, product formula only) is the Frobenius distance of the step to exp(-iH tau) with its eigenphase bound and the largest weight a returned state carries outside its sector, a statement about the basis and not an additive error. green.krylov (Measured) is the zeroth-moment defect. sampling.shots and krylov.reference carry no number: no shot was sampled (the circuits a device would run are counted), and a state orthogonal to every reference is not found."
+  },
+  "validity": {
+    "domain": [
+      "Active or impurity Hamiltonians with real integrals of the chemists' symmetries on up to five orbitals (ten qubits, default budget eight) at zero temperature: grand-canonical ground states with the one-body density matrix, double occupancies and Green's function on either axis, and the lowest states of a fixed sector with <S^2>."
+    ],
+    "limitations": [
+      "Exact-statevector mode only: no shot sampling, and the Ritz vector is assembled on the simulator rather than measured through transition elements.",
+      "The exact evolution is an oracle that diagonalises the 2^q Hamiltonian classically; the product-formula mode is a gate-level simulation of a circuit that would run on a device, the references and the observables are not.",
+      "No finite temperature: thermal-state preparation is not implemented and is refused by name.",
+      "The Krylov space holds only what its references overlap; a state orthogonal to every reference is missed and this is not checked. A degeneracy inside one sector is resolved only as far as the references span it.",
+      "Excited states only in a fixed sector, and grand-canonical problems return their ground state only."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED for a finite temperature (naming thermal-state preparation), more spin orbitals than the qubit budget, and excited states of a grand-canonical problem, all before any work. INVALID_INPUT for a malformed problem and settings out of range. NUMERIC when a threshold leaves no direction, a Ritz vector vanishes, the density matrix of a real Hamiltonian comes out complex, or the Green's function is not finite. MEM_EXCEEDED on admission; CANCELLED propagates."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per Krylov space of D vectors over 2^q amplitudes: D evolutions (two dense 2^q products each for the oracle, a gate-level simulation for a product formula), D applications of H (L Pauli strings), D^2 inner products and an O(D^4) thresholded solve with its ladder; 2n + 1 spaces for a grand-canonical search and four per ground state for a Green's function. The oracle's diagonalisation is O(8^q).",
+    "formal_memory": "The oracle's 2^q x 2^q eigenvectors, and two copies of at most 64 vectors of 2^q amplitudes per space, admitted before any work.",
+    "measured": {
+      "not_yet": "No benchmark is claimed. In an unoptimised build the eight-qubit impurity with its Green's function takes about a second, and the three-iteration DMFT loop with it a few seconds."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-estim/tests/krylov_solver.rs: an Anderson impurity with two and three bath levels (six and eight qubits) against exact diagonalisation: energy within 1e-8 and within the residual bound, sector, density matrix, double occupancy and Green's function on the Matsubara and real axes within 1e-6.",
+      "crates/qemicore-estim/tests/krylov_solver.rs: the Hubbard dimer's four (1, 1) states with <S^2> and a three-orbital problem with every kind of integral in the (2, 1) sector, against exact diagonalisation.",
+      "crates/qemicore-estim/tests/krylov_solver.rs: the product-formula basis: the krylov.trotter term reported, the energy at or above the exact one and within 1e-6 of it.",
+      "crates/qemicore-estim/tests/krylov_solver.rs: three iterations of the embed DMFT loop on the half-filled Bethe lattice with three bath levels driven by exact diagonalisation and by this solver through AsImpurity: history, bath and self-energy within 1e-6.",
+      "crates/qemicore-estim/tests/krylov_solver.rs: quantum defect embedding of a stretched H2 in a chain of three, bare and cRPA-screened, through run_with: the four lowest S_z = 0 states, excitations, <S^2> and multiplicities against the classical default.",
+      "crates/qemicore-estim/tests/krylov_solver.rs: the registry with exact diagonalisation as default and this solver as alternative: a quantum verdict selects it, a classical one does not, and a finite temperature or a ten-qubit impurity falls back with the refusal recorded; every refusal by name."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No external benchmark: every reference is the native exact-diagonalisation solver on the same problem, which is itself validated against closed forms."
+    },
+    "deviations": {
+      "not_yet": "No deviation from exact diagonalisation beyond the tolerances stated in the tests has been observed on the systems tested."
+    }
+  },
+  "reference_deviations": [
+    "The cited quantum Krylov papers measure the matrix elements; here they are read off the simulated vectors (exact-statevector mode), and the Ritz vector is assembled rather than measured through transition elements.",
+    "The Green's function as a Ritz pole sum of a real-time Krylov space started from d+ Psi and d Psi is this module's construction; published quantum Green's-function algorithms use other bases and measurement schemes, which are not reproduced."
+  ],
+  "claims": [
+    {
+      "field": "validity.failure_modes",
+      "statement": "A finite temperature is refused by name before any work.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/krylov_solver.rs",
+          "function": "admit",
+          "literal": "thermal-state"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The time step follows the width of the sector's Gershgorin interval, built from the Pauli strings applied to each basis state.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/krylov_solver.rs",
+          "function": "time_step",
+          "literal": "TIME_FRACTION * 2.0 * std::f64::consts::PI / width"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/krylov_solver.rs",
+          "function": "gershgorin",
+          "literal": "row[target] += *c * phase;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Each space is solved by the thresholded generalised eigenproblem of the subspace module, and the residues are the overlaps of the Ritz vectors with the first reference.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/krylov_solver.rs",
+          "function": "krylov",
+          "literal": "subspace::solve(ctx, &h, &s, self.threshold)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/krylov_solver.rs",
+          "function": "krylov",
+          "literal": "overlap += c.conj() * s.get(j, 0);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The solver implements the seam as a simulated quantum solver.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-estim/src/krylov_solver.rs",
+          "literal": "impl Solver for QuantumKrylov {"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-estim/src/krylov_solver.rs",
+          "literal": "kind: SolverKind::QuantumSimulated,"
+        }
+      ]
+    }
+  ]
+}

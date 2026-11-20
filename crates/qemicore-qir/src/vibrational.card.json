@@ -1,0 +1,173 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Bosonic Hamiltonians on qubits and their Trotter evolution",
+    "aliases": [
+      "vibrational qubit encoding",
+      "unary encoding",
+      "binary encoding",
+      "Gray code encoding",
+      "bosonic Hamiltonian simulation circuit"
+    ],
+    "module_path": "qemicore_qir::vibrational",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "A Hamiltonian given as a sum of products of real symmetric one-mode matrices on truncated modes is written into qubits. Each mode occupies a contiguous block: one qubit per level (unary), or ceil(log2 d) qubits holding the level as a binary integer or as its reflected Gray code. A one-mode matrix is expanded in Pauli strings on its block, by the one-hot rules in the unary encoding and by the trace formula over the code-word embedding in the compact encodings; a product is the tensor product of its factors' sums. All products are multiplied out, equal strings merged and strings below a relative tolerance dropped, giving a Pauli sum with the identity term kept. The evolution exp(-iHt) of that sum is lowered by the Trotter-Suzuki module in the canonical term order. In that order the strings of one x mask are adjacent and mutually commuting, so each group exponentiates to the x-offset part of H, which has no element between code words and the rest of the register: the product formula preserves the code space exactly.",
+    "equations": [
+      {
+        "latex": "n_{\\mathrm{unary}} = \\sum_m d_m,\\qquad n_{\\mathrm{binary}} = n_{\\mathrm{Gray}} = \\sum_m \\lceil\\log_2 d_m\\rceil",
+        "cites": "sawaya2020"
+      },
+      {
+        "latex": "|n\\rangle\\langle n| \\mapsto \\tfrac12(1 - Z_n),\\qquad |m\\rangle\\langle n| + |n\\rangle\\langle m| \\mapsto \\tfrac12(X_m X_n + Y_m Y_n)",
+        "cites": "mcardle2019"
+      },
+      {
+        "latex": "g(n) = n \\oplus \\lfloor n/2 \\rfloor,\\qquad c_P = 2^{-b}\\,\\mathrm{Tr}(P\\,O_{\\mathrm{emb}})",
+        "cites": "sawaya2020"
+      },
+      {
+        "latex": "H = \\sum_m \\frac{\\omega_m}{2}(p_m^2+q_m^2) + \\sum_t c_t\\prod_m q_m^{n_{tm}}",
+        "cites": "ollitrault2020"
+      }
+    ],
+    "equation_source": "The encodings are the standard unary, binary and Gray maps of a d-level system; the citations cover them and their use for vibrational Hamiltonians. Pauli coefficients are evaluated numerically from the explicit matrices by the trace formula. The code-space argument for the canonical order is derived in the module documentation and measured by the tests."
+  },
+  "citations": [
+    {
+      "key": "mcardle2019",
+      "reference": "S. McArdle, A. Mayorov, X. Shan, S. Benjamin, and X. Yuan, \"Digital quantum simulation of molecular vibrations\", Chem. Sci. 10, 5725 (2019).",
+      "covers": "Unary and binary mappings of truncated vibrational modes and simulation of the resulting Hamiltonian."
+    },
+    {
+      "key": "sawaya2020",
+      "reference": "N. P. D. Sawaya, T. Menke, T. H. Kyaw, S. Johri, A. Aspuru-Guzik, and G. G. Guerreschi, \"Resource-efficient digital quantum simulation of d-level systems for photonic, vibrational, and spin-s Hamiltonians\", npj Quantum Inf. 6, 49 (2020).",
+      "covers": "Unary, binary and Gray encodings of d-level operators and their costs. No numerical figure is taken from it."
+    },
+    {
+      "key": "ollitrault2020",
+      "reference": "P. J. Ollitrault, A. Baiardi, M. Reiher, and I. Tavernelli, \"Hardware efficient quantum algorithms for vibrational structure calculations\", Chem. Sci. 11, 6842 (2020).",
+      "covers": "The pure-vibrational Hamiltonian in a truncated modal basis as the object of a qubit simulation."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "COEFFICIENT_TOLERANCE",
+      "summary": "Relative magnitude below which a merged Pauli coefficient counts as cancelled and is dropped.",
+      "default": "1e-12",
+      "units": "fraction of the largest coefficient",
+      "allowed_range": "fixed",
+      "effect": "Strings that cancel between products do so to round-off; this drops them. The number dropped is reported on the encoded operator.",
+      "code": {
+        "file": "crates/qemicore-qir/src/vibrational.rs",
+        "literal": "pub const COEFFICIENT_TOLERANCE: f64 = 1e-12;"
+      }
+    },
+    {
+      "name": "MAX_EXPANDED_TERMS",
+      "summary": "Ceiling on the Pauli strings expanded before merging.",
+      "default": "1 << 20",
+      "units": "strings",
+      "allowed_range": "fixed",
+      "effect": "Above it the construction is refused by name; the bosonic_resource module of qemicore_opt bounds the count without building it.",
+      "code": {
+        "file": "crates/qemicore-qir/src/vibrational.rs",
+        "literal": "pub const MAX_EXPANDED_TERMS: usize = 1 << 20;"
+      }
+    },
+    {
+      "name": "MAX_LEVELS",
+      "summary": "Largest number of retained levels per mode.",
+      "default": "64",
+      "units": "levels",
+      "allowed_range": "2 to 64",
+      "effect": "Bounds the trace decomposition of one factor at 4^6 strings in the compact encodings.",
+      "code": {
+        "file": "crates/qemicore-qir/src/vibrational.rs",
+        "literal": "pub const MAX_LEVELS: usize = 64;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Coefficients carry the unit of the input matrices (cm-1 for the Watson Hamiltonian); time is in the reciprocal unit and only E*t enters.",
+    "signs": "Pauli strings are Hermitian with real coefficients; Y is the Pauli Y, so a real symmetric operator has only even-Y strings. The evolution is exp(-iHt).",
+    "orbital_phase_and_ordering": "No orbitals. Modes occupy consecutive qubit blocks, mode 0 lowest; within a block qubit k is bit k. Unary: level n is qubit n set. Binary: level n is the integer n. Gray: level n is n XOR (n >> 1). The Trotter terms follow the canonical order of the Pauli sum, x mask first.",
+    "normalization": "Each factor is used as given; the identity term is kept so the encoded operator has the spectrum of H on the code space, offset included. Unused code words and unused one-hot patterns are decoupled zero-energy states.",
+    "frozen_core": "Not applicable: a bosonic operator; what the underlying Hamiltonian omits is recorded where it was built."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The module builds an operator and a circuit, not an energy. The product-formula error of the circuit is bounded in qemicore_resource::dynamics and measured by the solvers that run it.",
+    "estimation": "No error is estimated here. The tests compare the encoded operator element by element with the dense product-basis matrix and the Trotter circuit's action with the exact evolution."
+  },
+  "validity": {
+    "domain": [
+      "Sums of products of real symmetric one-mode matrices, 2 to 64 levels per mode, registers up to 64 qubits."
+    ],
+    "limitations": [
+      "Only basis states of the code space are prepared; no VSCF or correlated state preparation.",
+      "No phase estimation is built here; the frequency analysis lives in qemicore_opt::anharmonic::quantum.",
+      "No term grouping or ordering heuristic beyond the canonical order."
+    ],
+    "failure_modes": [
+      "Malformed products (asymmetric, wrong size, non-finite, modes out of order) are refused with InvalidInput.",
+      "Registers above 64 qubits and expansions above the ceiling are refused with Unsupported.",
+      "A term order other than the canonical one would leak out of the code space; the solvers measure the leakage on every run."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(d^2) per unary factor and O(4^b 2^b) per compact factor of b qubits; construction linear in the expanded strings times log of the merged count.",
+    "formal_memory": "About 64 bytes per expanded string, checked against the budget.",
+    "measured": {
+      "not_yet": "Not timed beyond the tests, which run in about a second in debug."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-qir/src/vibrational.rs: every_encoding_reproduces_the_product_basis_matrix_on_the_code_space, for unary, binary and Gray on two three-level modes, element by element, and no coupling out of the code space.",
+      "crates/qemicore-qir/src/vibrational.rs: the_product_formula_evolves_a_code_word_as_the_dense_matrix_does, Trotter circuit against the exact evolution to 1e-4 at 200 steps.",
+      "crates/qemicore-qir/src/vibrational.rs: the_canonical_order_keeps_the_code_space, leaked probability below 1e-24 after a coarse first-order step from every code word.",
+      "crates/qemicore-opt/tests/anharmonic_quantum.rs: the_qir_binary_operator_is_the_one_bosonic_resource_counts, string for string against qemicore_opt's construction."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published Pauli decomposition of a vibrational Hamiltonian has been matched term for term."
+    },
+    "deviations": {
+      "not_yet": "No comparison against another implementation's encoded operators."
+    }
+  },
+  "reference_deviations": [
+    "Each factor is the block of the exact operator in the truncated basis, as qemicore_opt builds it, not a product of truncated coordinate matrices."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The Gray encoding writes level n as n XOR (n >> 1).",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/vibrational.rs",
+          "function": "code",
+          "literal": "Self::Gray => level ^ (level >> 1),"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The evolution is lowered by the Trotter-Suzuki module on the encoded operator.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/vibrational.rs",
+          "function": "run",
+          "literal": "let lowered = trotter::run(ctx, &encoded.operator, time, options)?;"
+        }
+      ]
+    }
+  ]
+}

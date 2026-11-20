@@ -1,0 +1,61 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native valence density-functional energies on the general ECP model",
+    "aliases": ["def2 ECP RKS", "def2 ECP UKS", "valence ECP KS (general model)"],
+    "module_path": "qemicore_dft::ecp::general",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Plan the maximum of native molecular-grid/sampling construction and retained sampled-XC/valence-SCF peaks, build the physical-nucleus molecular grid (reviewed H-La, Hf-Rn), sample the actual Gaussian basis with the owned checked XC integrator, and run the general-model contributed SCF of qemicore_scf::model::ks::general: the def2 ECP terms sit in the core Hamiltonian, the functional sees the valence spin densities only, and a hybrid scales the native dense exchange. Reevaluate XC energy and integrated electron count at the returned spin densities.",
+    "equations": [
+      {"latex": "F_\\sigma=T+V_{\\mathrm{ECP}}+J(P_\\alpha+P_\\beta)-aK(P_\\sigma)+V_{c,\\sigma}", "cites": "qemicore_contribution_contract"}
+    ],
+    "equation_source": "Original composition of the existing native molecular grid, sampled XC integrator and general-model contributed SCF. No new functional, parameter dataset or external implementation is adopted."
+  },
+  "citations": [
+    {"key": "qemicore_contribution_contract", "reference": "Qemicore contributors, native supplied finite-basis contribution contract and pre-implementation decisions (2026-10-06).", "covers": "Original in-tree interface composition, spin and energy conventions, callback checks and resource admission; not a new density functional or an external implementation."}
+  ],
+  "parameters": [
+    {"name": "grid.radial / grid.angular_degree", "summary": "Fixed molecular quadrature controls.", "default": "medium", "units": "shells / Lebedev degree", "allowed_range": "radial 1 through 90, odd degree 5 through 41 (checked in work_plan)", "effect": "The caller's GridSettings, whose default is the medium preset (60 shells, degree 29, pruned). PySCF evaluated on the fine preset's points is within 2.4e-6 Ha of its converged reference on the validation set; medium within 4.9e-5 (HI PBE).", "code": {"file": "crates/qemicore-dft/src/grid/mod.rs", "literal": "Self::medium()"}},
+    {"name": "level_shift", "summary": "Explicit virtual-orbital shift during iteration.", "default": "0.0", "units": "Hartree", "allowed_range": "finite zero through one inclusive", "effect": "Only iteration is shifted; final quantities are unshifted.", "code": {"file": "crates/qemicore-scf/src/model/ks/general.rs", "literal": "level_shift: 0.0,"}}
+  ],
+  "conventions": {
+    "units": "Coordinates in Bohr, energies in Hartree; energy_ion is the effective-charge ion repulsion.",
+    "signs": "Coulomb sees the total valence density; exact exchange is same-spin and scaled by the functional's captured fraction; the XC energy is added once.",
+    "orbital_phase_and_ordering": "Native canonical orthogonalization and deterministic ordering; generalized KS eigenvalues are not ionization energies.",
+    "normalization": "Physical nuclear identities determine the grid; one-spin valence densities determine XC. The integrated electron count is reported, not renormalized.",
+    "frozen_core": "Only the explicit ECP cores are removed. No core-density reconstruction or nonlinear core correction: the core is absent from the XC energy, as in PySCF."
+  },
+  "error_term": {
+    "budget_terms": ["numeric"],
+    "estimation": "Stationarity is heuristic; grid, functional, basis, ECP transferability, omitted core correction, spin-orbit and SCF root/stability errors are not estimated. The fixture's measured grid errors are diagnostics of the validation set, not bounds."
+  },
+  "validity": {
+    "domain": ["Atoms with reviewed molecular-grid data (H-La, Hf-Rn; Ce-Lu and Z > 86 refused by name), any basis the general evaluator admits, positive valence occupations (restricted states closed shell).", "Native or variationally consistent custom LDA/GGA/hybrid functionals; the public def2 jobs admit SVWN, PBE, PBE0, B3LYP (VWN5), BLYP and explicit mixtures of their components."],
+    "limitations": ["PBE and PBE0 correlation use PW92 with libxc's LDA_C_PW_MOD constants, as libxc's and PySCF's PBE do; until 2026-10-26 they took the 1992 paper's (LDA_C_PW), which put the validation energies 1.1e-6 to 6.3e-6 Ha low. The functional itself is unchanged by this route.", "This module solves no response and runs no stability analysis. Since 2026-10-27 the public def2 jobs publish the four electric moments of its returned density and the static polarizability, solved by the workflow with the shared coupled-perturbed Kohn-Sham solver and the functional rebuilt on the job's grid (qemicore_props::ecp card; tests/fixtures/def2-ecp-props); since the same date its analytic gradients are differenced into harmonic frequencies (AgH PBE on the fine grid within 1.2e-2 cm-1 of PySCF's level-9 central differences, tests/tests/def2_ecp_frequencies.rs); the Kohn-Sham stability analysis is refused by name, and meta-GGA and range-separated functionals by the public jobs."],
+    "failure_modes": ["Elements without grid data, out-of-range grid controls, invalid model controls and impossible populations are refused before construction.", "SCF nonconvergence, quadrature refusals, MEM_EXCEEDED and CANCELLED propagate without a partial reference."]
+  },
+  "scaling": {
+    "formal_time": "Per iteration O(points * n^2) XC quadrature plus the O(n^4) dense Coulomb/exchange build; one streamed general ECP assembly.",
+    "formal_memory": "Larger of construction (grid geometry, sampled tables and sampling scratch) and solve (retained sampled tables plus the contributed SCF quote with dense ERIs).",
+    "measured": {"not_yet": "No throughput benchmark; the validation jobs (24-56 AOs, 31k-62k points) run in about a second each."}
+  },
+  "validation": {
+    "tests": ["tests/tests/def2_ecp_ks_jobs.rs against tests/fixtures/ecp-ks (PySCF 2.13 fed qemicore's def2 basis and ECP numbers): on qemicore's own fine-grid points SVWN, B3LYP (VWN5) and BLYP agree within 1.4e-8 Ha on HI, AgH, Xe, CsH, AuH, HI def2-TZVP (RKS) and Rb, Ag, SrH (UKS), PBE and PBE0 within 1.2e-10 Ha, the PW92 (libxc LDA_C_PW_MOD), PBE-exchange and PBE-correlation components within 5.4e-12 Ha; against PySCF's converged grid (level 9, within 1.6e-7 of (300, 974)) within 2.4e-6 Ha for every functional (PBE at most 1.3e-6, Xe); <S^2> within 1.6e-8; the valence guess reaches the core-guess states."],
+    "benchmark_sets": {"not_yet": "Tiny-system agreement with PySCF checks data, integrals, grid and XC assembly together; it is not a physical accuracy or ECP transferability benchmark."},
+    "deviations": {"not_yet": "No deviation benchmark against experiment or all-electron relativistic DFT has been measured."}
+  },
+  "reference_deviations": ["Original Apache-2.0 native composition; BSD-3-Clause def2 data notices retained. No new dependency, runtime, dataset or imported implementation."],
+  "claims": [
+    {"field": "theory.algorithm", "statement": "The physical molecular grid and the owned sampled XC feed the general-model contributed SCF.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-dft/src/ecp/general.rs", "function": "run", "literal": "let points = MolecularGrid::build(&grid_owner, mol, grid)?;"},
+      {"kind": "within", "file": "crates/qemicore-dft/src/ecp/general.rs", "function": "run", "literal": "let state = ks::run(ctx, mol, basis, sites, plan.settings, spin, &xc)?;"}
+    ]},
+    {"field": "validity.domain", "statement": "Elements without reviewed grid data are refused before construction.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-dft/src/ecp/general.rs", "function": "work_plan", "literal": "grid_elements(mol)?;"}
+    ]}
+  ]
+}

@@ -1,0 +1,286 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Quartic force field by finite differences of the gradient",
+    "aliases": [
+      "QFF",
+      "anharmonic force field",
+      "cubic and quartic force constants",
+      "semi-diagonal quartic force field"
+    ],
+    "module_path": "qemicore_opt::anharmonic::force_field",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The reference geometry is displaced along the vibrational normal modes of a supplied harmonic analysis, in dimensionless normal coordinates q_i = sqrt(omega_i) Q_i, and a caller-supplied energy-and-gradient closure is evaluated at each displaced geometry. Every Cartesian gradient is projected on the reference modes, giving g_k = dV/dq_k in cm-1. One-mode displacements at plus/minus delta and plus/minus two delta give the semi-diagonal cubic constants phi_iik by a central second difference, phi_iiik by a four-point third difference, and the harmonic constants phi_ik by a fourth-order first difference that is used only as a consistency check. Two-mode displacements at the four sign combinations of delta give phi_ijk by a mixed second difference and phi_iijk, phi_jjik by a third difference from which the one-mode first difference is subtracted. Constants reached by more than one route are averaged and the largest spread between routes is reported. The set delivered is every cubic constant and every quartic constant with at most three distinct indices, from 2M^2 + 2M + 1 gradients. Quartic constants with four distinct indices need three modes displaced at once. On request each triple i < j < k is displaced to the eight corners of (plus/minus delta)^3 and phi_ijkl, for every l outside the triple, is the signed sum of g_l over the corners divided by 8 delta^3, reached from four triples whose spread joins the quartic route spread; this costs 8 C(M,3) further gradients and is refused above twelve modes. The triples are not used for constants with a repeated index, which keep their routes and bits. Without the request their number is recorded and they are zero downstream.",
+    "equations": [
+      {
+        "latex": "V = \\tfrac12\\sum_i \\omega_i q_i^2 + \\tfrac16\\sum_{ijk}\\phi_{ijk}\\,q_i q_j q_k + \\tfrac1{24}\\sum_{ijkl}\\phi_{ijkl}\\,q_i q_j q_k q_l,\\qquad \\Delta x = \\sum_i d_i\\,q_i/\\sqrt{\\mu_i\\omega_i}",
+        "cites": "nielsen1951"
+      },
+      {
+        "latex": "\\phi_{iik} = \\frac{g_k(\\delta_i)+g_k(-\\delta_i)-2g_k(0)}{\\delta^2},\\qquad \\phi_{iiik} = \\frac{g_k(2\\delta_i)-2g_k(\\delta_i)+2g_k(-\\delta_i)-g_k(-2\\delta_i)}{2\\delta^3}",
+        "cites": "barone2005"
+      },
+      {
+        "latex": "\\phi_{ijk} = \\frac{g_k(++)-g_k(+-)-g_k(-+)+g_k(--)}{4\\delta^2},\\qquad \\phi_{iijk} = \\frac{g_k(++)-g_k(+-)+g_k(-+)-g_k(--)-2[g_k(\\delta_j)-g_k(-\\delta_j)]}{2\\delta^3}",
+        "cites": "barone2005"
+      },
+      {
+        "latex": "\\phi_{ijkl} = \\frac{1}{8\\delta^3}\\sum_{s\\in\\{\\pm1\\}^3} s_i s_j s_k\\, g_l(s_i\\delta, s_j\\delta, s_k\\delta) + O(\\delta^2),\\qquad l\\notin\\{i,j,k\\}",
+        "cites": "nielsen1951"
+      }
+    ],
+    "equation_source": "The stencils were derived for this module by Taylor expansion of the projected gradient in two displaced coordinates and are written out, with their leading errors, in the module documentation. They are standard central differences; the citation covers the normal-coordinate finite-difference construction and the three-index restriction, not these particular combinations. Each formula is exact for a quartic polynomial surface, which the tests use to recover typed constants to round-off."
+  },
+  "citations": [
+    {
+      "key": "nielsen1951",
+      "reference": "H. H. Nielsen, \"The Vibration-Rotation Energies of Molecules\", Rev. Mod. Phys. 23, 90 (1951).",
+      "covers": "Dimensionless normal coordinates, the cubic and quartic force-constant expansion of the potential in them, and the second-order treatment of the vibrational energy. No numerical value is taken from it."
+    },
+    {
+      "key": "barone2005",
+      "reference": "V. Barone, \"Anharmonic vibrational properties by a fully automated second-order perturbative approach\", J. Chem. Phys. 122, 014108 (2005).",
+      "covers": "The practice of building the force field by numerical differentiation along normal coordinates, restricted to quartic constants with at most three distinct indices, and the asymmetric-top anharmonic-constant formulas in the form used. The stencil here differences gradients rather than analytic second derivatives and was derived for this module."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "step",
+      "summary": "Displacement along each mode, in dimensionless normal coordinates.",
+      "default": "0.05",
+      "units": "dimensionless normal coordinate (one unit is the classical turning point of the zero-point level)",
+      "allowed_range": "1e-3..=0.5; values outside are refused",
+      "effect": "Truncation error of every constant grows as the square of the step; round-off in the third differences grows as its inverse cube. The stencil reaches twice the step. The run reports the difference between phi_iik at one and two steps, which is three times the leading truncation error of the reported value.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/force_field.rs",
+        "literal": "pub const DEFAULT_STEP: f64 = 0.05;"
+      }
+    },
+    {
+      "name": "minimum step",
+      "summary": "Smallest step accepted; smaller requests are refused.",
+      "default": "1e-3",
+      "units": "dimensionless normal coordinate",
+      "allowed_range": "fixed",
+      "effect": "Below it a third difference of a double-precision gradient is dominated by round-off; the request is refused rather than answered with noise.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/force_field.rs",
+        "literal": "pub const MIN_STEP: f64 = 1e-3;"
+      }
+    },
+    {
+      "name": "maximum step",
+      "summary": "Largest step accepted; larger requests are refused.",
+      "default": "0.5",
+      "units": "dimensionless normal coordinate",
+      "allowed_range": "fixed",
+      "effect": "The stencil reaches two steps, so beyond this it leaves the region a quartic expansion describes; the request is refused.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/force_field.rs",
+        "literal": "pub const MAX_STEP: f64 = 0.5;"
+      }
+    },
+    {
+      "name": "max_gradient",
+      "summary": "Largest Cartesian gradient component tolerated at the reference geometry.",
+      "default": "4.5e-4",
+      "units": "Hartree per bohr",
+      "allowed_range": "non-negative and finite",
+      "effect": "Above it the run is refused after the single reference gradient, because the expansion would have a linear term no consumer carries. It equals the optimizer's converged-force threshold; lowering it demands a tighter optimization.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/force_field.rs",
+        "literal": "pub const DEFAULT_MAX_GRADIENT: f64 = 4.5e-4;"
+      }
+    },
+    {
+      "name": "max_harmonic_residual",
+      "summary": "Largest disagreement tolerated between harmonic constants re-derived from the differenced gradient and the supplied frequencies.",
+      "default": "5.0",
+      "units": "cm-1",
+      "allowed_range": "non-negative and finite",
+      "effect": "Above it the run is refused: the supplied normal modes are not the normal modes of the surface the closure evaluates, and every consumer assumes the quadratic form is diagonal. Raising it admits a Hessian from a slightly different level of theory at the cost of an unrepresented bilinear coupling.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/force_field.rs",
+        "literal": "pub const DEFAULT_MAX_HARMONIC_RESIDUAL: f64 = 5.0;"
+      }
+    },
+    {
+      "name": "parallel",
+      "summary": "Whether displaced gradients are evaluated concurrently on the caller's rayon pool.",
+      "default": "true",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "Changes wall time and peak memory of the closure only. The result is bitwise identical either way and for any thread count, because each displacement writes its own slot and the constants are assembled serially.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/force_field.rs",
+        "literal": "parallel: true,"
+      }
+    },
+    {
+      "name": "mode ceiling",
+      "summary": "Largest number of vibrational modes accepted.",
+      "default": "64",
+      "units": "modes",
+      "allowed_range": "fixed",
+      "effect": "The gradient count is 2M^2 + 2M + 1, which is 8321 at the ceiling; a larger request is refused before any evaluation.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic.rs",
+        "literal": "pub const MAX_MODES: usize = 64;"
+      }
+    },
+    {
+      "name": "four_mode_quartic",
+      "summary": "Whether the quartic constants with four distinct indices are determined from triples of displaced modes.",
+      "default": "false",
+      "units": "boolean",
+      "allowed_range": "true or false; true is refused above MAX_FOUR_MODE_MODES modes",
+      "effect": "On, 8 C(M,3) further gradients determine every four-mode constant and the FourModeQuartic label is dropped; off, they are zero and labelled. Every other constant is unchanged bit for bit either way.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/force_field.rs",
+        "literal": "four_mode_quartic: false,"
+      }
+    },
+    {
+      "name": "MAX_FOUR_MODE_MODES",
+      "summary": "Most modes for which the four-mode constants are computed.",
+      "default": "12",
+      "units": "modes",
+      "allowed_range": "fixed",
+      "effect": "At twelve modes the triples cost 1760 gradients against 313 for the rest; above it the request is refused before any gradient.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/force_field.rs",
+        "literal": "pub const MAX_FOUR_MODE_MODES: usize = 12;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Force constants, the projected reference gradient and all three diagnostics are in cm-1 per the appropriate power of the dimensionless normal coordinate. The step is dimensionless. The stationarity check is on the Cartesian gradient in Hartree per bohr. Geometry is in bohr.",
+    "signs": "phi_ijk is the third derivative of the potential with respect to q_i, q_j, q_k, with unrestricted sums and the 1/3! and 1/4! prefactors in the potential. The sign of a constant odd in a mode follows that mode's phase, which the harmonic analysis fixes by making its largest Cartesian component positive.",
+    "orbital_phase_and_ordering": "No orbitals. Modes are in the order and phase of the supplied harmonic analysis. Constants are stored once per unordered index set with indices ascending and are returned for indices in any order; iteration is lexicographic.",
+    "normalization": "q_i = sqrt(omega_i) Q_i with Q_i the mass-weighted normal coordinate, so the harmonic potential is half omega_i q_i^2 and a Cartesian displacement is d_i q_i / sqrt(mu_i omega_i) with d_i the unit Cartesian mode and mu_i its reduced mass in atomic units.",
+    "frozen_core": "Not applicable to the differencing itself: the electronic method, basis and any frozen core belong to the closure. Rectilinear normal coordinates are used; the curvature of internal coordinates is part of the constants, and the vibrational angular momentum and pseudopotential terms of the Watson Hamiltonian are not computed here."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A force field is not an energy the error budget describes an interval about. Its numerical quality is reported as raw diagnostics rather than a typed budget term.",
+    "estimation": "Three reference-free diagnostics are returned: the largest spread between independent routes to one cubic and one quartic constant, the change of the semi-diagonal cubic constants on doubling the step, and the residual of the re-derived harmonic constants. They diagnose disagreement and are not bounds: a symmetric bias leaves the route spread at zero."
+  },
+  "validity": {
+    "domain": [
+      "Nonlinear molecules of at least three atoms at a stationary point with no imaginary mode, with the complete set of 3N-6 normal modes of the same surface the closure evaluates, and diatomics with their single mode.",
+      "Closures that are Sync and rebuild every geometry-dependent quantity at each call, with a gradient accurate enough to survive division by twice the cube of the step."
+    ],
+    "limitations": [
+      "Quartic constants with four distinct indices are computed only on request and for at most twelve modes; otherwise, for four or more modes, the result carries their count and the FourModeQuartic label and they are zero in every consumer.",
+      "Linear polyatomic molecules are refused, and a subset of the modes is refused; reduced-dimensionality force fields are not offered.",
+      "Rectilinear normal coordinates only. Large-amplitude motions, for which a quartic expansion about one minimum is not a description, are not detected.",
+      "The expansion stops at fourth order; a quartic-truncated potential can have unphysical regions that a variational calculation in a large basis will find.",
+      "Dipoles at the displaced points, partial stencils and a schedule of geometries for the workflow are provided by qemicore_opt::anharmonic::displacements, which returns this module's constants bit for bit for the full stencil."
+    ],
+    "failure_modes": [
+      "A non-stationary reference, an inconsistent Hessian, imaginary modes, a step out of range, too many modes, four-mode constants asked of more than twelve modes, a wrong-length or non-finite gradient, memory refusal and cancellation return errors and no partial force field.",
+      "Gradient noise appears as a large route spread and a step sensitivity that grows instead of falling when the step is reduced.",
+      "When several displaced evaluations fail, the failure with the lowest displacement index among those that ran is returned; which later ones ran depends on scheduling."
+    ]
+  },
+  "scaling": {
+    "formal_time": "2M^2 + 2M + 1 closure evaluations for M modes, plus 8 C(M,3) when the four-mode constants are requested, and O(M^3) arithmetic to assemble the constants (O(M^4) with the four-mode ones). The closure dominates.",
+    "formal_memory": "One projected gradient of M numbers per displaced geometry and O(M^3) route tables, admitted against the context's budget before the first evaluation. The closure's own memory is multiplied by the number of concurrent evaluations when parallel is on.",
+    "measured": {
+      "not_yet": "No timing with an electronic-structure closure has been recorded; the tests use analytic model surfaces whose cost is negligible."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/anharmonic_force_field.rs: a Morse diatomic reproduces the closed-form cubic and quartic constants, with the error falling fourfold on halving the step and the step-sensitivity diagnostic equal to three times the cubic error.",
+      "tests/anharmonic_force_field.rs: a three-mode surface defined as a typed quartic polynomial in normal coordinates returns every typed cubic and quartic constant to round-off, and zero for the rest of the 25; added quintic and sextic terms produce the predicted second-order error and route disagreement.",
+      "tests/anharmonic_force_field.rs: a six-mode surface with a four-distinct-index quartic constant shows that constant omitted and labelled while all others are recovered; bitwise identity for one, two and eight threads and serial evaluation; refusals, memory admission and cancellation.",
+      "tests/anharmonic_chain.rs: on a synthetic rotationally invariant triatomic the constants odd in the antisymmetric mode vanish by symmetry, and the derived fundamentals are unchanged when the molecule is rotated and translated.",
+      "crates/qemicore-opt/tests/anharmonic_resonance.rs: on a six-mode polynomial surface with two typed four-distinct-index constants the triples return both to 1e-6 cm-1 and the other thirteen as zero, with 245 gradients; every other constant equals the run without triples bit for bit; the Watson operator then carries the four-mode monomials and drops the label; the triples are bitwise identical for one, four and two serial threads; the request is refused above twelve modes before any gradient.",
+      "src/anharmonic/force_field.rs unit tests: the triples follow the pairs in the stencil and number every corner once, and the extra gradient count is 8 C(M,3)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No ab initio force field has been run through this module: it has no job route yet, so there is no comparison against published quartic force fields of real molecules."
+    },
+    "deviations": {
+      "not_yet": "No comparison against another program's force constants has been made; only analytic model surfaces are validated."
+    }
+  },
+  "reference_deviations": [
+    "Differences analytic gradients, not analytic Hessians: the count is 2M^2 + 2M + 1 gradients rather than 2M + 1 Hessians, and the diagonal quartic constants come from a four-point stencil that also yields the step-sensitivity diagnostic.",
+    "Programs that default to a displacement in mass-weighted or Cartesian units will not match a given numerical step here; the step is in dimensionless normal coordinates.",
+    "A reference geometry above the gradient threshold and modes inconsistent with the surface are refused instead of producing a force field with a warning."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Displacements are evaluated into indexed slots and combined only afterwards, so the result does not depend on the thread count.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/force_field.rs",
+          "function": "evaluate_all",
+          "literal": "tasks.par_iter().map(evaluate).collect()"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-opt/src/anharmonic/force_field.rs",
+          "literal": ".reduce("
+        }
+      ]
+    },
+    {
+      "field": "parameters.max_gradient",
+      "statement": "A non-stationary reference is refused after the reference gradient alone.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/force_field.rs",
+          "function": "run",
+          "literal": "reference.max_cartesian > settings.max_gradient"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Linear polyatomic molecules are refused by name.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-opt/src/anharmonic/force_field.rs",
+          "literal": "\"anharmonic force field of a linear polyatomic molecule\""
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The four-distinct-index quartic constants are counted and labelled rather than silently dropped.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/force_field.rs",
+          "function": "run",
+          "literal": "omitted.push(OmittedTerm::FourModeQuartic);"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The workspace is admitted against the memory budget before the first gradient.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/force_field.rs",
+          "function": "run",
+          "literal": "Reservation::new(ctx, workspace_bytes_with(modes, triples)?)?"
+        }
+      ]
+    }
+  ]
+}

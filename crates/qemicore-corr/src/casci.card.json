@@ -1,0 +1,158 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native fixed-orbital determinant-sector CI",
+    "aliases": [
+      "bounded CASCI reference"
+    ],
+    "module_path": "qemicore_corr::casci",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Enumerate the requested alpha/beta determinant sector in ascending interleaved occupation-bit order. Apply one- and two-body fermion strings directly with parity signs, assemble only the sector matrix, validate and average roundoff-level matrix asymmetry, scale by its maximum magnitude and use the native deterministic symmetric eigensolver. Return the lowest sector eigenpair and measured residual/norm diagnostics; add the supplied frozen-core energy exactly once. The optional one-particle density contracts the same fermion algebra against a validated normalized real sector vector, returning separate active alpha/beta blocks without frozen-core occupancy. A second route, casci::direct (its own card), returns the same states in the same determinant order and phase convention from products of the Hamiltonian with vectors; casci::Solver, an argument of lowest_with, roots_with, lowest_of_spin_with, solve_with and the density contractions' _with forms, chooses between the two: Auto is this dense route up to 4096 determinants and the direct one above. run(), roots(), lowest_of_spin(), solve(), dimension() and the workspace counts without a solver argument are this dense route, as they were before the direct one existed.",
+    "equations": [
+      {
+        "latex": "H=\\sum_{pq\\sigma}h_{pq}a^\\dagger_{p\\sigma}a_{q\\sigma}+\\frac12\\sum_{pqrs\\sigma\\tau}(pq|rs)a^\\dagger_{p\\sigma}a^\\dagger_{r\\tau}a_{s\\tau}a_{q\\sigma}",
+        "cites": "condon1930ci"
+      }
+    ],
+    "equation_source": "Original direct application of the second-quantized Hamiltonian already stated in the native Jordan-Wigner module. Historical determinant matrix-element theory is cited, not transcribed as implementation code."
+  },
+  "citations": [
+    {
+      "key": "condon1930ci",
+      "reference": "E. U. Condon, The Theory of Complex Spectra, Physical Review 36, 1121-1133 (1930), doi:10.1103/PhysRev.36.1121.",
+      "covers": "Reduction of many-electron determinant matrix elements to one-/two-electron integrals; historical scientific antecedent, not a software or data source."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_DETERMINANTS",
+      "summary": "Fixed dense-reference admission ceiling; not an adaptive accuracy control.",
+      "default": "4096",
+      "units": "determinants",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "Refuses larger sectors before enumeration or matrix allocation; does not truncate an admitted sector.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casci.rs",
+        "literal": "pub const MAX_DETERMINANTS: usize = 4096;"
+      }
+    },
+    {
+      "name": "Solver",
+      "summary": "Which configuration solver a calculation uses: Auto, Dense or Direct. An argument of run_with and its companions; run(), roots(), lowest_of_spin() and solve() take none and are the dense solver. The job layer passes Auto unless a job names a solver (method.multireference.ci_solver); casscf::Settings::default() passes Dense.",
+      "default": "Auto",
+      "units": "none",
+      "allowed_range": "Auto | Dense | Direct",
+      "effect": "Auto is the dense solver up to MAX_DETERMINANTS (bitwise the results it always gave) and the direct solver above; Dense refuses above the ceiling; Direct forces the direct solver at any size.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casci.rs",
+        "literal": "Self::Auto => sector_dimension(orbitals, sector)? > MAX_DETERMINANTS as u128,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree for supplied molecular integrals/energies, or consistent input energy units for algebraic models. Nuclear/other density-independent energy is not included.",
+    "signs": "Chemists' (pq|rs), flat at ((p*n+q)*n+r)*n+s; two-body prefactor one half. Spin bits 2p and 2p+1 denote alpha and beta.",
+    "orbital_phase_and_ordering": "Caller supplies fixed real orthonormal orbitals. Determinants ascend numerically; native eigensolver phase/tie conventions are retained. No orbital optimization or unique-root certificate.",
+    "normalization": "Native normalized eigenvector. Input h/ERI symmetries checked at 1e-12 relative to each array maximum. Sector-matrix asymmetry above 1e-10 relative is refused; accepted triangle roundoff is averaged. Density uses D[p,q]=<a†[q]a[p]> per spin, validates the complete ordered sector and squared norm within 1e-10, and never silently renormalizes or authenticates an eigenstate from stored diagnostics.",
+    "frozen_core": "Already embedded in ActiveHamiltonian.one_body/core_energy by the caller. active_energy excludes it; energy includes it exactly once. Sector particle numbers exclude the core."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "This fixed-sector algebraic solver does not quantify active-space truncation, embedding, integral approximation or physical error.",
+    "estimation": "Measured eigen-residual and norm error are diagnostics, not uncertainty bounds or calibrated coverage. This prerequisite does not replace the existing outside-MP2 heuristic."
+  },
+  "validity": {
+    "domain": [
+      "Real spin-independent orthonormal active Hamiltonians, 0-32 spatial orbitals, valid alpha/beta counts and at most 4096 determinants on this dense route (the direct route, casci::direct, is bounded by memory instead). Empty vacuum and fully occupied sectors are allowed.",
+      "Any real one-electron core Hamiltonian supplied to active::hamiltonian / hamiltonian_symmetric, including the spin-free X2C-1e core of qemicore_scf::x2c::Rhf (Rhf::hamiltonian.hcore, original contracted AO basis) with the X2C orbitals; two-electron integrals stay the untransformed ones."
+    ],
+    "limitations": [
+      "Dense sector storage and full eigendecomposition; the scalable iterative solver is casci::direct, which every consumer that builds explicit sector vectors or matrices (NEVPT2, CASPT2, Dyall, selected-CI checks, embedding, state preparation) does not use: they call this route and keep its 4096-determinant ceiling. Not CASSCF, NEVPT2, DMRG or an embedding method.",
+      "Fixed N_alpha/N_beta specifies Sz, not total S squared. Degenerate roots are not chemically unique; no root-continuity or physical-accuracy certification. casci::lowest_of_spin selects the roots of spin S = |N_alpha - N_beta|/2 (S^2 diagonalised within each level of eigenvalues within 1e-8 Eh; vectors kept within 1e-6 of S(S+1)) and refuses a count that cuts a level.",
+      "Rust API only, not a new JobSpec method or reporting/cache diagnostic. Input arrays and caller-retained outputs require additional memory.",
+      "The active one-particle density does not include frozen-core occupancy, orbital relaxation, a Dyall Hamiltonian or perturber contractions; any normalized sector vector is accepted, not only a verified ground state."
+    ],
+    "failure_modes": [
+      "INVALID_INPUT for domain/shape/finiteness/symmetry failures; MEM_EXCEEDED on peak admission; NUMERIC for overflow or eigensolver failure; CANCELLED propagates without a partial result."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(D*N^2*n^2*log D + D^3 + n^4), with determinant dimension D, active electrons N and spatial orbitals n; no 2^(2n) full-Fock matrix.",
+    "formal_memory": "O(D^2+n^4): peak reservation rounds 64*D^2+256*D+4096 bytes upward to MiB. Caller-owned integrals and previously returned references are additional; output has admission-only ownership.",
+    "measured": {
+      "not_yet": "No performance or scalability benchmark claimed."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/casci.rs: every small alpha/beta sector compared to independent Jordan-Wigner spectra and matrix actions, two-site Hubbard closed form, empty/full/high-bit sectors, scale invariance, malformed/overflow inputs, exact/short/held memory, cancellation and 1/2/8-worker bits.",
+      "tests/tests/casci_molecular.rs: native H2/STO-3G Pauli-oracle agreement and full-space occupied/virtual rotation, plus nested water spaces through CAS(10,7), with independent HF determinant witnesses, frozen-core accounting, variational ordering and eigenpair diagnostics.",
+      "tests/tests/casci_density.rs: coherent determinant spin/sign witnesses, all small-sector traces and occupations, independent Pauli one-body expectations, correlated energy finite differences, vacuum/full/high-bit sectors, malformed references, memory/cancellation and phase/worker identity.",
+      "crates/qemicore-corr/src/casci.rs and casci/density.rs: scalar-generic determinant assembly and quadratic density contractions preserve values and derivative channels, and reject nonfinite tangents.",
+      "crates/qemicore-corr/src/casci/roots.rs: lowest_of_spin on two non-interacting identical fragments (many degenerate, spin-mixed levels) returns exactly the spin-S energies obtained as the sector's spectrum less that of M_S + 1, orthonormal and spin-pure to 1e-9, for every count that does not cut a level; refuses every count that does (UNSUPPORTED) and every count beyond the available states (INVALID_INPUT).",
+      "crates/qemicore-props/tests/soc_x2c_states.rs: CASCI(4e,4o) roots of water/STO-3G over the spin-free X2C-1e core and X2C RHF orbitals against PySCF 2.13 mcscf.CASCI on scf.RHF(mol).sfx2c1e() (fixtures/SOC_X2C_STATES.md), within 1e-8 Eh (largest observed 3.1e-11), with the spin-orbit couplings between those roots.",
+      "tests/tests/ecp_multireference.rs: casci_matches_pyscf - run() as the ECP-CASCI job (2026-10-27): the lowest state of the sector in the ECP-RHF window of HI at 3.0 Angstrom (2,2) and at equilibrium (4,4), in HI's MP2 natural (2,2) orbitals, H2Te (4,4), AgH (2,2) and the ECP-ROHF window of the SrH doublet (3,4) (def2-SVP) agree with PySCF 2.13's CASCI fed the same basis/ECP numbers within 3.7e-12 Eh (tests/fixtures/ecp-mr); NaH (LANL2DZ+6-31G) within 1.6e-12 Eh above each code's reference.",
+      "crates/qemicore-corr/src/casci/direct/tests.rs and crates/qemicore-corr/tests/casscf_direct.rs (2026-11-15): Solver::Auto and Solver::Dense through lowest_with and the _with contractions are this route bit for bit on every sector tried; the dense refusal names the 4096-determinant ceiling, and NEVPT2, CASPT2 (factored, frame and factorised), the Dyall Hamiltonian and the bounded NEVPT2 refuse a CAS(8,8) reference and a CAS(10,8) perturber sector from the shape alone."
+    ],
+    "benchmark_sets": {
+      "not_yet": "Exact synthetic models and native molecular numerical-consistency tests; no external-engine or physical benchmark dataset imported."
+    },
+    "deviations": [
+      "All 175 selected runtime checks pass on the verified source snapshot: seven CI, eight density, three molecular/publication, 43 correlation-unit and 114 common-unit cases. Runs use empty PATH and normal stacks outside the checkout; scoped offline build, strict lint and warnings-denied documentation pass.",
+      "Assertions use their stated numerical tolerances, not a chemical-accuracy guarantee. No physical benchmark, scalable-solver performance, total-spin purity or stronger active-space error bound is certified."
+    ]
+  },
+  "reference_deviations": [
+    "Original Apache-2.0 implementation; no external chemistry runtime, dependency, upstream code/data or script. Not a blanket third-party patent clearance."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The classical solver builds only the requested determinant sector and uses the native eigensolver.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casci.rs",
+          "function": "run",
+          "literal": "let determinants = determinants(n, sector, d);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casci.rs",
+          "function": "run",
+          "literal": "linalg::eigh(ctx, &matrix)?"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The public one_particle_density helper delegates to the native sector-vector density contraction.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casci.rs",
+          "function": "one_particle_density",
+          "literal": "density::one_particle_density(ctx, orbitals, sector, reference)"
+        }
+      ]
+    },
+    {
+      "field": "parameters",
+      "statement": "Auto runs the dense solver unless the sector exceeds the dense ceiling.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casci.rs",
+          "function": "lowest_with",
+          "literal": "run(ctx, h, sector)"
+        }
+      ]
+    }
+  ]
+}

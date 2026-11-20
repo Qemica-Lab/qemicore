@@ -1,0 +1,230 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Interatomic force constants from dynamical matrices on a wave-vector grid",
+    "aliases": [
+      "Fourier interpolation of dynamical matrices",
+      "q2r",
+      "DFPT force constants",
+      "Gonze-Lee dipole-dipole separation",
+      "LO-TO splitting in the dispersion",
+      "dynamical quadrupoles in the long-range interpolation"
+    ],
+    "module_path": "qemicore_opt::phonons::reciprocal",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "Dynamical matrices before division by the masses, C(q) = sum_l Phi(0 kappa; l kappa') exp(i q.R_l), are given at the wave vectors commensurate with the n1 x n2 x n3 supercell, as a linear-response calculation produces them (qemicore_pw::dfpt::phonon). Each sample is matched to its grid point modulo a reciprocal lattice vector and made exactly Hermitian, its defect measured; a grid point given without its partner -q supplies it as the conjugate, and where both are given their disagreement is measured and they are averaged; either defect above a stated tolerance of the largest element is refused, as are missing, duplicated and off-grid points. When asked (the default) the Gamma sample is replaced by P C P, P removing the three uniform translations of the cell, which in the supercell's space is the translation projection of the finite-displacement route because uniform translations of the supercell live at Gamma only. When Born effective charges and the high-frequency dielectric tensor are given, checked and made neutral as qemicore_opt::phonons::non_analytic does, the dipole-dipole term of Gonze and Lee restricted to its Gaussian-damped reciprocal-space sum over K = q + G != 0 is subtracted from every sample. The inverse transform Phi(0 kappa; l kappa') = (1/N_q) sum_q C(q) exp(-i q.R_l) onto the supercell's cells gives the force constants the supercell would difference, with their index symmetry measured and the imaginary residual reported, packaged as the ForceConstants every other phonon routine reads. The modes at any q are the nearest-image Fourier sum of those force constants plus the dipole-dipole term restored at q; at q = Gamma the K = 0 term is left out unless a direction is given, when its limit along it, the non-analytic term, is added. A path takes at Gamma the direction of the segment it lies on. With dynamical quadrupoles Q of the primitive-cell atoms as well (run_with_quadrupoles, opt-in; without them every number is the dipole route's, by the same code), the long-range term becomes the electrostatic interaction of the charges an atomic displacement induces, rho_kappa alpha(K) = -i (K.Z*_kappa)_alpha - (1/2) K_gamma K_delta Q^gamma delta_kappa alpha in the atom-centred convention, with the same screening, Gaussian and cut: the source vector S = K.Z* - (i/2) K K : Q becomes complex and the kernel is S_kappa alpha(K)* S_kappa' beta(K), the conjugate on the row because the row atom's charge meets the potential of the column's through the integral of rho exp(iK.r). That adds the dipole-quadrupole and quadrupole-quadrupole terms of Royo, Hahn and Stengel (2020) to the dipole-dipole one and leaves the non-analytic limit at Gamma unchanged; the quadrupoles are symmetrised in their two wave-vector indices and need the charges and tensor of the same calculation.",
+    "equations": [
+      {
+        "latex": "\\Phi_{\\alpha\\beta}(0\\kappa;l\\kappa')=\\frac{1}{N_q}\\sum_{q}\\bigl[C_{\\kappa\\alpha,\\kappa'\\beta}(q)-C^{dd}_{\\kappa\\alpha,\\kappa'\\beta}(q)\\bigr]e^{-iq\\cdot R_l},\\qquad D(q)=\\frac{1}{\\sqrt{m_\\kappa m_{\\kappa'}}}\\Bigl[\\sum_l\\Phi(0\\kappa;l\\kappa')e^{iq\\cdot R_l}+C^{dd}(q)\\Bigr]",
+        "cites": "gonze1997"
+      },
+      {
+        "latex": "C^{dd}_{\\kappa\\alpha,\\kappa'\\beta}(q)=\\frac{4\\pi}{\\Omega}\\sum_{K=q+G\\neq0}\\frac{(K\\cdot Z^*_\\kappa)_\\alpha(K\\cdot Z^*_{\\kappa'})_\\beta}{K\\cdot\\varepsilon^\\infty\\cdot K}\\,e^{-K\\cdot\\varepsilon^\\infty\\cdot K/4\\Lambda^2}\\,e^{iK\\cdot(\\tau_\\kappa-\\tau_{\\kappa'})},\\qquad \\Lambda=\\frac{2\\pi}{\\Omega^{1/3}}\\sqrt{\\varepsilon_{max}}",
+        "cites": "gonze1997"
+      },
+      {
+        "latex": "C(\\Gamma)\\leftarrow PC(\\Gamma)P,\\qquad P=1-\\sum_\\beta t_\\beta t_\\beta^{\\mathsf T},\\quad (t_\\beta)_{\\kappa\\alpha}=\\delta_{\\alpha\\beta}/\\sqrt{N}",
+        "cites": "baroni2001"
+      },
+      {
+        "latex": "C^{L}_{\\kappa\\alpha,\\kappa'\\beta}(q)=\\frac{4\\pi}{\\Omega}\\sum_{K=q+G\\neq0}\\frac{S_{\\kappa\\alpha}(K)^*S_{\\kappa'\\beta}(K)}{K\\cdot\\varepsilon^\\infty\\cdot K}\\,e^{-K\\cdot\\varepsilon^\\infty\\cdot K/4\\Lambda^2}\\,e^{iK\\cdot(\\tau_\\kappa-\\tau_{\\kappa'})},\\qquad S_{\\kappa\\alpha}(K)=(K\\cdot Z^*_\\kappa)_\\alpha-\\frac{i}{2}K_\\gamma K_\\delta Q^{\\gamma\\delta}_{\\kappa\\alpha}",
+        "cites": "royo2020"
+      }
+    ],
+    "equation_source": "The inverse transform of dynamical matrices on a commensurate grid and the separation of the dipole-dipole interaction before it follow Gonze and Lee (1997) and Baroni et al. (2001), without equation numbers because they were not re-read for this module. The restriction of the dipole-dipole Ewald sum to its reciprocal part with a Gaussian of width set by the largest dielectric eigenvalue, the phase convention on the lattice translation only and the equivalence of the Gamma projection with the supercell translation projection were derived here and are fixed by the tests: the dipole-dipole sum of the samples is written out independently in the test with a different splitting, and the zone-centre limit is compared with qemicore_opt::phonons::non_analytic::run_gamma. The quadrupole terms are the electrostatic energy of the multipole expansion of the induced charge in the convention of Royo and Stengel (2019, eqs. 77-79), derived here for this module's phase convention (the conjugate on the row index) and fixed by two tests: an independent lattice sum written in the test with another splitting, and plane-wave linear-response matrices of AlP computed directly near Gamma."
+  },
+  "citations": [
+    {
+      "key": "gonze1997",
+      "reference": "X. Gonze and C. Lee, \"Dynamical matrices, Born effective charges, dielectric permittivity tensors, and interatomic force constants from density-functional perturbation theory\", Phys. Rev. B 55, 10355 (1997).",
+      "covers": "Interatomic force constants as the Fourier transform of dynamical matrices on a grid, and the separation of the dipole-dipole contribution by an Ewald sum in Born charges and the dielectric tensor so that what is transformed is short-ranged. Only the reciprocal-space part of that sum is used here; its real-space remainder is left to the transform."
+    },
+    {
+      "key": "baroni2001",
+      "reference": "S. Baroni, S. de Gironcoli, A. Dal Corso and P. Giannozzi, \"Phonons and related properties of extended systems from density-functional perturbation theory\", Rev. Mod. Phys. 73, 515 (2001), arXiv:cond-mat/0012092.",
+      "covers": "Interatomic force constants from dynamical matrices computed by linear response on a uniform grid, Fourier interpolation to arbitrary wave vectors, and the acoustic sum rule."
+    },
+    {
+      "key": "royo2019",
+      "reference": "M. Royo and M. Stengel, \"First-principles theory of spatial dispersion: dynamical quadrupoles and flexoelectricity\", Phys. Rev. X 9, 021050 (2019), arXiv:1812.05935.",
+      "covers": "The definition of dynamical quadrupoles as the second-order coefficients of the long-wave expansion of the cell-integrated charge induced by a monochromatic atomic displacement under short-circuit electrical boundary conditions, in the atom-centred phase convention used for the quadrupoles supplied here."
+    },
+    {
+      "key": "royo2020",
+      "reference": "M. Royo, K. R. Hahn and M. Stengel, \"Using high multipolar orders to reconstruct the sound velocity in piezoelectrics from lattice dynamics\", Phys. Rev. Lett. 125, 217602 (2020), arXiv:2004.08875.",
+      "covers": "The long-range part of the dynamical matrix beyond dipole-dipole, built from the dipole-quadrupole and quadrupole-quadrupole interactions (and dipole-octupole and dielectric-dispersion terms not implemented here), subtracted before and restored after the Fourier interpolation."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "SAMPLE_TOLERANCE",
+      "summary": "Largest Hermiticity defect of a sample, and largest disagreement of a sample with the conjugate of its partner at -q, accepted relative to the largest element of the samples.",
+      "default": "1e-6",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "A sample further from Hermitian or from time reversal is refused as an unconverged response; within it the sample is averaged and the defect reported.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/reciprocal.rs",
+        "literal": "pub const SAMPLE_TOLERANCE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "DIPOLE_SPLITTING",
+      "summary": "The Gaussian splitting Lambda of the dipole-dipole sum in units of (2 pi / Omega^(1/3)) times the square root of the largest eigenvalue of the dielectric tensor.",
+      "default": "1.0",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Sets how fast the real-space remainder the transform must absorb decays: as exp(-39 r^2 / Omega^(2/3)) or faster; larger values sum more reciprocal vectors.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/reciprocal.rs",
+        "literal": "pub const DIPOLE_SPLITTING: f64 = 1.0;"
+      }
+    },
+    {
+      "name": "DIPOLE_CUT",
+      "summary": "The dipole-dipole sum is cut where K.eps.K / 4 Lambda^2 exceeds this.",
+      "default": "36.0",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Terms below exp(-36) of the leading ones are dropped.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/reciprocal.rs",
+        "literal": "const DIPOLE_CUT: f64 = 36.0;"
+      }
+    },
+    {
+      "name": "correct_acoustic_sum",
+      "summary": "Whether the Gamma sample is projected onto the acoustic sum rule.",
+      "default": "true",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "Removes the grid's violation of translation invariance from Gamma only, as the supercell projection of the finite-displacement route does; the violation before and the largest change are reported either way.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/reciprocal.rs",
+        "literal": "correct_acoustic_sum: true,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: samples and force constants in Hartree per Bohr squared, masses in unified atomic mass units converted to electron masses, wave vectors in reduced coordinates of the primitive reciprocal lattice, frequencies hbar omega in Hartree, as qemicore_opt::phonons.",
+    "signs": "C(q) = sum_l Phi(0 kappa; l kappa') exp(i q.R_l), the phase on the lattice translation only, as in qemicore_opt::phonons::dynamical and qemicore_pw::dfpt::phonon. Z*_kappa,gamma alpha = dF_kappa alpha / dE_gamma: the first index is the field's. An imaginary frequency is a negative number.",
+    "orbital_phase_and_ordering": "No orbital enters. Rows of every matrix are indexed 3 kappa + alpha in primitive-cell order; the supercell is the diagonal one of qemicore_opt::phonons::supercell, its atoms cell by cell.",
+    "normalization": "Eigenvectors are orthonormal in mass-weighted coordinates, as at any other wave vector of qemicore_opt::phonons.",
+    "frozen_core": "Not applicable: the samples, charges and tensor are inputs."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Frequencies are not the electronic total energy the budget describes intervals about.",
+    "estimation": "No error is estimated. Reported: the Hermiticity and time-reversal defects of the samples, the number of grid points completed by time reversal, the imaginary residual of the transform, the index-symmetry defect of the force constants, the acoustic sum rule's violation and its correction, and the supercell's truncation measure of qemicore_opt::phonons::force_constants."
+  },
+  "validity": {
+    "domain": [
+      "Dynamical matrices of an insulator on every point of an n1 x n2 x n3 grid (or one of each pair q, -q) from a linear-response calculation, with Born charges and the dielectric tensor of the same calculation for a polar crystal."
+    ],
+    "limitations": [
+      "Exact at the grid's wave vectors and a nearest-image Fourier interpolation elsewhere: force constants beyond the supercell's inscribed radius are folded back, which the truncation measure speaks to but cannot exclude.",
+      "With charges, the mesh, density of states and thermodynamics built from Interpolation.force_constants hold the short-ranged part only and miss the dipole-dipole term; only solve and along restore it. Without charges a polar crystal's long-range interaction is interpolated as if short-ranged and the longitudinal-transverse splitting is absent.",
+      "Dynamical quadrupoles are separated only when supplied (run_with_quadrupoles); dipole-octupole interactions and the dispersion of the dielectric screening, the further terms of Royo, Hahn and Stengel, are not. With quadrupoles the mesh routines still miss the whole long-range term, as with charges alone.",
+      "No symmetry operation is applied to the samples or the force constants; only diagonal grids are accepted."
+    ],
+    "failure_modes": [
+      "Masses or a crystal that cannot be used, a grid with a zero division or beyond the supercell limits, samples of the wrong size or non-finite, off the grid, duplicated or missing with their partner, further from Hermitian or from time reversal than SAMPLE_TOLERANCE, charges or a tensor that non_analytic refuses, and quadrupoles without charges, of the wrong count or not finite, return INVALID_INPUT.",
+      "A Fourier sum that is not Hermitian, a non-finite eigenvalue, cancellation and memory refusals of the eigensolver are returned unchanged."
+    ]
+  },
+  "scaling": {
+    "formal_time": "The transform is O(N_q^2 N_prim^2); the dipole-dipole sum is O(N_G N_prim^2) per wave vector with N_G of order 10^4 to 10^5 reciprocal vectors, once per sample and once per interpolated point.",
+    "formal_memory": "The samples, N_q (3 N_prim)^2 complex numbers, and the force constants of the supercell.",
+    "measured": {
+      "not_yet": "Not timed in a release build; the debug test of a two-atom model on a 3 x 3 x 3 grid with the dipole-dipole term, 27 samples and a few dozen interpolated points, takes under 4 s."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/tests/phonons_reciprocal.rs: a two-atom fcc spring model reaching second neighbours, sampled on a 3 x 3 x 3 grid, is recovered exactly: the interpolated mass-weighted dynamical matrix equals the closed lattice sum at five wave vectors on and off the grid to 1e-12 relative, from all 27 samples or from 14 with 13 completed by time reversal, and the plain dispersion route agrees bit for bit.",
+      "crates/qemicore-opt/tests/phonons_reciprocal.rs: a q-independent on-site error of 3e-4 is reported as the acoustic defect, removed from Gamma to 3e-21, leaves three zero acoustic frequencies and the matrix at a non-Gamma grid point unchanged.",
+      "crates/qemicore-opt/tests/phonons_reciprocal.rs: with anisotropic rigid-ion charges and an anisotropic dielectric tensor whose dipole-dipole sum is written out in the test with 0.7 of the code's splitting, the interpolated matrix equals springs plus that sum at three off-grid wave vectors to 1e-14 relative, against 7.7e-3 without the separation; at Gamma along a direction the optical frequencies equal non_analytic::run_gamma's to 1e-12 and the limit of q = 1e-6 along it to 1e-8, the longitudinal mode lies above the analytic one, and a path takes at Gamma the direction of its segment.",
+      "crates/qemicore-opt/tests/phonons_reciprocal.rs: a missing grid point, an off-grid wave vector, a duplicated point, a sample of the wrong size, a non-Hermitian sample and a pair that is not conjugate are refused by name.",
+      "crates/qemicore-opt/tests/phonons_quadrupoles.rs: with anisotropic charges, an anisotropic tensor and quadrupoles of the zincblende pattern plus a generic part, whose multipole sum (dipole-dipole, dipole-quadrupole, quadrupole-quadrupole) is written out in the test with 0.7 of the code's splitting and added to the spring model, the interpolated matrix with the quadrupoles equals the total at four off-grid wave vectors, one of them near Gamma, to 4e-14 relative, against up to 2.8e-3 with the dipoles only; without quadrupoles run_with_quadrupoles equals run bit for bit, and quadrupoles of the wrong count, non-finite or without charges are refused.",
+      "Measured once in release (2026-11-09) with an end-to-end test written for tests/tests (this crate does not depend on the periodic engines): AlP from qemicore_pw at PBE, 5 Ha, Gamma-centred 4 x 4 x 4 k mesh, samples on the commensurate 2 x 2 x 2 grid, charges and tensor of the zone-centre driver used as computed (eps 9.59, Z*(Al) 2.11, neutrality defect 0.88 at this mesh, so no neutrality correction) and quadrupoles of qemicore_pw::dfpt::quadrupole (Q^xy_z 12.59 on Al, -5.79 on P). Against the response computed directly at six wave vectors near Gamma off the grid, the projection of the dipole-only interpolation error on the change the quadrupole terms make is 0.951 and 0.987 at |q| = 0.03 inverse Bohr (Frobenius error down 32 % and 35 %) and 0.71 to 1.84 at 0.06 and 0.12, where the coarse grid's short-range error and the plane-wave crossings of the direct responses compete; every error fell. The sign and size of the dipole-quadrupole term are thereby those of the direct response."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No dispersion from qemicore_pw::dfpt::phonon has been compared with published data; the workflow does not yet drive the two together."
+    },
+    "deviations": {
+      "not_yet": "No comparison with another program's interpolated dispersion is recorded."
+    }
+  },
+  "reference_deviations": [
+    "Gonze and Lee sum the dipole-dipole term in real and reciprocal space; here only the reciprocal part, with the real-space remainder left to the short-ranged transform, as some production codes do.",
+    "The acoustic sum rule is imposed by the translation projection of the Gamma sample, not by correcting the on-site force constants alone."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The dipole-dipole term is subtracted from every sample before the transform.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/reciprocal.rs",
+          "function": "run_with_quadrupoles",
+          "literal": "let term = dipole_dipole(&crystal.lattice, &crystal.fractional, d, *point);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The Gamma sample is projected onto the acoustic sum rule.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/reciprocal.rs",
+          "function": "run_with_quadrupoles",
+          "literal": "let corrected = project_translations(&matrices[gamma_index], primitive);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The dipole-dipole sum carries the factor 4 pi over the cell volume.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/reciprocal.rs",
+          "function": "dipole_dipole",
+          "literal": "let prefactor = 2.0 * std::f64::consts::TAU / volume;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "With quadrupoles the kernel is the conjugate of the row's source vector times the column's.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/reciprocal.rs",
+          "function": "dipole_dipole",
+          "literal": "phase * sources[i][alpha].conj() * sources[j][beta];"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The quadrupole adds -(i/2) K K : Q to the source vector.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/reciprocal.rs",
+          "function": "multipole_vectors",
+          "literal": "Complex::new(dipole, -0.5 * quadrupole)"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,178 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Vibrational self-consistent field",
+    "aliases": [
+      "VSCF",
+      "vibrational mean field",
+      "modals"
+    ],
+    "module_path": "qemicore_opt::anharmonic::vscf",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The wavefunction is a single product of one-mode functions. Each is expanded in the harmonic-oscillator functions of its own mode, as many as the Watson Hamiltonian retains for that mode, with the matrices of q to the powers one to four taken as blocks of the exact operators. For each mode in turn the effective one-mode Hamiltonian is assembled from the harmonic term and every monomial containing that mode, weighted by the other modes' current expectation values, and diagonalized; the modal with the requested number of quanta is occupied and its moments updated before the next mode is treated. Sweeps repeat until, with all effective Hamiltonians rebuilt from the final moments, every occupied modal is an eigenvector to within a residual tolerance. The calculation is state-specific: the occupation vector selects which modal of each mode is occupied. The Hamiltonian is pure-vibrational; the vibrational angular momentum coupling and the Watson pseudopotential are not included.",
+    "equations": [
+      {
+        "latex": "\\Psi = \\prod_m \\varphi_m(q_m),\\qquad h_m = \\frac{\\omega_m}{2}(p_m^2+q_m^2) + \\sum_{t\\ni m} c_t\\,q_m^{n_{tm}}\\prod_{l\\ne m}\\langle\\varphi_l|q_l^{n_{tl}}|\\varphi_l\\rangle,\\qquad h_m\\varphi_m = \\epsilon_m\\varphi_m",
+        "cites": "bowman1978"
+      },
+      {
+        "latex": "E = \\sum_m \\left\\langle\\varphi_m\\left|\\tfrac{\\omega_m}{2}(p_m^2+q_m^2)\\right|\\varphi_m\\right\\rangle + \\sum_t c_t\\prod_m\\langle\\varphi_m|q_m^{n_{tm}}|\\varphi_m\\rangle",
+        "cites": "bowman1986"
+      }
+    ],
+    "equation_source": "Written from the definition of the mean-field ansatz applied to a sum of monomials. The citations cover the method; the residual-based convergence test and the sweep order are implementation choices described in the module documentation."
+  },
+  "citations": [
+    {
+      "key": "bowman1978",
+      "reference": "J. M. Bowman, \"Self-consistent field energies and wavefunctions for coupled oscillators\", J. Chem. Phys. 68, 608 (1978).",
+      "covers": "The vibrational self-consistent field ansatz: a product of one-mode functions, each an eigenfunction of its mode's Hamiltonian averaged over the others."
+    },
+    {
+      "key": "bowman1986",
+      "reference": "J. M. Bowman, \"The self-consistent-field approach to polyatomic vibrations\", Acc. Chem. Res. 19, 202 (1986).",
+      "covers": "State-specific VSCF for excited vibrational states and the use of the modals of one VSCF state as a basis for configuration interaction."
+    },
+    {
+      "key": "watson1968",
+      "reference": "J. K. G. Watson, \"Simplification of the molecular vibration-rotation hamiltonian\", Mol. Phys. 15, 479 (1968).",
+      "covers": "The form of the nuclear kinetic operator in rectilinear normal coordinates for a nonlinear molecule, and therefore the identity of the two terms this implementation omits: the vibrational angular momentum coupling and the mass-dependent pseudopotential."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "residual_tolerance",
+      "summary": "Largest norm of (h - epsilon) applied to an occupied modal that counts as converged.",
+      "default": "1e-6",
+      "units": "cm-1",
+      "allowed_range": "positive and finite",
+      "effect": "Tighter values cost more sweeps; the energy error is second order in the residual. Values near 1e-9 approach the floor the eigensolver leaves on matrices of 1e5 cm-1 and can fail to converge.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/vscf.rs",
+        "literal": "pub const DEFAULT_RESIDUAL_TOLERANCE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Largest number of sweeps over the modes before giving up.",
+      "default": "200",
+      "units": "sweeps",
+      "allowed_range": "at least one",
+      "effect": "Reaching it without meeting the residual tolerance is an error, not a returned state.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/vscf.rs",
+        "literal": "pub const DEFAULT_MAX_ITERATIONS: usize = 200;"
+      }
+    },
+    {
+      "name": "basis functions per mode",
+      "summary": "Harmonic-oscillator functions each modal is expanded in; taken from the Hamiltonian's retained levels.",
+      "default": "64",
+      "units": "levels per mode",
+      "allowed_range": "2..=64, set on the Hamiltonian",
+      "effect": "More functions lower the energy toward the limit of the potential and cost the cube of their number per mode per sweep. The value shown is the ceiling; there is no default, the caller chooses the truncation when building the Hamiltonian.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/watson.rs",
+        "literal": "pub const MAX_LEVELS: usize = 64;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies, modal energies and the residual are in cm-1. The total energy includes the zero-point energy.",
+    "signs": "Energies are absolute vibrational energies above the bottom of the well. Modal energies are eigenvalues of the effective one-mode Hamiltonians and are not excitation energies.",
+    "orbital_phase_and_ordering": "Modals take the place of orbitals. For each mode they are the columns of a matrix over that mode's harmonic-oscillator basis, ordered by ascending effective energy, with the eigensolver's phase convention (largest component positive). The occupied modal of a mode is the one whose index equals the requested quanta.",
+    "normalization": "Modals are orthonormal within one state. The modals of different states are not orthogonal to each other, since each state has its own effective potential.",
+    "frozen_core": "No modes are frozen. The vibrational angular momentum coupling and the Watson pseudopotential are omitted and listed on the result, together with whatever the force field omitted."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A vibrational mean-field energy is not the electronic total energy the budget describes. Its correlation error is measured by VCI, not estimated here.",
+    "estimation": "None is attempted. The residual reports how well the equations were solved, not how good the mean-field approximation is; the difference from VCI in the same basis is the vibrational correlation energy."
+  },
+  "validity": {
+    "domain": [
+      "Semi-rigid molecules described by a quartic force field in rectilinear normal coordinates, for the vibrational ground state and low single-mode excitations.",
+      "Any Watson Hamiltonian of this family, with up to 64 modes and 64 levels per mode."
+    ],
+    "limitations": [
+      "Mode-mode correlation is absent by construction; resonant states are not described by one product.",
+      "Excited states are followed by modal index, so a state whose target modal changes order during the iterations converges to whichever modal holds that index.",
+      "Different states are not mutually orthogonal, so VSCF transition energies are differences of independently optimized energies.",
+      "No rotation, no Coriolis coupling, no transition intensities."
+    ],
+    "failure_modes": [
+      "Failure to reach the residual tolerance within the sweep ceiling returns the SCF non-convergence error carrying the last residual.",
+      "A quartic-truncated potential with an unphysical region can pull modals into it as the basis grows, lowering the energy without bound in the basis size; nothing detects this.",
+      "Wrong-length or out-of-basis occupations and invalid thresholds are refused."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per sweep, one symmetric diagonalization of dimension d per mode, O(M d^3), plus O(T d^2) to assemble the effective Hamiltonians for T monomials.",
+    "formal_memory": "O(M d^2) for the one-mode operators and modals.",
+    "measured": {
+      "not_yet": "Not timed beyond the test suite, where three-mode calculations with fourteen functions per mode take milliseconds."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/anharmonic_vibrational.rs: for a separable anharmonic potential the energy of six product states equals the sum of independent one-dimensional diagonalizations to 1e-7 cm-1 and agrees with a sinc-DVR grid solution.",
+      "tests/anharmonic_vibrational.rs: the ground-state energy lies above the VCI energy of the same operator; a one-configuration VCI in the modal basis reproduces it to 1e-8 cm-1; one-mode excitations in the modal basis do not lower it, which is Brillouin's theorem for modals.",
+      "tests/anharmonic_vibrational.rs: for a coupled three-mode potential, the ground and four excited state-specific solutions have the energy of their product function evaluated with an independently assembled Hamiltonian matrix, and no single-modal substitution couples to them.",
+      "src/anharmonic/vscf.rs unit tests: a harmonic operator converges in one sweep to the ladder; bad occupations, starved iteration limits and cancellation are errors."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published VSCF energies of a real molecule have been reproduced; only model potentials are validated."
+    },
+    "deviations": {
+      "not_yet": "No comparison against another VSCF implementation has been made."
+    }
+  },
+  "reference_deviations": [
+    "The basis is the harmonic-oscillator set of each mode with analytic matrix elements, not a grid or distributed-Gaussian basis, and the potential is a quartic force field, not an n-mode grid representation.",
+    "Convergence is judged on the modal residual rather than on the energy change between iterations."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Convergence is tested on the residual of the occupied modals against rebuilt effective Hamiltonians.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/vscf.rs",
+          "function": "run",
+          "literal": "residual = residual.max(state[mode].residual(&effective));"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Non-convergence is an error.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/vscf.rs",
+          "function": "run",
+          "literal": "Err(QError::ScfNoConvergence {"
+        }
+      ]
+    },
+    {
+      "field": "conventions.frozen_core",
+      "statement": "The result repeats what the Hamiltonian omits.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/vscf.rs",
+          "function": "run",
+          "literal": "omitted: hamiltonian.omitted().to_vec(),"
+        }
+      ]
+    }
+  ]
+}

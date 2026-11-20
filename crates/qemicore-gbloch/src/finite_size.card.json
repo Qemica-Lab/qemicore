@@ -1,0 +1,133 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Two-mesh extrapolation of a periodic energy in the inverse number of k-points",
+    "aliases": [
+      "1/N_k extrapolation",
+      "inverse-volume finite-size extrapolation",
+      "two-point k-mesh extrapolation"
+    ],
+    "module_path": "qemicore_gbloch::finite_size",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The energy per cell found on two uniform meshes that fold to supercells of one shape is fitted to E(N) = E_inf + A/N, N the number of k-points, and E_inf is returned with the slope A, the step E_inf - E_fine taken beyond the finer mesh, and the size of that step as the uncertainty. The function is arithmetic on two numbers the caller computed: it runs nothing, and the caller decides what the law is applied to. Meshes that are not in one ratio along every axis are refused, because the coefficient of the leading term depends on the shape of the supercell and two shapes do not share one.",
+    "equations": [
+      {
+        "latex": "E(N_k)=E_\\infty+\\frac{A}{N_k},\\qquad E_\\infty=E_{\\mathrm{fine}}+(E_{\\mathrm{fine}}-E_{\\mathrm{coarse}})\\frac{N_{\\mathrm{coarse}}}{N_{\\mathrm{fine}}-N_{\\mathrm{coarse}}}",
+        "cites": "xing2021"
+      }
+    ],
+    "equation_source": "The two-point solution of the stated law, derived here. That the second-order energy on a uniform mesh errs at order 1/N_k is the starting point of Xing, Li and Lin's staggered-mesh paper; that the exchange energy after the Madelung correction errs at the same order is taken from their unified analysis, whose abstract states the effectiveness of that correction and whose rate was not read from the full text. Both are supported here by measurement only (validation)."
+  },
+  "citations": [
+    {
+      "key": "xing2021",
+      "reference": "X. Xing, X. Li and L. Lin, \"Staggered mesh method for correlation energy calculations of solids: Second order Moller-Plesset perturbation theory\", J. Chem. Theory Comput. 17, 4733 (2021).",
+      "covers": "The finite-size error of the periodic second-order energy on a uniform mesh as a quadrature error of order 1/N_k. The staggered mesh the paper proposes is not implemented."
+    },
+    {
+      "key": "xing2024",
+      "reference": "X. Xing, X. Li and L. Lin, \"Unified analysis of finite-size error for periodic Hartree-Fock and second order Moller-Plesset perturbation theory\", arXiv:2108.00206, doi:10.1090/mcom/3877.",
+      "covers": "The finite-size error of periodic Hartree-Fock exchange with the Madelung-constant correction (abstract read; the journal volume and the stated rates were not checked)."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "mesh ratio",
+      "summary": "The two meshes must stand in one ratio, greater than one, along every axis.",
+      "default": "same_shape",
+      "units": "none",
+      "allowed_range": "fine[i] coarse[j] = fine[j] coarse[i] for every pair of axes, and fine finer than coarse",
+      "effect": "2x2x2 with 3x3x3 or 4x4x4, and 2x2x1 with 4x4x2, are accepted; 1x1x1 with 2x1x1 is refused, because the law has one coefficient per supercell shape.",
+      "code": {
+        "file": "crates/qemicore-gbloch/src/finite_size.rs",
+        "literal": "if !same_shape {"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree per unit cell, for both energies and for everything returned.",
+    "signs": "The step is E_inf minus the finer mesh's energy; the uncertainty is its magnitude.",
+    "orbital_phase_and_ordering": "Not applicable: only energies are used.",
+    "normalization": "N_k is the product of the three divisions of an unreduced uniform mesh.",
+    "frozen_core": "Not applicable: whatever the two energies were computed with."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "The size of the step beyond the finer mesh, returned as Extrapolation::uncertainty: a heuristic. Two points fix the two unknowns of the law and leave nothing to test it with, so the step measures how far the answer moved and not how wrong it still is. The Gaussian periodic job (cell.gaussian.finite_size) extrapolates the self-consistent and the correlation energy separately, adds the two steps in magnitude and emits the sum as one symmetric Numeric term with ConfidenceBasis::Heuristic, in place of the omission that says the mesh error was not estimated. Measured on the H2 model crystal the step covered the remaining error in all four cases tried (validation); that is four cases, not a calibration."
+  },
+  "validity": {
+    "domain": [
+      "Energies per cell of an insulator with integer occupations whose mesh error is led by an inverse-volume term: Hartree-Fock and hybrid exchange after the Madelung correction, and the second-order correlation energy.",
+      "Two meshes large enough for the leading term to lead. Job-reachable through cell.gaussian.finite_size on GTO-HF, GTO-MP2 and hybrid GTO-DFT energies."
+    ],
+    "limitations": [
+      "Only the leading term is removed; with two points no higher term can be fitted or detected.",
+      "Not for a semilocal functional on an insulator, whose mesh error falls faster than any power of 1/N_k, nor for smeared occupations, whose error follows the Fermi surface: the job layer refuses both; this function cannot know what its two numbers are.",
+      "A coarse mesh too small for the law makes the result worse than the finer mesh alone. Measured, H2 in a 6 Bohr cube, Hartree-Fock: from 1x1x1 and 2x2x2 the extrapolated energy is 1.2e-2 Hartree from the limit where the 2x2x2 energy is 4.4e-3 from it; the step, 1.7e-2, says so.",
+      "No staggered mesh: removing the leading term of the second-order energy at one mesh needs shifted meshes, a non-self-consistent step at the shifted points and fitted tensors between two different meshes, none of which this crate has."
+    ],
+    "failure_modes": [
+      "Meshes of different shapes, a second mesh that is not finer, a zero division and an energy that is not finite are refused."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(1); the job runs one more complete calculation on the coarser mesh.",
+    "formal_memory": "O(1).",
+    "measured": [
+      "Unoptimised debug build: tests/finite_size.rs, H2 in a 6 Bohr cube on 2x2x2 and 3x3x3 meshes with Hartree-Fock and MP2, 4 s."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-gbloch/src/finite_size.rs: the law E(N) = -1 + 0.5/N is recovered exactly from 1x1x1 and 2x2x2 and from 2x2x1 and 4x4x2; equal energies take no step; meshes of another shape or order, a zero division and a NaN are refused.",
+      "crates/qemicore-gbloch/tests/finite_size.rs: H2 in a 6 Bohr cube, STO-3G over def2-universal-JKFIT. From 2x2x2 and 3x3x3 the Hartree-Fock energy extrapolates to -1.11658802 with a step of 1.1e-3 Hartree; PySCF 2.13.0 on 4x4x4 and 5x5x5 extrapolates on the same law to -1.11594092 (step 3.7e-4), so the error falls from 1.77e-3 at 3x3x3 to 6.5e-4. The MP2 correlation energy extrapolates to -0.01331272 (step 4.7e-5) against -0.01334743 (step 1.7e-5): 8.1e-5 falls to 3.5e-5. Asserted: the error falls below 0.6 of the finer mesh's and below the step.",
+      "tests/tests/gaussian_mp2_option_jobs.rs: the job's two itemised runs, both extrapolated parts, the total and the uncertainty are this function on the library's energies, to the bit, for GTO-HF and GTO-MP2."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published finite-size-extrapolated energy has been reproduced; the reference is another program's finer meshes on a model crystal."
+    },
+    "deviations": [
+      "PySCF 2.13.0 (KRHF, GDF over def2-universal-JKFIT, exxdiv = ewald), H2 in a 6 Bohr cube: Hartree-Fock -1.1203818271, -1.1177121114, -1.1166669990, -1.1163126732 on 2, 3, 4 and 5 divisions; the limits of consecutive pairs are -1.11658802, -1.11590435 and -1.11594092, the last two 3.7e-5 apart. MP2: -0.0131554440, -0.0132661216, -0.0133133617, -0.0133299863; limits -0.01331272, -0.01334783, -0.01334743."
+    ]
+  },
+  "reference_deviations": [
+    "The published treatments of this error are a staggered mesh (Xing, Li and Lin) and structure-factor or twist-averaging schemes; a two-point extrapolation is the common practice they improve on, and is what is implemented."
+  ],
+  "claims": [
+    {
+      "field": "theory.equations",
+      "statement": "The step is the energy difference times N_coarse / (N_fine - N_coarse), and the limit the finer energy plus the step.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-gbloch/src/finite_size.rs",
+          "literal": "let step = difference * n1 / (n2 - n1);"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-gbloch/src/finite_size.rs",
+          "literal": "limit: fine.energy + step,"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The uncertainty is the magnitude of the step.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-gbloch/src/finite_size.rs",
+          "literal": "uncertainty: step.abs(),"
+        }
+      ]
+    }
+  ]
+}

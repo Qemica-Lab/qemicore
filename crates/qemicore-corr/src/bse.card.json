@@ -1,0 +1,179 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Bethe-Salpeter equation on G0W0, closed-shell molecules (research track)",
+    "aliases": [
+      "BSE",
+      "GW-BSE",
+      "BSE@G0W0",
+      "Bethe-Salpeter excitation energies"
+    ],
+    "module_path": "qemicore_corr::bse",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "RESEARCH TRACK, not a deliverable. Singlet or triplet neutral excitation energies from the Bethe-Salpeter equation with the statically screened interaction W(omega = 0) of the reference's direct RPA, in the occupied-virtual pair space and Casida form: A = diag(E_a - E_i) + 2 kappa (ia|jb) - W_ij,ab and B = 2 kappa (ia|jb) - W_ib,ja, with E the caller's quasiparticle energies (qemicore_corr::gw), kappa = 1 for singlets and 0 for triplets, and W_pq,rs = sum_PQ B^P_pq [(1 - Pi(0))^-1]_PQ B^Q_rs factorised through the Cholesky factor of (1 - Pi(0))^-1. The polarisability that screens W uses the mean-field orbital energies. Both matrices are formed densely. Tamm-Dancoff: A is diagonalised. Full: (A-B)^1/2 (A+B) (A-B)^1/2 F = Omega^2 F, refused when A-B or A+B is not positive definite; X is recovered from X+Y = S F / sqrt(Omega) and X-Y = sqrt(Omega) S^-1 F. Each excitation reports its dominant pair and |X|^2. With Screening::Unscreened (W = v) and the Hartree-Fock levels on the diagonal the problem is TDHF (CIS under Tamm-Dancoff), which the tests use as an internal limit.",
+    "equations": [
+      {
+        "latex": "A_{ia,jb} = \\delta_{ij}\\delta_{ab}(E_a - E_i) + 2\\kappa(ia|jb) - W_{ij,ab},\\qquad B_{ia,jb} = 2\\kappa(ia|jb) - W_{ib,ja}",
+        "cites": "blase2018"
+      },
+      {
+        "latex": "W_{pq,rs} = \\sum_{PQ} B^P_{pq}\\,[(1 - \\Pi(0))^{-1}]_{PQ}\\,B^Q_{rs}",
+        "cites": "ren2012"
+      },
+      {
+        "latex": "(A-B)^{1/2}(A+B)(A-B)^{1/2}F = \\Omega^2 F",
+        "cites": "casida1995"
+      }
+    ],
+    "equation_source": "The kernel is the standard static-screening BSE in the form whose unscreened limit is TDHF; the TDHF A and B it reduces to are those of qemicore_dft::tddft, against which it is tested. The bibliographic record of the review cited was checked against Crossref on 2026-10-18; the review itself was not read. PySCF 2.13 has no BSE."
+  },
+  "citations": [
+    {
+      "key": "blase2018",
+      "reference": "X. Blase, I. Duchemin and D. Jacquemin, \"The Bethe-Salpeter equation in chemistry: relations with TD-DFT, applications and challenges\", Chem. Soc. Rev. 47, 1022 (2018), doi:10.1039/C7CS00049A (bibliographic record checked 2026-10-18; the review was not read).",
+      "covers": "The molecular BSE in the Casida form with the statically screened direct kernel on GW quasiparticle energies."
+    },
+    {
+      "key": "ren2012",
+      "reference": "X. Ren, P. Rinke, V. Blum, J. Wieferink, A. Tkatchenko, A. Sanfilippo, K. Reuter and M. Scheffler, \"Resolution-of-identity approach to Hartree-Fock, hybrid density functionals, RPA, MP2 and GW with numeric atom-centered orbital basis functions\", New J. Phys. 14, 053020 (2012), doi:10.1088/1367-2630/14/5/053020 (bibliographic record checked 2026-10-18; the paper was not read).",
+      "covers": "The RI polarisability from which the static screening is built."
+    },
+    {
+      "key": "casida1995",
+      "reference": "M. E. Casida, Time-dependent density functional response theory for molecules, in Recent Advances in Density Functional Methods, Part I, edited by D. P. Chong (World Scientific, Singapore, 1995), pp. 155-192.",
+      "covers": "The linear-response eigenvalue equation in the orbital-pair basis and its symmetric reduction."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "spin",
+      "summary": "Singlet (bare exchange term in the kernel) or triplet (without it).",
+      "default": "spin: Spin::Singlet,",
+      "units": "none",
+      "allowed_range": "Singlet or Triplet.",
+      "effect": "Water BSE@G0W0@HF: lowest singlet 8.43 eV, lowest triplet 7.66 eV.",
+      "code": {
+        "file": "crates/qemicore-corr/src/bse.rs",
+        "literal": "spin: Spin::Singlet,"
+      }
+    },
+    {
+      "name": "tamm_dancoff",
+      "summary": "Drop the coupling block B.",
+      "default": "tamm_dancoff: false,",
+      "units": "none",
+      "allowed_range": "true or false.",
+      "effect": "Water, lowest singlet: 8.46 eV (TDA) against 8.43 eV (full); TDA bounds full from above in the tests.",
+      "code": {
+        "file": "crates/qemicore-corr/src/bse.rs",
+        "literal": "tamm_dancoff: false, // full BSE"
+      }
+    },
+    {
+      "name": "states",
+      "summary": "Lowest excitations returned.",
+      "default": "states: 5,",
+      "units": "count",
+      "allowed_range": "1 to the number of pairs.",
+      "effect": "None on the energies: the dense problem is solved whole.",
+      "code": {
+        "file": "crates/qemicore-corr/src/bse.rs",
+        "literal": "states: 5,"
+      }
+    },
+    {
+      "name": "frozen_core",
+      "summary": "Lowest orbitals excluded from the pair space and from the polarisability that screens W.",
+      "default": "frozen_core: None,",
+      "units": "count",
+      "allowed_range": "None or fewer than the occupied orbitals.",
+      "effect": "Smaller problem; core excitations are lost.",
+      "code": {
+        "file": "crates/qemicore-corr/src/bse.rs",
+        "literal": "frozen_core: None, // all-electron"
+      }
+    },
+    {
+      "name": "screening",
+      "summary": "Static RPA screening (the BSE) or the bare interaction (TDHF/CIS limit, for validation).",
+      "default": "screening: Screening::Static,",
+      "units": "none",
+      "allowed_range": "Static or Unscreened.",
+      "effect": "Unscreened with Hartree-Fock levels reproduces qemicore_dft's TDHF and CIS to 1e-10 Ha on water.",
+      "code": {
+        "file": "crates/qemicore-corr/src/bse.rs",
+        "literal": "screening: Screening::Static,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units; excitation energies in Hartree.",
+    "signs": "Excitation energies are positive; the excitonic shift Omega - (E_a - E_i) is negative for a bound exciton.",
+    "orbital_phase_and_ordering": "Pairs indexed (i - frozen) * nvir + (a - occupied); hole and particle are zero-based MO indices. Energies are invariant to orbital phases.",
+    "normalization": "Tamm-Dancoff X normalised to one; full BSE (X+Y)^T (X-Y) = 1; weight is |X_ia|^2 of the dominant pair.",
+    "frozen_core": "Optional and off by default."
+  },
+  "error_term": {
+    "budget_terms": [
+      "Method",
+      "Factorization"
+    ],
+    "estimation": "Per excitation, heuristic, not calibrated: Method is half the excitonic shift |Omega - (E_a - E_i)| of the dominant pair (static screening, no dynamical kernel correction); Factorization as in qemicore_corr::gw (RI_ERROR or 10 x the Cholesky threshold). The error of the supplied quasiparticle energies, which enters Omega nearly one for one, is not carried; it is on each gw::Quasiparticle."
+  },
+  "validity": {
+    "domain": [
+      "Closed-shell molecules with quasiparticle energies for every orbital of the pair space (or a scissor-shifted spectrum from gw::GwResult::spectrum).",
+      "Small molecules: dense matrices, at most 1200 occupied-virtual pairs."
+    ],
+    "limitations": [
+      "Research track: not wired into jobs or reports by this module.",
+      "Static screening only, W from the mean-field levels; no dynamical correction, no oscillator strengths (eigenvectors are not returned), no spin-orbit coupling, no iterative solver."
+    ],
+    "failure_modes": [
+      "QError::Unsupported for an open-shell reference and more than 1200 pairs; QError::InvalidInput for inconsistent arrays, zero or too many states, a frozen core that leaves no pair, and quasiparticle levels out of order; QError::ScfUnstable when full BSE meets A-B or A+B not positive definite (Tamm-Dancoff remains available); eigensolver, memory and cancellation errors propagate."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O((ov)^2 N_aux) to form A and B, O((ov)^3) to diagonalise; O(N_aux^2 ov + N_aux^3) for the static screening.",
+    "formal_memory": "8 N_aux N_orb^2 bytes for each of the bare and screened MO tensors, 32 (ov)^2 bytes for the matrices.",
+    "measured": [
+      "Debug build, 2026-10-18: water/cc-pVDZ (95 pairs), all four TDHF/CIS limits with their TDDFT comparisons in 8 s."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/tests/gw.rs: unscreened_bse_on_hartree_fock_levels_is_tdhf_and_cis compares the four lowest singlets and triplets, full and Tamm-Dancoff, on water/cc-pVDZ over a 1e-10 Cholesky interaction with qemicore_dft::tddft::casida::tdhf and tda::run on the same Hartree-Fock reference, to 1e-7 (measured 1e-10).",
+      "bse_on_g0w0_binds_and_tamm_dancoff_bounds_from_above: BSE@G0W0@HF on water over cc-pVDZ-RIFIT: Tamm-Dancoff above full for the three lowest singlets, the lowest singlet below the quasiparticle gap (8.43 against 16.86 eV), the lowest triplet below the lowest singlet, the lowest singlet a HOMO -> LUMO excitation.",
+      "refusals: open shell, zero states."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set (Thiel's set or similar); PySCF 2.13 has no BSE to compare with."
+    },
+    "deviations": [
+      "Against TDHF and CIS in the unscreened limit: at most 1e-10 Ha."
+    ]
+  },
+  "reference_deviations": [
+    "No external BSE reference: PySCF 2.13 ships none. Validation is by the TDHF/CIS limit and physical inequalities only."
+  ],
+  "claims": [
+    {
+      "field": "validity.limitations",
+      "statement": "Open shells are refused by name.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/bse.rs",
+          "function": "check",
+          "literal": "what: \"open-shell BSE\".into(),"
+        }
+      ]
+    }
+  ]
+}

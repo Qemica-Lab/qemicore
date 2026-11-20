@@ -1,0 +1,131 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Trotter step bound checked by running",
+    "aliases": [
+      "real-time evolution run",
+      "Trotter bound verification",
+      "emission check"
+    ],
+    "module_path": "qemicore_resource::trotter_check",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "The step count of qemicore_resource::dynamics for a time, an operator-norm error and an order is taken, the product-formula circuit with exactly that count is emitted by qemicore_qir::trotter in the same canonical term order, and the circuit is executed on the native statevector from a given state. The exact evolution is obtained by diagonalising the dense Hamiltonian, scaled to unit magnitude for the eigensolver. The state error is the Euclidean distance of the two results; on up to eight qubits the circuit's full matrix gives the operator-norm error, the largest singular value of the difference by power iteration. The check passes when the measured error is within the target. A separate emission check compares a compiler's chosen step count with the bound's, at no simulation cost.",
+    "equations": [
+      {
+        "latex": "\\| U_{\\mathrm{circuit}} - e^{-iHt}\\| \\le \\epsilon \\quad\\text{for}\\quad r \\ge r_{\\mathrm{bound}}(t,\\epsilon)",
+        "cites": "childs2021"
+      },
+      {
+        "latex": "S_2(\\delta) = \\prod_{j\\to} e^{-ic_j\\delta P_j/2}\\prod_{j\\leftarrow} e^{-ic_j\\delta P_j/2}",
+        "cites": "suzuki1991"
+      }
+    ],
+    "equation_source": "The bound is qemicore_resource::dynamics (Childs et al. 2021); the formulas are qemicore_qir::trotter (Suzuki 1991). Nothing is transcribed here: the module measures."
+  },
+  "citations": [
+    {
+      "key": "childs2021",
+      "reference": "A. M. Childs, Y. Su, M. C. Tran, N. Wiebe and S. Zhu, \"Theory of Trotter error with commutator scaling\", Phys. Rev. X 11, 011020 (2021).",
+      "covers": "The commutator bound whose step count is executed and checked."
+    },
+    {
+      "key": "suzuki1991",
+      "reference": "M. Suzuki, \"General theory of fractal path integrals with applications to many-body theories and statistical physics\", J. Math. Phys. 32, 400 (1991).",
+      "covers": "The symmetric product formula the circuit implements at second order."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_OPERATOR_QUBITS",
+      "summary": "Largest register on which the circuit's full matrix is formed for the operator-norm error.",
+      "default": "8",
+      "units": "qubits",
+      "allowed_range": "fixed",
+      "effect": "Above it only the state error from the given state is measured.",
+      "code": {
+        "file": "crates/qemicore-resource/src/trotter_check.rs",
+        "literal": "pub const MAX_OPERATOR_QUBITS: usize = 8;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Only H t enters: Hartree and atomic time units, or cm-1 and cm.",
+    "signs": "The evolution is exp(-iHt); the circuit's global phase, including the identity term's, is applied.",
+    "orbital_phase_and_ordering": "Qubit j is bit j of the basis index; any fermion-to-qubit mapping was fixed upstream. Terms in the canonical order of the Pauli sum.",
+    "normalization": "The input state must have 2^n amplitudes and unit norm.",
+    "frozen_core": "Not applicable: a qubit operator."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The module measures the error of a Trotter circuit against its bound; the bound's error term is produced by qemicore_resource::dynamics.",
+    "estimation": "The measured operator and state errors are exact for the simulated circuit up to rounding; rotations are exact, so synthesis error is not included."
+  },
+  "validity": {
+    "domain": [
+      "Real Hermitian Pauli sums on up to twelve qubits (dense exact evolution), operator norm up to eight."
+    ],
+    "limitations": [
+      "Time-independent Hamiltonians only.",
+      "No shot noise and no rotation synthesis.",
+      "Above twelve qubits only the emission check applies."
+    ],
+    "failure_modes": [
+      "A state of the wrong length or norm is refused; a step count past u32 is refused before emitting.",
+      "A Hamiltonian that is not real in the computational basis is refused by the dense matrix construction."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(steps L 2^n) to simulate, O(4^n steps L) for the operator matrix, O(8^n) for the eigensolve.",
+    "formal_memory": "O(4^n) complex entries.",
+    "measured": {
+      "not_yet": "Not timed; the H2 tests take under a second in debug."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-resource/src/trotter_check.rs: the_bound_holds_for_the_circuit_that_runs, H2/STO-3G, both orders, targets 1e-1 to 1e-3, operator error within target and above 1e-4 of it; an_emission_below_the_bound_is_flagged; the_operator_norm_is_the_largest_singular_value.",
+      "crates/qemicore-opt/tests/anharmonic_quantum.rs: the bound checked on an encoded bosonic Hamiltonian in cm-1, and electron_dynamics_runs_the_bound_and_meets_it through the solver registry."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No external benchmark; the check is against exact evolution."
+    },
+    "deviations": {
+      "not_yet": "No deviation from exact evolution beyond the bound was found."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "Nothing is transcribed from a reference."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The circuit is emitted with exactly the bound's step count.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/trotter_check.rs",
+          "function": "run",
+          "literal": "let steps = u32::try_from(dynamics.steps)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The check passes when the measured error is within the target.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/trotter_check.rs",
+          "function": "run",
+          "literal": "within_target: measured <= target,"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,311 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Constrained-path auxiliary-field quantum Monte Carlo for a Hubbard cluster",
+    "aliases": [
+      "AFQMC",
+      "CPMC",
+      "constrained-path Monte Carlo",
+      "ground-state auxiliary-field QMC"
+    ],
+    "module_path": "qemicore_wannier::afqmc",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Ground-state projection |Psi_0> ~ lim exp(-tau (H - E_T)) |Psi_T> in steps exp(-dtau K/2) exp(-dtau V) exp(-dtau K/2), with Hirsch's discrete spin-channel transformation exp(-dtau U n_up n_down) = exp(-dtau U (n_up + n_down)/2) sum_{x = +-1} 1/2 exp(gamma x (n_up - n_down)), cosh gamma = exp(dtau U / 2), exact for U >= 0. Walkers are pairs of real Slater determinants with weights; a walker stands for w |phi>/I(phi) with the guiding function I = sqrt(<Psi_T|phi>^2 + eps^2 <phi|phi>), eps = 0.1 by default. Each site field is drawn with probability proportional to 1/2 I(B(x) phi)/I(phi), the weight taking the sum, and the kinetic step multiplies the weight by its ratio of I; overlap and norm ratios of a field update and the inverses of Psi_T^T phi and phi^T phi are kept by Sherman-Morrison. The constraint of Zhang, Carlson and Gubernatis sets to zero any candidate that would change the sign of the overlap and removes a walker whose kinetic step would; every action is counted. The estimator is E = sum w a E_L / sum w a with a = <Psi_T|phi>/I and the mixed local energy E_L; at eps = 0 this is plain overlap importance sampling, whose estimator has unbounded variance in the sign-free regime (E_L ~ 1/overlap near its zeros while the walker density goes as the overlap), and eps > 0 bounds both sums while leaving the estimator exact in expectation. Determinants are re-orthonormalised by modified Gram-Schmidt every 5 steps; the population is combed to fixed size every 10 steps with weights reset to one, E_T is updated during equilibration and fixed for measurement, and every measured step is weighted by the product of the comb factors discarded over the last 50 combs. The error bar is the reblocked (Flyvbjerg-Petersen) standard error of the linearised ratio series. Trial: the ground state of K (refused for an open shell) or a Neel-start UHF solution. At half filling on a bipartite cluster with a particle-hole-symmetric trial the two spin overlaps cannot change the sign of their product: the constraint never acts and the tests require zero constraint events.",
+    "equations": [
+      {
+        "latex": "e^{-\\Delta\\tau U n_\\uparrow n_\\downarrow} = e^{-\\Delta\\tau U (n_\\uparrow+n_\\downarrow)/2}\\sum_{x=\\pm1}\\tfrac12 e^{\\gamma x (n_\\uparrow - n_\\downarrow)},\\quad \\cosh\\gamma = e^{\\Delta\\tau U/2}",
+        "cites": "hirsch1983"
+      },
+      {
+        "latex": "p(x) \\propto \\tfrac12\\,\\frac{I(B(x)\\phi)}{I(\\phi)},\\qquad I(\\phi) = \\sqrt{\\langle\\Psi_T|\\phi\\rangle^2 + \\epsilon^2\\langle\\phi|\\phi\\rangle}",
+        "cites": "zhang1997"
+      },
+      {
+        "latex": "E = \\frac{\\sum_t P_t \\sum_k w_k a_k E_L(\\phi_k)}{\\sum_t P_t \\sum_k w_k a_k},\\quad a_k = \\frac{\\langle\\Psi_T|\\phi_k\\rangle}{I(\\phi_k)},\\quad E_L = \\sum_\\sigma \\mathrm{Tr}\\,K\\Theta^\\sigma + U\\sum_i \\Theta^\\uparrow_{ii}\\Theta^\\downarrow_{ii}",
+        "cites": "zhang1997"
+      },
+      {
+        "latex": "\\sigma_k^2 = \\frac{\\sum_b (\\bar x_b - \\bar x)^2}{n_k(n_k-1)},\\quad n_k = \\lfloor n/2^k \\rfloor",
+        "cites": "flyvbjerg1989"
+      }
+    ],
+    "equation_source": "The discrete transformation is Hirsch (1983); the constrained-path random walk with importance sampling, the mixed estimator and population control by Zhang, Carlson and Gubernatis (1997); the blocking analysis Flyvbjerg and Petersen (1989). Three pieces are this module's own and are stated as such: the regularised guiding function (introduced after measuring a +9 to +17 sigma offset with the plain overlap on the half-filled 2 x 2 cluster that did not shrink with 4096 walkers, and checked to be exact in expectation by enumerating every field path), the trailing-window correction of the comb factors, and the plateau criterion of the reblocking."
+  },
+  "citations": [
+    {
+      "key": "hirsch1983",
+      "reference": "J. E. Hirsch, \"Discrete Hubbard-Stratonovich transformation for fermion lattice models\", Phys. Rev. B 28, 4059 (1983).",
+      "covers": "The discrete Hubbard-Stratonovich transformation in the spin channel."
+    },
+    {
+      "key": "zhang1997",
+      "reference": "S. Zhang, J. Carlson and J. E. Gubernatis, \"Constrained path Monte Carlo method for fermion ground states\", Phys. Rev. B 55, 7464 (1997).",
+      "covers": "The constrained-path random walk, importance sampling by the trial overlap, the constraint, the mixed estimator and population control."
+    },
+    {
+      "key": "flyvbjerg1989",
+      "reference": "H. Flyvbjerg and H. G. Petersen, \"Error estimates on averages of correlated data\", J. Chem. Phys. 91, 461 (1989).",
+      "covers": "The blocking analysis of the correlated series."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "time step",
+      "summary": "Imaginary-time step dtau of the symmetric Trotter splitting.",
+      "default": "0.05",
+      "units": "inverse energy unit",
+      "allowed_range": "positive",
+      "effect": "The Trotter error is O(dtau^2): computed exactly in the Fock space, 0.005 on the half-filled four-site and 0.007 on the six-site open chain at U = 4 for dtau = 0.05, four times less at 0.025. It is not removed; halving dtau doubles the cost per unit of projection time.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/afqmc.rs",
+        "literal": "time_step: 0.05,"
+      }
+    },
+    {
+      "name": "walkers",
+      "summary": "Population kept by the comb.",
+      "default": "64",
+      "units": "count",
+      "allowed_range": "1 to 100000",
+      "effect": "More walkers lower the statistical error and the population-control bias at linear cost.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/afqmc.rs",
+        "literal": "walkers: 64,"
+      }
+    },
+    {
+      "name": "equilibration steps",
+      "summary": "Steps before measurement begins; E_T adapts during them.",
+      "default": "200",
+      "units": "steps",
+      "allowed_range": "any",
+      "effect": "Must cover the projection time of the trial: tau = 10 suffices for the free trial on the chains tested, the Neel UHF trial on the 2 x 2 cluster needs tau = 20.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/afqmc.rs",
+        "literal": "equilibration_steps: 200,"
+      }
+    },
+    {
+      "name": "measurement steps",
+      "summary": "Steps measured; at least 16 are required to reblock.",
+      "default": "2000",
+      "units": "steps",
+      "allowed_range": "16 to 10000000 together with equilibration",
+      "effect": "The error falls as the inverse square root of the decorrelated length.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/afqmc.rs",
+        "literal": "measurement_steps: 2000,"
+      }
+    },
+    {
+      "name": "population interval",
+      "summary": "Steps between combs of the population.",
+      "default": "10",
+      "units": "steps",
+      "allowed_range": "at least 1",
+      "effect": "Frequent combs keep weights even; each discards a normalisation factor that the window restores.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/afqmc.rs",
+        "literal": "population_interval: 10,"
+      }
+    },
+    {
+      "name": "population window",
+      "summary": "Combs over which discarded factors are restored to each measurement.",
+      "default": "50",
+      "units": "combs",
+      "allowed_range": "0 or more",
+      "effect": "Longer windows remove more population-control bias and add variance; zero disables the correction.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/afqmc.rs",
+        "literal": "population_window: 50,"
+      }
+    },
+    {
+      "name": "orthonormalisation interval",
+      "summary": "Steps between modified Gram-Schmidt re-orthonormalisations.",
+      "default": "5",
+      "units": "steps",
+      "allowed_range": "at least 1",
+      "effect": "Longer intervals save work and risk loss of precision in the determinants.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/afqmc.rs",
+        "literal": "orthonormalisation_interval: 5,"
+      }
+    },
+    {
+      "name": "regularisation",
+      "summary": "eps of the guiding function sqrt(overlap^2 + eps^2 norm).",
+      "default": "0.1",
+      "units": "dimensionless (normalised trial and walkers)",
+      "allowed_range": "0 or more",
+      "effect": "Zero is plain overlap sampling with unbounded variance in the sign-free regime; 0.03 to 0.1 removed the heavy-tail offset on the clusters tested, 0.3 showed a -5.7 sigma run on the 2 x 2 cluster, so larger values are not better.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/afqmc.rs",
+        "literal": "regularisation: 0.1,"
+      }
+    },
+    {
+      "name": "seed",
+      "summary": "Seed of the counter-based generator keyed by (seed, step, walker slot).",
+      "default": "20_261_015",
+      "units": "integer",
+      "allowed_range": "any u64",
+      "effect": "Changes the sample, not the expectation.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/afqmc.rs",
+        "literal": "seed: 20_261_015,"
+      }
+    },
+    {
+      "name": "minimum blocks",
+      "summary": "Fewest blocks a reblocking level may have to be considered.",
+      "default": "16",
+      "units": "blocks",
+      "allowed_range": "fixed",
+      "effect": "More blocks per level make each error estimate more certain and leave fewer levels.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/reblock.rs",
+        "literal": "pub const MIN_BLOCKS: usize = 16;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies in the unit of t; dtau in its inverse.",
+    "signs": "K_ij = -t_ij; U >= 0 is required by the spin-channel transformation (an attractive U is refused).",
+    "orbital_phase_and_ordering": "Determinants are N x N_sigma real matrices with orthonormalised columns after each re-orthonormalisation; the trial columns are the lowest eigenvectors of K or of the UHF operators.",
+    "normalization": "The weights carry everything the estimator needs; resetting them at a comb is undone by the window factors. The energy is total, not per site.",
+    "frozen_core": "Not applicable: every site of a lattice model is active."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The statistical error is reported with the energy, but the Trotter error and, away from half filling, the constrained-path bias are not estimated, so no calibrated term can be emitted.",
+    "estimation": "One reblocked standard error of the ratio estimator, with a plateau flag that is false when no plateau was seen (the error may then be underestimated). The Trotter error is stated in the parameters and not included."
+  },
+  "validity": {
+    "domain": [
+      "Repulsive Hubbard clusters of up to 24 sites with real hoppings; exact (up to Trotter and statistics) at half filling on bipartite clusters with the closed-shell free or Neel UHF trial, where the constraint does not act."
+    ],
+    "limitations": [
+      "Away from half filling or on frustrated clusters the constraint acts and the energy carries an unestimated constrained-path bias; the count of constraint events says when.",
+      "The double occupancy is a mixed estimate and biased by the trial (0.163 against an exact 0.090 on the half-filled six-site chain at U = 4); no back-propagation.",
+      "The Trotter error is not extrapolated away.",
+      "Single-determinant trials only; an open-shell free trial is refused."
+    ],
+    "failure_modes": [
+      "With eps = 0 the estimator is heavy-tailed and runs of practical length sit many reblocked errors above the answer; the default eps avoids this on the clusters tested but is not proven sufficient in general.",
+      "If every walker is removed, or the UHF trial does not converge, the run returns Numeric.",
+      "Too many walkers for the memory budget returns MemoryExceeded before any work."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(steps x walkers x (N^2 N_sigma + N N_sigma^2 + N_sigma^3)) for N sites.",
+    "formal_memory": "O(walkers x (N N_sigma + N_sigma^2)), admitted against the budget.",
+    "measured": [
+      "Release build: 0.2 to 0.3 s for 64 to 128 walkers and 2200 steps on six to eight sites, on a shared, loaded machine; measured once while this was written."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-wannier/tests/afqmc.rs: half-filled four- and six-site open chains (free trial) and the 2 x 2 cluster at half filling (UHF trial) and at (1, 1) against exact diagonalisation, within three reblocked standard errors at dtau = 0.025, with zero constraint events at half filling; the open-shell free trial of the half-filled 2 x 2 cluster refused.",
+      "crates/qemicore-wannier/tests/afqmc.rs: U = 0 exact with zero variance for both trials; bitwise identity at 1, 2 and 8 threads and dependence on the seed; malformed settings, ceilings, attractive U, memory and cancellation refused.",
+      "crates/qemicore-wannier/src/afqmc.rs: the_sampled_projection_is_exact_in_expectation (every field path of two steps on the 2 x 2 cluster against the Fock-space Trotter product to 1e-10); local energy, overlap and the Sherman-Morrison updates of both inverses against the Fock space.",
+      "crates/qemicore-wannier/src/reblock.rs: independent samples give 1/sqrt(12 n); an AR(1) series gives the inflation sqrt((1 + rho)/(1 - rho))."
+    ],
+    "benchmark_sets": {
+      "not_yet": "Only exact diagonalisation of small clusters; no published AFQMC benchmark was transcribed."
+    },
+    "deviations": {
+      "not_yet": "No comparison with an external AFQMC code has been made."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "Not comparable with molecular codes; no lattice QMC code was run for comparison."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The guiding function is the regularised overlap.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/afqmc.rs",
+          "function": "guide",
+          "literal": "self.epsilon2"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A candidate that would change the sign of the overlap is given zero probability and counted.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/afqmc.rs",
+          "function": "fields",
+          "literal": "if o < 0.0 {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The kinetic step multiplies the weight by the ratio of guiding functions.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/afqmc.rs",
+          "function": "kinetic",
+          "literal": "w.weight *= after / before;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The population is combed and the discarded factors enter a trailing window.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/afqmc.rs",
+          "function": "run",
+          "literal": "comb(&mut walkers, rng.uniform());"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/afqmc.rs",
+          "function": "run",
+          "literal": "window.push_back("
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The energy and its error come from the reblocked ratio estimator.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/afqmc.rs",
+          "function": "run",
+          "literal": "let energy = ratio(&numerators, &denominators)?;"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_time",
+      "statement": "Each walker draws from its own counter-based stream, so results do not depend on the thread count.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/afqmc.rs",
+          "function": "run",
+          "literal": "let mut rng = Stream::new(settings.seed, step as u64, slot as u64);"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,187 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Clifford+T approximation of a z rotation by exhaustive normal-form search",
+    "aliases": [
+      "rotation synthesis",
+      "gate synthesis",
+      "Clifford+T approximation",
+      "brute-force synthesis"
+    ],
+    "module_path": "qemicore_sim::synthesis",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "For a rotation Rz(theta) and a requested error epsilon, the search finds a single-qubit Clifford+T word W with the fewest T gates of any Clifford+T operator within epsilon of Rz(theta) up to a global phase, provided that count is at most max_t_count, and otherwise refuses. The error is min over phi of the operator norm of Rz(theta) - e^{i phi} W, which for two 2x2 unitaries is 2 sin(|delta|/4), delta the eigenphase gap of M = Rz(theta)^dagger W, evaluated without cancellation as (|M00 - M11|^2 + 4|M10|^2) / (2 + |M00 + M11|); the aligning phase is arg tr(W^dagger Rz(theta)). The search space is the Matsumoto-Amano normal form R0 T R1 T ... R_{k-1} T C with R0 in {I, H, SH}, R_j in {H, SH} for j >= 1 and C one of the 24 Cliffords modulo phase (generated here by breadth-first search over H, S, Sdg, X, Y, Z and their count checked), which covers every Clifford+T operator of T count k: the six left cosets of the diagonal Cliffords are represented by I, X, H, SH, ZH, SdgH; ZH T = w H T Sdg X and SdgH T = w SH T Sdg X move a Clifford rightwards; I or X between two T gates lowers the T count by two; X T = w T Sdg X removes X at the front (w = e^{i pi/4}). The forms are enumerated depth-first in a fixed order for k = 0, 1, 2, ...; the search stops at the first k at which some form is within epsilon and returns the closest at that k, the first in enumeration order on a tie. The returned gate list is multiplied out from the gates' own matrices and its error must agree with the search's to 1e-12, or the call fails as an internal error.",
+    "equations": [
+      {
+        "latex": "W = R_0\\,T\\,R_1\\,T\\cdots R_{k-1}\\,T\\,C,\\qquad R_0\\in\\{I,H,SH\\},\\ R_{j\\ge1}\\in\\{H,SH\\},\\ C\\in\\mathcal{C}_1",
+        "cites": "matsumoto2008"
+      },
+      {
+        "latex": "\\varepsilon(W) = \\min_\\varphi \\|R_z(\\theta) - e^{i\\varphi}W\\| = 2\\sin\\tfrac{|\\delta|}{4} = \\sqrt{\\frac{|M_{00}-M_{11}|^2 + 4|M_{10}|^2}{2 + |M_{00}+M_{11}|}},\\qquad M = R_z(\\theta)^\\dagger W",
+        "cites": "nielsen2000"
+      },
+      {
+        "latex": "N(k) = 24\\,\\big(1 + 3\\,(2^{k}-1)\\big)\\ \\text{candidates for a search ending at } T \\text{ count } k",
+        "cites": "matsumoto2008"
+      }
+    ],
+    "equation_source": "The normal form is Matsumoto and Amano's; the completeness argument written in the module documentation is derived here from the coset decomposition and four gate identities, each of which a unit test checks as a matrix identity, and the coverage of every word over H, S, T of length at most nine with at most six T gates is checked numerically by another. The closed form of the phase-free distance is derived here from the eigenvalues of M and checked against a direct operator-norm computation with a scanned phase. The candidate count is arithmetic on the form."
+  },
+  "citations": [
+    {
+      "key": "matsumoto2008",
+      "reference": "K. Matsumoto and K. Amano, \"Representation of Quantum Circuits with Clifford and pi/8 Gates\", arXiv preprint (2008).",
+      "covers": "The normal form (T | empty)(HT | SHT)* C of single-qubit Clifford+T operators that this search enumerates. The completeness argument on this card is restated and verified here, not quoted, and the paper is not the source of the search, its error measure or its refusal rule."
+    },
+    {
+      "key": "nielsen2000",
+      "reference": "M. A. Nielsen and I. L. Chuang, \"Quantum Computation and Quantum Information\", Cambridge University Press, 2000.",
+      "covers": "The gate definitions, the Clifford+T gate set as a universal discrete set, and approximating a unitary in operator norm up to a global phase (chapter 4). The closed form of the phase-free distance is derived on this card."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_t_count",
+      "summary": "Deepest T count searched. A rotation no word up to this depth brings within epsilon is refused, naming the closest error reached.",
+      "default": "20",
+      "units": "T gates",
+      "allowed_range": "0 to 24",
+      "effect": "Each extra T gate doubles the search: at 20 a refused search evaluates about 7.5e7 candidates (0.45 s in release on the laptop measured), at 24 about 1.2e9 (7 s). It does not change any answer the shallower search would give.",
+      "code": {
+        "file": "crates/qemicore-sim/src/synthesis.rs",
+        "literal": "pub const DEFAULT_MAX_T_COUNT: usize = 20;"
+      }
+    },
+    {
+      "name": "max_t_count_ceiling",
+      "summary": "The largest max_t_count accepted.",
+      "default": "24",
+      "units": "T gates",
+      "allowed_range": "not adjustable",
+      "effect": "Bounds the cost of one call at about 1.2e9 candidate evaluations. Errors below about 1.6e-3 to 3.9e-3 (on the angles tried) are therefore out of reach.",
+      "code": {
+        "file": "crates/qemicore-sim/src/synthesis.rs",
+        "literal": "pub const MAX_T_COUNT: usize = 24;"
+      }
+    },
+    {
+      "name": "min_epsilon",
+      "summary": "The smallest error that may be requested.",
+      "default": "1e-9",
+      "units": "operator norm",
+      "allowed_range": "not adjustable",
+      "effect": "Below it the floating-point evaluation of the error, not the search, would decide between candidates; such a request is refused as invalid. In practice the depth ceiling refuses long before.",
+      "code": {
+        "file": "crates/qemicore-sim/src/synthesis.rs",
+        "literal": "pub const MIN_EPSILON: f64 = 1e-9;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Errors are operator norms, dimensionless; angles and phases are radians.",
+    "signs": "Rz(theta) = exp(-i theta Z / 2) as in qemicore_qir. The word stands for the rotation up to the reported global phase: Rz(theta) is approximately e^{i global_phase} W, with global_phase = arg tr(W^dagger Rz(theta)) in (-pi, pi]. The gate list is in application order: gates[0] acts first.",
+    "orbital_phase_and_ordering": "Not applicable: one qubit, no orbitals and no register ordering.",
+    "normalization": "The error is minimised over the global phase, so two words equal up to phase have equal errors. Only T is used as the non-Clifford gate; T-dagger never appears, which does not change the T count.",
+    "frozen_core": "Not applicable. Frozen core is a choice made when a Hamiltonian is built; synthesis approximates one single-qubit gate and never sees orbitals. The field is here because the card schema requires it of every method."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The approximation error of a gate is not an energy, and this module returns it exactly - recomputed from the gate list - rather than budgeting it. A caller that turns gate errors into an energy bound (for example by the operator norm of the Hamiltonian it simulates) owns that budget.",
+    "estimation": "Not estimated: the achieved error of the returned word is computed exactly to rounding, and must agree with the search's own value to 1e-12."
+  },
+  "validity": {
+    "domain": [
+      "Single-qubit z rotations at errors from about 1e-1 down to a few 1e-3; Rx, Ry and Phase through Clifford conjugation or a phase, as qemicore_sim::logical does.",
+      "Logical-level checks and resource counts where a rotation must be expressed in Clifford+T at a modest stated precision."
+    ],
+    "limitations": [
+      "Exhaustive search, exponential in the T count and capped at 24 T gates: on the angles tried the closest reachable error at the cap is 1.6e-3 to 3.9e-3. The number-theoretic synthesis that reaches 1e-10 with about 3 log2(1/epsilon) T gates (Ross-Selinger and its successors) is not implemented.",
+      "Ancilla-free single-qubit words only: no repeat-until-success circuits, no fallback or mixed (probabilistic) synthesis, no multi-qubit or catalysed constructions.",
+      "The Clifford tail is a shortest word over H, S, Sdg, X, Y, Z, but the number of Clifford gates is not minimised across the whole word; only the T count is.",
+      "Serial and allocation-free after its tables; distinct angles are separate searches."
+    ],
+    "failure_modes": [
+      "No word within max_t_count T gates meets epsilon: refused as Unsupported, naming the closest error reached; a worse word is never returned.",
+      "A non-finite angle, epsilon not finite or below 1e-9, or max_t_count above 24: refused as InvalidInput.",
+      "The gate list's recomputed error disagreeing with the search's by more than 1e-12: an internal error, which would mean a bug, not an input.",
+      "Cancellation: checked before each T count and every 4096 prefixes, returned as Cancelled."
+    ]
+  },
+  "scaling": {
+    "formal_time": "24 (1 + 3 (2^k - 1)) candidate evaluations for a search that stops at T count k, each a few complex multiplications; refusal at depth t costs the same with k = t.",
+    "formal_memory": "O(max_t_count) for the current word plus the 24-Clifford table.",
+    "measured": [
+      "Release build on one laptop (Apple M4 Pro) under concurrent load: theta = 0.1 at epsilon 1e-2 -> 18 T gates, error 9.0e-3, 1.9e7 candidates, 0.12 s; theta = 0.3 at 1e-2 -> 20 T, 1.6e-3, 0.45 s; theta = 1.0 at 1e-2 -> 14 T, 8.6e-3, 0.01 s; theta = 2.5 at 3e-3 -> 22 T, 2.2e-3, 1.8 s.",
+      "Refusals at max_t_count = 24 (1.2e9 candidates, about 7 s): theta = 1.0 at 3e-3 (closest 3.9e-3), theta = 0.3 at 1e-3 (closest 1.6e-3), theta = 2.5 at 1e-3 (closest 2.2e-3). These T counts are of the size 3 log2(1/epsilon) that optimal z-rotation synthesis is known to need, but no comparison against a published table has been made."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-sim/src/synthesis.rs: the_normal_form_rewriting_rules_hold - the four identities of the completeness argument, diagonal Cliffords commuting with T, and the six coset representatives giving 24 distinct Cliffords.",
+      "crates/qemicore-sim/src/synthesis.rs: the_normal_forms_cover_every_short_word - every operator of every word over H, S, T of length at most nine with at most six T gates is a normal form with no more T gates.",
+      "crates/qemicore-sim/tests/synthesis.rs: the_word_multiplies_out_to_its_reported_error_and_phase - the word multiplied out by the statevector backend column by column; the reported phase attains the reported error in a direct operator-norm computation, and a scan over the phase finds nothing better.",
+      "crates/qemicore-sim/tests/synthesis.rs: the_t_count_is_minimal_against_a_brute_force_search - five angles: no word over H, S, T of length at most ten with fewer T gates than returned is within epsilon.",
+      "crates/qemicore-sim/tests/synthesis.rs: angles_on_the_clifford_t_grid_are_reached_exactly, an_error_the_search_cannot_reach_is_refused_not_loosened, malformed_options_and_cancellation_are_refused, the_trace_form_of_the_distance_agrees_with_the_scan."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set. The T counts have not been compared with a published table of optimal Clifford+T approximations of z rotations."
+    },
+    "deviations": {
+      "not_yet": "No comparison with an external synthesis tool (gridsynth or similar) has been run; minimality is checked only against brute force over short words."
+    }
+  },
+  "reference_deviations": [
+    "Number-theoretic synthesis (gridsynth and its successors) reaches any epsilon at about 3 log2(1/epsilon) T gates in polynomial time; this search reaches the optimum it can enumerate and refuses below a few 1e-3.",
+    "Some tools measure error by the diamond norm or by a trace-based distance; this card uses the operator norm minimised over a global phase."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Positions after the first take only the H and SH syllables.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/synthesis.rs",
+          "function": "descend",
+          "literal": "&[Syllable::H, Syllable::Sh]"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A level whose best form misses epsilon is never returned; the error is recomputed from the gate list and checked.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/synthesis.rs",
+          "function": "run",
+          "literal": "if best.error_squared > target {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/synthesis.rs",
+          "function": "run",
+          "literal": "if (error - best.error_squared.sqrt()).abs() > 1e-12 {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The Clifford table is generated, not typed in, and its size is checked.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/synthesis.rs",
+          "function": "cliffords",
+          "literal": "if found.len() != 24 {"
+        }
+      ]
+    }
+  ]
+}

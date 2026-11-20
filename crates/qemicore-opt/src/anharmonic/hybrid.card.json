@@ -1,0 +1,157 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Hybrid-level anharmonic force field with a Duschinsky consistency gate",
+    "aliases": [
+      "hybrid force field",
+      "high-level harmonic, low-level anharmonic",
+      "double-hybrid harmonic with hybrid anharmonic",
+      "mixed-level VPT2"
+    ],
+    "module_path": "qemicore_opt::anharmonic::hybrid",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Given the harmonic analysis of a high level, that of a low level, and the low level's quartic force field (and optional dipole surface), the Duschinsky rotation J = L_high^T L_low between the two sets of normal modes is computed after mass-weighted Eckart alignment by qemicore_opt::anharmonic::duschinsky. Each high-level mode is matched to the low-level mode of largest J^2, greedily from the largest, with the sign of J. A matched J^2 below min_overlap refuses the combination; below warn_overlap it is recorded as a warning. The low-level constants are carried to the high-level modes by the matching and signs and, with rescale on, multiplied by sqrt(omega_low/omega_high) per index so that the low level's mass-weighted derivatives are kept while the dimensionless coordinates are the high level's; dipole derivatives likewise. The result has the high level's frequencies and can be passed to every consumer of a force field. The full rotation of the constants by J is not applied.",
+    "equations": [
+      {
+        "latex": "J=L_{\\mathrm{high}}^{\\mathsf T}L_{\\mathrm{low}},\\qquad \\pi(a)=\\arg\\max_i J_{ai}^2,\\qquad J_{a\\pi(a)}^2\\ge t_{\\min}",
+        "cites": "duschinsky1937"
+      },
+      {
+        "latex": "\\phi^{\\mathrm{hyb}}_{abc}=s_as_bs_c\\,\\phi^{\\mathrm{low}}_{\\pi(a)\\pi(b)\\pi(c)}\\prod_{x\\in\\{a,b,c\\}}\\sqrt{\\omega^{\\mathrm{low}}_{\\pi(x)}/\\omega^{\\mathrm{high}}_x}",
+        "cites": "yang2021"
+      }
+    ],
+    "equation_source": "The hybrid scheme (harmonic part at the higher level, cubic and quartic constants at the lower) and its accuracy are from the benchmark of Yang, Mendolicchio, Barone and Bloino; the Duschinsky relation is the standard one implemented in qemicore_opt::anharmonic::duschinsky. The matching, the overlap gate and the per-index rescaling (which follows from q = sqrt(omega) Q) were written for this module; the default thresholds are this engine's choice, not taken from a paper."
+  },
+  "citations": [
+    {
+      "key": "yang2021",
+      "reference": "Q. Yang, M. Mendolicchio, V. Barone, and J. Bloino, \"Accuracy and Reliability in the Simulation of Vibrational Spectra: A Comprehensive Benchmark of Energies and Intensities Issuing From Generalized Vibrational Perturbation Theory to Second Order (GVPT2)\", Front. Astron. Space Sci. 8, 665232 (2021), doi:10.3389/fspas.2021.665232.",
+      "covers": "The hybrid scheme: revDSD-PBEP86 harmonic frequencies with B3PW91/SNSD anharmonic corrections reach 9 cm-1 mean absolute error (23 cm-1 maximum) against 12-13 for hybrids alone and 50-64 for unscaled harmonic frequencies."
+    },
+    {
+      "key": "duschinsky1937",
+      "reference": "F. Duschinsky, \"Zur Deutung der Elektronenspektren mehratomiger Molekuele. I. Ueber das Franck-Condon-Prinzip\", Acta Physicochim. URSS 7, 551 (1937).",
+      "covers": "The linear relation between two sets of normal coordinates used as the consistency gate."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "warn_overlap",
+      "summary": "Matched J^2 below which a warning is recorded.",
+      "default": "0.9",
+      "units": "dimensionless",
+      "allowed_range": "0 to 1, at least min_overlap",
+      "effect": "Higher values report more pairs.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/hybrid.rs",
+        "literal": "pub const DEFAULT_WARN_OVERLAP: f64 = 0.9;"
+      }
+    },
+    {
+      "name": "min_overlap",
+      "summary": "Matched J^2 below which the combination is refused.",
+      "default": "0.7",
+      "units": "dimensionless",
+      "allowed_range": "0 to 1",
+      "effect": "Lower values accept modes that mix more between levels.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/hybrid.rs",
+        "literal": "pub const DEFAULT_MIN_OVERLAP: f64 = 0.7;"
+      }
+    },
+    {
+      "name": "rescale",
+      "summary": "Keep the low level's mass-weighted derivatives.",
+      "default": "true",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "Off uses the low level's dimensionless constants unchanged, which is frequency substitution in the VPT2 formulas.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/hybrid.rs",
+        "literal": "rescale: true,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Frequencies and constants in cm-1; dipole derivatives in e bohr per unit of the high level's dimensionless coordinate.",
+    "signs": "Signs of the transformed constants follow the signs of J on the matched pairs, so the constants refer to the high level's mode phases.",
+    "orbital_phase_and_ordering": "Modes in the high level's order; mapping[a] names the low-level mode of high-level mode a.",
+    "normalization": "Force constants in dimensionless normal coordinates with unrestricted sums.",
+    "frozen_core": "Not applicable to electrons. Coriolis coupling, the Watson pseudopotential and terms beyond quartic are omitted and listed on the result."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Force constants and vibrational levels are not the electronic total energy the budget describes.",
+    "estimation": "No error estimate; the matched overlaps and frequency shifts are reported as the evidence that the combination is meaningful."
+  },
+  "validity": {
+    "domain": [
+      "Two levels of theory whose equilibrium structures and normal modes correspond mode by mode: semi-rigid molecules, same electronic state."
+    ],
+    "limitations": [
+      "The constants are permuted and rescaled, not rotated by the full J: residual mode mixing between levels enters as an error of the size the overlaps show.",
+      "Equilibrium geometry differences between the levels are not corrected for.",
+      "Default thresholds are judgement, not published values."
+    ],
+    "failure_modes": [
+      "Thresholds out of order or outside 0..1 are refused as invalid input.",
+      "A field not differenced on the low-level harmonic analysis, or mode counts that differ, are refused.",
+      "A matched overlap below min_overlap is refused naming the mode.",
+      "The Duschinsky analysis's refusals (different atoms, non-orthogonal J) propagate."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(M^2 N) for J plus O(number of constants).",
+    "formal_memory": "O(M^2) plus the constants.",
+    "measured": {
+      "not_yet": "Not timed; negligible beside either level's electronic structure."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/tests/anharmonic_complete.rs: RHF/6-31G harmonic part with RHF/STO-3G cubic and quartic constants of water: identity mapping with J^2 = 0.987, 0.987, 0.990, frequency shifts -433, -151, -246 cm-1, hybrid GVPT2 fundamentals 1654.6, 3843.4, 3966.9 cm-1; a high level whose two stretches are 45-degree mixtures of the low level's is refused by the overlap gate."
+    ],
+    "benchmark_sets": {
+      "not_yet": "The double-hybrid//hybrid benchmark levels of Yang et al. are not run by the tests."
+    },
+    "deviations": {
+      "not_yet": "No comparison against another program."
+    }
+  },
+  "reference_deviations": [
+    "The constants are matched and rescaled rather than rotated by J."
+  ],
+  "claims": [
+    {
+      "field": "validity.failure_modes",
+      "statement": "A poorly overlapping pair is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/hybrid.rs",
+          "function": "run",
+          "literal": "if overlaps[a] < settings.min_overlap {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The Duschinsky relation supplies J.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/hybrid.rs",
+          "function": "run",
+          "literal": "let relation = duschinsky::run("
+        }
+      ]
+    }
+  ]
+}

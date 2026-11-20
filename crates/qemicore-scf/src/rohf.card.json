@@ -1,0 +1,335 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "ROHF",
+    "aliases": [
+      "restricted open-shell Hartree-Fock",
+      "spin-restricted open-shell SCF",
+      "ROHF/SCF"
+    ],
+    "module_path": "qemicore_scf::rohf",
+    "entry_points": [
+      "run()",
+      "run_with()"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 0
+  },
+  "theory": {
+    "algorithm": "One set of spatial orbitals, some singly occupied. Each cycle builds the UHF-like F_alpha and F_beta from the two spin densities, assembles a single effective Fock operator block by block in the MO basis, transforms it back to the AO basis as S C F_MO C^T S, and diagonalizes it through the same orthogonalize-and-diagonalize path the other flavours use. Orbitals are partitioned into closed (doubly occupied, index < n_beta), open (singly occupied, n_beta <= index < n_alpha) and virtual spaces. Stationarity is measured as the commutator of the effective operator with the total density. The second-order path and the stability analysis are built from F_alpha and F_beta rather than from the effective operator, because the energy's curvature is convention-independent and the effective operator's diagonal blocks are not. The real orbital Hessian also includes mixed shared-rotation curvature terms: projecting independent-spin UHF excitation blocks alone is not exact when opposing spin gradients remain nonzero. The imaginary-rotation Hessian used by the complex stability class carries the same terms with the spin-difference block reversed; it lacked them until a finite-difference Hessian of the complex-orbital energy exposed the omission (tests/tests/x2c_ecp_stability_jobs.rs). With soft_modes.modes above zero (opt-in), once a plain Steihaug-Toint Newton step of the rescue is truncated (its CG budget spent inside the radius), later steps of that rescue are deflated: the lowest soft_modes.modes orbital-Hessian eigenpairs are refreshed by the stability Davidson solve, warm-started from the previous step (fresh after a rejected step or an unconverged refresh), the Newton equations are solved exactly in that subspace (a mode below minus the stability threshold is descended along to the trust radius instead), and deflated preconditioned CG solves the complement with directions H-conjugate to the subspace; the soft part keeps its own radius, learned from rejected steps. Runs whose rescue never truncates a step are unchanged.",
+    "equations": [
+      {
+        "latex": "F^{\\alpha} = H^{\\mathrm{core}} + J(P^{\\alpha}+P^{\\beta}) - K(P^{\\alpha}),\\qquad F^{\\beta} = H^{\\mathrm{core}} + J(P^{\\alpha}+P^{\\beta}) - K(P^{\\beta})",
+        "cites": "pople1954"
+      },
+      {
+        "latex": "F^{\\mathrm{eff}}_{\\mathrm{co}} = F^{\\beta},\\qquad F^{\\mathrm{eff}}_{\\mathrm{ov}} = F^{\\alpha},\\qquad F^{\\mathrm{eff}}_{\\mathrm{cv}} = F^{\\mathrm{eff}}_{\\mathrm{oo}} = \\tfrac{1}{2}(F^{\\alpha}+F^{\\beta})",
+        "cites": "roothaan1960"
+      },
+      {
+        "latex": "F^{\\mathrm{eff}}_{\\mathrm{cc}} = F^{\\mathrm{eff}}_{\\mathrm{vv}} = \\tfrac{1}{2}(F^{\\alpha}+F^{\\beta})\\ \\text{(Roothaan)},\\qquad F^{\\mathrm{eff}}_{\\mathrm{cc}} = F^{\\beta},\\ F^{\\mathrm{eff}}_{\\mathrm{vv}} = F^{\\alpha}\\ \\text{(Davidson)}",
+        "cites": "davidson1973"
+      },
+      {
+        "latex": "F^{\\mathrm{eff}}_{\\mathrm{AO}} = S\\,C\\,F^{\\mathrm{eff}}_{\\mathrm{MO}}\\,C^{\\mathsf{T}} S",
+        "cites": "roothaan1960"
+      },
+      {
+        "latex": "E = \\tfrac{1}{2}\\left[\\mathrm{Tr}\\,P^{\\mathrm{tot}}H^{\\mathrm{core}} + \\mathrm{Tr}\\,P^{\\alpha}F^{\\alpha} + \\mathrm{Tr}\\,P^{\\beta}F^{\\beta}\\right] + E_{\\mathrm{nuc}}",
+        "cites": "szabo1996"
+      }
+    ],
+    "equation_source": "The block structure is Roothaan's effective-operator form. What is written above is what the code does, not the idealized statement: the coupling blocks (closed-open through F_beta, open-virtual through F_alpha) are the ones that select the ROHF stationary point and are identical in every published convention, while the three diagonal blocks are a free choice on which the conventions differ. The energy functional is the unrestricted one - ROHF constrains the orbitals, not the expression."
+  },
+  "citations": [
+    {
+      "key": "roothaan1960",
+      "reference": "C. C. J. Roothaan, \"Self-Consistent Field Theory for Open Shells of Electronic Systems\" (1960).",
+      "covers": "The single effective Fock operator for an open shell, its block structure, and the coupling blocks that define the ROHF stationary point."
+    },
+    {
+      "key": "davidson1973",
+      "reference": "E. R. Davidson, \"Spin-restricted open-shell self-consistent field theory\" (1973).",
+      "covers": "The alternative diagonal-block choice implemented as Convention::Davidson, and the fact that the conventions differ only in those blocks."
+    },
+    {
+      "key": "pople1954",
+      "reference": "J. A. Pople and R. K. Nesbet, \"Self-Consistent Orbitals for Radicals\", J. Chem. Phys. 22, 571 (1954).",
+      "covers": "The spin-resolved F_alpha and F_beta from which the effective operator is assembled, and the energy expression they enter."
+    },
+    {
+      "key": "szabo1996",
+      "reference": "A. Szabo and N. S. Ostlund, \"Modern Quantum Chemistry: Introduction to Advanced Electronic Structure Theory\" (Dover, 1996).",
+      "covers": "The energy expression, and the variational ordering E(UHF) <= E(ROHF) that follows from ROHF being a constrained UHF."
+    },
+    {
+      "key": "pulay1980",
+      "reference": "P. Pulay, \"Convergence acceleration of iterative sequences. The case of SCF iteration\", Chem. Phys. Lett. 73, 393 (1980).",
+      "covers": "DIIS extrapolation, applied here to the effective operator with the effective-operator commutator as its error vector."
+    },
+    {
+      "key": "kahl2017deflated",
+      "reference": "K. Kahl and H. Rittich, \"The Deflated Conjugate Gradient Method: Convergence, Perturbation and Accuracy\", arXiv:1209.1963v4 (2017).",
+      "covers": "The deflated CG splitting x = (I - pi_A(S)) x_hat + V (V^T A V)^-1 V^T b, convergence set by the effective condition number of the deflated operator, and its robustness to perturbed deflation vectors; the iteration implemented (directions A-conjugate to V, p = z + beta p - V (V^T A V)^-1 (AV)^T z) is the formulation of Y. Saad, M. Yeung, J. Erhel and F. Guyomarc'h, SIAM J. Sci. Comput. 21(5), 1909-1926 (2000), as reviewed and cited there."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "convention",
+      "summary": "Which diagonal-block convention the effective Fock matrix uses. The coupling blocks are fixed by the theory; only the diagonal blocks are a choice.",
+      "default": "Roothaan",
+      "units": "enum (Roothaan | Davidson)",
+      "allowed_range": "Roothaan or Davidson",
+      "effect": "The converged energy is identical in both - which is exactly why swapping them is a genuine test of the coupling blocks rather than a preference - while the orbital energies change. Any reader treating ROHF orbital energies as ionization potentials is reading a convention-dependent number.",
+      "code": {
+        "file": "crates/qemicore-scf/src/rohf.rs",
+        "literal": "#[default]\n    Roothaan,"
+      }
+    },
+    {
+      "name": "convergence",
+      "summary": "Threshold on the norm of the commutator of the effective operator with the total density, which is the quantity whose stationarity defines ROHF.",
+      "default": "1e-8",
+      "units": "dimensionless (Frobenius norm of a matrix in Hartree)",
+      "allowed_range": "any positive value; below roughly 1e-11 it is dominated by rounding",
+      "effect": "Lowering it tightens the converged orbitals and costs iterations. Note that the measure is built from the effective operator, so it is not numerically comparable with the UHF residual at the same geometry even though both are called the residual.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "convergence: 1e-8,"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Iterations attempted before SCF_NO_CONV.",
+      "default": "60",
+      "units": "iterations",
+      "allowed_range": "1 or more",
+      "effect": "Raising it helps only an iteration that is still descending; a stalled one is handed to the trust-region Newton path instead, which is a change of algorithm rather than of budget.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "max_iterations: 60,"
+      }
+    },
+    {
+      "name": "linear_dependency_threshold",
+      "summary": "Overlap eigenvalues below this are dropped when forming the orthogonalizer.",
+      "default": "1e-7",
+      "units": "overlap eigenvalue (dimensionless)",
+      "allowed_range": "positive; typical codes use 1e-6 to 1e-8",
+      "effect": "Raising it stabilizes near-dependent basis sets and changes the variational space, hence the energy.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "linear_dependency_threshold: 1e-7,"
+      }
+    },
+    {
+      "name": "diis_space",
+      "summary": "Depth of the DIIS history, kept over the effective operator - one history, not two, because ROHF has one set of orbitals.",
+      "default": "8",
+      "units": "vectors",
+      "allowed_range": "1 or more; below 2 disables extrapolation",
+      "effect": "Deeper histories converge faster until the error vectors become parallel; the accumulator then shrinks its own history rather than returning an extrapolation dominated by cancellation.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "diis_space: 8,"
+      }
+    },
+    {
+      "name": "guess",
+      "summary": "Which density seeds the iteration; both spin densities are built from the same guess orbitals with different occupations.",
+      "default": "Sad",
+      "units": "enum (Core | Gwh | Sad)",
+      "allowed_range": "Core, Gwh, or Sad",
+      "effect": "SAD is the only one of the three that resolves the degenerate-shell failures, which matters more for open shells than for closed ones because the open space is where the degeneracy usually is.",
+      "code": {
+        "file": "crates/qemicore-scf/src/guess/mod.rs",
+        "literal": "#[default]\n    Sad,"
+      }
+    },
+    {
+      "name": "level_shift",
+      "summary": "Virtual-block shift, applied using the doubly occupied space, which is the part the effective operator treats unambiguously.",
+      "default": "0.0",
+      "units": "Hartree",
+      "allowed_range": "0 or more; 0 takes the unshifted path exactly",
+      "effect": "Damps oscillation at the cost of iterations. It uses the beta (closed) density to define the occupied projector rather than the total density, because the singly occupied space is where the conventions disagree and the shift must not depend on that choice.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "level_shift: 0.0,"
+      }
+    },
+    {
+      "name": "fock",
+      "summary": "Which two-electron representation the Fock builds contract: the exact dense array, or a density-fitted tensor over a Coulomb-and-exchange auxiliary set.",
+      "default": "Dense",
+      "units": "none",
+      "allowed_range": "`dense`, `df` or `direct`; `df` takes an auxiliary set, `def2-universal-JKFIT` unless named",
+      "effect": "Fitting replaces the exact two-electron Hamiltonian with a low-rank one, so it changes the answer — measured at the 1e-5 Ha scale on small molecules in cc-pVDZ — and enters the job's identity. Each Fock build then costs `naux · n²` instead of `n⁴` in work, with `naux ≈ 3–5 n`, and the driver holds the fitted tensor in triangular pair storage, `naux · n(n+1)/2` doubles, contracted to the square tensor's matrices bit for bit. The fit is reported on the result and budgeted as a heuristic factorization term. `direct` stores no integral at all and re-evaluates the screened quartets on every build: the exact answer at `O(n²)` memory, agreeing with `dense` to the screening threshold, at the kernel's cost per iteration — on the density difference from the second iteration, which pays off with spatial extent. The crate default is `Dense`; the workflow resolves an absent `engine.fock` to `df` above 120 basis functions in the job's largest rung (`FITTED_ABOVE`), unless a correlated job's basis has no matched RI set, and writes the choice into the identity.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "fock: FockBuild::Dense,"
+      }
+    },
+    {
+      "name": "second_order.max_micro",
+      "summary": "Conjugate-gradient iterations per Newton step, on a Hessian built from F_alpha and F_beta rather than from the effective operator.",
+      "default": "20",
+      "units": "microiterations",
+      "allowed_range": "1 or more",
+      "effect": "More microiterations solve the Newton equations more accurately at a linear cost in Hessian-vector products. Building the Hessian from the spin-resolved operators is what keeps the step convention-independent, as the energy is.",
+      "code": {
+        "file": "crates/qemicore-scf/src/soscf.rs",
+        "literal": "max_micro: 20,"
+      }
+    },
+    {
+      "name": "stability.threshold",
+      "summary": "Lowest Hessian eigenvalue below which the converged solution is reported unstable.",
+      "default": "1e-6",
+      "units": "Hartree per squared radian",
+      "allowed_range": "positive, and above the noise of a converged density",
+      "effect": "Lowering it reports rounding artefacts as instabilities; raising it hides genuine saddle points. For ROHF the most common finding is an instability towards a spin-broken (UHF) solution, which is outside the space ROHF searches and therefore reported rather than followed.",
+      "code": {
+        "file": "crates/qemicore-scf/src/stability.rs",
+        "literal": "pub const DEFAULT_THRESHOLD: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "screening.threshold",
+      "summary": "Schwarz bound below which a shell quartet is skipped in the dense ERI build.",
+      "default": "1e-12",
+      "units": "Hartree (bound on |(mn|ls)|)",
+      "allowed_range": "positive; must stay well below the SCF convergence threshold",
+      "effect": "Raising it skips more quartets and perturbs the converged energy; it is set four orders below the SCF threshold so screening cannot be what stops convergence.",
+      "code": {
+        "file": "crates/qemicore-ints/src/engine.rs",
+        "literal": "Self { threshold: 1e-12 }"
+      }
+    },
+    {
+      "name": "soft_modes.modes",
+      "summary": "Soft orbital-Hessian modes deflated from the rescue's Newton steps once one is truncated; zero (the default) never deflates.",
+      "default": "0",
+      "units": "modes",
+      "allowed_range": "0 to 4",
+      "effect": "Off by default: the driver's CG budget is 20 iterations, so ordinary rescues truncate and deflation would move existing results. With the CG budget starved to 3 (UHF NO/STO-3G) or 2 (ROHF CN/STO-3G) the deflated rescue reaches the same minimum in 21 rather than 29 and 11 rather than 20 iterations. On the LANL2DZ FeCl2+ PBE sextet at the driver's 20 CG iterations it converges in 45 to 51 iterations over the variants measured (1, 2 or 4 modes), where the plain step does not converge; the 100-iteration cap there still takes 44, so model/ks.rs keeps it.",
+      "code": {
+        "file": "crates/qemicore-scf/src/soscf/deflation.rs",
+        "literal": "modes: 0,"
+      }
+    },
+    {
+      "name": "soft_modes.tolerance",
+      "summary": "Residual tolerance of a soft-mode refresh.",
+      "default": "1e-4",
+      "units": "Hartree per squared radian",
+      "allowed_range": "positive",
+      "effect": "Deflated CG is exact for any subspace, so this sets only how well the soft modes leave the CG spectrum; 1e-5 measured no better on FeCl2+ (47 and 49 iterations against 45 to 48) at more products.",
+      "code": {
+        "file": "crates/qemicore-scf/src/soscf/deflation.rs",
+        "literal": "tolerance: 1e-4,"
+      }
+    },
+    {
+      "name": "soft_modes.max_iterations",
+      "summary": "Davidson iterations per soft-mode refresh.",
+      "default": "20",
+      "units": "iterations",
+      "allowed_range": "at least one",
+      "effect": "A warm refresh that does not converge makes the next one fresh.",
+      "code": {
+        "file": "crates/qemicore-scf/src/soscf/deflation.rs",
+        "literal": "max_iterations: 20,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units throughout: Hartree and Bohr. <S^2> is exact by construction and is not reported as a measured quantity, unlike UHF's.",
+    "signs": "Energies negative for bound states. The spin density P_alpha - P_beta is the excess of spin-up density and integrates to the number of unpaired electrons.",
+    "orbital_phase_and_ordering": "One set of spatial orbitals, ordered by ascending eigenvalue of the effective operator. Occupation follows the index: closed below n_beta, open in [n_beta, n_alpha), virtual above. The orbital energies are convention-dependent - they change between Roothaan and Davidson while the total energy does not - so they must not be read as ionization potentials the way Koopmans' theorem allows for RHF. That caveat is easy to forget and produces confidently wrong spectroscopy.",
+    "normalization": "AO normalization is carried by the contraction coefficients. Each spin density satisfies Tr(P^sigma S) = n_sigma with no factor of two; the closed-shell agreement test with RHF is what pins that.",
+    "frozen_core": "There is no frozen core. The closed/open/virtual partition is an occupation partition, not a correlation-space partition, and must not be read as one."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "One term: the SCF convergence residue as a symmetric bound of max(residual, convergence) with ConfidenceBasis::Bound. No term is emitted for the spin-restriction constraint itself, even though it is a real approximation with a known sign (E(ROHF) >= E(UHF)), because turning that ordering into an interval would require an estimate of the gap that nothing here measures."
+  },
+  "validity": {
+    "domain": [
+      "Open-shell systems where spin purity matters more than the variational energy - spin-dependent properties, and any use where contaminated UHF numbers would be misleading.",
+      "High-spin cases, which is what the closed/open/virtual partition assumes: singly occupied orbitals are the alpha excess, so the open space is n_alpha - n_beta orbitals.",
+      "Closed-shell systems, where the open space is empty, F_alpha = F_beta, and ROHF collapses to RHF exactly.",
+      "Systems small enough for a dense nbf^4 ERI array, roughly 100 basis functions."
+    ],
+    "limitations": [
+      "Variationally above UHF: it is a constrained UHF, so its energy is never lower. Comparing the two is comparing ansatze, not accuracy.",
+      "Orbital energies are convention-dependent and carry no Koopmans interpretation.",
+      "No electron correlation.",
+      "The grad::analytic::restricted_open Rust gradient API rebuilds unscreened native physical spin Focks by integral-direct J/K, uses C sym(Fa_mo na + Fb_mo nb) C^T and contracts native derivative integrals without an extra SCF or four-index AO array. It accepts full-rank, stationary, unfitted, point-nuclear zero-field references with atom-attached Cartesian/pure s-through-i shells; unlike the AD proof API, it has no fixed 32-AO or twelve-primitive limit. Raw state Hamiltonian provenance remains the caller's obligation. Shape-only output/scratch admission, metric/density/energy consistency, shared stationarity and cancellation are enforced. It retains the derivative kernels' existing screening policy; no physical error or root certificate is supplied. Ordinary exact dense/direct ROHF gradient jobs now use this assembly; fitted references and explicit task.step use native finite differences. Planning and cache admission cover the shape-dependent workspace and retained parent state. Projected overlap spaces are refused before SCF; shared stationarity is checked without relaxing the requested model. Job convention remains Roothaan.",
+      "Only high-spin coupling is expressible. Low-spin open-shell states (an open-shell singlet, for instance) are not representable by this single-determinant partition and would need a different method.",
+      "The experimental cphf::directional::restricted_open API differentiates a supplied full-rank stationary ROHF Hamiltonian with common overlap and separate physical spin-Fock derivatives. It retains one transported shared frame, both spin-density/Fock derivatives and solver diagnostics. Closed/open, closed/virtual and open/virtual driving blocks use the full shared-rotation Hessian, including opposing individual spin gradients; effective orbital-energy labels do not enter. Its molecular::Reference adapter assembles native unscreened nuclear perturbations, reuses one ROHF reference in either Roothaan or Davidson convention, and returns relaxed spin-density/Fock and total energy derivatives. The Pulay multiplier is C sym(Fa_mo na + Fb_mo nb) C^T, including closed/open cross terms. The molecular API requires fixed contractions and occupations, full overlap rank, at most 32 atoms/AOs and native s/p/d shells with at most 12 primitives. Its molecular Hessian API adds 3N shared first responses, native mixed hyper-dual integrals and the full derivative of that multiplier, retaining the Hessian, same-reference gradient and symmetry/translation/solver diagnostics. The Rust workflow dipole consumer includes both fixed- and moving-origin derivatives. Retained reference/output and scratch admission, consistency/stationarity checks and cancellation are explicit. Opt-in analytic-frequency jobs reuse one unscreened Roothaan reference for primary energy, gradient, Hessian and analytic IR, with explicit convention metadata, planning, cache guards and unscreened displaced IR/static Raman. Numerical Hessians remain the default, using ordinary analytic gradients for exact ROHF; analytic IR over numerical ROHF Hessians reuses one extra unscreened reference (none for nonpositive modes), requiring primary energy and both AO spin densities to match within 2e-7 and recording Roothaan convention metadata. XC kernels, global stability and root/physical-accuracy certificates are not supplied.",
+      "The stability analysis reports, for each rotation class, the lowest eigenvalue its block Davidson search found, which is an upper bound on the lowest; the search, its limits and its cost are described on the UHF card. The spin-flip class is started along the generator of a total-spin rotation, which for one shared orbital set is a unit entry per open orbital; it is flat but need not be an eigenvector of the spin-flip Hessian here, so it bounds the result at zero curvature and a negative eigenvalue below it is still returned."
+    ],
+    "failure_modes": [
+      "SCF_NO_CONV; ROHF converges less readily than RHF because the effective operator is assembled rather than being the derivative of anything.",
+      "Being read as spectroscopy: convention-dependent orbital energies presented as ionization potentials. The energy is safe, the orbital energies are not.",
+      "Reporting a stable ROHF solution that is unstable towards spin symmetry breaking. The analysis finds it, but following it is meaningless here - the lower solution is outside the space ROHF searches.",
+      "Divergence to a non-finite energy, returned as NUMERIC rather than SCF_NO_CONV."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N^4) for the ERI build; per iteration, two J/K builds (as UHF), the MO-basis assembly and back-transformation of the effective operator at O(N^3), and one diagonalization at O(N^3).",
+    "formal_memory": "O(N^4) for the dense ERI array (800 MB at nbf = 100), plus one DIIS history at O(N^2) per stored vector.",
+    "measured": {
+      "not_yet": "No scaling exponent has been fitted and no ROHF-specific timing has been recorded. The only harness in the tree measures a closed-shell RHF single point on demand; a continuous benchmark suite is what will fill this field."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-scf/src/cphf/directional/restricted_open/molecular/hessian/tests.rs: eight native Hessian regressions cover two-step independently assembled gradient differences in both effective-Fock conventions, Cartesian/pure d shells, spin/closed-shell limits, gauge and rotational covariance, thread determinism, exact/short admission, live cancellation and one-SCF reuse. An independent AO polynomial checks the full shared Pulay multiplier derivative.",
+      "crates/qemicore-scf/src/cphf/directional/restricted_open/tests.rs and tests/native.rs: eight new moving-metric ROHF regressions include independent stationary reconvergence with simultaneous overlap/core/ERI motion, two-convention dense/direct finite fields, spin and internal-gauge limits, AO covariance, fitted reconstruction, deterministic threads, memory and cancellation.",
+      "crates/qemicore-scf/src/cphf/directional/restricted_open/molecular/tests.rs: native molecular nuclear response against two-step density/Fock/energy reconvergence in both conventions, independent relaxed-density energy chain rules, metric and projected-stationarity identities, spin limits, physical shared multipliers, gauges, translation/linearity, thread determinism, one-SCF reuse and memory/cancellation/refusal cleanup.",
+      "tests/tests/open_shell_response.rs: full spatial-rotation energy curvature at and away from stationarity, an exact coupled three-orbital response, and native UHF/ROHF polarizabilities versus finite fields with dense, direct and fitted integrals.",
+      "crates/qemicore-scf/src/rohf.rs: energy_is_convention_independent - the same system converged under both conventions must give the same energy and different orbital energies, so the test cannot pass by the two conventions coinciding.",
+      "crates/qemicore-scf/src/rohf.rs: reduces_to_rhf_on_closed_shell_systems and hydrogen_atom_matches_the_one_electron_limit.",
+      "crates/qemicore-scf/src/rohf.rs: uhf_is_variationally_below_rohf, which pins the ordering the two methods must have.",
+      "crates/qemicore-scf/src/rohf.rs: is_spin_pure_by_construction and spin_density_integrates_to_the_unpaired_count.",
+      "crates/qemicore-scf/src/rohf.rs: space_assignment_follows_the_occupation, which checks the closed/open/virtual partition directly.",
+      "crates/qemicore-scf/src/rohf.rs: energy_is_bitwise_identical_across_thread_counts, the determinism gate.",
+      "tests/tests/golden_open_shell.rs: first_row_atoms_rohf (B, C, N, O, F in their Hund's-rule ground states) and all_three_methods_coincide_on_closed_shells.",
+      "tests/tests/scf_robustness.rs: uhf_matches_rohf_on_open_p_shell_atoms.",
+      "tests/tests/x2c_ecp_stability_jobs.rs: restricted_open_hessians_match_finite_differences_element_by_element applies the real and imaginary restricted-open Hessian operators to every unit rotation and compares each element, to 2e-7, with a Richardson-extrapolated finite-difference Hessian of a brute-force complex two-component determinant energy, with Fock matrices built by four-index contraction: at the converged ordinary LiH+/STO-3G reference, where only the spin-difference term of the shared-rotation correction is nonzero (3.2e-3), and at the same orbitals turned away from stationarity, where all three terms act (3.5e-2, 9.3e-2 and 4.8e-1). The same test pins the ordinary ROHF stability report (real, complex and spin-flip) to that brute-force Hessian; without the imaginary correction the complex eigenvalue of this reference would be off by 1.2e-6.",
+      "crates/qemicore-scf/tests/stability_search.rs: the real, complex and spin-flip classes of ROHF hydroxyl, methyl, amidogen, triplet O2, triplet carbon and ethynyl in STO-3G (dense, density-fitted and integral-direct) and of hydroxyl and triplet methylene in cc-pVDZ (dense and fitted) held to the lowest eigenvalue of the densely built orbital Hessian within 1e-7 Ha, the driver's own report included; the supplied spin-rotation generator is a unit entry per open orbital, its curvature summed over the dense spectrum is below 1e-7 Ha in magnitude, and the solver's spin-flip eigenvalue is not above it."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None are wired up. No open-shell reference set is in CI, so ROHF's accuracy claim rests on internal identities (the closed-shell collapse, the one-electron limit, the variational ordering, convention independence) rather than on published energies."
+    },
+    "deviations": {
+      "not_yet": "No live CI feed exists; tools/manual-gen is a scaffold. The first-row-atom energies in tests/tests/golden_open_shell.rs are checked against published values within a tolerance fixed by policy, but the actual deviations are not recorded anywhere a reader can inspect."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "No comparison against PySCF, ORCA or Gaussian has been run. One divergence is predictable and worth stating in advance: codes differ in their diagonal-block convention (this defaults to Roothaan; several codes default to something else), so ROHF *orbital energies* will not match another code's even when the total energies agree to every digit. That is a property of ROHF rather than a defect, and it is why this implementation exposes the convention as a parameter rather than hard-coding one silently."
+  },
+  "claims": [
+    {
+      "field": "theory.summary",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/rohf.rs",
+          "function": "iterate_operators",
+          "literal": "soscf::Rohf::new"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-scf/src/soscf.rs",
+          "literal": "effective_fock"
+        }
+      ],
+      "statement": "The second-order path and the stability analysis are built from F_alpha and F_beta, never from the effective Fock operator, because the effective operator's diagonal blocks are convention-dependent."
+    }
+  ]
+}

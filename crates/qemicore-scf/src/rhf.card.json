@@ -1,0 +1,639 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "RHF",
+    "aliases": [
+      "restricted Hartree-Fock",
+      "closed-shell Hartree-Fock",
+      "RHF/SCF",
+      "Roothaan SCF"
+    ],
+    "module_path": "qemicore_scf::rhf",
+    "entry_points": [
+      "run()",
+      "run_with()",
+      "run_model()"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 0
+  },
+  "theory": {
+    "algorithm": "Closed-shell self-consistent field over a spin-summed density. Each cycle contracts the dense ERI array into G, forms F = H_core + G, measures stationarity as the Frobenius norm of FPS - SPF, extrapolates F by DIIS, diagonalizes F in the canonically orthogonalized basis, and re-forms P from the lowest n_occ columns. When DIIS stops improving its own best residual, the driver switches to a trust-region Newton step in the orbital-rotation parameters instead. On convergence the *converged* Fock matrix is diagonalized once more (the orbitals otherwise belong to the previous iteration's operator), and the solution is tested for instability. With soft_modes.modes above zero (opt-in), once a plain Steihaug-Toint Newton step of the rescue is truncated (its CG budget spent inside the radius), later steps of that rescue are deflated: the lowest soft_modes.modes orbital-Hessian eigenpairs are refreshed by the stability Davidson solve, warm-started from the previous step (fresh after a rejected step or an unconverged refresh), the Newton equations are solved exactly in that subspace (a mode below minus the stability threshold is descended along to the trust radius instead), and deflated preconditioned CG solves the complement with directions H-conjugate to the subspace; the soft part keeps its own radius, learned from rejected steps. Runs whose rescue never truncates a step are unchanged.",
+    "equations": [
+      {
+        "latex": "F_{\\mu\\nu} = H^{\\mathrm{core}}_{\\mu\\nu} + \\sum_{\\lambda\\sigma} P_{\\lambda\\sigma}\\left[(\\mu\\nu|\\lambda\\sigma) - \\tfrac{1}{2}(\\mu\\lambda|\\nu\\sigma)\\right]",
+        "cites": "roothaan1951"
+      },
+      {
+        "latex": "P_{\\mu\\nu} = 2\\sum_{i}^{n_{\\mathrm{occ}}} C_{\\mu i} C_{\\nu i}",
+        "cites": "roothaan1951"
+      },
+      {
+        "latex": "E = \\tfrac{1}{2}\\sum_{\\mu\\nu} P_{\\mu\\nu}\\left(H^{\\mathrm{core}}_{\\mu\\nu} + F_{\\mu\\nu}\\right) + E_{\\mathrm{nuc}}",
+        "cites": "szabo1996"
+      },
+      {
+        "latex": "X = S^{-1/2},\\qquad F' = X^{\\mathsf{T}} F X,\\qquad C = X C'",
+        "cites": "lowdin1950"
+      },
+      {
+        "latex": "\\varepsilon = \\lVert FPS - SPF \\rVert_F < \\tau_{\\mathrm{conv}}",
+        "cites": "pulay1980"
+      },
+      {
+        "latex": "F^{\\mathrm{ext}} = \\sum_i c_i F_i,\\quad \\min_c \\left\\lVert \\sum_i c_i e_i \\right\\rVert^2 \\ \\text{s.t.}\\ \\sum_i c_i = 1",
+        "cites": "pulay1980"
+      },
+      {
+        "latex": "F = H^{\\mathrm{core}} + J(P) - \\tfrac{a_x}{2} K(P) + V_{xc}[P],\\qquad E = \\tfrac{1}{2}\\mathrm{Tr}\\,P(H^{\\mathrm{core}}+F_{2e}) + E_{xc}",
+        "cites": "kohn1965"
+      }
+    ],
+    "equation_source": "The Roothaan equations in the form given by Szabo and Ostlund, with the exchange factor written for a spin-summed density. The hybrid branch differs from the pure one in the code as well as on paper: for a_x = 1 the Fock build accumulates J - K/2 term by term (build_g), while any other a_x forms J and K separately, which is not bitwise the same arithmetic."
+  },
+  "citations": [
+    {
+      "key": "pople1979derivatives",
+      "reference": "J. A. Pople, R. Krishnan, H. B. Schlegel and J. S. Binkley, Derivative studies in Hartree-Fock and Moller-Plesset theories (1979), doi:10.1002/qua.560160825.",
+      "covers": "The stationary Hartree-Fock derivative framework underlying the separate native molecular nuclear Hessian. Qemicore differentiates the gradient as H_AB = L_AB at fixed P,W + P_B:F_exp,A - W_B:S_A, with native hyper-dual integral contractions and implicit first orbital response; it does not use external chemistry software."
+    },
+    {
+      "key": "roothaan1951",
+      "reference": "C. C. J. Roothaan, \"New Developments in Molecular Orbital Theory\", Rev. Mod. Phys. 23, 69 (1951).",
+      "covers": "The closed-shell matrix SCF equations as implemented, including the spin-summed density and the one-half exchange factor that goes with it."
+    },
+    {
+      "key": "szabo1996",
+      "reference": "A. Szabo and N. S. Ostlund, \"Modern Quantum Chemistry: Introduction to Advanced Electronic Structure Theory\" (Dover, 1996).",
+      "covers": "The energy expression used here, and the H2/STO-3G worked example that is the golden value in tests/tests/golden.rs."
+    },
+    {
+      "key": "lowdin1950",
+      "reference": "P.-O. Lowdin, \"On the non-orthogonality problem connected with the use of atomic wave functions in the theory of molecules and crystals\", J. Chem. Phys. 18, 365 (1950).",
+      "covers": "Canonical orthogonalization: X = U d^{-1/2}, chosen over Lowdin's symmetric X = S^{-1/2} = U d^{-1/2} U^T and over a Cholesky factor. The reason is linear dependence: dropping overlap eigenvalues below the threshold makes X rectangular (nbf x m, m < nbf), which the symmetric form cannot represent because it is square by construction. The card and the source both said symmetric for some time while computing the canonical form; no computed quantity was affected, but the claim was wrong."
+    },
+    {
+      "key": "pulay1980",
+      "reference": "P. Pulay, \"Convergence acceleration of iterative sequences. The case of SCF iteration\", Chem. Phys. Lett. 73, 393 (1980).",
+      "covers": "DIIS extrapolation and the commutator FPS - SPF used both as the error vector and as the convergence measure."
+    },
+    {
+      "key": "seeger1977",
+      "reference": "R. Seeger and J. A. Pople, Self-consistent molecular orbital methods. XVIII. Constraints and stability in Hartree-Fock theory, The Journal of Chemical Physics 66, 3045-3050 (1977).",
+      "covers": "The classification of RHF instabilities into real/complex and singlet/triplet rotation classes, which is what the post-convergence stability analysis probes."
+    },
+    {
+      "key": "kohn1965",
+      "reference": "W. Kohn and L. J. Sham, \"Self-Consistent Equations Including Exchange and Correlation Effects\", Phys. Rev. 140, A1133 (1965).",
+      "covers": "The optional FockContribution branch, in which an exchange-correlation term supplies its own energy and potential and declares the fraction of exact exchange the driver must keep."
+    },
+    {
+      "key": "kahl2017deflated",
+      "reference": "K. Kahl and H. Rittich, \"The Deflated Conjugate Gradient Method: Convergence, Perturbation and Accuracy\", arXiv:1209.1963v4 (2017).",
+      "covers": "The deflated CG splitting x = (I - pi_A(S)) x_hat + V (V^T A V)^-1 V^T b, convergence set by the effective condition number of the deflated operator, and its robustness to perturbed deflation vectors; the iteration implemented (directions A-conjugate to V, p = z + beta p - V (V^T A V)^-1 (AV)^T z) is the formulation of Y. Saad, M. Yeung, J. Erhel and F. Guyomarc'h, SIAM J. Sci. Comput. 21(5), 1909-1926 (2000), as reviewed and cited there."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "convergence",
+      "summary": "Threshold on the DIIS error norm ||FPS - SPF||, which is the stationarity measure rather than an energy change: the energy can be stationary to eight digits while the orbitals are still moving.",
+      "default": "1e-8",
+      "units": "dimensionless (Frobenius norm of a matrix in Hartree)",
+      "allowed_range": "any positive value; below roughly 1e-11 the residual is dominated by rounding in the Fock build and will not be reached",
+      "effect": "Lowering it tightens the converged density and costs iterations; raising it returns sooner with a larger numeric error term, which is reported in the budget rather than hidden.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "convergence: 1e-8,"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Iterations attempted before the driver gives up with SCF_NO_CONV.",
+      "default": "60",
+      "units": "iterations",
+      "allowed_range": "1 or more",
+      "effect": "Raising it only helps a calculation that is still descending; a diverged calculation is caught separately by the non-finite-energy check, because raising the limit cannot fix arithmetic that has already broken.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "max_iterations: 60,"
+      }
+    },
+    {
+      "name": "linear_dependency_threshold",
+      "summary": "Overlap eigenvalues below this are dropped when building X = S^{-1/2}, which reduces the dimension of the orbital space.",
+      "default": "1e-7",
+      "units": "overlap eigenvalue (dimensionless)",
+      "allowed_range": "positive; typical codes use 1e-6 to 1e-8",
+      "effect": "Raising it discards more near-dependent combinations, which stabilizes large diffuse basis sets and changes the variational space (hence the energy). Dropping so many that fewer orbitals remain than electrons of one spin is a hard error, not a warning.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "linear_dependency_threshold: 1e-7,"
+      }
+    },
+    {
+      "name": "diis_space",
+      "summary": "Number of (Fock, error) pairs retained by the DIIS accumulator.",
+      "default": "8",
+      "units": "vectors",
+      "allowed_range": "1 or more; a depth below 2 disables extrapolation and is a supported way to run plain SCF",
+      "effect": "A deeper space accelerates convergence until the error vectors become nearly parallel, at which point the B matrix is singular and the extrapolation is dominated by cancellation. The accumulator shrinks its own history when that happens, so this is an upper bound rather than the depth actually used.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "diis_space: 8,"
+      }
+    },
+    {
+      "name": "guess",
+      "summary": "Which initial density seeds the iteration. Not cosmetic: SCF has more than one fixed point and the guess selects which one is found.",
+      "default": "Sad",
+      "units": "enum (Core | Gwh | Sad)",
+      "allowed_range": "Core, Gwh, or Sad",
+      "effect": "SAD costs one small atomic SCF per element and is the only one of the three that resolves the degenerate-shell failures; the core guess neglects electron repulsion entirely and is measurably able to converge cleanly to the wrong branch (N2, 0.65 Ha too high, with every convergence check green).",
+      "code": {
+        "file": "crates/qemicore-scf/src/guess/mod.rs",
+        "literal": "#[default]\n    Sad,"
+      }
+    },
+    {
+      "name": "level_shift",
+      "summary": "Constant raise applied to the virtual block of the Fock matrix in the orthogonal basis, which damps every step.",
+      "default": "0.0",
+      "units": "Hartree",
+      "allowed_range": "0 or more; 0 disables it and takes the unshifted code path exactly",
+      "effect": "A larger shift damps oscillation between near-degenerate solutions at the cost of iterations on systems that were converging anyway. It does not move the converged answer, because the shift vanishes when the occupied space stops changing; it does bias the *reported* virtual orbital energies, so those are taken from a final unshifted diagonalization.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "level_shift: 0.0,"
+      }
+    },
+    {
+      "name": "fock",
+      "summary": "Which two-electron representation the Fock builds contract: the exact dense array, or a density-fitted tensor over a Coulomb-and-exchange auxiliary set.",
+      "default": "Dense",
+      "units": "none",
+      "allowed_range": "`dense`, `df` or `direct`; `df` takes an auxiliary set, `def2-universal-JKFIT` unless named",
+      "effect": "Fitting replaces the exact two-electron Hamiltonian with a low-rank one, so it changes the answer — measured at the 1e-5 Ha scale on small molecules in cc-pVDZ — and enters the job's identity. Each Fock build then costs `naux · n²` instead of `n⁴` in work, with `naux ≈ 3–5 n`, and the driver holds the fitted tensor in triangular pair storage, `naux · n(n+1)/2` doubles, contracted to the square tensor's matrices bit for bit. The fit is reported on the result and budgeted as a heuristic factorization term. `direct` stores no integral at all and re-evaluates the screened quartets on every build: the exact answer at `O(n²)` memory, agreeing with `dense` to the screening threshold, at the kernel's cost per iteration — on the density difference from the second iteration, which pays off with spatial extent. The crate default is `Dense`; the workflow resolves an absent `engine.fock` to `df` above 120 basis functions in the job's largest rung (`FITTED_ABOVE`), unless a correlated job's basis has no matched RI set, and writes the choice into the identity.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "fock: FockBuild::Dense,"
+      }
+    },
+    {
+      "name": "second_order.stall_iterations",
+      "summary": "Iterations without a meaningful improvement in the best residual so far before the Newton path takes over from DIIS.",
+      "default": "8",
+      "units": "iterations",
+      "allowed_range": "1 or more",
+      "effect": "Lowering it hands over sooner, which rescues hard cases earlier and spends Fock builds on systems DIIS would have converged. The measure is the *best* residual, not the last one, because an oscillating DIIS rises and falls without going anywhere.",
+      "code": {
+        "file": "crates/qemicore-scf/src/soscf.rs",
+        "literal": "stall_iterations: 8,"
+      }
+    },
+    {
+      "name": "second_order.max_micro",
+      "summary": "Conjugate-gradient iterations, hence Hessian-vector products, allowed per Newton step.",
+      "default": "20",
+      "units": "microiterations",
+      "allowed_range": "1 or more",
+      "effect": "More microiterations solve the Newton equations more accurately at a linear cost in Fock-like builds per macroiteration; too few produce a step that is merely a direction rather than a solution.",
+      "code": {
+        "file": "crates/qemicore-scf/src/soscf.rs",
+        "literal": "max_micro: 20,"
+      }
+    },
+    {
+      "name": "second_order.initial_trust",
+      "summary": "Starting trust radius of the Newton step, in orbital-rotation norm units.",
+      "default": "0.4",
+      "units": "radians (norm of the rotation parameter vector)",
+      "allowed_range": "positive, and below max_trust",
+      "effect": "A larger radius takes bigger first steps and is more likely to leave the region where the quadratic model holds; the radius is then resized from the ratio of achieved to predicted energy decrease, so this only sets where the search starts.",
+      "code": {
+        "file": "crates/qemicore-scf/src/soscf.rs",
+        "literal": "initial_trust: 0.4,"
+      }
+    },
+    {
+      "name": "stability.threshold",
+      "summary": "Lowest Hessian eigenvalue below which the converged solution is reported as unstable.",
+      "default": "1e-6",
+      "units": "Hartree per squared radian",
+      "allowed_range": "positive; not zero, because the Hessian is only as accurate as the converged density and a true zero mode lands near it",
+      "effect": "Lowering it towards zero reports rounding artefacts as instabilities and makes the diagnostic useless; raising it hides shallow saddle points that are genuinely lower elsewhere.",
+      "code": {
+        "file": "crates/qemicore-scf/src/stability.rs",
+        "literal": "pub const DEFAULT_THRESHOLD: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "stability.follow_step",
+      "summary": "Rotation applied along the descent direction when an instability is followed, before re-converging from there.",
+      "default": "0.2",
+      "units": "radians",
+      "allowed_range": "positive, well below pi/2",
+      "effect": "It only has to leave the saddle's basin - the SCF re-converges afterwards - so a larger step buys nothing and risks landing near an unrelated solution.",
+      "code": {
+        "file": "crates/qemicore-scf/src/stability.rs",
+        "literal": "follow_step: 0.2,"
+      }
+    },
+    {
+      "name": "screening.threshold",
+      "summary": "Schwarz bound below which a shell quartet is treated as zero when the dense ERI array is built.",
+      "default": "1e-12",
+      "units": "Hartree (bound on |(mn|ls)|)",
+      "allowed_range": "positive; must stay well below the SCF convergence threshold",
+      "effect": "Raising it skips more quartets and perturbs the converged energy; it is set four orders below the default SCF convergence so that screening cannot be what stops the iteration converging.",
+      "code": {
+        "file": "crates/qemicore-ints/src/engine.rs",
+        "literal": "Self { threshold: 1e-12 }"
+      }
+    },
+    {
+      "name": "second_order.projection_window",
+      "summary": "Iterations of residual history used to project whether the run will converge inside its iteration budget.",
+      "default": "12",
+      "units": "iterations",
+      "allowed_range": "0 disables the projection; otherwise a positive count of iterations",
+      "effect": "The second reason the driver hands over to the Newton path, beside stalling. A run can descend steadily and still not reach the convergence threshold in budget, and the stall arm will never fire on it because it is not stuck: measured on CH3/STO-3G, PBE0 improves about 9% per iteration, needs seventy against a sixty-iteration default, and its longest run below the 5% improvement threshold is five - three short of the eight stall_iterations asks for. Shortening the window makes the projection react to DIIS's ordinary sawtooth and hand over runs that would have converged; lengthening it spends more of the budget before noticing. Twelve was measured against four functionals on that radical: it fires between iterations 12 and 16 and its projections land within a few iterations of the truth.",
+      "code": {
+        "file": "crates/qemicore-scf/src/soscf.rs",
+        "literal": "projection_window: 12,"
+      }
+    },
+    {
+      "name": "soft_modes.modes",
+      "summary": "Soft orbital-Hessian modes deflated from the rescue's Newton steps once one is truncated; zero (the default) never deflates.",
+      "default": "0",
+      "units": "modes",
+      "allowed_range": "0 to 4",
+      "effect": "Off by default: the driver's CG budget is 20 iterations, so ordinary rescues truncate and deflation would move existing results. With the CG budget starved to 3 (UHF NO/STO-3G) or 2 (ROHF CN/STO-3G) the deflated rescue reaches the same minimum in 21 rather than 29 and 11 rather than 20 iterations. On the LANL2DZ FeCl2+ PBE sextet at the driver's 20 CG iterations it converges in 45 to 51 iterations over the variants measured (1, 2 or 4 modes), where the plain step does not converge; the 100-iteration cap there still takes 44, so model/ks.rs keeps it.",
+      "code": {
+        "file": "crates/qemicore-scf/src/soscf/deflation.rs",
+        "literal": "modes: 0,"
+      }
+    },
+    {
+      "name": "soft_modes.tolerance",
+      "summary": "Residual tolerance of a soft-mode refresh.",
+      "default": "1e-4",
+      "units": "Hartree per squared radian",
+      "allowed_range": "positive",
+      "effect": "Deflated CG is exact for any subspace, so this sets only how well the soft modes leave the CG spectrum; 1e-5 measured no better on FeCl2+ (47 and 49 iterations against 45 to 48) at more products.",
+      "code": {
+        "file": "crates/qemicore-scf/src/soscf/deflation.rs",
+        "literal": "tolerance: 1e-4,"
+      }
+    },
+    {
+      "name": "soft_modes.max_iterations",
+      "summary": "Davidson iterations per soft-mode refresh.",
+      "default": "20",
+      "units": "iterations",
+      "allowed_range": "at least one",
+      "effect": "A warm refresh that does not converge makes the next one fresh.",
+      "code": {
+        "file": "crates/qemicore-scf/src/soscf/deflation.rs",
+        "literal": "max_iterations: 20,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units throughout: energies in Hartree, distances in Bohr, orbital energies in Hartree. Angstrom input is converted once at the molecule boundary (qemicore_common::units), and nothing downstream carries a unit tag.",
+    "signs": "Total and orbital energies are negative for bound states. The nuclear repulsion is added, not subtracted. The residual is a norm and is non-negative by construction.",
+    "orbital_phase_and_ordering": "Ordinary matching Aufbau final output is unchanged. If globally sorted unshifted Fock orbitals do not reconstruct the converged density, recover its retained-metric occupied projector and canonicalize occupied and virtual blocks separately. Occupied columns come first, energies ascend within each block, and final AO phases are fixed on fallback. The projector must have the declared 0/1 spectrum within 1e-6; density reconstruction must agree within clamp(sqrt(convergence),1e-7,1e-3)*max(1,max_abs(density)). This preserves the converged state, not iterative orbital following, root continuity or a ground-state guarantee. Non-Aufbau output need not be globally energy-sorted.",
+    "normalization": "AO normalization (primitive and contracted) is folded into the contraction coefficients by qemicore_basis::Shell::new, so no engine normalizes again. The density satisfies Tr(PS) = N_elec, which the test suite checks rather than assumes; idempotency holds as PSP = 2P for the spin-summed density.",
+    "frozen_core": "There is no frozen core. RHF correlates nothing, so every occupied orbital enters on the same footing; a frozen-core definition becomes meaningful only for post-Hartree-Fock methods, and stating one here would be documenting a rule nothing obeys."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "The ordinary run/run_with path emits the SCF convergence residue as a symmetric interval of max(residual, convergence) with ConfidenceBasis::Bound; basis-set and method (correlation) terms are absent at this layer. The bounded run_model path instead labels that same residual scale Heuristic: it is a stationarity diagnostic, not a proven energy-error bound. Model quadrature, screening, basis, physical-ECP transferability and correlation errors are not bounded by that residual. Its separately returned mesh changes are diagnostics, not additional certified budget terms."
+  },
+  "validity": {
+    "domain": [
+      "x2c::response::Reference: separate native unscreened scalar-X2C RHF reference with dense/direct ERIs and point/explicit Gaussian nuclei. Each nuclear direction uses complete X2C core/metric response, streamed ordinary ERI derivatives and existing symmetric metric-transport CPHF; no displaced solve or nonrelativistic reference is substituted. Bounded to 32 atoms/AOs, s/p/d, 12 primitives/shell and 128 expanded AOs, full rank and fixed contractions/radii. The reference adds 12 MiB to existing X2C SCF admission; each direction admits 48 MiB beyond the live reference and retains 2 MiB. The separate hessian method now composes first response with native mixed X2C/stationary derivatives; see the X2C card for its admission and validation. Neither API is a frequency workflow, root-continuity or global stability certificate. Production screening defaults and numerical paths are unchanged.",
+      "The explicit rhf::analytic_model::run route uses the same bounded model SCF solver with native analytic-angular ECP projections and typed radial-only settings/reports. grad::autodiff::analytic_model::{directional, gradient} share the stationary energy contraction; directional calls solve their accepted mesh, while full gradients share one finest-mesh full-rank reference, retain common value reports once, and check exact Hamiltonian/occupation/report identity per component. No legacy default or workflow dispatch is changed. These routes retain heuristic residual budgets, all existing model/domain limits, projected-rank refusal and the 1e-8 Ha energy-reconstruction check; they do not certify physical ECP accuracy or stability. Derivatives admit 8 MiB retained state/reports plus temporary radial, SCF and contraction workspaces and return no partial vector on failure.",
+      "cphf::directional::molecular::Reference::hessian: analytic nuclear energy Hessian in the existing unscreened native reference domain (at most 32 atoms/shells/AOs, s/p/d, at most 12 primitives per shell, full overlap rank, fixed closed-shell occupation, all-electron and zero field). One retained SCF reference, 3N first CPHF solves, and streamed hyper-dual integral contractions per unordered Cartesian pair. The full transported occupied Fock block enters the energy-weighted-density derivative, avoiding occupied canonical-eigenvector denominators. Output is Ha/Bohr^2 with same-reference gradient and response diagnostics.",
+      "Closed-shell molecules with an even number of electrons and a singlet ground state, near equilibrium geometry, where a single determinant is a reasonable zeroth order.",
+      "run_model: bounded user-supplied local/semilocal ECP models, with at most 32 atoms/shells/AOs, s/p/d shells and the semilocal reference scaling limits. Uses effective-charge attraction and ion repulsion with positive equal valence occupations, without modifying physical atoms or molecular charge. ModelSettings exposes convergence, max_iterations, linear_dependency_threshold and diis_space using the corresponding ScfSettings defaults; quadrature uses semilocal::Settings. Core guess, native dense ERIs, zero field, ordinary DIIS and no stability analysis are fixed. The separate model_document/model-run wrapper exposes bounded model gradient/optimization JSON jobs with fixed tight SCF controls; it does not enable physical ECP JobSpec or store dispatch.",
+      "Systems small enough for a dense nbf^4 ERI array: roughly 100 basis functions, which is 800 MB at 8 bytes per element.",
+      "grad::autodiff::certified::gradient(ctx, mol, basis, Controls { floor }): the bounded RHF forward-AD gradient proof, returned only at a locally certified smooth root. It converges the same tight zero-field core-guess dense reference as grad::autodiff::gradient (at most 32 atoms/shells/AOs, s/p/d, 12 primitives per shell, full overlap rank), materializes the singlet real orbital Hessian from one soscf::Rhf action per occupied-virtual rotation (at most 256) over the SCF's own retained integrals, measures its symmetry defect and diagonalizes the symmetric part densely, because a Davidson Ritz value is only an upper bound on the lowest eigenvalue. The gradient is contracted only when the lowest eigenvalue exceeds the caller's floor in Ha/rad^2; the floor has no default and must be finite and at least stability::DEFAULT_THRESHOLD. The returned gradient is bitwise that of the uncertified proof. Spin, complex and spin-flip Davidson eigenvalues of the reference are reported as diagnostics and never refuse. One 32 MiB caller-funded workspace is charged on entry and released on every exit. Rust API only: no JobSpec field, CLI mode or workflow dispatch uses it.",
+      "Ordinary native RHF supports analytic gradients. The bounded model path has separate grad::autodiff::model_directional and model_gradient reference APIs. The former solves its own tight SCF on a derivative-selected ECP mesh; the latter streams all Cartesian components on the finest configured mesh against one shared SCF reference, with forces as the negative gradient. This is not a validated physical-ECP force or production optimization workflow.",
+      "grad::autodiff::fitted::gradient(ctx, mol, basis, auxiliary): the bounded density-fitted RHF forward-AD gradient proof. It converges its own tight zero-field core-guess native reference with the Fock build fitted over the named library set, exactly as FockBuild::DensityFitted resolves it, then contracts one unscreened dual pass per nuclear coordinate of three- and two-centre integrals against the fixed density, energy-weighted density and fit coefficients (qemicore_ints::autodiff::fitted): the fitted energy is stationary in the fit coefficients as well, so none is differentiated. The orbital domain is that of grad::autodiff::gradient (at most 32 atoms/shells/AOs, s/p/d, 12 primitives per shell, full overlap rank); the auxiliary set may hold at most 512 functions, 12 primitives per shell and l up to 6. The result carries the fitted energy, the reference's FittingInfo, the metric's lowest eigenvalue relative to its largest diagonal element, and the energy-reconstruction discrepancy. Before the reference is converged it asks qemicore_ints::autodiff::fitted::metric_floor, so a rank-truncated or ill-conditioned auxiliary metric, which depends on the geometry and the set alone, is refused without an SCF. The gradient is that of the fitted Hamiltonian and differs from the dense one by the fitting error: 2.35e-5 Ha/Bohr in the largest of the nine components on water/STO-3G with def2-universal-JKFIT, held inside 1.5e-5 to 3.5e-5 by a test. That is one fixture, not a bound. Rust API only: no JobSpec field, CLI mode or workflow dispatch uses it."
+    ],
+    "limitations": [
+      "The bounded native nuclear Hessian is available through the Rust reference API and opt-in engine.hessian_response = analytic frequency jobs. A separate freq_analytic block has no displacement and shares one unscreened primary reference for energy, gradient, Hessian and analytic IR; optional displaced spectra also use unscreened integrals. Canonical fixed controls, normal modes, isotopes, thermochemistry, reports, admission and cache/audit checks are integrated. Numerical frequency defaults and their existing identities are unchanged. It has no fitted, ECP/model, relativistic, open-shell or KS second-derivative integration. Before symmetrizing it measures both ordered relaxation contractions against the shared mixed integral contraction; asymmetry and translation residuals are diagnostics, not certified error bounds or stability/root-continuity guarantees. Retained output is charged 1 MiB, compact responses/scratch 8 MiB, and mixed integral scratch 32 MiB, in addition to the existing reference and first-response reservations. Mixed integral work scales quadratically in the number of nuclear directions and quartically in AO size at fixed shell domain; no production-speed claim is made.",
+      "The incremental J/K/G consumer and all nine real-reference Newton/stability Hessian operators use the representation-independent TwoElectron contract; native dense/direct/fitted contractions retain their existing arithmetic and orbital-assisted exchange. Output and Hessian-construction admission are not bounds on all provider or application scratch. Hessian constructors require compatible finite matrices, symmetric Fock matrices and valid occupations, but the caller remains responsible for metric-orthonormal frames and consistent references. Molecular preparation, guesses and Hamiltonian exports remain representation-specific; imaginary stability probes are not a complex or periodic SCF solver.",
+      "No electron correlation of any kind. The Hartree-Fock limit is not the exact answer and the gap is not estimated here.",
+      "The certified AD gradient's RootCertificate is local to the one geometry differentiated. A positive-definite occupied-virtual Hessian makes the stationarity Jacobian nonsingular there, which is what the first energy derivative assumes. It is not a global-minimum statement, does not show that the same root is followed over any finite displacement or path, does not cover overlap-rank changes, and carries no certified error bar on the eigenvalue or any physical-accuracy claim. A nonsingular saddle is differentiable but is refused. A negative spin, complex or spin-flip diagnostic names a lower solution outside real RHF and is reported, not refused; diagnostics_converged covers every Davidson solve in the SCF's stability report, the singlet-real one included, and does not say which fell short; when it is false a positive diagnostic proves nothing. Model/ECP, fitted, open-shell and Kohn-Sham references have no certified variant.",
+      "run_model has no validated physical ECP/basis pair or ground-state stability guarantee. Its returned model matrices, effective charges and mesh diagnostics belong to that model state; ordinary all-electron property/gradient drivers must not be applied to it. The separate model_directional/model_gradient APIs construct their own consistent references, include kinetic/ERI and Pulay derivatives, refuse projected overlap rank, and assume a smooth stationary branch and fixed accepted mesh. Full gradients require exact common Hamiltonian/value-report consistency and return no partial vector on failure. They do not differentiate mesh selection or provide higher response/production physical forces. Model budgets mark residual scales Heuristic, not Bound; mesh differences do not certify energy or derivative errors.",
+      "A restricted single determinant cannot describe homolytic bond dissociation; the RHF curve dissociates to the wrong limit however tightly it converges.",
+      "The dense ERI array is stored in full and no permutational symmetry is exploited in storage, so memory is the binding constraint long before time is.",
+      "The stability analysis probes Hartree-Fock rotations only: it has no exchange-correlation kernel, so running it on a DFT solution answers a Hartree-Fock question about a Kohn-Sham state. The DFT tests switch it off for that reason.",
+      "The fitted AD gradient refuses instead of approximating: an auxiliary metric that loses a direction to the fit's threshold or whose lowest eigenvalue is below 1e-8 of its largest diagonal element (both before the SCF, from the metric alone; the reference's own FittingInfo, naux below naux_offered, is cross-checked after it), an overlap-projected reference, open shells, and a reconstructed energy further than 1e-8 Ha from the SCF's. The margin of def2-universal-JKFIT over that conditioning floor is a factor of five at the low end of the eight first-row molecules the integral-layer tests hold, so it is a floor an ordinary molecule sits near, not far above. It inherits the smooth-branch and constant-overlap-rank assumptions of the dense proof, adds constant metric rank, and has no root certificate. Its FittingInfo error estimate is the fit's heuristic energy budget, not a bound on the distance from the dense gradient. Fitted S'/h'/F' for a response solve, fitted Hessians and frequencies, and open-shell, Kohn-Sham and model/ECP fitted gradients are not provided. No analytic fitted gradient exists in the tree, so reconverged finite differences of the fitted energy are its only end-to-end reference.",
+      "The stability analysis reports, for each of its four rotation classes, the lowest eigenvalue its block Davidson search found, which is an upper bound on the lowest. The search starts from the sixteen softest coordinates of the orbital-energy diagonal (a degenerate shell at the cut completed, up to thirty-two), one dense vector and the softest coordinate of each rotation channel; it follows four roots, the lowest to stability.tolerance and three guards to the looser of that and 1e-3 Ha; and a rotation space of at most 48 parameters is not searched at all: every coordinate is a starting vector, so the first Rayleigh-Ritz step is the whole Hessian, at one product per parameter, the record is exhaustive, and the solve is converged whatever tolerance was asked (the first four-root form of the solve, earlier on 2026-10-12, returned such a space as soon as its four roots were resolved, and a constructed 30-parameter operator came back +0.83, converged, over a lowest eigenvalue of zero). For a larger space 'converged' says the followed roots were resolved, not that no lower root exists: a mode that no start spans, behind four roots the starts resolve at once, is not found, and a unit test in stability.rs pins a constructed operator on which that happens. The search record (starts, supplied starts, roots followed and resolved, products, restarts, whether the space was exhausted) is carried by stability::Mode, summed over the analysed classes on stability::Report (exhaustive only when every class was) and written to the result as diag.stability.search; exhaustive is true for a space of at most 48 parameters and never for a larger one, and it is the one field that says the eigenvalue is the lowest there is. The opt-in x2c.stability and ecp.stability blocks carry only 'converged'. Before 2026-10-12 one root was followed from six coordinates; the cost of the change and what the earlier solve returned are on the UHF card."
+    ],
+    "failure_modes": [
+      "SCF_NO_CONV at the iteration limit, reported with the achieved residual and the threshold it missed.",
+      "Convergence to a stationary point that is not the lowest one. This is measured, not hypothetical: with the core guess, N2/STO-3G converges cleanly (residual 3e-10) to -106.767 Ha at one bond length and -107.420 Ha at a slightly shorter one, producing a non-monotonic potential curve with no warning at any geometry.",
+      "Divergence to a non-finite energy, which is caught explicitly and returned as NUMERIC rather than as SCF_NO_CONV, because NaN < threshold is false and would otherwise be reported as 'needed more cycles'.",
+      "Linear dependencies leaving fewer orbitals than electrons of one spin, returned as NUMERIC from the orthogonalization step."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N^4) for the ERI build and O(N^4) per Fock build in this dense formulation; O(N^3) per diagonalization, of which there is one per iteration.",
+    "formal_memory": "O(N^4): the full nbf^4 dense ERI array at 8 bytes per element (800 MB at nbf = 100), plus O(N^2) per stored Fock and error vector in the DIIS history.",
+    "measured": {
+      "not_yet": "No scaling exponent has been fitted. The only measurement in the tree is the on-demand harness tests/tests/perf.rs (an #[ignore]d test, not run in CI), which reports a cost split rather than an exponent: integral generation was 82% of a single-point calculation at 56 basis functions. A continuous benchmark suite does not exist yet, and until it does this field must not claim a number."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/fourth_row_jobs.rs: K and Ca atoms (STO-3G, 6-31G), Mn (UHF sextet, STO-3G), Cu (UHF doublet), Zn, CuH, HBr, Kr, GeH4 and AsH3 (6-31G) through the job route against PySCF 2.13 fed the vendored basis numbers: every RHF/UHF energy within 2e-11 Eh, <S^2> within 1e-6; the_fourth_row_sad_guess_shortens_the_scf (Zn/6-31G, SAD 4 iterations against 16 from the core guess). crates/qemicore-scf/src/guess/sad.rs: the K-Kr channel-resolved SAD occupations (NIST ASD ground configurations, Cr 3d5 4s1 and Cu 3d10 4s1 included) hold Tr(PS) = Z and spherical p shells for K, Ca, Fe, Cu and Br in STO-3G and 6-31G.",
+      "crates/qemicore-scf/tests/x2c_response.rs: point/Gaussian and dense/direct first nuclear response against independently reconverged native density/Fock/energy differences at two steps (5e-6 absolute gate), Cartesian/pure d shells, stationary gradients, metric/electron-count identities, translation, scaling, reference reuse and 1/2/8 worker bits, Gaussian coincidence/full occupation, owned storage, admission, malformed seeds and live entry/exit cancellation without repeated SCF. crates/qemicore-ints/tests/supplied_response.rs checks complete-core assembly against the ordinary native path, independent core/pair shifts and input/resource guards.",
+      "crates/qemicore-scf/src/cphf/directional/molecular/hessian/tests.rs: cartesian_and_pure_d_shell_hessians_match_gradient_response verifies fully relaxed Hessians with d functions against two-step analytic-gradient directional differences at the same 2e-6 Ha/Bohr^2 gate, in addition to the fixed-weight mixed-integral tests.",
+      "crates/qemicore-scf/src/cphf/directional/molecular/hessian/tests.rs: asymmetric water and charged HeH+ compare every Cartesian analytic Hessian entry to independently reconverged analytic-gradient differences at steps 2e-4 and 1e-4 Bohr, with a predeclared 2e-6 Ha/Bohr^2 gate. Symmetry, translation and nonstationary rotational covariance use 2e-8; the full occupied weighted-density derivative is checked under degenerate occupied gauge rotations and by independent differences. Single-atom full occupation, retained output and exact/one-byte-short memory admission, live cancellation at each stage, no repeated SCF and bitwise 1/2/8-thread reference reuse are covered. These are bounded numerical checks, not global stability or physical-model uncertainty certification.",
+      "tests/tests/representation_two_electron.rs: every native dense/direct/fitted contraction and orbital fast path is compared bitwise through the shared trait, with 1/2/8-thread checks, output-memory/shape/finite/hint/cancellation refusals, non-Gaussian incremental routes and complex/Dual contract checks.",
+      "tests/tests/representation_hessians.rs: all nine real-reference Hessian operators consume TwoElectron; native dense/direct/fitted and fractional-exchange arithmetic is compared bitwise with the old contraction dispatch at 1/2/8 threads. A non-Gaussian constant interaction supplies independent one-body curvatures, positive/negative stability modes and bounded Newton descent. Constructor shape/finite/symmetry/occupation/admission and provider cancellation/failure tests do not certify physical accuracy or complex SCF.",
+      "tests/tests/golden.rs: h2_sto3g_rhf_at_1_4_bohr and h2_sto3g_rhf_at_experimental_geometry, against two independently published H2/STO-3G values.",
+      "tests/tests/golden.rs: h2_sto3g_equilibrium_bond_length, which locates the minimum by search rather than asserting an energy.",
+      "tests/tests/golden_polyatomic.rs: published STO-3G energies for systems with p functions, at stated geometries.",
+      "crates/qemicore-scf/src/rhf.rs: h2_converges_and_is_variational, density_is_idempotent_against_the_overlap, orbital_energies_match_the_literature, homo_is_consistent_with_koopmans, energy_decreases_monotonically_to_convergence, stretching_the_bond_raises_the_energy.",
+      "crates/qemicore-scf/src/rhf.rs: energy_is_bitwise_identical_across_thread_counts, the determinism gate.",
+      "crates/qemicore-scf/src/rhf.rs: hitting_the_iteration_limit_is_a_structured_failure and cancellation_is_observed, the negative controls.",
+      "tests/tests/golden_open_shell.rs: all_three_methods_coincide_on_closed_shells, which pins RHF against UHF and ROHF where all three must agree exactly.",
+      "tests/tests/scf_robustness.rs: the initial-guess comparisons, including the N2 branch-hopping case.",
+      "crates/qemicore-scf/src/grad/autodiff/certified/tests.rs: the dense lowest eigenvalue on H2 and HeH+/6-31G and water/STO-3G against Richardson-extrapolated second central differences of the RHF energy of C exp(K), written from brute-force four-index sums over unscreened integrals (1e-7 Ha/rad^2 gate), and against a tightly converged Davidson solve on the same Hessian action (1e-8); water/6-31G* (19 AOs, 70 rotations) takes the tridiagonal eigensolver path inside a charged certificate reservation and agrees at 1e-8 with a Davidson Ritz value converged to residual 1e-6 on the same Hessian action, which it does not exceed, and at 1e-7 with the extrapolated second difference of the brute-force energy along that one mode, a single direction rather than a spectrum; sixteen He atoms in 6-31G (32 AOs, 32 shells, 256 rotations) run the SCF, the certificate and one of the 48 dual passes inside exactly 32 MiB, with the same two eigenvalue comparisons and the pass matching the analytic gradient component at 1e-8, the full 48-pass contraction at that size not being run; H2 at 2 Angstrom is spin-unstable yet certified, with its gradient matching reconverged central differences at 1e-6 Ha/Bohr; the N2/STO-3G core-guess saddle is refused with the measured negative eigenvalue while the uncertified proof returns a gradient; floors at or above the measured eigenvalue and non-finite, nonpositive or sub-threshold floors refuse; a full orbital space gives +infinity and a zero atomic gradient; water gradient bits equal the uncertified proof and are identical at 1/2/8 threads; exact and one-byte-short 32 MiB admission, caller-charged quota, rank/open-shell/domain refusals by code and field, and cancellation between Hessian columns reported from the Hessian stage; closed-form reflector spectra at 12 and 256 rotations with symmetry-defect, non-finite and shape refusals.",
+      "crates/qemicore-scf/src/rhf.rs: model_* regressions check empty-model all-electron agreement, effective-charge/valence bookkeeping, a one-orbital analytic energy, multicentre density trace/idempotency and energy, site/thread determinism, settings/spin/rank/nonconvergence/memory/cancellation refusals. Synthetic identities do not validate physical ECP parameters.",
+      "crates/qemicore-scf/src/grad/autodiff.rs: model_directional_* compares reconverged s/p/d energy differences at 1e-6 Ha/Bohr, ordinary analytic gradients at 1e-8, verifies Pulay is necessary, checks derivative-selected mesh consistency, translation/linearity/thread determinism and rank/input/memory/cancellation refusals. crates/qemicore-ints/src/autodiff.rs checks model versus all-electron contractions and explicit ion replacement, plus malformed override and unsafe kernel-range refusals.",
+      "crates/qemicore-scf/src/grad/autodiff.rs: model_gradient_* checks all Cartesian finite differences at 1e-6 Ha/Bohr, empty-model water analytic gradients at 1e-8, force signs, translation/torque, shared meshes, directional projections, exact thread reproducibility, stale component/energy refusals, later-component refinement failure and maximal retained workspace. crates/qemicore-ints/src/relativistic/semilocal.rs: fixed_mesh_directional_* pins seed-independent values, refinement orders and validation/local-bit preservation.",
+      "crates/qemicore-ints/src/relativistic/semilocal.rs: multiscale_* tests exponent-aware radial panels through spread 4096 against analytic one-centre/local blocks and a displaced s-projector closed form, coordinate finite differences, node budgets, old-domain rule bits and domain/refinement/memory/cancellation/thread guards. crates/qemicore-workflow/src/model_document.rs: multiscale_embedded_gradient_uses_versioned_native_algorithm exercises full model gradients in embedded JSON with a versioned numerical identity and recorded comparison orders. These are synthetic numerical checks, not physical ECP validation.",
+      "crates/qemicore-ints/src/relativistic/semilocal.rs: distant_* covers scaled separations through eight for exponent ratios at most 16, using native analytic s/p/d blocks, derivatives, closed-form displaced s projections on axes/rotations, domain boundaries, fixed-mesh continuity across comparison selection and seed/translation/refinement/resource/thread guards. model_document::distant_embedded_gradient_records_comparison_orders_and_native_identity checks full model-gradient JSON, versioned identity and both comparison orders in 128 MiB. No physical ECP validation is established.",
+      "crates/qemicore-ints/src/relativistic/semilocal.rs: combined_* covers simultaneous exponent ratios through 4096 and scaled separations through eight against native analytic s/p/d blocks and derivatives and doubly displaced s-projector closed forms, plus offsite p/d convergence against a separate 384-radial/64-polar mesh, including ratio transitions, fixed-mesh seed/translation/boundary checks and domain/resource/refinement/thread guards. Exponent-only inner panels and an infinite tail share 128/256 fine radial nodes; radial comparisons use 112/240 and distant multiscale polar comparisons 23/45. The maximal-layout test covers 256 radial nodes within existing reservations. model_document::combined_embedded_gradient_and_domain_failure_keep_versioned_identity checks full-gradient JSON, algorithm version 4, 128 MiB admission and a hash-correlated outside-domain refusal. These are bounded synthetic checks, not physical ECP validation.",
+      "crates/qemicore-scf/src/grad/autodiff/fitted/tests.rs: eight cases for the density-fitted AD gradient. Water/STO-3G and HeH+/6-31G with def2-universal-JKFIT against Richardson-extrapolated three-step reconverged central differences of the fitted RHF energy, every component inside a step-derived allowance below 1e-8 Ha/Bohr and, asserted beside it, within 1e-9 Ha/Bohr of them; water/6-31G*, whose oxygen carries a contracted Cartesian d shell, for the oxygen component along the symmetry axis against the same reconverged differences inside the same allowance; the result's energy is bitwise the fitted SCF energy, reconstructed by the contraction to 1e-11 Ha, and differs from the dense energy by less than the fit's heuristic budget, while the gradient differs from the dense AD gradient by an amount held inside 1.5e-5 to 3.5e-5 Ha/Bohr (2.35e-5 measured), a record of the size of the difference on this fixture and not evidence for either; zero net force (1e-9) and torque (1e-8), and covariance under a general rotation with a reconverged reference (1e-8), on water off the axes; identical bits at 1/2/8 workers on water/STO-3G; a naturally truncated metric (two protons 3.5e-4 Angstrom apart, 34 of 36 functions kept at full overlap rank, asserted) refused from the metric in the counts the reference's own report confirms, and a full-rank ill-conditioned one (3e-3 Angstrom) refused by the conditioning floor, each shown to precede the SCF by a triplet of the same geometry, which the SCF itself refuses and which gets the metric's refusal word for word; the post-SCF cross-check require_complete_fit on a report alone; overlap-projected, orbital-domain, open-shell, unknown-set and 576-function auxiliary refusals by code and field; cancellation, and a 2 MiB context refused with nothing left charged. The end-to-end reference is reconverged finite differences only; pure d orbital shells are not exercised at this layer. The contraction beneath it is tested in crates/qemicore-ints/src/autodiff/fitted/tests.rs against the dense contraction in the exact-fit limit and against a derivative taken through the metric solve.",
+      "crates/qemicore-scf/tests/stability_search.rs: the singlet, triplet, imaginary and imaginary-triplet classes of RHF references held to the lowest eigenvalue of the whole orbital Hessian, built from one product per unit rotation and diagonalized densely, within 1e-7 Ha, the driver's own report included: H2 at 2 Angstrom, where the triplet eigenvalue is negative (cc-pVTZ; dense, density-fitted and integral-direct), BH (cc-pVDZ; dense and fitted) and BeCl2 (cc-pVDZ, fitted, 589 rotations per class), whose analysis must converge inside the default forty iterations: with every guard held to the lowest root's tolerance an earlier form of the solve ran out of them on its triplet class."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None are wired up. GMTKN55, W4-11, MOR41 and ROST61 are not run in CI. Today the only reference comparisons are the published single-molecule values in tests/tests/golden*.rs."
+    },
+    "deviations": {
+      "not_yet": "No live CI feed exists yet - this field is meant to be pulled from CI rather than typed, and tools/manual-gen is still a scaffold. What can be said statically is that every golden test passes within a tolerance fixed before the comparison (1e-6 Ha for H2, 1e-4 Ha for the polyatomic four-decimal references); the actual deviations are not recorded anywhere a reader could inspect."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "No systematic comparison against PySCF, ORCA or Gaussian has been run. The oracles are offline by policy and only published values have been compared so far. Two settings are known in advance to be places where codes differ and results will not match to all digits: the default initial guess (SAD here, and the guess selects which SCF solution is found), and the linear-dependency threshold (1e-7 here), which changes the dimension of the variational space. A card that claimed agreement without having measured it would be exactly the kind of statement this section exists to prevent."
+  },
+  "claims": [
+    {
+      "field": "validity.domain",
+      "statement": "The fitted AD gradient refuses a truncated or ill-conditioned auxiliary metric before converging anything, converges a density-fitted reference over the named set, refuses an overlap-projected reference and a reference whose own report says its fit dropped a direction before contracting, and checks the reconstructed energy against the SCF's on every pass.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/grad/autodiff/fitted.rs",
+          "function": "gradient",
+          "literal": "fock: FockBuild::DensityFitted { auxiliary },"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/grad/autodiff/fitted.rs",
+          "function": "gradient",
+          "literal": "metric_floor(ctx, mol, &fitting_set)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/grad/autodiff/fitted.rs",
+          "function": "gradient",
+          "literal": "super::require_full_rank(&reference, basis)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/grad/autodiff/fitted.rs",
+          "function": "gradient",
+          "literal": "require_complete_fit(&fitting)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/grad/autodiff/fitted.rs",
+          "function": "require_complete_fit",
+          "literal": "fitting.naux != fitting.naux_offered"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/grad/autodiff/fitted.rs",
+          "function": "gradient",
+          "literal": "change > ENERGY_TOLERANCE"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/grad/autodiff/fitted.rs",
+          "literal": "pub const ENERGY_TOLERANCE: f64 = 1e-8;"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/grad/autodiff/fitted/tests.rs",
+          "literal": "fn fitted_ad_matches_reconverged_step_derived_differences_of_the_fitted_energy()"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/grad/autodiff/fitted/tests.rs",
+          "literal": "fn a_fit_that_dropped_a_metric_direction_is_refused_by_name()"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/grad/autodiff/fitted/tests.rs",
+          "literal": "fn a_d_carrying_basis_matches_reconverged_differences_on_the_heavy_atom()"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/grad/autodiff/fitted/tests.rs",
+          "literal": "assert!((1.5e-5..3.5e-5).contains(&change), \"{change:e}\");"
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "The certified AD gradient contracts nothing until the dense lowest orbital-Hessian eigenvalue has exceeded a caller-supplied floor that has no default, inside one 32 MiB caller-funded workspace over at most 256 rotations.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/grad/autodiff/certified.rs",
+          "function": "certify",
+          "literal": "spectrum.lowest <= floor"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/grad/autodiff/certified.rs",
+          "function": "gradient",
+          "literal": "let certificate = certify(&work, mol, basis, &mut reference, controls.floor)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/grad/autodiff/certified.rs",
+          "function": "gradient",
+          "literal": ".reserve_memory(WORKSPACE_BYTES)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/grad/autodiff/certified.rs",
+          "function": "dense_spectrum",
+          "literal": "linalg::eigh(&stage, &hessian)"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/grad/autodiff/certified.rs",
+          "literal": "pub const WORKSPACE_BYTES: u64 = 32 << 20;"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/grad/autodiff/certified.rs",
+          "literal": "pub const MAX_ROTATIONS: usize = 256;"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/grad/autodiff/certified.rs",
+          "literal": "pub const MIN_FLOOR: f64 = crate::stability::DEFAULT_THRESHOLD;"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-scf/src/grad/autodiff/certified.rs",
+          "literal": "impl Default for Controls"
+        }
+      ]
+    },
+    {
+      "field": "conventions.orbital_phase_and_ordering",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-tensor/src/linalg.rs",
+          "function": "jacobi",
+          "literal": "finalize("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-tensor/src/linalg.rs",
+          "function": "finalize_pairs",
+          "literal": "fix_phase("
+        }
+      ],
+      "statement": "Orbital column phases are canonicalized: the eigensolver fixes the sign of every eigenvector before returning it, so phase-dependent output is comparable between runs."
+    },
+    {
+      "field": "theory.equations",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-tensor/src/linalg.rs",
+          "literal": "x.set(row, col, vectors.get(row, i) * scale)"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-tensor/src/linalg.rs",
+          "literal": "Symmetric orthogonalizer"
+        }
+      ],
+      "statement": "The orbital space is built by canonical orthogonalization, X = U d^{-1/2}, not by Lowdin's symmetric form, so that dropping linear dependencies can make X rectangular."
+    },
+    {
+      "field": "theory.summary",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/rhf.rs",
+          "function": "iterate_operators",
+          "literal": "stall.observe("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/soscf.rs",
+          "function": "observe",
+          "literal": "will_miss_the_budget"
+        }
+      ],
+      "statement": "When DIIS stops improving its own best residual, or is projected not to reach the convergence threshold within the iteration budget, the driver switches to a trust-region Newton step rather than continuing to extrapolate."
+    },
+    {
+      "field": "parameters.second_order.projection_window",
+      "statement": "A run that is descending steadily but is projected not to reach the convergence threshold within its iteration budget hands over to the Newton path, without waiting to stall.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/soscf.rs",
+          "function": "observe",
+          "literal": "will_miss_the_budget"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/soscf.rs",
+          "function": "will_miss_the_budget",
+          "literal": "max_iterations"
+        }
+      ]
+    },
+    {
+      "field": "parameters",
+      "statement": "Every documented SCF default is settable from a job request and is resolved against the compiled value rather than a restated copy, so the run id records the setting that ran.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/settings.rs",
+          "function": "resolve_scf",
+          "literal": "ScfSettings::default()"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/settings.rs",
+          "function": "canonicalize",
+          "literal": "convergence: Some(scf.convergence)"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-workflow/src/settings.rs",
+          "literal": "1e-8"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/stability.rs",
+          "literal": "pub const FOLLOWED_ROOTS: usize = 4;"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/stability.rs",
+          "literal": "pub const SEED_COORDINATES: usize = 16;"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/stability.rs",
+          "literal": "pub const GUARD_TOLERANCE: f64 = 1e-3;"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/stability.rs",
+          "literal": "search.exhaustive = basis.len() == parameters;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/stability.rs",
+          "function": "starting_subspace",
+          "literal": "if dimension(diagonal) <= MAX_SUBSPACE {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/rhf.rs",
+          "function": "analyse_stability",
+          "literal": "search = search.and(mode.search);"
+        }
+      ],
+      "statement": "The stability solve follows four roots from the sixteen softest coordinates with guards at 1e-3 Ha, seeds every coordinate of a space of at most 48 parameters, calls a search exhaustive only when its subspace spans every rotation, and the report carries the record summed over the four classes."
+    }
+  ]
+}

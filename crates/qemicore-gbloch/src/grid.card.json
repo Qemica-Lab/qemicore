@@ -1,0 +1,184 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Atom-centred quadrature over one unit cell with an exactly local periodic partition of unity",
+    "aliases": [
+      "periodic Becke grid",
+      "cell quadrature for all-electron Gaussian densities",
+      "periodic atomic partition"
+    ],
+    "module_path": "qemicore_gbloch::grid",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A cell-periodic function is integrated over one cell by the atomic grids of the atoms of that cell, each the Mura-Knowles radial rule times the Gauss-Legendre product rule on the sphere of qemicore_dft, each point carrying the weight of its atom in a partition of unity over every atom of the crystal. The cell function of an atom is the product, over its neighbours within a fixed radius, of Becke's thrice-iterated polynomial in the hyperbolic coordinate, rescaled so that it reaches zero and one exactly at a half-width a = 0.64 of that coordinate, as in the scheme of Stratmann, Scuseria and Frisch. Because the factors are exactly one or zero outside the transition region, an atom's cell function vanishes beyond kappa rho from it and at any point only the atoms within kappa times the distance to the nearest atom have a non-zero one, with kappa = (1 + a)/(1 - a) and rho half the longest body diagonal of the cell. The normalisation is therefore a finite sum that leaves nothing out, the weights of all images sum to one to rounding, and no cutoff radius or weight threshold is applied. Points of exactly zero weight are not stored.",
+    "equations": [
+      {
+        "latex": "\\int_{\\text{cell}} f = \\sum_{A\\in\\text{cell}} \\int w_A(\\mathbf r) f(\\mathbf r)\\,d\\mathbf r,\\qquad w_A = P_A\\Big/\\sum_{B} P_B,\\quad B\\ \\text{over all atoms and images}",
+        "cites": "towler1996"
+      },
+      {
+        "latex": "P_B(\\mathbf r)=\\prod_{C:\\,R_{BC}\\le R_n} s(\\mu_{BC}),\\qquad \\mu_{BC}=\\frac{r_B-r_C}{R_{BC}},\\qquad s(\\mu)=\\tfrac12\\big[1-f(f(f(\\mu/a)))\\big],\\ f(t)=\\tfrac12(3t-t^3)",
+        "cites": "becke1988grid"
+      },
+      {
+        "latex": "s(\\mu)=1\\ (\\mu\\le -a),\\qquad s(\\mu)=0\\ (\\mu\\ge a),\\qquad a=0.64",
+        "cites": "stratmann1996"
+      },
+      {
+        "latex": "P_B(\\mathbf r)=0\\ \\text{if}\\ r_B\\ge\\kappa\\,r_{\\min}(\\mathbf r)\\ \\text{or}\\ r_B\\ge\\kappa\\rho,\\qquad \\kappa=\\frac{1+a}{1-a},\\qquad R_n=\\frac{2\\rho}{1-a}",
+        "cites": "stratmann1996"
+      },
+      {
+        "latex": "r_i=-\\alpha\\ln(1-x_i^3)",
+        "cites": "mura1996"
+      }
+    ],
+    "equation_source": "The decomposition of a cell integral into atomic integrals with a partition over all images is the construction of periodic Gaussian density-functional codes. The polynomial is Becke's; letting the cell function be exactly zero and one outside |mu| < a is the idea of Stratmann, Scuseria and Frisch, whose own seventh-degree polynomial is not used: Becke's composed polynomial in mu/a joins its end values with seven vanishing derivatives where theirs has three, and the radial rule converges visibly faster on it. The fourth equation, the locality statements and the neighbour radius R_n were derived here and are written out in the module documentation; the tests check them against a brute-force sum over every atom inside the support radius."
+  },
+  "citations": [
+    {
+      "key": "becke1988grid",
+      "reference": "A. D. Becke, \"A multicenter numerical integration scheme for polyatomic molecules\", J. Chem. Phys. 88, 2547 (1988).",
+      "covers": "The fuzzy-cell partition of space into atomic integrals and the iterated polynomial f(t) = (3t - t^3)/2 of the cell function."
+    },
+    {
+      "key": "stratmann1996",
+      "reference": "R. E. Stratmann, G. E. Scuseria and M. J. Frisch, \"Achieving linear scaling in exchange-correlation density functional quadratures\", Chem. Phys. Lett. 257, 213 (1996).",
+      "covers": "A cell function that is exactly zero and one outside a transition region of half-width a = 0.64 in the hyperbolic coordinate, without atomic size adjustment, and the resulting locality of the weights."
+    },
+    {
+      "key": "mura1996",
+      "reference": "M. E. Mura and P. J. Knowles, \"Improved radial grids for quadrature in molecular density-functional calculations\", J. Chem. Phys. 104, 9848 (1996).",
+      "covers": "The logarithmic radial mapping of the atomic grids, as implemented in qemicore_dft::grid::radial."
+    },
+    {
+      "key": "towler1996",
+      "reference": "M. D. Towler, A. Zupan and M. Causa, \"Density functional theory in periodic systems using local Gaussian basis sets\", Comput. Phys. Commun. 98, 181 (1996).",
+      "covers": "Numerical integration of exchange-correlation quantities of a crystal on atom-centred grids with atomic weights that account for the periodic images."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "TRANSITION",
+      "summary": "Half-width a of the transition region of the cell function in the coordinate mu.",
+      "default": "0.64",
+      "units": "dimensionless",
+      "allowed_range": "a constant of the module",
+      "effect": "A wider region is smoother and reaches further: kappa is 4.56 at 0.64 and 7 at 0.75, where the measured accuracy was the same and the cost four times higher.",
+      "code": {
+        "file": "crates/qemicore-gbloch/src/grid.rs",
+        "literal": "pub const TRANSITION: f64 = 0.64;"
+      }
+    },
+    {
+      "name": "MAX_GRID_POINTS",
+      "summary": "Most radial times angular points per cell, counted before the partition removes any.",
+      "default": "8_000_000",
+      "units": "count",
+      "allowed_range": "a constant of the module",
+      "effect": "A grid above it is refused before anything is built.",
+      "code": {
+        "file": "crates/qemicore-gbloch/src/grid.rs",
+        "literal": "pub const MAX_GRID_POINTS: usize = 8_000_000;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units: points in Bohr, weights in Bohr^3, energies in Hartree per unit cell.",
+    "signs": "Weights are positive. A point belongs to the atom whose grid it is on and is not folded into the cell.",
+    "orbital_phase_and_ordering": "Points are ordered by atom, then radial shell from the nucleus outward, then angular point in the order of the rule. A replicated grid orders the cells with the last index fastest, as the test fixtures replicate atoms.",
+    "normalization": "The weights of all atoms and images sum to one at every point, so the weights of a grid sum to the cell volume up to the quadrature error.",
+    "frozen_core": "Not applicable: a quadrature has no orbitals."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "No job reaches this crate yet: no JobSpec dispatches to it and no result document carries its numbers, so there is no result budget to emit a term into. The quadrature error is measured by qemicore_gbloch::rks on request and reported there.",
+    "estimation": "Nothing is estimated here. The partition is exact, so the only error is that of the radial and angular rules on the product of the integrand and the atomic weight, which is not bounded. Grid::reach and Grid::support report the largest radius of a kept point and the radius beyond which a weight is exactly zero."
+  },
+  "validity": {
+    "domain": [
+      "Fully periodic cells of the elements H to Kr, any lattice, up to eight million points per cell.",
+      "Integrands with the period of the cell; a replicated grid integrates functions with the period of a supercell."
+    ],
+    "limitations": [
+      "The radial shells per atom, the angular degree and the pruning are the caller's GridSettings of qemicore_dft and have no default here; the Kohn-Sham module chooses 75 shells at degree 59.",
+      "The quadrature error is not bounded and in a close-packed crystal falls slowly with the angular degree: measured on rock-salt LiH the PBE energy of a fixed density is off by 6.0e-5 Hartree at 60 shells and degree 29, 1.7e-5 at degree 41 and 2.9e-6 at 90 shells and degree 59, against degree 83.",
+      "Integrands with weight between the atoms are the weak case: the cell volume itself is integrated to 6e-5 at degree 29 and 4e-6 at degree 41 in the test cell.",
+      "No atomic size adjustment: the boundary between unlike atoms is at the midpoint.",
+      "The angular rule is fixed in space, so a rotated crystal is integrated with a different error; a translated one is not.",
+      "The angular rule is a Gauss-Legendre product rule, about one and a half times the points of a Lebedev rule of the same degree.",
+      "No derivative of the weights with respect to the nuclear positions: no forces."
+    ],
+    "failure_modes": [
+      "Two atoms at one position are refused; nothing else in a valid crystal makes the normalisation vanish, and a vanishing one is reported as an internal error, not skipped."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N_points N_near) cell-function evaluations, N_near the atoms within kappa times the nearest-atom distance of a point, after O(N_atoms N_neighbours log N_neighbours) for the sorted neighbour lists.",
+    "formal_memory": "O(N_atoms N_neighbours) for the lists, with N_neighbours the atoms within 5.6 rho of one atom, and 40 bytes per point.",
+    "measured": [
+      "Unoptimised debug build on a loaded machine: 31770 visited points of the three-atom triclinic test cell (1808 neighbours per atom) in under one second."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-gbloch/tests/grid.rs: at sixty points in the triclinic H2 + He cell the weight of every image of every atom, summed over all images with a non-zero cell function found by brute force within the support radius, is one to 6e-16, and each weight equals its cell function over the brute-force sum to 7e-16; 54 of the 60 points are shared between atoms.",
+      "crates/qemicore-gbloch/tests/grid.rs: the cell volume and the integral of a lattice sum of Gaussians, whose closed form is (pi/alpha)^(3/2), at angular degrees 17, 29 and 41: relative errors 7.5e-4, 6.2e-5 and 4.2e-6 for the volume, 3.5e-6, 9.7e-8 and 2.7e-8 for a compact Gaussian on an atom, 3.6e-4, 5.8e-5 and 1.5e-6 for a diffuse one, and 4.2e-4, 4.6e-4 and 1.2e-4 for one centred off every atom.",
+      "crates/qemicore-gbloch/tests/grid.rs: rock-salt LiH at 60 shells and degree 29: volume to 2.6e-4, Gaussians on Li and on H to 5e-7 and 3.6e-6; the replicated grid of a 2x1x3 supercell integrates a Gaussian with the period of the supercell; one, two and eight threads give the same bits; refusals for an element beyond Kr, an empty rule, the point ceiling, cancellation and memory.",
+      "crates/qemicore-gbloch/tests/ks_identities.rs: the electron count of a converged periodic Hartree-Fock density is recovered to 1.9e-4, 4.6e-5 and 4.0e-6 of four electrons at degrees 17, 29 and 41, and the quadrature of products of Bloch functions and of their gradients reproduces the analytic S(k) and T(k) to 4.2e-5 and 1.3e-5 at degree 29.",
+      "crates/qemicore-gbloch/tests/ks_invariants.rs: a translation of every atom by an incommensurate vector and another choice of cell vectors change a PBE energy by 4e-15 and 9e-16 Hartree; a rotation of the crystal changes it by 1.1e-4 at degree 17 and 1.5e-5 at degree 29."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for a cell quadrature; the references are closed forms."
+    },
+    "deviations": [
+      "With the seventh-degree polynomial of the original scheme of Stratmann and co-workers in place of the rescaled Becke polynomial, the PBE exchange-correlation energy of H2 in a 14 Bohr cell was off by 2.3e-6 Hartree at 60 radial shells and needed 150 to reach 1e-7; with the polynomial used here 60 shells give 1.1e-7. In the dense triclinic test cell the two differ by less than a factor of two."
+    ]
+  },
+  "reference_deviations": [
+    "Periodic Gaussian codes commonly use Becke's cell function on the whole interval with the atoms inside a cutoff radius, so that their weights sum to one up to a truncation. Here the cell function has compact support and the sum is exact.",
+    "The molecular grid of qemicore_dft uses Becke's partition with Bragg-Slater size adjustment; this one uses neither the unbounded cell function nor the adjustment, so the two quadratures of a molecule in a large cell agree only to their quadrature errors."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "A factor of the cell function is exactly one unless the neighbour is closer than two own-distances over one minus a, and the loop stops there.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-gbloch/src/grid.rs",
+          "function": "cell_function",
+          "literal": "if neighbour.distance * (1.0 - TRANSITION) >= 2.0 * own {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The normalisation runs over the atoms within kappa times the nearest-atom distance of the point.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-gbloch/src/grid.rs",
+          "function": "normalise",
+          "literal": "self.within(point, KAPPA * nearest * SLACK + 1e-12)?"
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "Elements beyond krypton are refused: the cell quadrature keeps the H-Kr range it was reviewed on (the molecular grid's ECP range is not inherited).",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-gbloch/src/grid.rs",
+          "literal": "pub const REVIEWED_ELEMENTS: std::ops::RangeInclusive<u32> = 1..=36;"
+        }
+      ]
+    }
+  ]
+}

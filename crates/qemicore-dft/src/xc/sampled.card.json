@@ -1,0 +1,209 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Representation-independent real and complex sampled XC quadrature",
+    "aliases": [
+      "sampled real-basis LDA/GGA integration",
+      "complex Hermitian LDA/GGA integration",
+      "fixed-rule real and complex analytic XC response",
+      "explicit real/complex sampled basis and quadrature XC directions"
+    ],
+    "module_path": "qemicore_dft::xc::sampled",
+    "entry_points": [
+      "Integrator"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Sample the shared real or native-complex Basis representation on supplied ordered points and retain values/Cartesian gradients with finite signed weights. The real route preserves the native borrowed two-pass kernel; both routes share pointwise functional/cutoff/spin validation. Complex densities use P=C C† with rho=sum P_mu,nu phi_mu conj(phi_nu), never phi† P phi. Complex potentials accumulate ordered upper-triangle entries, retain a real diagonal, and fill the lower triangle by conjugation. Real and complex specializations implement scalar-typed FockContribution for their respective native SCF drivers; no imaginary part is dropped. Explicit directional_response differentiates supplied sample values, spatial gradients and weights at fixed AO density: both the density/functional change and outer conjugate basis products contribute, and nonzero weight derivatives remain active at zero reference weight. Energy and potential derivatives retain their own output quota.",
+    "equations": [
+      {
+        "latex": "\\rho_\\sigma(r_p)=\\sum_{\\mu\\nu}P^\\sigma_{\\mu\\nu}\\phi_\\mu(r_p)\\phi_\\nu(r_p),\\qquad E_c=\\sum_p w_p e_c(\\rho_\\alpha,\\rho_\\beta,\\sigma)",
+        "cites": "kohn1965"
+      },
+      {
+        "latex": "V^\\sigma_{\\mu\\nu}=\\sum_p w_p\\left[v_{\\rho_\\sigma}\\phi_\\mu\\phi_\\nu+(2v_{\\sigma_{\\sigma\\sigma}}\\nabla\\rho_\\sigma+v_{\\sigma_{\\alpha\\beta}}\\nabla\\rho_{\\bar\\sigma})\\cdot\\nabla(\\phi_\\mu\\phi_\\nu)\\right]_p",
+        "cites": "pople1992"
+      },
+      {
+        "latex": "\\rho_\\sigma=\\sum_{\\mu\\nu}P^\\sigma_{\\mu\\nu}\\phi_\\mu\\phi_\\nu^*,\\quad P^\\sigma=C_\\sigma C_\\sigma^\\dagger,\\qquad \\delta E=\\operatorname{Re}\\operatorname{Tr}(V^\\sigma\\delta P^\\sigma)",
+        "cites": "qemicore_complex_density_contract"
+      },
+      {
+        "latex": "V^\\sigma_{\\mu\\nu}=\\sum_p w_p\\left[v_{\\rho_\\sigma}\\phi_\\mu^*\\phi_\\nu+(2v_{\\sigma_{\\sigma\\sigma}}\\nabla\\rho_\\sigma+v_{\\sigma_{\\alpha\\beta}}\\nabla\\rho_{\\bar\\sigma})\\cdot\\nabla(\\phi_\\mu^*\\phi_\\nu)\\right]_p",
+        "cites": "qemicore_complex_density_contract"
+      }
+    ],
+    "equation_source": "Existing native real finite-basis LDA/GGA quadrature equations, extracted without a change in arithmetic order. The new boundary supplies ordered tables and weights without molecular ownership or Gaussian assumptions. Original interface/resource composition only; no new functional, external implementation/data or runtime dependency. The complex extension follows the already documented native coefficient-density convention; it is original conjugate-product algebra, not imported implementation code. Fixed-rule response reuses Functional::linearize and the molecular product rule: delta(2 v_sigma_aa grad rho_a + v_sigma_ab grad rho_b) includes both coefficient changes and reference coefficients multiplying gradient changes, including uniform-density limits. Explicit sample directions use original conjugate/product-rule algebra and the shared checked Functional::linearize helper. No geometry derivative provider, basis Hessian, density relaxation or changing functional parameter is inferred."
+  },
+  "citations": [
+    {
+      "key": "kohn1965",
+      "reference": "W. Kohn and L. J. Sham, \"Self-Consistent Equations Including Exchange and Correlation Effects\", Phys. Rev. 140, A1133 (1965).",
+      "covers": "XC energy and its density derivative as a separate mean-field contribution."
+    },
+    {
+      "key": "pople1992",
+      "reference": "J. A. Pople, P. M. W. Gill and B. G. Johnson, \"Kohn-Sham density-functional theory within a finite basis set\", Chem. Phys. Lett. 199, 557 (1992).",
+      "covers": "Finite-basis energy and potential contractions including the GGA gradient terms; no source code is imported."
+    },
+    {
+      "key": "qemicore_complex_density_contract",
+      "reference": "Qemicore contributors, native coefficient-density field convention and complex sampled XC design note (2026-10-06).",
+      "covers": "The existing P=C C† convention, conjugated basis products, Hermitian directional energy derivative and original complex quadrature implementation."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "DENSITY_CUTOFF",
+      "summary": "Existing total sampled-density threshold below which no functional value is evaluated.",
+      "default": "1e-12",
+      "units": "electrons per cubic Bohr",
+      "allowed_range": "fixed native positive threshold",
+      "effect": "Retains the existing piecewise screening convention. Neither derivatives across the cutoff nor quadrature convergence are certified.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/mod.rs",
+        "literal": "pub const DENSITY_CUTOFF: f64 = 1e-12;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Coordinates and gradients in Bohr and inverse Bohr; supplied weights include the complete integration measure/Jacobian. Energy density integrates to Hartree.",
+    "signs": "Weights may be signed or zero; their order and signs are preserved. XC energy and potential are added, and exact exchange remains the separate SCF fraction.",
+    "orbital_phase_and_ordering": "Caller-declared shared basis ordering is retained. Real defaults preserve native arithmetic. Complex storage preserves both components and requires exactly Hermitian densities; potential covariance follows the same coefficient convention under unitary basis phases.",
+    "normalization": "Direct evaluate uses one density per spin; evaluate_closed accepts one spin's half-density for either scalar. Both scalar-typed FockContribution bridges halve a restricted total. No density/weight renormalization or conversion of complex states into real SCF occurs.",
+    "frozen_core": "No implicit frozen-core, core reconstruction or electron normalization is supplied."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric",
+      "method"
+    ],
+    "estimation": "The integrator reports integrated electron count, energy and potentials, not an error bound. Quadrature/domain error, functional approximation, energy/potential consistency and internal model validity remain unestimated; the contributed-SCF consumer explicitly omits these from a complete budget."
+  },
+  "validity": {
+    "domain": [
+      "Shared finite real or native-complex bases, finite ordered Cartesian samples and one finite signed weight per point. Empty point sets give zero integrals.",
+      "Finite square input densities. Real matrices may be nonsymmetric for element derivatives; complex matrices must be exactly Hermitian, including a real diagonal. Physical positivity remains caller-asserted.",
+      "Existing LDA/GGA/hybrid functionals or conforming custom implementations. Closed-shell evaluation requires exactly equal spin local derivatives and, for GGA, equal diagonal gradient derivatives at sampled closed-shell densities.",
+      "Fixed-rule analytic response additionally requires Functional::linearize, symmetric real or exactly Hermitian complex references and directions, and nonnegative sampled reference spin densities on active points. Directions can be signed. Closed-spin reference and response coefficients must agree exactly. The real specialization implements the existing FockResponse trait with identical one-spin inputs and scalar-sized admission; no complex-to-real bridge is implied.",
+      "Explicit sample directions require finite tangent tables in exactly the retained point/function order, GGA spatial-gradient tangents, finite complete weight derivatives and symmetric/Hermitian one-spin references. Active spin densities must be nonnegative. Closed channels require equal reference and derivative spin coefficients."
+    ],
+    "limitations": [
+      "The complex contribution connects to the native supplied-Hamiltonian SCF driver; the integrator itself does not solve SCF. Not shifted-Bloch/spinor/current-dependent DFT, a quadrature/geometry-derivative generator, periodic electronic engine, coupled-perturbed SCF solve or general job/cache adapter. Fixed-rule density response excludes basis/grid motion; separate explicit directional response consumes caller-supplied sample/weight tangents without generating them. Both exclude exact exchange; cutoff/endpoint differentiability is not promised.",
+      "Functional-owned persistent storage and input basis/points remain caller-accounted. Providers must account their additional live scratch against the sampling context; arbitrary allocations are not sandboxed.",
+      "Basis/Hamiltonian identity, spin-functional correctness, physical density validity and quadrature accuracy remain caller assertions. The electron-count diagnostic is not an energy error certificate.",
+      "Legacy molecular geometry and fixed-grid response retain their existing owner. Molecular and sampled response share unchanged pointwise product-rule algebra. Real/complex sampled tables share ownership and functional evaluation; complex contractions use an explicit conjugated assembly."
+    ],
+    "failure_modes": [
+      "Invalid metadata, point/weight layouts or density matrices are refused before evaluation; malformed samples and nonfinite sampled functional/output values fail numerically. Complex density Hermiticity violations are refused before contraction, without a tolerance or silent symmetrization.",
+      "Closed-spin derivative mismatch is refused instead of silently discarding one spin potential. Cancellation from either storage owner or evaluation caller propagates with no partial value.",
+      "Checked size/byte overflow and insufficient parent/sampling/evaluation capacity fail without leaking charges. Retained provider contexts retain their own funding."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Sampling cost is provider-specific; evaluation is O(points * functions^2), with deterministic disjoint parallel tasks.",
+    "formal_memory": "Retained scalar-sized values/optional three gradients plus real weights and 4096 bytes, at least one MiB. Construction separately admits table-size sampling plus explicit provider scratch. Evaluation admits point terms, two scalar task vectors per task, one/two scalar output matrices and a conservative scalar half-density matrix allowance. Native complex entries are 16 bytes rather than the real 8. Explicit directional response separately parent-funds lifetime-retained one/two scalar output matrices plus an energy scalar, and transient point terms plus two scalar rows per point task, each with a one-MiB floor. Borrowed reference/direction tables are caller-accounted.",
+    "measured": {
+      "not_yet": "No timing/scaling benchmark is claimed for this new ownership boundary; numerical worker identity is tested separately."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dft/tests/sampled_xc.rs: independent polynomial LDA/GGA integrals and every matrix-element derivative, closed/open spin factors, native Gaussian SVWN/PBE/PBE0 bits, non-Gaussian restricted/unrestricted SCF, signed/zero/empty rules, worker identity, malformed outputs, exact/short/occupied and multi-MiB admission, provider-context retention and cancellation.",
+      "Existing qemicore-dft units retain serial-oracle energy/potential comparisons and molecular value/response/geometry regressions through the extracted common kernel.",
+      "tests/tests/complex_xc.rs: independent Fourier energy and real/imaginary Hermitian directions, signed-rule interference sign, phase covariance, native plane-wave electron counts and uniform native LDA/GGA/hybrid operators, real-limit agreement, exact output Hermiticity, worker identity, empty rules, malformed inputs, multi-MiB quotas, provider-context ownership and cancellation.",
+      "crates/qemicore-dft/tests/sampled_xc/response.rs and tests/tests/complex_xc/response.rs: independent polynomial/Fourier Hessian actions, mixed reciprocity, two-step potential derivatives, molecular bit parity, phase covariance, real limit, uniform-density native GGA gradient response, signed/empty rules, exact quotas, worker identity, malformed kernels/densities and live cancellation.",
+      "crates/qemicore-dft/tests/sampled_xc/response/directional.rs, tests/tests/complex_xc/directional.rs and xc/geometry/tests.rs: independent polynomial/Fourier directional energy, displaced potentials, mixed derivatives, zero-weight activation, signed/empty rules, phase covariance, Hermiticity, native Gaussian geometry comparisons, resource ownership, scalar-sized quotes, malformed kernels/tables and cancellation.",
+      "crates/qemicore-dft/tests/sampled_xc/response/moving_metric.rs now feeds the actual sampled explicit potential derivative to supplied-operator CPKS, with independent transported-basis formulas and reconverged LDA/GGA RKS/UKS displacements.",
+      "Native GaussianDirection tables feed xc/geometry/tests.rs and agree with the independent molecular sampler for SVWN/PBE/PBE0. Native PlaneWaveDirection cell/point tables feed tests/tests/complex_xc/directional.rs, including an independent Fourier dilation identity and displaced LDA/GGA quadrature energies and potentials. These do not establish a complete force/stress driver."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No independent physical chemical or periodic benchmark is added by a representation interface. Existing molecular comparisons establish native numerical parity only."
+    },
+    "deviations": {
+      "not_yet": "No external-engine deviations or automated physical-accuracy feed are claimed."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "No external chemistry runtime is used. Independent polynomial oracles and existing native molecular paths are the numerical references."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Construction samples the shared basis, and evaluations use the common borrowed kernel.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/xc/sampled.rs",
+          "function": "sample",
+          "literal": "basis::evaluate(&sampling, basis, points, table_gradients)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/xc/sampled.rs",
+          "function": "run",
+          "literal": "self.kernel().quadrature(&work, densities)?"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "The new kernel enables checked functional/spin validation while the legacy molecular wrapper preserves existing semantics.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/xc/sampled.rs",
+          "literal": "checked: true,"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/xc.rs",
+          "literal": "checked: false,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/xc.rs",
+          "function": "functional_term",
+          "literal": "closed quadrature requires equal spin potentials"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "Persistent table ownership retains a parent-funded context.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/xc/sampled.rs",
+          "literal": "storage: Ctx,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/xc/sampled.rs",
+          "function": "sample",
+          "literal": ".reserve_memory(storage_bytes_for::<S>(n, points.len(), table_gradients)?)?"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The complex field uses P_mu,nu phi_mu conj(phi_nu), and lower potential entries are conjugates of the computed upper entries.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/xc/sampled/complex.rs",
+          "function": "complex_density",
+          "literal": "element * phi_nu.conj()"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/xc/sampled/complex.rs",
+          "function": "assemble_complex",
+          "literal": "data[mu * n + nu] = data[nu * n + mu].conj();"
+        }
+      ]
+    }
+  ]
+}

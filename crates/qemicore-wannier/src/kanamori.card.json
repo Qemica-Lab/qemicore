@@ -1,0 +1,216 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Exact diagonalisation of a multi-orbital Hubbard-Kanamori cluster in one particle-number sector",
+    "aliases": [
+      "Kanamori ED",
+      "multi-orbital Hubbard ED",
+      "Hubbard-Kanamori exact diagonalisation",
+      "U U' J cluster solver"
+    ],
+    "module_path": "qemicore_wannier::kanamori",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A cluster of sites with n orbitals each (global orbital p = site * n + a) carries on-site levels, hopping bonds between any two orbitals (matrix element -t), and on every site the Kanamori interaction U sum_a n_a,up n_a,down + U' sum_{a != b} n_a,up n_b,down + (U' - J) sum_{a < b, sigma} n_a,sigma n_b,sigma - J sum_{a != b} c_a,up^dagger c_a,down c_b,down^dagger c_b,up + J sum_{a != b} c_a,up^dagger c_a,down^dagger c_b,down c_b,up, with U, U' and J three independent inputs (U' = U - 2J is offered by a helper, never imposed). The full form keeps the spin-flip and pair-hopping terms; the density-density form drops them. Every term conserves N_up and N_down, so the Hamiltonian is applied on the fly in the sector of the shared Fock engine of qemicore_wannier::ed: the one-body and intra-orbital parts from per-spin hop tables, the inter-orbital density-density part from the popcounts of each site's strings, and the spin-flip and pair-hopping terms by acting with their four ladder operators on the joint string (all spin-up orbitals before all spin-down ones, Jordan-Wigner signs from the occupied modes passed) and locating the result by binary search; each term set is real and Hermitian, so the product is gathered row by row. The lowest eigenpair comes from fully reorthogonalised Lanczos (the deflated states and the Krylov basis removed together in each of two passes), degenerate partners by deflation, and manifold averages are formed of the spin-summed one-body density matrix, the expectation values of the operators multiplying U, U' and J (the Hellmann-Feynman derivatives), and S^2 = |S+ psi|^2 + Sz^2 + Sz by ladder operators. With one orbital per site the sector is built exactly as the one-band solver builds it and the energy is the same to the bit.",
+    "equations": [
+      {
+        "latex": "H_{\\rm int} = U\\sum_a n_{a\\uparrow}n_{a\\downarrow} + U'\\sum_{a\\neq b} n_{a\\uparrow}n_{b\\downarrow} + (U'-J)\\sum_{a<b,\\sigma} n_{a\\sigma}n_{b\\sigma} - J\\sum_{a\\neq b} c^\\dagger_{a\\uparrow}c_{a\\downarrow}c^\\dagger_{b\\downarrow}c_{b\\uparrow} + J\\sum_{a\\neq b} c^\\dagger_{a\\uparrow}c^\\dagger_{a\\downarrow}c_{b\\downarrow}c_{b\\uparrow}",
+        "cites": "kanamori1963"
+      },
+      {
+        "latex": "U' = U - 2J \\ \\text{(rotational invariance among degenerate orbitals; optional here)}",
+        "cites": "georges2013"
+      },
+      {
+        "latex": "\\frac{\\partial E}{\\partial \\lambda} = \\langle \\psi | \\frac{\\partial H}{\\partial \\lambda} | \\psi \\rangle",
+        "cites": "feynman1939"
+      },
+      {
+        "latex": "H V_m = V_m T_m + \\beta_m v_{m+1} e_m^T,\\quad \\|H\\psi - \\theta\\psi\\| = \\beta_m |y_m|",
+        "cites": "lanczos1950"
+      }
+    ],
+    "equation_source": "The interaction is Kanamori's (1963) in the form reviewed by Georges, de' Medici and Mravlje (2013), with one J in front of the Ising, spin-flip and pair-hopping terms as for real orbitals. The Hellmann-Feynman derivatives are expectation values of the operators that multiply each parameter, since H is linear in them. The sector application of the spin-flip and pair-hopping terms is this module's own construction, written from the operator definitions and checked against an independent dense whole-Fock-space diagonalisation in the tests."
+  },
+  "citations": [
+    {
+      "key": "kanamori1963",
+      "reference": "J. Kanamori, \"Electron Correlation and Ferromagnetism of Transition Metals\", Prog. Theor. Phys. 30, 275 (1963).",
+      "covers": "The multi-orbital on-site interaction with intra-orbital U, inter-orbital U' and exchange J."
+    },
+    {
+      "key": "georges2013",
+      "reference": "A. Georges, L. de' Medici and J. Mravlje, \"Strong Correlations from Hund's Coupling\", Annu. Rev. Condens. Matter Phys. 4, 137 (2013).",
+      "covers": "The Kanamori Hamiltonian written with density-density, spin-flip and pair-hopping terms, and the relation U' = U - 2J for rotational invariance; the atomic multiplets the tests check are derived from the Hamiltonian, not read from the review."
+    },
+    {
+      "key": "feynman1939",
+      "reference": "R. P. Feynman, \"Forces in molecules\", Phys. Rev. 56, 340 (1939).",
+      "covers": "The derivative of an eigenvalue as the expectation value of the derivative of the Hamiltonian."
+    },
+    {
+      "key": "lanczos1950",
+      "reference": "C. Lanczos, \"An iteration method for the solution of the eigenvalue problem of linear differential and integral operators\", J. Res. Natl. Bur. Stand. 45, 255 (1950).",
+      "covers": "The Krylov recurrence and the residual norm of a Ritz pair."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "maximum sector dimension",
+      "summary": "Largest number of states in the sector accepted (shared with the one-band solver); above it the run is refused before any allocation.",
+      "default": "250_000",
+      "units": "states",
+      "allowed_range": "1 to 250000",
+      "effect": "A single four-orbital site has at most 36 states per sector; two such sites at half filling 4900; sixteen orbitals at half filling would be about 1.65e9 and are refused.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/ed.rs",
+        "literal": "pub const MAX_DIMENSION: usize = 250_000;"
+      }
+    },
+    {
+      "name": "maximum orbitals",
+      "summary": "Orbitals in all (sites times orbitals per site) the Fock engine holds; more is refused as Unsupported.",
+      "default": "16",
+      "units": "orbitals",
+      "allowed_range": "1 to 16",
+      "effect": "Bit strings of one spin and the joint string of both fit their integer types with room to spare; a larger cluster needs a different engine.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/fock.rs",
+        "literal": "pub(crate) const MAX_ORBITALS: usize = 16;"
+      }
+    },
+    {
+      "name": "degeneracy tolerance",
+      "summary": "Eigenvalues within this much of the lowest, times the largest of 1 and every |level|, |t|, |U|, |U'|, |J|, form one ground manifold over which observables are averaged.",
+      "default": "1e-8",
+      "units": "relative to the energy scale",
+      "allowed_range": "positive",
+      "effect": "Larger values average over states that are only nearly degenerate; smaller ones can split an exact degeneracy blurred by rounding.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/ed.rs",
+        "literal": "pub const DEGENERACY_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "residual tolerance",
+      "summary": "A Lanczos run stops when the residual norm of its Ritz pair is at most this times max(1, |E|).",
+      "default": "1e-10",
+      "units": "relative to max(1, |E|)",
+      "allowed_range": "positive",
+      "effect": "Smaller values cost more Lanczos steps; the reported residual bounds the distance to an eigenvalue whatever the tolerance.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/fock.rs",
+        "literal": "pub(crate) const RESIDUAL_TOLERANCE: f64 = 1e-10;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies in the unit of the levels, hoppings, U, U' and J supplied; nothing is converted.",
+    "signs": "The hopping matrix element is -t. The spin-flip term enters with -J and the pair-hopping term with +J, so a positive J favours parallel spins on different orbitals (Hund's rule). U, U' and J may take any finite sign, so a finite-difference stencil may cross zero.",
+    "orbital_phase_and_ordering": "Orbital a of site s is the global orbital s * n + a, bit p of a spin string; all spin-up orbitals precede all spin-down ones in the fermionic order. Orbitals are taken real, which is what allows one J for exchange and pair hopping.",
+    "normalization": "Eigenvectors are normalised; manifold observables are equal-weight averages over an orthonormal basis of the degenerate ground manifold, which is basis independent. The density matrix is spin-summed; the Hellmann-Feynman derivatives are for the whole cluster.",
+    "frozen_core": "Not applicable: a model Hamiltonian with every orbital active."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "An exact solver of a model Hamiltonian; how far the model is from a material is the downfolding term (qemicore_resource::materials::downfolding), which differentiates this solver.",
+    "estimation": "The Lanczos residual norm is reported with the energy; it bounds the distance from the reported energy to an eigenvalue of H (the Weinstein bound)."
+  },
+  "validity": {
+    "domain": [
+      "Multi-orbital Hubbard-Kanamori clusters of at most 16 orbitals in all whose sector holds at most 250000 states, with real levels, hoppings, U, U' and J, in the full Kanamori form or density-density only."
+    ],
+    "limitations": [
+      "One U, U' and J for every site; no orbital-dependent U_ab or J_ab matrix and no inter-site interaction V.",
+      "Only the ground manifold of one (N_up, N_down) sector; no excited states or dynamical correlation functions.",
+      "Real orbitals and hoppings: no spin-orbit coupling or complex hopping.",
+      "The density-density form is not spin-rotation invariant, by construction; that is what it is."
+    ],
+    "failure_modes": [
+      "More than 16 orbitals in all or a sector above 250000 states returns Unsupported before any work.",
+      "Krylov storage above the memory budget returns MemoryExceeded.",
+      "A malformed model (no sites or orbitals, wrong level count, bad or repeated bond, nonfinite number) or a filling that does not fit returns InvalidInput.",
+      "A Lanczos run that does not converge within 600 steps or a ground manifold above 32 states returns Numeric."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(m * (D * (h + s * n^2) + m * D)) per Lanczos run with sector dimension D, hops per configuration h, s sites of n orbitals and m Krylov steps, times the manifold size plus one; the density matrix adds O(M^2 D) for M orbitals in all.",
+    "formal_memory": "O(m * D) for the Krylov vectors, admitted against the budget as (m + 3) * D * 8 bytes.",
+    "measured": {
+      "not_yet": "Not timed; the tests run sectors of at most 36 states and refuse a 4900-state sector on memory."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-wannier/tests/kanamori.rs: sector_ground_states_and_expectations_match_the_dense_fock_space. Two two-orbital sites with a crystal field and three kinds of hopping (full and density-density forms) and a three-orbital site with hybridisation, in four sectors, against a dense whole-Fock-space diagonalisation written in the test (modes interleaved by spin, every term built from its ladder operators): energies to 1e-10, degeneracies, the one-body energy and the U, U' and J expectation values to 1e-9, the dense matrix symmetric and block diagonal in (N_up, N_down), and E = sum K rho + U dE/dU + U' dE/dU' + J dE/dJ to 1e-9.",
+      "crates/qemicore-wannier/tests/kanamori.rs: atomic_multiplets_equal_their_closed_forms. Two electrons in two orbitals: triplet U' - J and singlets U' + J, U - J and U + J, each made the ground state with its S^2; three degenerate orbitals at U' = U - 2J: U - 3J (threefold in S_z = 0, S^2 = 2), U - J and U + 2J in the dense spectrum, and the quartet 3U - 9J with S^2 = 15/4; four orbitals at half filling: S = 2 at 6(U' - J).",
+      "crates/qemicore-wannier/tests/kanamori.rs: spin_and_orbital_symmetries_hold. Mirror sectors equal, S_z = 1 and S_z = 0 members of a triplet degenerate in the full form and not in the density-density form, orbital relabelling leaves the energy unchanged and permutes the density matrix, and at U' = U - 2J a hybridisation equals the rotated level splitting.",
+      "crates/qemicore-wannier/tests/kanamori.rs: one_orbital_per_site_is_the_one_band_solver (energies equal to the bit on three clusters), hopping_derivatives_are_minus_twice_the_bond_density (against a central difference), ceilings_memory_cancellation_and_malformed_models_are_refused.",
+      "crates/qemicore-wannier/src/fock.rs: the_inter_orbital_sector_matrix_is_symmetric, every sector of a two-site two-orbital model with hoppings."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published benchmark set is run; the references are closed-form atomic multiplets and an independent dense diagonalisation."
+    },
+    "deviations": {
+      "not_yet": "No comparison with an external multi-orbital solver has been made."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "No comparison with PySCF, ORCA or Gaussian applies to a lattice model; none was made with a lattice code."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The ground state comes from the shared Fock-space Lanczos engine with deflation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/kanamori.rs",
+          "function": "run",
+          "literal": "fock::ground_manifold_of("
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "S^2 is the squared norm of S+ psi plus Sz^2 + Sz.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/kanamori.rs",
+          "function": "run",
+          "literal": "spin += raised_norm(&op, sector, &state.vector) + sz * sz + sz;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The spin-flip term is applied with coupling -J and the pair-hopping term with +J.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/fock.rs",
+          "function": "exchange_terms",
+          "literal": "-m.j,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Deflated states and the Krylov basis are removed together in each reorthogonalisation pass.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/fock.rs",
+          "function": "lowest",
+          "literal": "orthogonalise_both(&mut w, deflate, &basis);"
+        }
+      ]
+    }
+  ]
+}

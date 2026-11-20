@@ -1,0 +1,32 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {"name": "Explicit internal-optimizer energy-resolution recovery", "aliases": ["bounded numerical uphill recovery"], "module_path": "qemicore_opt::internal::optimizer::resolution", "entry_points": ["run()"], "version_introduced": "0.1.0", "phase": 1},
+  "theory": {
+    "algorithm": "Reuse the fixed-chart native optimizer with an explicitly requested recovery policy. Ordinary non-increasing-energy trials retain strict acceptance. A positive observed energy change may be accepted only within a caller-declared energy window, when the attained chart step has a negative quadratic-model prediction within that same window and both freshly evaluated projected Cartesian force measures decrease by the requested factor. Bound the number of uphill acceptances. Retain the selected policy, count and observed cumulative/maximum uphill changes. All force/displacement convergence, held-target, callback and trust gates remain unchanged. Legacy optimizer, reset and ordinary-job defaults remain strict; relaxed scans opt in through a separate entry point and retain per-point evidence.",
+    "equations": [{"latex": "0<\\Delta E\\le\\epsilon,\\quad -\\epsilon\\le g_s^T\\Delta s+\\tfrac12\\Delta s^TH_s\\Delta s<0,\\quad f'_{\\max}\\le\\rho f_{\\max},\\quad f'_{\\mathrm{RMS}}\\le\\rho f_{\\mathrm{RMS}}", "cites": "qemicore_energy_resolution"}],
+    "equation_source": "Original explicit numerical-resolution acceptance policy, composed with existing native fixed-chart RFO/BFGS and held-coordinate projections. No external optimizer or source code is used."
+  },
+  "citations": [{"key": "qemicore_energy_resolution", "reference": "Qemicore explicit internal-optimizer energy-resolution derivation, 2026-10-01, internal/optimizer/resolution.rs.", "covers": "Original Apache-2.0 policy and evidence contract; no third-party code, dataset, dependency or runtime introduced. Source-use review is not universal patent clearance."}],
+  "parameters": [{"name": "MAX_CYCLES", "summary": "Existing trajectory ceiling also bounds uphill acceptances.", "default": "10_000", "units": "cycles", "allowed_range": "Compiled ceiling; explicit maximum_steps must also fit the requested optimizer cycle limit. Explicit energy_tolerance is positive finite with finite count-times-window; explicit force_ratio is strictly between zero and one. No default recovery policy.", "effect": "Bounds the number of uphill acceptances and cumulative allowance. Does not estimate the callback's unknown error.", "code": {"file": "crates/qemicore-opt/src/internal/optimizer.rs", "literal": "pub const MAX_CYCLES: usize = 10_000;"}}],
+  "conventions": {
+    "units": "Callback energy Hartree; gradients and projected force measures Hartree/Bohr. Existing mixed-unit internal chart and Cartesian Bohr displacement criteria unchanged.",
+    "signs": "Callback returns raw gradients, not negative forces. The model uses the attained chart displacement, not the unachieved requested direction.",
+    "orbital_phase_and_ordering": "No orbital input. Atom order and held-target semantics are inherited from the fixed-chart driver.",
+    "normalization": "Both maximum and RMS force reduction are mandatory. Held and rigid reaction forces are removed before these comparisons. No averaging of energy trials.",
+    "frozen_core": "Electronic model, electronic convergence and consistency remain callback responsibilities."
+  },
+  "error_term": {"budget_terms": [], "no_budget_term": "Caller-declared numerical-resolution policy is not a rigorous callback or physical error estimate.", "estimation": "Retain the exact policy and observed uphill count, sum and maximum; accepted cycle records retain individual signed changes."},
+  "validity": {
+    "domain": ["Existing bounded fixed-chart optimizer and independent held-coordinate domains with valid explicit policy and finite callbacks. Optional native relaxed-scan composition uses the same final independent energy/force audit."],
+    "limitations": ["Not a callback-error bound, monotone-energy guarantee, physical accuracy certificate, basin/minimum certificate or general noisy-gradient optimizer. No reset-driver or ordinary-job adoption. A biased or inconsistent callback may defeat local checks."],
+    "failure_modes": ["Larger observed changes, resolved/positive model predictions, insufficient projected force reduction or exhausted counts remain refusals; ordinary strict trials remain available. Existing callback, chart, memory and cancellation errors return no partial result."]
+  },
+  "scaling": {"formal_time": "Existing bounded optimizer with one additional attained-step quadratic and fresh projected-force calculation for eligible uphill trials.", "formal_memory": "Existing eight-MiB optimizer peak, with scalar retained evidence and bounded trial projection scratch. Relaxed scans retain small per-point scalar evidence within their existing four-MiB owner.", "measured": {"not_yet": "No production timing model."}},
+  "validation": {
+    "tests": ["Implementation and regressions written; final-source replay pending. Tests cover explicit control boundaries, observed/model/maximum/RMS gates, count exhaustion and evidence reconstruction, deterministic bounded energy perturbations versus strict refusal, fresh forces, memory and callback cancellation. Native RHF tests preserve strict 1e-12 point-1 refusal and compare full 19-point strict 1e-11 and opt-in 1e-12 rough-grid paths at unchanged force/displacement thresholds. No recovery success claimed before replay."],
+    "benchmark_sets": {"not_yet": "Original analytic surfaces and approximate native RHF fixture only."},
+    "deviations": {"not_yet": "No physical or arbitrary-seed robustness certificate."}
+  },
+  "reference_deviations": ["Qemicore-specific opt-in acceptance policy, not equivalence to an external optimizer."],
+  "claims": [{"field": "scaling.formal_memory", "statement": "Native optimizer reserves its existing bounded peak before callbacks.", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/internal/optimizer.rs", "function": "run_impl", "literal": "ctx.memory().check(WORKSPACE_BYTES)?"}]}]
+}

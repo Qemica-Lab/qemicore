@@ -1,0 +1,193 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Exact diagonalisation of a Hubbard cluster in one particle-number sector",
+    "aliases": [
+      "ED",
+      "Lanczos exact diagonalisation",
+      "sector Lanczos",
+      "Hubbard cluster ED"
+    ],
+    "module_path": "qemicore_wannier::ed",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The Hubbard Hamiltonian H = sum_sigma c_sigma^dagger K c_sigma + U sum_i n_i,up n_i,down of a finite cluster (K_ij = -t_ij on the listed bonds) is applied on the fly in the sector of fixed (N_up, N_down): basis states are pairs of bit strings, the index of (up, down) is a*n_down + b with a and b the positions of the strings among those of their popcount, and a same-spin hop c_i^dagger c_j carries the Jordan-Wigner sign of the occupied orbitals it passes (spin-down operators pass the whole up string, whose sign cancels in a hop). The lowest eigenpair is found by Lanczos with full reorthogonalisation twice per step, the lowest eigenvalue of the tridiagonal matrix by Sturm bisection and its eigenvector by inverse iteration with a pivoted tridiagonal solve; a run stops when the residual norm beta_m |y_m| is at most 1e-10 max(1, |E|), when the Krylov space is exhausted, or on breakdown, and a run reaching the Krylov ceiling unconverged is refused. Further eigenstates within 1e-8 times the energy scale are collected by deflated Lanczos runs started orthogonal to the states already found, and observables are averaged over that manifold with equal weights (the zero-temperature limit of the canonical ensemble). The double occupancy per site is the manifold average of the squared amplitudes on doubly occupied configurations; the kinetic energy is E - U sum_i <n_i,up n_i,down>.",
+    "equations": [
+      {
+        "latex": "H = -\\sum_{\\langle ij\\rangle\\sigma} t_{ij}\\,(c^\\dagger_{i\\sigma}c_{j\\sigma}+\\mathrm{h.c.}) + U\\sum_i n_{i\\uparrow}n_{i\\downarrow}",
+        "cites": "hubbard1963"
+      },
+      {
+        "latex": "H V_m = V_m T_m + \\beta_m v_{m+1} e_m^T,\\quad \\|H\\psi - \\theta\\psi\\| = \\beta_m |y_m|",
+        "cites": "lanczos1950"
+      }
+    ],
+    "equation_source": "The model is the Hubbard model as written by Hubbard (1963) restricted to a finite bond list; the Krylov recurrence and the residual identity are the Lanczos method (Lanczos 1950) in its textbook fully reorthogonalised form. The deflation for degenerate manifolds, the sector indexing and the sign rule are this module's own construction, written from the definitions and checked against an independent dense Fock-space diagonalisation in the tests."
+  },
+  "citations": [
+    {
+      "key": "hubbard1963",
+      "reference": "J. Hubbard, \"Electron correlations in narrow energy bands\", Proc. R. Soc. Lond. A 276, 238 (1963).",
+      "covers": "The Hubbard model Hamiltonian of the cluster."
+    },
+    {
+      "key": "lanczos1950",
+      "reference": "C. Lanczos, \"An iteration method for the solution of the eigenvalue problem of linear differential and integral operators\", J. Res. Natl. Bur. Stand. 45, 255 (1950).",
+      "covers": "The Krylov recurrence and the residual norm of a Ritz pair."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "maximum sector dimension",
+      "summary": "Largest number of states in the sector the method accepts; above it the run is refused before any allocation.",
+      "default": "250_000",
+      "units": "states",
+      "allowed_range": "1 to 250000",
+      "effect": "A higher ceiling admits larger clusters at a Krylov storage cost of (steps + 3) * dimension * 8 bytes, which is also admitted against the memory budget.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/ed.rs",
+        "literal": "pub const MAX_DIMENSION: usize = 250_000;"
+      }
+    },
+    {
+      "name": "degeneracy tolerance",
+      "summary": "Eigenvalues within this much of the lowest, times max(1, |t|, |U|), form one ground manifold over which observables are averaged.",
+      "default": "1e-8",
+      "units": "relative to the energy scale",
+      "allowed_range": "positive",
+      "effect": "Larger values average over near-degenerate states that are not degenerate; smaller values can split an exact degeneracy that rounding has blurred.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/ed.rs",
+        "literal": "pub const DEGENERACY_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "residual tolerance",
+      "summary": "A Lanczos run stops when the residual norm of its Ritz pair is at most this times max(1, |E|).",
+      "default": "1e-10",
+      "units": "relative to max(1, |E|)",
+      "allowed_range": "positive",
+      "effect": "Smaller values cost more Lanczos steps; the reported residual bounds the distance to an eigenvalue whatever the tolerance.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/fock.rs",
+        "literal": "pub(crate) const RESIDUAL_TOLERANCE: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "Krylov ceiling",
+      "summary": "Largest Krylov space one run builds; a run reaching it unconverged is refused.",
+      "default": "600",
+      "units": "vectors",
+      "allowed_range": "fixed",
+      "effect": "Raising it allows harder sectors at linear memory cost.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/fock.rs",
+        "literal": "pub(crate) const MAX_KRYLOV: usize = 600;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies in the unit of the hopping t and U supplied; nothing is converted. The double occupancy is dimensionless.",
+    "signs": "K_ij = -t_ij, so a positive t lowers the energy of the bonding combination. No chemical-potential term: the energy is the eigenvalue of H in the fixed sector.",
+    "orbital_phase_and_ordering": "Site p is bit p of a string; all spin-up orbitals precede all spin-down ones in the fermionic order, each in increasing p. The start vector is a deterministic hash of the index, so a run is a deterministic function of its input.",
+    "normalization": "Eigenvectors are normalised; observables of a degenerate manifold are equal-weight averages over an orthonormal basis of it, which is basis independent.",
+    "frozen_core": "Not applicable: a lattice model has no core orbitals; every site is active."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "An exact solver of a model Hamiltonian; the distance of the model from a material is the downfolding term of qemicore_wannier::model, not this method's.",
+    "estimation": "The Lanczos residual norm is reported with the energy; it bounds the distance from the reported energy to an eigenvalue of H (the Weinstein bound). It is a numerical diagnostic, not a statement about the model."
+  },
+  "validity": {
+    "domain": [
+      "Hubbard clusters of up to 16 sites whose sector holds at most 250000 states, at any filling, with real hoppings."
+    ],
+    "limitations": [
+      "Only the ground manifold of one sector; no excited states, no dynamical correlation functions, no spin projection beyond the S_z sector.",
+      "Uniform U on every site; longer-range interactions are not part of the cluster model.",
+      "Real hoppings only: no magnetic flux or twisted boundaries."
+    ],
+    "failure_modes": [
+      "A sector above the ceiling or more than 16 sites returns Unsupported before any work.",
+      "Krylov storage above the memory budget returns MemoryExceeded.",
+      "A Lanczos run that does not converge within 600 steps, or a ground manifold larger than 32 states, returns Numeric rather than a number."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(m * (D * h + m * D)) per run with sector dimension D, hops per configuration h and Krylov steps m (full reorthogonalisation dominates), times the manifold size plus one.",
+    "formal_memory": "O(m * D) for the Krylov vectors, admitted against the budget as (m + 3) * D * 8 bytes.",
+    "measured": {
+      "not_yet": "Not timed; the tests run sectors of at most 4900 states."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-wannier/src/ed.rs: the two-site dimer against E = (U - sqrt(U^2 + 16 t^2))/2 and its derivative for the double occupancy; free fermions on an open five-site chain against the filled levels -2 cos(k pi/6); the four-fold degenerate ground state of the half-filled four-site ring at U = 0.",
+      "crates/qemicore-wannier/tests/hubbard_ed.rs: three four-site clusters against a dense diagonalisation of the whole Fock space written independently in the test crate (interleaved spin order, no sectors, the dense eigensolver), energies and double occupancies; the ceiling, the memory budget, cancellation and malformed sectors refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published benchmark set is run; the references are closed forms and an independent dense diagonalisation."
+    },
+    "deviations": {
+      "not_yet": "No comparison with an external code has been made."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "No comparison with PySCF, ORCA or Gaussian applies to a lattice model; none was made with a lattice code either."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The ground state comes from the shared Fock-space Lanczos engine with deflation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/ed.rs",
+          "function": "run",
+          "literal": "fock::ground_manifold("
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The reported residual is the largest over the ground manifold.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/ed.rs",
+          "function": "run",
+          "literal": "residual = residual.max(state.residual);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The kinetic energy is the energy less the interaction energy.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/ed.rs",
+          "function": "run",
+          "literal": "kinetic: energy - potential,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Every Krylov vector is reorthogonalised against the whole basis.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/fock.rs",
+          "function": "lowest",
+          "literal": "orthogonalise_both(&mut w, deflate, &basis);"
+        }
+      ]
+    }
+  ]
+}

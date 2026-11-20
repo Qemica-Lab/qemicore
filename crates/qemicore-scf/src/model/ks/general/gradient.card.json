@@ -1,0 +1,64 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Stationary contributed valence gradients on the general ECP model",
+    "aliases": ["general-model KS gradient", "def2 ECP KS gradient"],
+    "module_path": "qemicore_scf::model::ks::general::gradient",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Differentiate the general-evaluator valence Hamiltonian along each of the 3N Cartesian directions (general::directional_terms, radial panels laid out at the undisplaced geometry). Converge one checked contributed restricted/unrestricted reference from the core guess on the first direction's terms; each component is P:dV_model/dR + dE_ion/dR from its direction plus, computed once (qemicore_scf::model::gradient::ordinary), the ordinary analytic kinetic, Coulomb and scaled same-spin exchange and Pulay (overlap) derivative contractions of qemicore_ints::gradient, with the same contribution object's fixed-density nuclear response added once. No dual-number envelope outside the ECP evaluator; the energy is reconstructed once from the reference's densities, model and contribution energy and must match the SCF within 1e-8 Ha. A direction whose accepted panels or value report differ from the first is refused as a mismatch.",
+    "equations": [
+      {"latex": "L=E_{ion}+\\operatorname{Tr}[P(T+V_{ECP})]+\\Gamma(a):ERI-\\operatorname{Tr}[WS]+E_c", "cites": "native_contributed_derivative"}
+    ],
+    "equation_source": "Original composition of the existing analytic derivative-integral contractions, the general directional terms and the checked contribution contract. No new density functional, external implementation, SCF iteration derivative or numerical difference is adopted."
+  },
+  "citations": [
+    {"key": "native_contributed_derivative", "reference": "Qemicore contributors, native hybrid model Lagrangian and stationary contributed ECP gradient decisions (2026-10-09).", "covers": "Original in-tree composition, caller obligations, Pulay and explicit contribution conventions; not a new physical functional or external source."}
+  ],
+  "parameters": [
+    {"name": "ks.model.scf.convergence", "summary": "Actual native stationarity threshold of the reference.", "default": "1e-11", "units": "atomic-unit matrix residual", "allowed_range": "1e-12 through 1e-10 inclusive", "effect": "Tightens stationarity without proving stability or an energy error bound.", "code": {"file": "crates/qemicore-scf/src/model/ks/general/gradient.rs", "literal": "ks.model.scf.convergence = 1e-11;"}},
+    {"name": "ks.model.scf.max_iterations", "summary": "Actual native SCF iteration cap.", "default": "256", "units": "iterations", "allowed_range": "1 through 256 inclusive", "effect": "Controls allowed work; no unconverged gradient is returned.", "code": {"file": "crates/qemicore-scf/src/model/ks/general/gradient.rs", "literal": "ks.model.scf.max_iterations = 256;"}},
+    {"name": "nuclear_workspace_bytes", "summary": "Isolated explicit nuclear-response callback quota.", "default": "1 << 20", "units": "bytes", "allowed_range": "finite checked u64 request with one-MiB floor", "effect": "Funds callback scratch and any escaped context; persistent inputs are additional.", "code": {"file": "crates/qemicore-scf/src/model/ks/general/gradient.rs", "literal": "nuclear_workspace_bytes: 1 << 20,"}}
+  ],
+  "conventions": {
+    "units": "Atomic units: energy in Ha, Cartesian gradients and forces in Ha/Bohr.",
+    "signs": "Gradient is dE/dR, force is its negative. Coulomb uses total density; only same-spin exchange is scaled. Contribution energy and explicit derivative enter once.",
+    "orbital_phase_and_ordering": "Actual checked KS spin frames and unshifted eigenvalues determine Pulay weights; full rank and occupied-frame density reconstruction are required.",
+    "normalization": "One-spin densities are passed to nuclear response even for restricted states.",
+    "frozen_core": "Physical atom identities and complete ECP core removal are preserved; ion repulsion uses effective charges. No core-density reconstruction."
+  },
+  "error_term": {
+    "budget_terms": ["numeric"],
+    "estimation": "Inherited KS stationarity is heuristic. Radial changes and the 1e-8 Ha energy reconstruction are consistency diagnostics, not bounds on physical gradient accuracy, functional/grid error or ECP transferability."
+  },
+  "validity": {
+    "domain": ["Every molecule the general evaluator and the native SCF admit: s-g shells (McMurchie-Davidson derivative kernels to l = 6), no atom or AO envelope; f-shell centres (Ag, Au, Ba) and molecules past 32 AOs included.", "Restricted or unrestricted valence occupations on a smooth stationary full-rank branch; core guess only."],
+    "limitations": ["Supplied contribution API only; the same object must preserve the functional/basis/grid identity and supply a correct explicit derivative.", "No Hessian, density relaxation beyond the stationary Lagrangian, spin-orbit, core correction or physical-accuracy certificate."],
+    "failure_modes": ["Loose stationarity, the valence guess, domain violations and byte overflow are refused before work; component mismatches, reference-identity and energy-reconstruction failures are refused without a partial vector.", "SCF nonconvergence, MEM_EXCEEDED and CANCELLED propagate; owners refund."]
+  },
+  "scaling": {
+    "formal_time": "One native SCF, 3N general directional assemblies (dual numbers in the ECP evaluator only), one pass of the analytic kinetic/overlap/two-electron derivative contractions, one dense J/K build for the energy reconstruction, and one evaluation of the contribution's nuclear response.",
+    "formal_memory": "The reference solve's quote, the larger of solver and one direction's dual workspace, 8 MiB reports, the retained reference and both callback quotas.",
+    "measured": {"not_yet": "No throughput benchmark has been performed for this adapter."}
+  },
+  "validation": {
+    "tests": ["crates/qemicore-scf/src/model/ks/general/tests.rs: with a zero contribution and full exact exchange the gradient of HI (def2-SVP) is the general RHF gradient within 1e-9 Ha/Bohr; the valence guess is refused by name.", "tests/tests/def2_ecp_ks_jobs.rs: HI (PBE, B3LYP), CsH (PBE) and SrH (UKS PBE) analytic gradients against PySCF 2.13's analytic gradients with grid response, recorded in the qemicore_dft::ecp::general::gradient card.", "tests/tests/def2_ecp_optimization.rs: f-shell AgH (PBE), AuH (B3LYP) and AgH+ (UKS B3LYP), recorded in the same card."],
+    "benchmark_sets": {"not_yet": "Tiny-system agreement with PySCF is not a physical accuracy benchmark."},
+    "deviations": {"not_yet": "No deviation benchmark against experiment or all-electron references has been measured."}
+  },
+  "reference_deviations": ["Original integration of existing Apache-2.0 native kernels; no external runtime, dataset or dependency."],
+  "claims": [
+    {"field": "theory.algorithm", "statement": "The general directional terms and the ordinary derivative integrals feed the stationary assembly and the contribution's response is added once.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/ks/general/gradient.rs", "function": "run", "literal": "let gradient = ordinary::gradient(ctx, mol, basis, sites, quadrature, |model| {"},
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/gradient/ordinary.rs", "function": "fixed_terms", "literal": "contribution.as_ref().map_or(0., |c| c.gradient[atom][axis])"},
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/ks/general/gradient.rs", "function": "run", "literal": "contributed(ctx, mol, state, contribution, plan.nuclear_bytes)"}
+    ]},
+    {"field": "validity.domain", "statement": "Gradients refuse coincident nuclei and the valence guess before any work.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/ks/general/gradient.rs", "function": "work_plan", "literal": "mol.nuclear_repulsion()?;"},
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/ks/general/gradient.rs", "function": "work_plan", "literal": "if settings.ks.model.guess != Guess::Core {"}
+    ]}
+  ]
+}

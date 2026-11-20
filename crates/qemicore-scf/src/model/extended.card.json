@@ -1,0 +1,306 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native extended-envelope HF models",
+    "aliases": [
+      "extended model RHF",
+      "extended model UHF",
+      "extended model ROHF"
+    ],
+    "module_path": "qemicore_scf::model::extended",
+    "entry_points": [
+      "run_rhf()",
+      "run_uhf()",
+      "run_rohf()",
+      "run_rohf_with_guess()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Assemble native extended-envelope local and semilocal model terms and reuse the existing supplied-Hamiltonian RHF/UHF/ROHF solvers; run_rhf_in_field, run_uhf_in_field and run_rohf_in_field first add a uniform field F to the model attraction (F.<mu|r|nu> from the coordinate origin) and to the ion repulsion (-sum_A Z_eff,A F.R_A) for finite-field properties, a zero field leaving the terms bitwise unchanged. Retain the explicit exponent-ratio and scaled-displacement envelope alongside each native result. Stationary directional derivatives solve the actual accepted derivative Hamiltonian; full gradients share one finest-mesh reference. Reuse existing kinetic/ERI, effective-ion, occupied-density, physical spin multiplier and Pulay contractions and consistency guards. Default jobs and older model APIs are unchanged. The separate stability::rhf, stability::uhf and stability::rohf native APIs examine one converged model reference after the fact. They reuse the complete model Hamiltonian the reference retained, so no radial quadrature is repeated, rebuild dense native ERIs and the Fock matrices from the returned densities, refuse when the rebuilt energy differs from the reference energy by more than 1e-8 Ha, and return the ordinary orbital-Hessian report through the same shared analyses as the X2C route: one lowest Davidson eigenvalue per examined rotation class (RHF real, spin, complex and spin-flip; UHF and ROHF real, complex and spin-flip). The model attraction is a fixed one-electron matrix, so the existing second-order probes apply unchanged. Only check mode is accepted; follow is refused by name and no instability is followed. Paired ECP-RHF/UHF/ROHF energy, dipole and quadrupole jobs reach it with engine.stability.mode=check and publish additive ecp.stability with ecp.stability_analyzed true; omitted, empty and off requests keep their canonical identity and results.",
+    "equations": [
+      {
+        "latex": "F_\\sigma=T+V_{\\mathrm{model}}+J(P_\\alpha+P_\\beta)-K(P_\\sigma)",
+        "cites": "pople1954"
+      }
+    ],
+    "equation_source": "Existing native spin-HF and ROHF equations with the complete model attraction and effective ion constant substituted before iteration, never by subtracting an all-electron energy. No external implementation or new parameter data is adopted."
+  },
+  "citations": [
+    {
+      "key": "pople1954",
+      "reference": "J. A. Pople and R. K. Nesbet, \"Self-Consistent Orbitals for Radicals\", J. Chem. Phys. 22, 571 (1954).",
+      "covers": "The unrestricted equations as implemented: independent orbital sets per spin, a shared Coulomb term, and per-spin exchange."
+    },
+    {
+      "key": "roothaan1960",
+      "reference": "C. C. J. Roothaan, \"Self-Consistent Field Theory for Open Shells of Electronic Systems\" (1960).",
+      "covers": "The single effective Fock operator for an open shell, its block structure, and the coupling blocks that define the ROHF stationary point."
+    },
+    {
+      "key": "davidson1973",
+      "reference": "E. R. Davidson, \"Spin-restricted open-shell self-consistent field theory\" (1973).",
+      "covers": "The alternative diagonal-block choice implemented as Convention::Davidson, and the fact that the conventions differ only in those blocks."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "scf.convergence",
+      "summary": "Inherited native stationarity residual threshold.",
+      "default": "1e-8",
+      "units": "atomic-unit matrix residual",
+      "allowed_range": "1e-12 through 1e-6 inclusive",
+      "effect": "Tightens stationarity but does not certify the energy error.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "convergence: 1e-8,"
+      }
+    },
+    {
+      "name": "scf.max_iterations",
+      "summary": "Inherited native outer iteration ceiling.",
+      "default": "60",
+      "units": "iterations",
+      "allowed_range": "1 through 256 inclusive",
+      "effect": "Allows more SCF work without certifying the root or stability.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "max_iterations: 60,"
+      }
+    },
+    {
+      "name": "scf.linear_dependency_threshold",
+      "summary": "Inherited absolute overlap eigenvalue cutoff.",
+      "default": "1e-7",
+      "units": "overlap eigenvalue",
+      "allowed_range": "1e-12 through 1e-4 inclusive",
+      "effect": "Changes retained rank, which must still fit valence occupation.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "linear_dependency_threshold: 1e-7,"
+      }
+    },
+    {
+      "name": "scf.diis_space",
+      "summary": "Inherited retained DIIS history length.",
+      "default": "8",
+      "units": "history vectors",
+      "allowed_range": "2 through 16 inclusive",
+      "effect": "Changes acceleration without changing the supplied Hamiltonian.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "diis_space: 8,"
+      }
+    },
+    {
+      "name": "envelope.exponent_ratio",
+      "summary": "Explicit numerical radial mesh coverage.",
+      "default": "1 << 20",
+      "units": "dimensionless",
+      "allowed_range": "1 through 1048576 inclusive",
+      "effect": "Changes admissible numerical domain and mesh, not physical accuracy.",
+      "code": {
+        "file": "crates/qemicore-ints/src/relativistic/semilocal/analytic/extended.rs",
+        "literal": "exponent_ratio: 1 << 20,"
+      }
+    },
+    {
+      "name": "envelope.scaled_displacement",
+      "summary": "Explicit numerical radial mesh coverage.",
+      "default": "512",
+      "units": "dimensionless",
+      "allowed_range": "1 through 4096 inclusive",
+      "effect": "Changes admissible numerical domain and mesh, not physical accuracy.",
+      "code": {
+        "file": "crates/qemicore-ints/src/relativistic/semilocal/analytic/extended.rs",
+        "literal": "scaled_displacement: 512,"
+      }
+    },
+    {
+      "name": "ks.response.symmetry_tolerance",
+      "summary": "Largest admitted asymmetry of an explicit contribution potential derivative in the Kohn-Sham nuclear response, and of its sum with the integral derivative, each as a fraction of the larger of its own largest element and the largest element of the reference spin Fock matrix.",
+      "default": "1e-12",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Separates quadrature rounding noise in elements that vanish by symmetry (measured at or below 4.1e-17 of the largest element of the Fock matrix, in the functional derivative and in the sum, over the probed H2, H2+, HeH+, Na and NaCl jobs) from an asymmetric derivative, which is refused. Not an accuracy bound.",
+      "code": {
+        "file": "crates/qemicore-scf/src/cphf/directional.rs",
+        "literal": "pub const SYMMETRY_TOLERANCE: f64 = 1e-12;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Native Gaussian AO matrices and energies are in atomic units. energy_ion reports effective-charge repulsion, not physical-Z nuclear repulsion.",
+    "signs": "Coulomb sees total valence density; exchange is same-spin only. Each occupied spin orbital contributes one electron.",
+    "orbital_phase_and_ordering": "The existing canonical orthogonalizer and native eigensolver determine ordering and phases. UHF uses coupled-spin DIIS. ROHF eigenvalues depend on the explicit diagonal-block convention and are not ionization energies.",
+    "normalization": "Native normalized contracted Cartesian/pure s/p/d Gaussians and metric-normalized spin orbitals. Energy references may be overlap-projected if all occupations fit.",
+    "frozen_core": "Physical atoms and molecular charge are unchanged. Complete supplied model cores are removed for valence bookkeeping; this is not a post-HF frozen-core approximation."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "Stationarity residual scales are Heuristic. Model quadrature and screening, basis/transferability/correlation and SCF root/global-minimum errors are explicitly omitted; neither the residual nor radial differences certify physical energy accuracy."
+  },
+  "validity": {
+    "domain": [
+      "Explicit extended analytic-angular domain: exponent spread up to 2^20 and scaled displacement up to 4096 (default 512), with remaining native at-most-32 atom/shell/AO and 12-primitive s/p/d limits unchanged. Declared envelopes are validated, never enlarged silently.",
+      "Positive valence occupation alpha>=beta fitting retained overlap rank, including closed shells, empty beta and fully polarized states. Core guesses by default, dense ERIs, zero field, no Newton rescue and no stability analysis inside the solve. Explicit run_rohf_with_guess accepts only finite square complete target-AO frames with full overlap rank and maximum C^T S C - I entry at most 1e-8. It retains an initial-frame fingerprint, does not repair/transport/reorder the input, and does not lock occupations or guarantee root following.",
+      "All six gradient::{rhf_directional, uhf_directional, rohf_directional, rhf, uhf, rohf} APIs retain the explicit envelope. Existing full-rank, stationarity, physical Pulay, exact Hamiltonian/value-report identity, occupied-density and 1e-8 Ha energy reconstruction gates remain. RHF derivatives use 1e-11 convergence and 200 iterations; spin derivatives use 1e-11 and 256. No SCF or mesh-selection differentiation.",
+      "stability::{rhf, uhf, rohf} accept a converged extended-envelope RHF/UHF/ROHF reference with its own molecule and basis, in check mode with a finite non-negative threshold, a positive finite Davidson tolerance and at least one iteration; a negative threshold is refused. The closed-shell call takes the settings the reference was solved with, of which only the overlap cutoff is read; spin references retain theirs. They reserve the 16 MiB solver class again after the SCF released it and release it on every return. Classes switched off are absent from the report rather than reported stable. On RHF, spin_flip without real is refused: the closed-shell spin-flip class is the imaginary triplet alone and answers the non-collinear question only together with the real triplet that real switches."
+    ],
+    "limitations": [
+      "The separate model::ks::response::hessian API adds MixedContribution with parent-funded workspace and fixed-density energy/first/second/mixed channels. An actual retained RKS/UKS reference combines 3N moving-metric first responses with hybrid mixed model integrals, actual contribution curvature and full physical Pulay response, without additional SCF or finite differences. Both ordered contribution/relaxation channels, exact model/value/first-report identity, 1e-8 energy/gradient reconstruction, retained raw reports, complete pre/live admission and cancellation are mandatory. Mixed callback consistency is an implementor obligation; no public KS frequency job, root continuity or physical accuracy is implied.",
+      "The separate model::ks::response::{work_plan, Reference} API owns one actual NuclearContribution for native valence RKS/UKS SCF, explicit nuclear energy/potential derivatives and density-kernel action. It retains one finest-mesh unscreened reference, full physical spin Focks, exact model/value-report identity, moving-metric CPKS and the derivative of W=sum_s P_s F_s P_s without further SCF. Preconstruction/live admission, isolated value/nuclear quotas and response output ownership are explicit. An explicit contribution potential derivative that is symmetric to 1e-12 of its own largest element is used bit for bit as returned; one that is not, because elements that vanish by the molecule's symmetry come out of a quadrature as rounding noise, is replaced by its symmetric part when its asymmetry is within 1e-12 of the largest element of the reference spin Fock matrix, and refused as INVALID_INPUT cphf.directional above that. The same rule is then applied to its sum with the integral derivative, which is the matrix the response solver measures against itself: where the two terms cancel the sum has the smaller largest element, and a term left as returned can leave a sum that is not symmetric to its own scale. A sum the solver would have accepted is not changed. No output records whether a symmetric part was taken. Smooth fixed-occupation full-rank branches and variationally consistent immutable contributions are required; names and numerical checks cannot certify arbitrary supplied callbacks. This first-response model layer alone does not supply a molecular functional/grid adapter, public frequency job or physical-accuracy claim.",
+      "The separate restricted_open::Reference::{hessian_work_plan, hessian} and restricted_open::hessian::work_plan APIs compose actual ROHF shared-frame response with fixed-density two-spin mixed model contractions. Both explicit conventions retain the full physical multiplier derivative, 3N first solves, both ordered relaxations and one mixed contraction per unordered pair without additional SCF. Native pre-SCF/live admission, all raw-report sizing, exact model/value/first identity and 1e-8 energy/gradient reconstruction gates apply. Output ownership and cancellation remain explicit. No public ROHF frequencies, KS Hessian or physical-accuracy claim is enabled.",
+      "The separate model::response::restricted_open::{work_plan, Reference} API converges actual native model ROHF with explicit Roothaan or Davidson convention, fixed finest mesh, positive alpha>=beta valence occupations, full rank, 1e-11 convergence, 256 iterations, 1e-10 overlap cutoff and DIIS 8. Supplied-model physical spin-Fock tangents feed shared-orbital CPHF. W=C sym(sum_s F_s,MO n_s) C^T and its full frame/MO-Fock derivative retain closed/open cross terms, without assuming independent-spin stationarity or substituting effective orbital energies. Native admission, exact model/value-report identity, shared stationarity, energy reconstruction, retained raw-report owners and cancellation guards apply. Response alone implies no ROHF Hessian/public frequency or KS adapter.",
+      "The separate restricted::Reference::{hessian_work_plan, hessian} and restricted::hessian::work_plan APIs compose actual RHF first response and mixed restricted model contractions with the physical PFP/2 derivative. Exactly 3N restricted solves and one mixed contraction per unordered pair reuse one finest-mesh reference. Pre-SCF/live admission, complete raw-report sizing and model/value/first identity guards are shared with UHF; both ordered relaxations and 1e-8 energy/gradient reconstruction gates are retained. All matrix/gradient/raw radial and response diagnostics remain attached to an owned result. Public RHF frequencies, ROHF/KS Hessians and physical validation are not enabled.",
+      "The separate model::response::restricted::{work_plan, Reference} API converges actual native RHF once, not a relabelled UHF state. Positive equal valence occupations, full rank, fixed finest mesh, 1e-11 convergence, 200 iterations, 1e-10 overlap cutoff and DIIS 8 are required. Supplied-model RHF tangents and restricted moving-metric CPHF retain spin-summed density/Fock/frame response and the full derivative of W=PFP/2. Exact model/value-report identity and AO/frame/energy guards apply; reference, explicit, relaxed and report owners stay charged until drop. This prerequisite does not enable RHF Hessians/public frequencies, ROHF/KS response or physical validation.",
+      "Standalone named ECP-RHF/UHF/ROHF frequency jobs compose their actual native response/Hessian with physical-mass vibration analysis. RHF keeps positive equal occupations, 200 iterations and native-paired-rhf-frequencies/1; UHF keeps 256 iterations and its existing identity. ROHF uses 256 iterations, native-paired-rohf-frequencies/1 and explicit Roothaan/Davidson canonical controls and actual reference_convention metadata. The separate ecp.frequencies result retains all raw evidence. Native family-specific planning and full cache replay, including family/convention separation, are mandatory. Explicit masses are required outside the existing table. No KS Hessian, numerical fallback, spectroscopy or physical-accuracy certification is enabled here. Thermochemistry is opt-in on a paired frequency job of any family: naming engine.thermo.temperature, pressure, entropy or a frequency scale evaluates the ordinary rigid-rotor/harmonic-oscillator kernel on the valence model's own harmonic wavenumbers, input geometry and physical plan masses (never effective ion charges; Fe has no default mass and none is guessed) and publishes the ordinary block as ecp.frequencies.thermochemistry, with the electronic term from the valence reference multiplicity only and explicit masses only in the block's masses_u; a wavenumber that is not strictly positive refuses it with ECP_THERMO_REFUSED and keeps the frequencies, as do positive finite conditions at which the kernel reports no finite correction, and masses_u alone requests none. A paired Cartesian optimization with engine.opt.verify=true runs one independent analytic frequency job at the exact final geometry after convergence and records it as ecp.optimization.verification; minimum_verified requires both references to pass the optimizer's full Cartesian force thresholds, energy/gradient agreement within 1e-7 Ha/2e-8 Ha per Bohr and strictly positive non-rigid wavenumbers, and otherwise warns with ECP_OPT_CHARACTER. An error or cancellation in the verifier fails the job and publishes none of the search it followed; an exhausted search keeps its history unverified. The verifier is the paired frequency route and inherits its refusals after the search has run, reported under ecp.engine.opt.verify; a molecule on a coordinate axis, or tilted off one by any amount that was tried (see the validation entry for ecp_frequency_jobs/ks.rs), under a gradient-corrected or hybrid functional is not one of them. The verifier's admission is quoted on the starting geometry and a larger final-geometry quote is refused by name. That is the X2C route's harmonic check on the valence model: not constrained-surface curvature, electronic stability or a minimum certificate. Omitted controls preserve previous identities.",
+      "The separate model::response::hessian::work_plan API quotes reference construction plus the complete Hessian before SCF. It shares retained-report sizing with the live-reference planner, counts every raw projector correction including zeros, and excludes local-only sites from radial reports. Planning reuses bounded local-operator validation without radial quadrature, ERI assembly or electronic solves. Only planning scratch must fit; the returned execution peak can exceed the available memory. This does not certify rank, convergence, stability or physical accuracy, or enable public frequency jobs.",
+      "The separate model::response::{work_plan, Reference} API reuses one finest-mesh full-rank unscreened valence UHF state for coupled moving-metric density/Fock/frame and physical PFP multiplier response. It fixes convergence at 1e-11, iterations at 256 and overlap cutoff at 1e-10; exact model/value-report identity and AO/frame/energy guards apply. Construction retains 16 MiB plus funded scratch; response retains separately charged explicit/coupled/driver owners. Directional response alone is not a Hessian, RHF/ROHF/KS adapter or public property job.",
+      "Reference::hessian and hessian_work_plan compose 3N native coupled responses with complete mixed model contractions on that same finest mesh, without further SCF or numerical electronic derivatives. Both ordered relaxations are evaluated before symmetrization. Exact model/value/first radial-report identity and 1e-8 energy/gradient reconstruction gates apply. Complete per-direction/per-pair raw radial reports are priced and retained, with 16 MiB compact direction scratch and the maximum response/mixed-kernel peak. Actual mixed tolerance, response residuals, asymmetry and translation diagnostics are reported, not certified physical bounds. This bounded Rust UHF Hessian does not enable other spin families, KS XC/grid curvature or public frequency/property jobs.",
+      "Explicit Rust energy and stationary first-derivative APIs. The separate qemicore_workflow::model::extended surface and analytic_angular_extended embedded model jobs adopt these gradients with recorded envelope provenance. No ordinary physical JobSpec dispatch or production ECP registration. Gradients require a smooth stationary branch and fixed full rank/mesh, without a stability certificate.",
+      "No general physical parameter/basis coverage, transferability, heavy-element accuracy, spin purity or global-minimum certificate. Ordinary all-electron property/gradient APIs cannot consume these distinct types. Licensed Fe/FeCl test fixtures exercise numerical identities, not public transition-metal support. A supplied guess does not prevent every possible SCF root switch; smooth-branch gradient assumptions remain explicit.",
+      "The stability report is curvature evidence about the returned valence determinant inside the model: the lowest orbital-Hessian eigenvalue of each examined class. It is not a ground-state, global-minimum, frozen-core or transferability certificate. Valence Kohn-Sham references are not analysed, ROHF never examines whether an unrestricted determinant lies lower, and an instability is reported without being followed: there is no follow mode, and only ROHF has an explicit initial-frame entry. A high-spin reference always has an exact spin-flip zero mode, and near-zero eigenvalues of other classes are reported as found, not interpreted. The RHF spin-flip class is the imaginary triplet, exactly half the complex eigenvalue; the non-collinear spectrum of a closed shell is the real and imaginary triplets together, so its lowest eigenvalue is the lower of spin and spin-flip. Classes are not normalized alike and one threshold is compared with all of them."
+    ],
+    "failure_modes": [
+      "INVALID_INPUT for domain/settings/valence/rank failures and inconsistent derivative density/orbital frames; projected derivative references are UNSUPPORTED. Radial nonconvergence and native numerical failures propagate.",
+      "SCF_NO_CONV at iteration exhaustion, MEM_EXCEEDED on admission and CANCELLED on cancellation; reservations release on every failed exit.",
+      "A Davidson solve that misses its tolerance without finding an eigenvalue below the threshold establishes neither stability nor an instability; jobs report status unconverged with SCF_STABILITY_UNCONVERGED rather than stable."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Native dense ERI setup and J/K contractions scale as O(n^4), with O(n^3) diagonalization; radial model assembly has its independently bounded native cost.",
+    "formal_memory": "Existing 16 MiB temporary solver admission and actual scalar-sized radial work. Spin states retain an 8 MiB owner through drop, and spin derivative reports an additional 8 MiB. RHF outputs preserve their caller-owned result contract. No partial gradient on failure.",
+    "measured": {
+      "not_yet": "No throughput or production transition-metal scaling benchmark has been performed for this adapter."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/x2c_ecp_thermo_jobs.rs: opt-in paired thermochemistry and optimization verification. NaCl ECP-RHF/LANL2DZ and the Na doublet atom against closed-form ideal-gas partition functions written out in SI units, to 2e-8 relative; hydrogen through LANL2DZ+6-31G, which replaces no core, against the ordinary RHF/6-31G route's thermochemistry, with the same field set and no masses_u in either block; the H2+ doublet through ECP-ROHF with analytic IR beside it and through ECP-UKS/LDA; refusal at an imaginary mode, at a 1e-300 K temperature and at a 1e-323 frequency scale with the plain job's harmonic block retained bit for bit, and, before any SCF, for Fe without an explicit mass; cancellation entering or leaving the correction publishes no frequencies. A verified NaCl search reports minimum_verified with its harmonic wavenumber within 0.05 cm-1 of sqrt(k/mu) from a central difference of two analytic bond forces; a search held at 2.8 Angstrom converges and must not verify (ECP_OPT_CHARACTER), and a composite hydrogen search held at 2.0 Angstrom reports a negative curvature within 0.1 cm-1 of the central difference of two analytic bond forces; an exhausted search carries no verification; cancellation entering, inside or leaving the verifier leaves no part of the search in the failed result or the store; ECP-UHF and ECP-ROHF searches of one-electron H2+ verify to one energy, bond and mode, on-axis ECP-RKS/LDA and ECP-UKS/LDA searches verify with their wavenumbers within 0.1 cm-1 of a central difference of analytic forces, a tilted coarse-grid ECP-RKS/PBE0 search takes the verdict an independent gradient job gives its full Cartesian force, and on-axis ECP-RKS/PBE and ECP-UKS/B3LYP searches, which the check refused while the paired Kohn-Sham Hessian measured a symmetry-vanishing functional derivative against itself, verify with their wavenumbers within 0.1 cm-1 of a central difference of analytic forces, leave the energy, search record and gradient of the unverified search unchanged, and are stored and replayed; on the composite hydrogen search the verified and unverified trajectories are identical, the verifier's wavenumber is that of a standalone frequency job at the final geometry, the final-geometry quote equals the standalone planner's quote at the starting geometry, a forged flag is replaced by native replay, every job runs under exactly its planned memory limit (which the verifier's admission raises; the paired correction's admission is checked as an addition to the native quote, the plan total being set by the cache-replay class) and bits are identical at 1/2/8 workers on the hydrogen jobs. Run ids and admission of checked-in paired requests are pinned from a binary built before the options.",
+      "tests/tests/x2c_ecp_stability_jobs.rs: opt-in orbital-Hessian evidence. The lowest eigenvalue of every examined class is compared with that of a dense Hessian built by Richardson-extrapolated central differences of a brute-force generalized-determinant energy (explicit four-index contractions, complex two-component orbitals, Taylor-series exponential; none of the engine's Fock builders, rotations or Hessian operators) to 2e-7: paired ECP-RHF NaH in all four classes, triplet NaH ECP-UHF/ROHF in all three and doublet NaHe ECP-UHF and both-convention ECP-ROHF in all three, with the semilocal projectors inside the Fock matrix. NaHe is the one paired fixture with closed, open and virtual orbitals together (closed-virtual spin-Fock difference 3e-3 Eh), but its lowest modes do not involve the shared-rotation curvature terms; those are resolved on the X2C and ordinary LiH+ fixtures, through the analysis both routes share and element by element on the operators themselves. On NaH the brute-force Hessian over the genuine spin-flip rotations must have the real- and imaginary-triplet spectra together as its spectrum, so the RHF spin-flip class (the imaginary triplet, half the complex eigenvalue) is tested as the half of the non-collinear answer it is. A stretched-H2 X2C-RHF saddle must be flagged in the spin class, with a lower brute-force unrestricted energy along the finite-difference eigenvector and the same eigenvalue from the collapsed UHF reference's real class. The paired route reproduces the ordinary RHF/UHF/ROHF reports on all-electron H2 where no potential is assigned, and one valence electron reaches the closed form 2(e1-e0) with an exact spin-flip zero mode. Jobs: absent/empty/off requests keep canonical identity and results, check materializes its controls, changes the id and leaves energy, iterations and residual bit-identical; evidence equals the native report; unconverged Davidson is reported unconverged; an unstable result carries no typed remediation, since the ordinary follow patch is refused here; follow, Kohn-Sham, gradient/optimize/frequencies/resource, follow-only controls, a non-finite or negative threshold, a non-positive tolerance, zero iterations, classes.real=false on UHF/ROHF and classes.real=false with spin_flip left on for RHF are refused by field; 1/2/8-worker bits; cache replay and memory admission. crates/qemicore-common report::markdown::scf_stability unit tests cover the report paragraph.",
+      "crates/qemicore-scf/tests/model_ks_response/hessian.rs and hessian_limits.rs: independent native gradient columns at two steps for nonlinear RKS/open/empty-beta UKS, actual paired models, all-electron and Cartesian/pure d domains; native HF limit, worker bits, exact/live/output and escaped callback budgets, malformed/nonfinite/reconstruction/cancellation failures.",
+      "crates/qemicore-scf/tests/model_ks_response.rs and model_ks_response/: independent two-step nonlinear-contribution native reconvergence of energy, spin density/Fock and physical Pulay response; paired/all-electron/s/p/d and HF limits; seed/metric/worker identities, no extra SCF, exact/short/live memory ownership and callback/metadata/cancellation refusals. model_ks_response/resolution.rs builds the cancelling case deterministically for RKS and UKS: a contribution derivative that cancels 29/30 of the explicit Fock derivative and carries noise at half the tolerance of its own largest element is left as returned, its sum is over three times the tolerance of its own scale and is handed on as exactly its symmetric part, and the relaxed density, Fock and weighted density agree within 1e-11 with the affine prediction from two noise-free solves that resolve nothing; noise at a thousand times the tolerance of the Fock matrix is refused under cphf.directional.",
+      "crates/qemicore-scf/tests/model_rohf_hessian.rs and model_rohf_hessian/: both-convention synthetic/paired full Cartesian and Cartesian/pure s/p/d curvature against native ROHF gradients at two steps; spin/all-electron/closed-shell limits, complete worker/raw-report bits and covariance; pre/live planning, raw-term boundaries, retained ownership, mixed failures and staged cancellation without new SCF.",
+      "crates/qemicore-scf/tests/model_restricted_hessian.rs and model_restricted_hessian/: every synthetic/paired NaH Cartesian column against native restricted gradients at two steps, Cartesian/pure s/p/d curvature, all-electron/closed-shell UHF/full-occupation limits, complete worker/report bits and rigid covariance, pre/live quote parity and raw-term boundaries, retained memory/refusals and staged cancellation without additional SCF.",
+      "crates/qemicore-scf/tests/model_restricted_response.rs and model_restricted_response/guards.rs: two-step native restricted reconvergence for density/Fock/Pulay/energy, paired NaH and Cartesian/pure s/p/d, all-electron/closed-shell UHF limits, metric/worker/seed invariants, memory and domain refusals, repeated directions without SCF and staged cancellation.",
+      "tests/tests/ecp_frequency_jobs.rs and ecp_frequency_jobs/: canonical controls and refusals, actual native RHF/UHF/ROHF paired Hessian/mode/report parity, mass scaling and atomic/light-only limits, complete memory ownership and staged cancellation, cache replay/tampering including cross-family/cross-convention payloads and missing/forged ROHF convention metadata, capabilities and reporting. ecp_frequency_jobs/ks.rs holds molecules on a coordinate axis under gradient-corrected and hybrid functionals: ECP-RKS (PBE, B3LYP, BLYP) on HeH+ and ECP-UKS (PBE, B3LYP, PBE0) on the HeH doublet, every Cartesian Hessian entry within 4e-6 Ha/Bohr^2 of the central difference of independent analytic gradient jobs at 1e-3 and 5e-4 Bohr and within 1e-7 of their Richardson extrapolation, and the wavenumber within 0.05 cm-1 of sqrt(k/mu) from the differenced bond force, with identical bits at 1/2/8 workers; ECP-RKS/PBE NaH along the axis, whose valence p shell leaves real elements beside the symmetry zeros, held the same way in the two columns of the hydrogen; H2 (ECP-RKS/PBE, B3LYP) and H2+ (ECP-UKS/PBE0) tilted off the axis by whole decades from 1e-4 to 1e-14 Angstrom, and H2 under PBE and B3LYP at 24 tilts in 6% steps from 1e-6 Angstrom and at the six tilts between 1.34e-6 and 1.90e-6 Angstrom that were refused under cphf.open_shell while only the functional term was resolved and not its sum with the integral derivative, all within 1.5 times the square law set at 1e-3 Angstrom plus 1e-7 cm-1 of the on-axis wavenumber; and one molecule along z and along a general direction agrees within 2 cm-1 and 1e-5 Ha at the default grid, the difference falling from the 12-point to the 40-point to the default grid, which is the quadrature's rotational variance and not a property of the Hessian.",
+      "crates/qemicore-scf/tests/model_rohf_response.rs and model_rohf_response/: actual shared-orbital response at both conventions, two-step spin-density/Fock/shared-Pulay/energy reconvergence, metric and spin/all-electron/paired/s/p/d limits, complete worker bits, memory/planning and staged cancellation without new SCF.",
+      "crates/qemicore-scf/tests/model_hessian/planning.rs: pre/post-SCF quote identity, complete execution under the preflight quote, zero-term/local-only report topology, 32-AO rank-deficient planning without electronic work, live/ancestor scratch refunds, invalid controls/sites/occupations and cancellation.",
+      "crates/qemicore-scf/tests/model_hessian.rs and model_hessian/guards.rs: complete synthetic and paired NaH Hessian columns versus native gradients at two steps, Cartesian/pure s/p/d directional curvature, spin/all-electron/rotation/translation/worker limits, retained reports and memory, no extra SCF, mixed refinement failures and staged cancellation.",
+      "crates/qemicore-scf/tests/model_response.rs and model_response/guards.rs: two-step native reconvergence of density/Fock/Pulay/energy, paired NaH data, moving-metric identities, all-electron/spin limits, seed/worker invariants, reference/output memory, refusals, no repeated SCF and cancellation.",
+      "crates/qemicore-scf/src/model/extended/tests.rs: enlarged-domain Hamiltonian/valence parity, spin limits, two-step energy differences, Cartesian/pure s/p/d Pulay sensitivity, worker/site identities, controls/rank/admission/cancellation and forged-reference refusals.",
+      "crates/qemicore-scf/tests/extended_model.rs: public native atomic energy/translation limits.",
+      "crates/qemicore-scf/tests/lanl2dz_fe_model.rs and its modules: licensed Fe/FeCl spin energy reconstruction, stationary gradients, explicit initial-orbital validation/provenance, nearby same-solution reconvergence and worker/resource/refusal checks.",
+      "crates/qemicore-scf/src/cphf/directional/tests.rs: the symmetry criterion against the definition max|M_ij-M_ji|/max|M_kl| computed in the test. Noise of up to 64 units in the last place in symmetry-zero pairs of an otherwise symmetric matrix is admitted at every overall magnitude and such a metric derivative is solved to the reconverged finite-difference density of the clean one; an asymmetry of 1e-9 or 1e-11 of the largest element is refused in a symmetry-zero element, a small element and the largest, and 1e-13 is admitted in all three; a derivative that is noise in every element, or real only at 1e-9 or 1e-6 with that noise on it, is refused against itself and taken as exactly (M+M^T)/2 against a resolution of 0.34, an own-scale-symmetric matrix is left bit for bit at any resolution, an asymmetry above 1e-12 of both is refused with the matrix unchanged and in words that name a Fock derivative, and a vanishing explicit derivative so resolved gives a response below 1e-15; a term symmetric to its own scale added to a cancelling symmetric one leaves a sum that the solver refuses (cphf.open_shell) as assembled and, resolved, solves to the reconverged finite-difference density of the net perturbation within 2e-7 at two steps.",
+      "tests/tests/lanl2dz_correlation.rs and tests/tests/ecp_multireference.rs: since 2026-10-27 the paired ECP-RHF/UHF/ROHF references are correlated by the all-electron MP2, CCSD(T), CASCI, CASSCF, NEVPT2 and CASPT2 code over the kinetic-plus-retained-model-attraction one-electron operator and dense native integrals (crates/qemicore-workflow/src/ecp/correlation.rs, ecp/multireference.rs): MP2 and CCSD(T) of NaCl, Cl2, HCl and Fe3+ within 5.5e-10 Eh of PySCF 2.13 and CASCI/CASSCF/NEVPT2 of NaH within 1.8e-9 Eh above each code's reference (tests/fixtures/ecp-mr). The NaH reference itself differs from PySCF's by 7.6e-9 Eh (the refined sodium projector integrals over the hydrogen 6-31G functions); NaCl, Cl2 and HCl agree to 1e-13."
+    ],
+    "benchmark_sets": {
+      "not_yet": "Synthetic numerical identities are not physical accuracy or transferability benchmarks; production parameter-pair validation remains open."
+    },
+    "deviations": {
+      "not_yet": "No independent production-ECP deviation benchmark has been measured."
+    }
+  },
+  "reference_deviations": [
+    "Original integration of previously reviewed Apache-2.0 native solvers and Gaussian/quadrature code, retaining notice obligations. No new external implementation, dataset, chemistry runtime or dependency. This is not universal patent clearance."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Extended energies reuse native solvers with actual extended terms.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/model/extended.rs",
+          "function": "run_rhf_in_field",
+          "literal": "analytic_model::solve("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/model/extended.rs",
+          "function": "run_uhf_in_field",
+          "literal": "super::solve_uhf("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/model/extended.rs",
+          "function": "run_rohf_in_field",
+          "literal": "super::solve_rohf("
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/grad/autodiff/analytic_model.rs",
+          "literal": "analytic::extended::directional_terms_on_finest_mesh("
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "Residual scales are heuristic and unbounded errors are explicitly omitted from certification.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/model.rs",
+          "function": "honest_budget",
+          "literal": "ConfidenceBasis::Heuristic"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/model.rs",
+          "function": "honest_budget",
+          "literal": "budget.omitted.extend("
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "Stationary model derivatives use native spin-general contraction and the physical shared-orbital ROHF multiplier, not effective orbital energies.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/model/gradient/contraction.rs",
+          "function": "contract",
+          "literal": "qemicore_ints::autodiff::uhf_model_lagrangian("
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/model/gradient/contraction.rs",
+          "literal": "crate::cphf::directional::restricted_open::molecular::shared_multiplier("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/model/gradient.rs",
+          "function": "gradient",
+          "literal": "assembly.directional(ctx, mol, basis, sites, &direction, true)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The opt-in stability analysis prepares the retained model Hamiltonian and hands it to the analyses shared with the X2C route, which are the ordinary drivers' own.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/model/extended/stability.rs",
+          "function": "prepare",
+          "literal": "prepare_model(ctx, mol, basis, crate::model::scf_settings(settings), model)"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/model/extended/stability.rs",
+          "literal": "x2c::stability::{closed, restricted_open, unrestricted, validate},"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/stability.rs",
+          "function": "closed",
+          "literal": "crate::rhf::analyse_stability("
+        }
+      ]
+    }
+  ]
+}

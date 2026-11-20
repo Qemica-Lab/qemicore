@@ -1,0 +1,183 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Wannier interpolation and the real-space tight-binding Hamiltonian",
+    "aliases": [
+      "H(R)",
+      "tight-binding model",
+      "band interpolation",
+      "hr.dat"
+    ],
+    "module_path": "qemicore_wannier::interpolate",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The Hamiltonian is rotated into the Wannier gauge at every mesh point, H^W(k) = V(k)^dagger eps(k) V(k), and transformed to real space, H_ij(R) = (1/N) sum_k exp(-ik.R) H^W_ij(k), for the lattice vectors R of the Wigner-Seitz cell of the supercell lattice: every R at least as close to the origin as any of its supercell images, found by a search over three supercell translations per side, with a vector on the boundary appearing once per equivalent image and carrying that count as its degeneracy. The weights 1/n_R must sum to the number of mesh points or the construction fails. `hamiltonian` and `bands` evaluate H^W(k) = sum_R exp(ik.R) H(R)/n_R at any k and diagonalise it. The largest |H_ij(R)| at every distance is tabulated as the measured decay, and the largest violation of H_ij(R) = H_ji(-R)* is returned. The model is a typed struct that serialises to JSON; `to_hr_dat` writes the same numbers in the `_hr.dat` text layout in electron-volts.",
+    "equations": [
+      {
+        "latex": "H_{ij}(R)=\\langle w_{i,0}|H|w_{j,R}\\rangle=\\frac1N\\sum_k e^{-ik\\cdot R}\\big[V^\\dagger(k)\\,\\varepsilon(k)\\,V(k)\\big]_{ij}",
+        "cites": "marzari1997"
+      },
+      {
+        "latex": "H^{W}(k)=\\sum_{R}\\frac{e^{ik\\cdot R}}{n_R}H(R)",
+        "cites": "yates2007"
+      }
+    ],
+    "equation_source": "Real-space Hamiltonian in the Wannier basis: Marzari and Vanderbilt (1997). The Wigner-Seitz supercell with degeneracy weights and interpolation from it: Yates, Wang, Vanderbilt and Souza (2007), section III. The `_hr.dat` layout is that of wannier90 (Mostofi et al. 2008)."
+  },
+  "citations": [
+    {
+      "key": "marzari1997",
+      "reference": "N. Marzari and D. Vanderbilt, \"Maximally localized generalized Wannier functions for composite energy bands\", Phys. Rev. B 56, 12847 (1997).",
+      "covers": "The spread functional and its decomposition, the finite-difference formulas with their completeness condition (Appendix B), and the gradient of the spread with respect to the gauge."
+    },
+    {
+      "key": "yates2007",
+      "reference": "J. R. Yates, X. Wang, D. Vanderbilt and I. Souza, \"Spectral and Fermi surface properties from Wannier interpolation\", Phys. Rev. B 75, 195121 (2007).",
+      "covers": "The real-space Hamiltonian on the Wigner-Seitz supercell with degeneracy weights and band interpolation from it."
+    },
+    {
+      "key": "marzari2012",
+      "reference": "N. Marzari, A. A. Mostofi, J. R. Yates, I. Souza and D. Vanderbilt, \"Maximally localized Wannier functions: Theory and applications\", Rev. Mod. Phys. 84, 1419 (2012).",
+      "covers": "Review of the method, its conventions and Wannier interpolation."
+    },
+    {
+      "key": "mostofi2008",
+      "reference": "A. A. Mostofi, J. R. Yates, Y.-S. Lee, I. Souza, D. Vanderbilt and N. Marzari, \"wannier90: A tool for obtaining maximally-localised Wannier functions\", Comput. Phys. Commun. 178, 685 (2008).",
+      "covers": "The reference implementation whose conventions and file layouts the field uses; no code of it is used here."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "search",
+      "summary": "Supercell translations searched on each side of a lattice vector when its nearest images are found.",
+      "default": "3",
+      "units": "supercell translations",
+      "allowed_range": "Fixed.",
+      "effect": "A supercell so skewed that a nearest image lies at the edge of the search is refused.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/interpolate.rs",
+        "literal": "const SEARCH: i32 = 3;"
+      }
+    },
+    {
+      "name": "schema",
+      "summary": "Schema identifier carried by the serialised model and required on reading.",
+      "default": "qemicore.tight-binding/1",
+      "units": "string",
+      "allowed_range": "Fixed.",
+      "effect": "A model with another identifier is refused by `from_json`.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/interpolate.rs",
+        "literal": "pub const SCHEMA: &str = \"qemicore.tight-binding/1\";"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: energies in Hartree, lengths in Bohr, wavevectors in inverse Bohr, spreads in Bohr squared. k points are reciprocal fractional coordinates; a mesh of N1 x N2 x N3 holds k = (i/N1, j/N2, l/N3) at index (i N2 + j) N3 + l. The `_hr.dat` export alone is in electron-volts.",
+    "signs": "H_ij(R) couples function i in the home cell to function j in cell R, so H(k) = sum_R exp(+ik.R) H(R)/n_R and H_ij(R) = H_ji(-R)*.",
+    "orbital_phase_and_ordering": "Functions are in the order of the gauge. Lattice vectors are by increasing length, then lexicographic. In `_hr.dat` the row index runs fastest, indices start at one.",
+    "normalization": "Degeneracy weights 1/n_R sum to the number of mesh points. Hoppings are stored unweighted; the weight is applied on interpolation.",
+    "frozen_core": "Not applicable in the molecular sense: the states come from norm-conserving pseudopotentials, so only the valence electrons the pseudopotential declares exist here; no orbital is frozen by this module."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The interpolation error is a component of the downfolding error; this module returns the model and its measured decay, and `qemicore_wannier::model` measures the error against first-principles bands and types it.",
+    "estimation": "Returned: the largest |H(R)| at every distance and the hermiticity defect. At mesh points the interpolation reproduces the subspace eigenvalues to rounding; between them no error is estimated here."
+  },
+  "validity": {
+    "domain": [
+      "Any gauge over a Bloch set, isolated or disentangled; any k point for interpolation."
+    ],
+    "limitations": [
+      "Lattice vectors are assigned by distance from the origin only; the centres of the functions are not used, so a function far from the origin of its cell has a less compact H(R) than it could.",
+      "No interpolation of anything but the Hamiltonian: no velocities, Berry curvature or other operators.",
+      "No reader for `_hr.dat`; reading foreign files is `qemicore-interop`'s job."
+    ],
+    "failure_modes": [
+      "A gauge that does not match the Bloch set returns INVALID_INPUT.",
+      "A supercell too skewed for the image search returns UNSUPPORTED; weights that do not sum to the mesh size return NUMERIC.",
+      "A deserialised model with a wrong schema, mismatched shapes, a zero degeneracy or nonfinite values returns INVALID_INPUT; nonfinite k points return INVALID_INPUT."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N_R N_k J^2) to build, O(N_R J^2 + J^3) per interpolated k point.",
+    "formal_memory": "O(N_R J^2) complex numbers, admitted against the memory budget.",
+    "measured": [
+      "Debug, 2026-10-14: silicon valence bands on a 4x4x4 mesh: 8 ms."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-wannier/tests/analytic.rs: for a two-band tight-binding model with complex, asymmetric hoppings whose Bloch states are written in plane waves, the projected gauge returns every input hopping to 1e-10 and zero elsewhere, and bands at eight random k points to 1e-9; a one-band model returns its hoppings to 1e-12; the JSON form round-trips exactly and the `_hr.dat` text has the stated header, line count, index order and electron-volt values.",
+      "crates/qemicore-wannier/src/interpolate.rs (unit): the Wigner-Seitz supercell of a cubic 2x2x2 mesh is the 27 vectors with components in {-1,0,1} and degeneracies 1, 2, 4, 8; a 3x3x3 mesh has 27 vectors of degeneracy one; on a triclinic lattice the set is inversion symmetric and the weights sum to the mesh size.",
+      "crates/qemicore-wannier/tests/silicon.rs: interpolated valence bands reproduce the mesh eigenvalues to 1e-10 and deviate from independently computed bands off the mesh by 37.0, 21.2 and 8.9 mHa at most on 2^3, 3^3 and 4^3 meshes, asserted decreasing.",
+      "crates/qemicore-wannier/tests/chain.rs: hoppings of a hydrogen chain are real, symmetric under R to -R and decay with distance; the off-mesh error falls 9.1, 2.9, 1.5 mHa on 4, 6 and 8 points.",
+      "crates/qemicore-wannier/tests/robustness.rs: bitwise identity at 1, 2 and 8 threads; a tampered or empty JSON document and nonfinite k points are refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set is run for this module."
+    },
+    "deviations": [
+      "None recorded against another implementation: no wannier90 `_hr.dat` of the same states is available here to compare element by element."
+    ]
+  },
+  "reference_deviations": [
+    "Wannier90's default since version 3 uses the centres of the functions when it assigns lattice vectors; this is the plain Wigner-Seitz construction.",
+    "The `_hr.dat` written here follows the wannier90 layout as described in the module documentation; it has not been read back by wannier90 tools in this repository."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Images within a tolerance of the nearest are all kept.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/interpolate.rs",
+          "function": "wigner_seitz",
+          "literal": ".filter(|i| i.1 - nearest <= 1e-8 * scale)"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "The degeneracy weights must sum to the number of mesh points.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/interpolate.rs",
+          "function": "wigner_seitz",
+          "literal": "if (total - points as f64).abs() > 1e-8 {"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "Interpolation divides every lattice vector's block by its degeneracy.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/interpolate.rs",
+          "function": "hamiltonian",
+          "literal": "Complex::new(angle.cos(), angle.sin()).scale(1.0 / f64::from(model.degeneracy[index]));"
+        }
+      ]
+    },
+    {
+      "field": "parameters.schema",
+      "statement": "A model with another schema identifier is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/interpolate.rs",
+          "function": "validate",
+          "literal": "let shaped = self.schema == SCHEMA"
+        }
+      ]
+    }
+  ]
+}

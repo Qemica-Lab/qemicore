@@ -1,0 +1,182 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Sparse Bloch-orbital qubitization cost",
+    "aliases": [
+      "sparse k-point qubitization",
+      "symmetry-adapted sparse block encoding",
+      "Rubin et al. Appendix A"
+    ],
+    "module_path": "qemicore_resource::bloch::sparse",
+    "entry_points": [
+      "Sparse"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Costs phase estimation on the qubitized walk for a second-quantized materials Hamiltonian in Bloch orbitals, in the sparse representation: the Hamiltonian is written directly as a linear combination of Pauli strings, one group per symmetry-unique nonzero one- or two-electron coefficient, with real and imaginary parts prepared on separate basis states. Crystal-momentum conservation leaves three momentum labels on a two-electron integral instead of four, so the state preparation holds a factor N_k fewer items than the same circuit on the supercell and its QROM costs about the square root of N_k less. One step is that QROM and its erasure plus terms linear in the system size and logarithmic in everything else. The number of nonzero coefficients d, lambda, the widths and the precision are inputs; the module is arithmetic over them, with the QROM split chosen as the power of two that minimises its Toffolis.",
+    "equations": [
+      {
+        "latex": "\\lambda = \\sum_{\\mathbf k}\\sum_{pq}\\big(|\\mathrm{Re}\\,h'_{p\\mathbf k,q\\mathbf k}|+|\\mathrm{Im}\\,h'_{p\\mathbf k,q\\mathbf k}|\\big)+\\sum_{\\mathbf k,\\mathbf k',\\mathbf Q}\\sum_{pqrs}\\big(|\\mathrm{Re}\\,V|+|\\mathrm{Im}\\,V|\\big)",
+        "cites": "rubin2023"
+      },
+      {
+        "latex": "m = \\aleph + 8n_N + 6n_k + 5,\\qquad n_k = \\lceil\\log N_x\\rceil+\\lceil\\log N_y\\rceil+\\lceil\\log N_z\\rceil",
+        "cites": "rubin2023"
+      },
+      {
+        "latex": "\\left\\lceil\\frac{d}{k_1}\\right\\rceil+m(k_1-1)+\\left\\lceil\\frac{d}{k_2}\\right\\rceil+k_2+6NN_k+8n_N+12n_k+2\\aleph+7\\lceil\\log d\\rceil-6\\eta+4b_r-8",
+        "cites": "rubin2023"
+      },
+      {
+        "latex": "2\\lceil\\log(\\mathcal I+1)\\rceil+NN_k+\\lceil\\log d\\rceil+b_r+\\aleph+mk_1+\\lceil\\log(d/k_1)\\rceil+8",
+        "cites": "rubin2023"
+      }
+    ],
+    "equation_source": "Eqs. (25)-(27), (A12), (A16)-(A18), (A20) and (A21) of Rubin et al., read from arXiv:2302.05531v1 (TeX source and PDF) on 2026-10-14. Eq. (A20) is used as printed. The itemised minor costs above it add to three Toffolis fewer per step and Eq. (A19) prints yet another form (10 ceil(log N_k) for 12 n_k); the output width is Eq. (A16), with 6 n_k, not the 6 ceil(log N_k) repeated under Eqs. (A20) and (A21). All three inconsistencies are recorded in the module docs."
+  },
+  "citations": [
+    {
+      "key": "rubin2023",
+      "reference": "N. C. Rubin, D. W. Berry, F. D. Malone, A. F. White, T. Khattar, A. E. DePrince III, S. Sicolo, M. Kuhn, M. Kaicher, J. Lee and R. Babbush, \"Fault-tolerant quantum simulation of materials using Bloch orbitals\", PRX Quantum 4, 040303 (2023). Read as arXiv:2302.05531v1.",
+      "covers": "Section III A (Eqs. (25)-(27), the one-norm) and Appendix A 3 (Eqs. (A12), (A16)-(A21)): the QROM output width, the per-step Toffoli count and the logical qubits of the sparse representation. It does not print the number of nonzero terms behind its Tables III and VI."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "rotation_bits",
+      "summary": "Bits b_r of the ancilla rotation in each equal-superposition preparation.",
+      "default": "7",
+      "units": "bits",
+      "allowed_range": "1 to 64",
+      "effect": "Enters each equal-superposition cost as 2 b_r and the qubit count once, as the phase-gradient register. The source leaves it a symbol; seven is the value Lee et al. call typical, and the value at which Table VI's single-factorization rows are met.",
+      "code": {
+        "file": "crates/qemicore-resource/src/bloch.rs",
+        "literal": "pub const DEFAULT_ROTATION_BITS: u32 = 7;"
+      }
+    },
+    {
+      "name": "max_mesh",
+      "summary": "Most k-points per axis accepted.",
+      "default": "1 << 10",
+      "units": "k-points",
+      "allowed_range": "1 to 1024 per axis",
+      "effect": "Bounds N_k; a larger mesh is refused rather than costed in arithmetic that might overflow.",
+      "code": {
+        "file": "crates/qemicore-resource/src/bloch.rs",
+        "literal": "pub const MAX_MESH: u64 = 1 << 10;"
+      }
+    },
+    {
+      "name": "max_items",
+      "summary": "Most items one QROM of these encodings may hold.",
+      "default": "1 << 62",
+      "units": "items",
+      "allowed_range": "1 to 2^62",
+      "effect": "Item counts are formed in 128-bit integers and refused above this, so no cost is ever a saturated number.",
+      "code": {
+        "file": "crates/qemicore-resource/src/bloch.rs",
+        "literal": "pub const MAX_ITEMS: u128 = 1 << 62;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "lambda and the precision in one energy unit of the caller's choice (Hartree in the source's tables). Counts are Toffolis and logical qubits.",
+    "signs": "All inputs and outputs are non-negative. Step totals are summed in signed arithmetic because individual terms such as 3 n - 3 eta + 2 b_r - 9 are differences; a negative total is a Numeric error.",
+    "orbital_phase_and_ordering": "Spin orbitals are indexed by band, crystal momentum and spin with the momentum as the more significant bits; the cost does not depend on the order. Modular momentum subtraction is component-wise on the N_x x N_y x N_z mesh.",
+    "normalization": "lambda is the sum of absolute weights of the linear combination, Eqs. (25)-(27): the Pauli coefficient one-norm of the Jordan-Wigner Hamiltonian without its identity whenever no two terms act through the same Pauli string, and an upper bound on it otherwise. It is a sum over all N_k momenta; lambda and the precision must both refer to the whole cell or both to one cell (the source scales lambda by 1/N_k for intensive quantities).",
+    "frozen_core": "Not applicable to the count: N is whatever set of bands the caller's Hamiltonian keeps, and lambda must be the one-norm of that same Hamiltonian."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The precision is an input of a cost model that computes no energy. The k-mesh, basis-set and factorization-truncation terms a materials estimate needs are owned by the periodic stack.",
+    "estimation": "Only the phase-estimation precision enters, through ceil(pi lambda/(2 eps)). The source chooses its truncation thresholds by an MP2 error per cell, outside the cost formulas; finite-register errors (aleph, beth) are not bounded by the source and not by this module."
+  },
+  "validity": {
+    "domain": [
+      "An even number of spin orbitals per cell, at least four; a mesh of 1 to 1024 points per axis; at least one nonzero coefficient.",
+      "Coefficient and rotation widths of 1 to 64 bits; a positive finite lambda and precision; an Inputs whose spin-orbital count is N N_k."
+    ],
+    "limitations": [
+      "No row of the source's Tables III and VI can be recomputed: they do not print d (and Table III not lambda).",
+      "Spin-independent integrals, as in the source's detailed costing; the spin-dependent output width of Eq. (A15) is not offered.",
+      "d is an input: this crate holds no Bloch-orbital integrals and no threshold rule.",
+      "Logical qubits exclude magic-state factories and routing."
+    ],
+    "failure_modes": [
+      "An Inputs with the wrong spin-orbital count, a zero d or a momentum register narrower than Eq. (A12) is refused by name.",
+      "A count outside the range this build holds is a Numeric error; nothing is saturated."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(1) arithmetic and a search over at most 41 powers of two per QROM (625 pairs for a two-register QROM).",
+    "formal_memory": "O(1).",
+    "measured": {
+      "not_yet": "Nothing to measure: every evaluation is microseconds."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-resource/tests/bloch_tables.rs: sparse_eqs_a20_and_a21_match_a_hand_evaluation. Eqs. (A16)-(A21) term by term, by hand in the comments.",
+      "crates/qemicore-resource/tests/bloch_tables.rs: the_sparse_one_norm_is_the_pauli_one_norm_when_no_two_terms_share_a_string and the_sparse_one_norm_bounds_the_pauli_one_norm_when_terms_share_strings. Eqs. (25)-(27) against Jordan-Wigner Hamiltonians built from qemicore_ops ladder operators on two k-points.",
+      "crates/qemicore-resource/tests/bloch_tables.rs: the_d_that_meets_a_table_vi_sparse_toffoli_count_also_meets_its_qubits. A consistency check with one fitted unknown, labelled as such."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None reproduced. Tables III and VI of Rubin et al. list sparse rows without the number of nonzero terms; reproducing one needs that number from the authors' integrals."
+    },
+    "deviations": [
+      "With d backed out of each Table VI sparse row's Toffoli count, the logical qubits are within 6 of the printed figure on all eight rows when each momentum component is given at least one bit; under Eq. (A12) that holds on the five rows whose mesh has no single-point axis."
+    ]
+  },
+  "reference_deviations": [
+    "Eq. (A20) is taken over the itemised list behind Eq. (A19), which adds to three Toffolis fewer.",
+    "QROM splits are minimised over every power of two including one; the source says only that they are powers of two."
+  ],
+  "claims": [
+    {
+      "field": "theory.equations",
+      "statement": "The output width is aleph + 8 n_N + 6 n_k + 5.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/src/bloch/sparse.rs",
+          "literal": "let m = aleph + 8 * n_n + 6 * n_k + 5;"
+        }
+      ]
+    },
+    {
+      "field": "theory.equation_source",
+      "statement": "The step cost carries 12 n_k, as Eq. (A20) prints.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/src/bloch/sparse.rs",
+          "literal": "+ 12 * s(n_k)"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Every cost says no table row could be recomputed.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/src/bloch/sparse.rs",
+          "literal": "pub const TABLE_CHECK: &str = \"UNVERIFIED AGAINST TABLE: Rubin et al. Tables III and VI print no number of nonzero terms d"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A zero d is refused.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/src/bloch/sparse.rs",
+          "literal": "if self.nonzero == 0 {"
+        }
+      ]
+    }
+  ]
+}

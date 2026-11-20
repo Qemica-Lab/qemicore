@@ -1,0 +1,353 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Seminumerical exchange (chain of spheres)",
+    "aliases": [
+      "COSX",
+      "RIJCOSX",
+      "seminumerical exchange",
+      "pseudospectral exchange"
+    ],
+    "module_path": "qemicore_dft::cosx",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Exact exchange with one electron of each integral integrated on a molecular grid and the other analytically. The density is taken to the grid with one index left open, F = Phi D; the point-potential matrix A(r_g) is contracted with it as it is evaluated, G = A F, by qemicore_ints::seminumerical_k; and the result is brought back, R = Phi^T W G. The grid is walked in slabs so that F and G exist for SLAB points at a time. R treats one index pair numerically and the other analytically, so the density is contracted with the average over the pair exchange, K(P) = [R(P) + R(P^T)^T]/2, which has the eight-fold symmetry of a real integral tensor: K is symmetric for a symmetric density, K(P)^T = K(P^T) for any density, and -K/2 is the exact derivative of the exchange energy -tr(P K)/4. With overlap fitting the collocation of each of the four indices in turn is replaced by Q = S S~^{-1} W Phi, with S~ the grid's own overlap, and the four results are averaged; this needs a second contraction per density against the same integrals. run() composes a Coulomb provider with this exchange, converges RHF, UHF or a hybrid Kohn-Sham SCF through the shared finite-basis driver, and re-evaluates the converged exchange energy on a second grid level. run_molecular() hands the same composition to the molecular SCF drivers through qemicore_scf::provider instead: the iteration starts from a named guess (atomic densities by default) and has the Newton rescue and, for Hartree-Fock, the stability analysis, all taking their contractions from the composition, which is declared there with bare exchange (the driver applies a hybrid's fraction once), with response (the general exchange is the same symmetrised tensor) and without a native kernel (no analytic derivative consumer accepts the state).",
+    "equations": [
+      {
+        "latex": "(\\mu\\lambda|\\nu\\sigma)\\approx\\sum_g w_g\\,\\phi_\\mu(\\mathbf r_g)\\phi_\\lambda(\\mathbf r_g)A_{\\nu\\sigma}(\\mathbf r_g),\\qquad F_{g\\sigma}=\\sum_\\lambda\\phi_\\lambda(\\mathbf r_g)P_{\\lambda\\sigma},\\quad G_{g\\nu}=\\sum_\\sigma A_{\\nu\\sigma}(\\mathbf r_g)F_{g\\sigma},\\quad R_{\\mu\\nu}=\\sum_g w_g\\phi_\\mu(\\mathbf r_g)G_{g\\nu}",
+        "cites": "neese2009"
+      },
+      {
+        "latex": "K(P)=\\tfrac12\\big[R(P)+R(P^{T})^{T}\\big],\\qquad E_x=-\\tfrac14\\operatorname{tr}P\\,K(P),\\qquad\\frac{\\partial E_x}{\\partial P}=-\\tfrac12K(P)",
+        "cites": "neese2009"
+      },
+      {
+        "latex": "Q_{\\mu g}=\\sum_\\kappa C_{\\mu\\kappa}w_g\\phi_\\kappa(\\mathbf r_g),\\quad C=S\\tilde S^{-1},\\quad\\tilde S=\\sum_g w_g\\phi\\phi^{T},\\qquad\\sum_g Q_{\\mu g}\\phi_\\lambda(\\mathbf r_g)=S_{\\mu\\lambda}",
+        "cites": "izsak2011"
+      },
+      {
+        "latex": "K_{\\mathrm{fit}}(P)=\\tfrac14\\big[C\\,R(P)+R(C^{T}P)+(C\\,R(P^{T}))^{T}+R(C^{T}P^{T})^{T}\\big]",
+        "cites": "izsak2011"
+      }
+    ],
+    "equation_source": "The first line is the chain-of-spheres factorisation of the cited paper with the quadrature weight kept apart from the basis values instead of split as a square root. The second and fourth are derived in this module's documentation and are this code's: the cited papers symmetrise the exchange matrix, whereas here the approximate integral tensor is symmetrised over the pair exchange and, when fitted, over which index carries the fitted collocation, so that the matrix is the exact derivative of the energy. The third line is the overlap-fitted collocation of the second cited paper. Fitting every index in turn rather than the outer one only is a deliberate deviation from it; the exchange energy is the same, the matrix is its consistent gradient."
+  },
+  "citations": [
+    {
+      "key": "neese2009",
+      "reference": "F. Neese, F. Wennmohs, A. Hansen and U. Becker, \"Efficient, approximate and parallel Hartree-Fock and hybrid DFT calculations. A 'chain-of-spheres' algorithm for the Hartree-Fock exchange\", Chem. Phys. 356, 98 (2009).",
+      "covers": "The seminumerical exchange: one electron integrated on a grid, the other analytically through the point-potential matrix, contracted as F = XP, G = A F, K = X G."
+    },
+    {
+      "key": "izsak2011",
+      "reference": "R. Izsák and F. Neese, \"An overlap fitted chain of spheres exchange method\", J. Chem. Phys. 135, 144105 (2011).",
+      "covers": "Overlap fitting: replacing the collocation by a fitted one that reproduces the analytic two-centre overlap on the grid."
+    },
+    {
+      "key": "friesner1985",
+      "reference": "R. A. Friesner, \"Solution of self-consistent field electronic structure equations by a pseudospectral method\", Chem. Phys. Lett. 116, 39 (1985).",
+      "covers": "The pseudospectral idea the chain-of-spheres algorithm descends from: a two-electron integral with one coordinate on a grid and the other analytic."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "grid_level",
+      "summary": "Which native exchange grid is used: radial shells per atom and angular degree, pruned. Five levels; the default is the second, 30 radial shells and degree 13, about 1300 points per first-row atom.",
+      "default": "2",
+      "units": "level number, 1 (coarsest) to 5",
+      "allowed_range": "1 to 5. These are this code's own levels, defined by LEVELS, and are not ORCA's GridX presets.",
+      "effect": "Each level raises both the radial and the angular rule. Measured on water in cc-pVDZ with fitting, the exchange-energy error falls from 8.9e-4 Hartree at level 1 to 3.4e-5 at level 2, 7.1e-6 at level 3, 3.6e-6 at level 4 and 9.2e-7 at level 5, for 1602, 3888, 6054, 11456 and 19408 points.",
+      "code": {
+        "file": "crates/qemicore-dft/src/cosx.rs",
+        "literal": "pub const DEFAULT_LEVEL: u8 = 2"
+      }
+    },
+    {
+      "name": "fit_condition",
+      "summary": "Smallest ratio of the extreme eigenvalues of the grid's numerical overlap for which overlap fitting is attempted.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "A compile-time constant. Below it the fit is refused rather than regularised.",
+      "effect": "A grid too coarse to resolve the basis has a singular numerical overlap; the refusal names the eigenvalue range and suggests a finer level or no fitting.",
+      "code": {
+        "file": "crates/qemicore-dft/src/cosx.rs",
+        "literal": "pub const FIT_CONDITION: f64 = 1e-10"
+      }
+    },
+    {
+      "name": "slab",
+      "summary": "Grid points whose F and G rows exist at once.",
+      "default": "1024",
+      "units": "grid points",
+      "allowed_range": "A compile-time constant, not a job setting.",
+      "effect": "A memory constant: the slab buffers are tables x SLAB x nbf doubles each. The numbers do not depend on it, since every accumulation runs in point order.",
+      "code": {
+        "file": "crates/qemicore-dft/src/cosx.rs",
+        "literal": "pub const SLAB: usize = 1024"
+      }
+    },
+    {
+      "name": "symmetry_tolerance",
+      "summary": "Relative asymmetry above which a density promised symmetric is refused.",
+      "default": "1e-10",
+      "units": "dimensionless, relative to the larger of one and the largest density element",
+      "allowed_range": "A compile-time constant.",
+      "effect": "A density that is not symmetric must be built through the general path, which costs twice the contractions.",
+      "code": {
+        "file": "crates/qemicore-dft/src/cosx.rs",
+        "literal": "pub const SYMMETRY_TOLERANCE: f64 = 1e-10"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units; exchange matrices and energies in Hartree.",
+    "signs": "K is the plain positive contraction K_mu_nu = sum (mu lambda|nu sigma) P_lambda_sigma, with no exchange fraction and no minus sign; the drivers combine it. exchange_energy() returns the signed full-exchange energy, -tr(P K)/4 for a spin-summed closed-shell density and -sum_s tr(P_s K(P_s))/2 for spin densities. GridConvergence::change is the reference level minus the working level, scaled by the exact-exchange fraction.",
+    "orbital_phase_and_ordering": "Basis-function order of the basis set, the same the integral engine and the grid basis values use.",
+    "normalization": "Densities as the SCF drivers hold them: spin-summed for a restricted reference, per spin otherwise. No quadrature weight is renormalised and no electron count is enforced on the grid.",
+    "frozen_core": "None: the exchange of whatever density it is given, over all basis functions."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "The quadrature error is not variational and has no computable bound, so it is measured. run() evaluates the exchange energy of the converged density on a second grid level, by default the next finer one, and adds the absolute difference scaled by the exact-exchange fraction to the budget as a heuristic numeric term whose source text says it is a measurement and not a bound; the budget's omitted list says what the term does not cover. When both levels err on the same side the change is smaller than the working level's error by the reference level's: in the SCF runs tested with exact J the term was at least the observed error in 7 of 10, and in the other three it was 0.5 to 0.8 of it; in the two runs with fitted J the observed error also contains the fitting error, which the term does not address. analytic_error() gives the actual error against an exact provider where one is affordable. The kernel's screening is a separate, bounded quantity returned as Built::neglected."
+  },
+  "validity": {
+    "domain": [
+      "Molecules of H to Kr (the grid builder's element range) in any basis the native engine accepts; real densities, symmetric or general, one or two per build; RHF, UHF and global-hybrid RKS and UKS through run()."
+    ],
+    "limitations": [
+      "The error is not variationally bounded: a coarser grid can give a lower energy, and the signed energy error changes sign between levels in some of the cases tested.",
+      "Rotational invariance holds only to the grid's accuracy, because the angular rules have a fixed laboratory orientation: 4.7e-4 Hartree at level 1, 5.8e-5 at level 2 and 2.1e-6 at level 3 for a rotated water molecule. Translation is exact to rounding.",
+      "No nuclear gradient, no range separation, no screening by the density on the grid beyond the kernel's rigorous shell-pair bound. The basis values on the grid, points x nbf doubles, are held for the life of the handle and admission-checked, not reserved. A state converged by run_molecular() refuses analytic gradient, Hessian and polarizability consumers by name.",
+      "With an exchange-correlation term run() goes through the finite-basis driver, which has no response kernel and requires Newton and stability modes off; an open-shell hybrid then converges slowly, with dense integrals as well. run_molecular() accepts the Newton rescue beside the term, on the Hessian of the Coulomb and seminumerical-exchange part alone with the exact gradient, and runs no stability analysis beside it.",
+      "Not wired to a job: no engine setting reaches this module yet. run_molecular() is the entry a job would call, and its provider record carries the identity string a job would hash."
+    ],
+    "failure_modes": [
+      "QError::InvalidInput for an unknown grid level, an empty or ragged grid, an overlap or density of the wrong shape, a non-finite density, a density promised symmetric that is not, a restricted solve of an open shell, a check level equal to the working level, and an exact-exchange fraction outside (0, 1] in the grid comparison; QError::Unsupported for overlap fitting on a grid whose numerical overlap is ill-conditioned, for a functional without exact exchange, and for elements beyond Kr; QError::MemoryExceeded when a build's quoted workspace does not fit; QError::Cancelled; and whatever the SCF driver and the Coulomb provider refuse."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per build O(N_grid x N_shell_pairs) point-potential blocks unscreened, plus O(N_grid n^2) for the two grid contractions per table; with the kernel's screening and a density of finite range the blocks evaluated approach O(N_grid).",
+    "formal_memory": "N_grid x n doubles for the basis values, held; per build one slab of F and G per table and the n x n accumulators.",
+    "measured": [
+      "Counts, not timings (crates/qemicore-dft/tests/cosx_scaling.rs): on hydrogen-molecule chains of 4 to 12 molecules in STO-3G at level 1 and kernel threshold 1e-8, the shell-pair x point blocks that exist grow as n^2.93 and the blocks evaluated as n^1.50. No wall-clock measurement has been made in a release build."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dft/tests/cosx_convergence.rs: the exchange matrix and energy against the dense four-index contraction of the same density over grid levels 1 to 4, for water RHF and water-cation UHF in 6-31G and cc-pVDZ and a water dimer RHF in 6-31G. Both errors fall at every level, level 4 is within 2e-5 Hartree per two atoms and 5e-5 in the matrix, and at level 1 the fitted error is below the unfitted one. the_full_ladder_with_and_without_fitting covers all five levels on water in cc-pVDZ.",
+      "crates/qemicore-dft/tests/cosx_properties.rs: the_exchange_energy_is_consistent_with_the_matrix (central differences of the quadratic energy equal the trace with K to 1e-10 relative, fitted and unfitted, restricted and per spin); the_exchange_has_the_symmetry_of_its_density (bitwise symmetry, antisymmetry, K(P)^T = K(P^T), linearity, paired builds); the_general_exchange_converges_to_the_dense_one; the_fitted_collocation_reproduces_the_overlap (1.3e-14 against a bare-grid error of 1.3e-2); translation and rotation; the_screened_exchange_is_within_its_neglected_bound; thread-count identity on 1, 2 and 8 threads; three refusal tests.",
+      "crates/qemicore-dft/tests/cosx_scf.rs: RHF, UHF, B3LYP and unrestricted PBE0 total energies against the same finite-basis driver with dense J and K, with exact J at up to three levels and with density-fitted J (RIJCOSX) at the default level, each checking the reported grid term; the default stability check through the composed provider; and a density-screened direct Coulomb build beside the seminumerical exchange.",
+      "crates/qemicore-dft/tests/provider_cosx.rs: run_molecular() against run() and against the dense molecular drivers at the default level for water/6-31G RHF, B3LYP and the water-cation UHF: energies of the two drivers within 1e-7 Hartree (1e-13 measured), inside 100 micro-Hartree per atom of dense (-10.7, -2.1 and -8.8 measured), iteration counts 12, 10 and 21 from atomic densities against 14, 12 and 18 from the core guess; the Hartree-Fock stability analysis on the grid exchange within 2e-3 of the dense eigenvalues in all four classes; gradient, Hessian and polarizability refusals by name; orbital-frame, pure-functional, open-shell-restricted, memory and cancellation refusals; 1/2/8-thread bit identity."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set has been run. The systems are water, its cation and its dimer, sized for a debug-profile test suite; nothing larger and no transition metal, anion or diffuse basis has been measured."
+    },
+    "deviations": [
+      "Exchange-energy error at the converged dense density, fitted, levels 1 to 4, in Hartree: water RHF/6-31G +5.6e-4, -3.2e-5, +4.0e-6, +1.9e-6; water cation UHF/6-31G +8.0e-4, -2.6e-5, +8.7e-6, +2.8e-6; water dimer RHF/6-31G +1.1e-3, -6.0e-5, -3.1e-5, +1.1e-5; water RHF/cc-pVDZ -8.9e-4, +3.4e-5, +7.1e-6, +3.6e-6; water cation UHF/cc-pVDZ -7.8e-4, +4.5e-5, +7.0e-6, +3.5e-6. Unfitted at level 1: -6.6e-3, -5.8e-3, -1.4e-2, +4.4e-3, +5.3e-3.",
+      "SCF total energy against dense J and K at the default level: RHF water/6-31G -3.2e-5 Hartree with exact J; RHF water/cc-pVDZ +3.4e-5 with exact J and +1.6e-6 with fitted J, the two approximations cancelling; B3LYP water/6-31G -6.2e-6 with exact J and -4.5e-5 with fitted J; UHF water cation/6-31G -2.6e-5; unrestricted PBE0 water cation/6-31G -6.3e-6."
+    ]
+  },
+  "reference_deviations": {
+    "not_yet": "Not compared against ORCA's COSX or any other implementation. The grids are native and are not ORCA's, and the symmetrised, four-index overlap fit is not the published one-index fit, so neither intermediate quantities nor errors at a named grid are expected to coincide."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The exchange is assembled as an average of a raw contraction and the transpose of the transposed density's, with factor one half unfitted and one quarter fitted.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx.rs",
+          "function": "build",
+          "literal": "k.set(mu, nu, factor * (t[mu * n + nu] + u[nu * n + mu]));"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx.rs",
+          "function": "build",
+          "literal": "(None, Symmetry::Symmetric) => (tables[0].clone(), None, 0.5),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx.rs",
+          "function": "build",
+          "literal": "(Some(c), Symmetry::Symmetric) => (fitted(c, &tables[0], &tables[1])?, None, 0.25),"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The fitted inner-index contraction uses the density multiplied by the transposed fit matrix, and the fit matrix is the overlap times the inverse numerical overlap.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx.rs",
+          "function": "build",
+          "literal": "inner.push(row_major(&c.transpose().matmul(side)?));"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx.rs",
+          "function": "fit_matrix",
+          "literal": "overlap.matmul(&inverse)"
+        }
+      ]
+    },
+    {
+      "field": "parameters.fit_condition",
+      "statement": "An ill-conditioned numerical overlap refuses the fit.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx.rs",
+          "function": "fit_matrix",
+          "literal": "if !(largest > 0.0 && smallest > FIT_CONDITION * largest) {"
+        }
+      ]
+    },
+    {
+      "field": "parameters.grid_level",
+      "statement": "The default level is 30 radial shells and angular degree 13, pruned, built by the crate's own grid builder.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/cosx.rs",
+          "literal": "        radial: 30,\n        angular_degree: 13,\n        prune: true,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx.rs",
+          "function": "new",
+          "literal": "let grid = MolecularGrid::build(ctx, mol, settings.level.settings())?;"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The grid term is a heuristic numeric term whose source says it is a measurement, pushed into the budget run() returns.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx/diagnostics.rs",
+          "function": "between",
+          "literal": "let mut term = ErrorTerm::symmetric(TermKind::Numeric, change, ConfidenceBasis::Heuristic);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx/diagnostics.rs",
+          "function": "between",
+          "literal": "{fraction}; a measurement, not a bound\","
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx.rs",
+          "function": "run",
+          "literal": "budget.push(grid.term.clone());"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The composed provider asks the Coulomb provider for J only and sends every exchange contraction to the grid.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx/provider.rs",
+          "function": "build_jk",
+          "literal": "Ok((self.coulomb.build_j(ctx, density)?, k))"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx/provider.rs",
+          "function": "build_exchange_general",
+          "literal": "self.exchange.exchange_general(ctx, density)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx.rs",
+          "function": "run",
+          "literal": "let composite = Composite::new(job.coulomb, &working);"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A functional without exact exchange is refused, and a build checks its whole workspace before reserving its own buffers.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx.rs",
+          "function": "run",
+          "literal": "if !(exact_exchange.is_finite() && exact_exchange > 0.0 && exact_exchange <= 1.0) {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx.rs",
+          "function": "raw",
+          "literal": "ctx.memory().check(self.workspace_bytes(nt)?)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx.rs",
+          "function": "raw",
+          "literal": "let _held = Reservation::new(ctx, self.held_bytes(nt)?)?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A density promised symmetric is checked against the tolerance.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx.rs",
+          "function": "build",
+          "literal": "&& !density.is_symmetric(SYMMETRY_TOLERANCE * density.max_abs().max(1.0))"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "run_molecular() runs the supplied-interaction molecular drivers on the composition, declared with bare exchange, response and no native kernel.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx.rs",
+          "function": "run_molecular",
+          "literal": "supplied::run_rhf("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx.rs",
+          "function": "run_molecular",
+          "literal": "supplied::run_uhf("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx.rs",
+          "function": "run_molecular",
+          "literal": "composite.interaction(&identity)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx/provider.rs",
+          "function": "interaction",
+          "literal": "exchange: Exchange::Bare,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/cosx/provider.rs",
+          "function": "interaction",
+          "literal": "native_kernel: false,"
+        }
+      ]
+    }
+  ]
+}

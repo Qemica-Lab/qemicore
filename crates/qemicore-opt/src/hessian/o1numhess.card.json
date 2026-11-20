@@ -1,0 +1,70 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "O1NumHess seminumerical Hessian",
+    "aliases": ["O(1)-gradient numerical Hessian", "off-diagonal low-rank Hessian", "ODLR Hessian"],
+    "module_path": "qemicore_opt::hessian::o1numhess",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "A full Cartesian Hessian from a size-independent number of gradients, following Wang, Luo, Wang and Liu (arXiv:2508.07544). Displacement set, deterministic: three translations (zero response), three rotations about the unit-mass principal axes (responses n x g0 from the reference gradient, no evaluation), a breathing mode (central difference, two gradients), then repeatedly one global direction built by taking, for every atom A, the stiffest eigenvector of the modified-Swart model Hessian restricted to A's near-range neighbourhood after projecting off the probed directions restricted there, and summing these local modes with greedy signs; the sum is orthonormalized against the probed set, scaled so its largest component is the step, and differenced single-sided from g0 (or double-sided on request), until no atom has anything left or 3N directions exist. Reconstruction: a least-squares local fit over symmetric H with far-range atom-pair blocks fixed at zero and middle-range ones damped by a distance penalty, solved by conjugate gradients on the masked normal equations; then a low-rank correction H <- sym(H + (G_s - H D_s) D_s^T) with columns scaled by eps/max(eps, ||g_j||), iterated; then up to three negative-curvature eigenvectors closest to zero (rigid modes projected) are probed and the reconstruction is repeated.",
+    "equations": [
+      {"latex": "\\min_{H=H^T,\\,H_{\\mathrm{far}}=0}\\|G-H\\Delta\\|_F^2+\\lambda\\|W\\circ H\\|_F^2,\\quad W_{ij}=\\max(0,r_{ij}-R_i-R_j-\\Delta r_1)^{\\beta}", "cites": "wang2025o1numhess"},
+      {"latex": "H_{n+1}=\\mathrm{sym}\\big(H_n+(G_s-H_n\\Delta_s)\\Delta_s^T\\big),\\quad (G_s,\\Delta_s)_{:,j}=(G,\\Delta)_{:,j}\\,\\frac{\\epsilon}{\\max(\\epsilon,\\|g_j\\|)}", "cites": "wang2025o1numhess"},
+      {"latex": "H\\,(\\mathbf n\\times(\\mathbf x-\\mathbf c))=\\mathbf n\\times\\mathbf g_0,\\qquad k_{AB}=0.35\\,\\rho_{AB}^3,\\ \\rho_{AB}=e^{1-r_{AB}/(R^{cov}_A+R^{cov}_B)}", "cites": "wang2025o1numhess"}
+    ],
+    "equation_source": "Read from the arXiv HTML of Wang, Luo, Wang and Liu (v1) and rewritten here: displacement design, local-fit normal equations, correction update and scaling (their Eqs. 36-38), stopping rule, rotational responses (Appendix A) and the modified Swart model Hessian (Appendix B). The normal equations are written in the equivalent matrix form sym(H D D^T) + lambda W^2 o H = sym(G D^T). No code was taken from the authors' O1NumHess repositories."
+  },
+  "citations": [
+    {"key": "wang2025o1numhess", "reference": "B. Wang, S. Luo, Z. Wang and W. Liu, \"O1NumHess: a fast and accurate seminumerical Hessian algorithm using only O(1) gradients\", arXiv:2508.07544 (2025), preprint.", "covers": "The whole method: off-diagonal low-rank argument, deterministic displacement set, local fit with distance penalty, low-rank correction with column scaling, negative-curvature probes, default parameters and the modified Swart model Hessian."},
+    {"key": "bondi1964", "reference": "A. Bondi, \"van der Waals Volumes and Radii\", J. Phys. Chem. 68, 441 (1964).", "covers": "Main-group van der Waals radii of the vendored table used for the near/far cutoffs in place of the paper's UFF radii."},
+    {"key": "mantina2009", "reference": "M. Mantina, A. C. Chamberlin, R. Valero, C. J. Cramer and D. G. Truhlar, \"Consistent van der Waals Radii for the Whole Main Group\", J. Phys. Chem. A 113, 5806 (2009).", "covers": "The main-group gaps of the vendored van der Waals table."}
+  ],
+  "parameters": [
+    {"name": "step", "summary": "Largest Cartesian component of each displacement.", "default": "0.005", "units": "Bohr", "allowed_range": "positive", "effect": "Single-sided truncation grows as O(step); noise grows as 1/step.", "code": {"file": "crates/qemicore-opt/src/hessian/o1numhess.rs", "literal": "step: 0.005,"}},
+    {"name": "near_margin", "summary": "Delta r1: margin above the van der Waals sum within which a pair is near-range (defines the neighbourhoods).", "default": "1.0", "units": "Bohr", "allowed_range": "finite", "effect": "Larger neighbourhoods give more directions (more gradients) and more accuracy.", "code": {"file": "crates/qemicore-opt/src/hessian/o1numhess.rs", "literal": "near_margin: 1.0,"}},
+    {"name": "far_margin", "summary": "Delta r2 - Delta r1: further margin beyond which a pair is far-range and fixed at zero in the local fit.", "default": "5.0", "units": "Bohr", "allowed_range": "nonnegative", "effect": "Larger keeps more unknowns in the fit (more cost, less reliance on the low-rank correction).", "code": {"file": "crates/qemicore-opt/src/hessian/o1numhess.rs", "literal": "far_margin: 5.0,"}},
+    {"name": "lambda", "summary": "Weight of the distance penalty.", "default": "0.01", "units": "atomic units", "allowed_range": "positive", "effect": "Larger damps middle-range couplings harder.", "code": {"file": "crates/qemicore-opt/src/hessian/o1numhess.rs", "literal": "lambda: 0.01,"}},
+    {"name": "beta", "summary": "Exponent of the distance penalty.", "default": "1.5", "units": "dimensionless", "allowed_range": "positive", "effect": "Larger makes the penalty grow faster with distance.", "code": {"file": "crates/qemicore-opt/src/hessian/o1numhess.rs", "literal": "beta: 1.5,"}},
+    {"name": "epsilon", "summary": "Gradient-norm cap of the correction's column scaling.", "default": "1e-3", "units": "Hartree/Bohr^2 (response norm per unit displacement)", "allowed_range": "positive", "effect": "Columns with larger responses (stiff directions) are down-weighted, so the correction prioritizes low-frequency modes.", "code": {"file": "crates/qemicore-opt/src/hessian/o1numhess.rs", "literal": "epsilon: 1e-3,"}},
+    {"name": "convergence", "summary": "Absolute and relative-change stopping threshold of the correction.", "default": "1e-8", "units": "Frobenius norm of the scaled residual", "allowed_range": "positive", "effect": "Tighter runs more correction iterations, up to the cap.", "code": {"file": "crates/qemicore-opt/src/hessian/o1numhess.rs", "literal": "convergence: 1e-8,"}},
+    {"name": "max_correction_iterations", "summary": "Cap on correction iterations; not stated in the paper.", "default": "100", "units": "iterations", "allowed_range": "any", "effect": "On the alkane fixtures the scaled residual plateaus within 20 iterations and frequencies change by under 0.01 cm-1 between 20 and 1000.", "code": {"file": "crates/qemicore-opt/src/hessian/o1numhess.rs", "literal": "max_correction_iterations: 100,"}},
+    {"name": "max_fit_iterations", "summary": "Cap on conjugate-gradient iterations of the local fit.", "default": "4000", "units": "iterations", "allowed_range": "any", "effect": "Stops the fit early on very large systems; the reported fit residual shows the effect.", "code": {"file": "crates/qemicore-opt/src/hessian/o1numhess.rs", "literal": "max_fit_iterations: 4000,"}},
+    {"name": "negative_probes", "summary": "Negative-curvature directions closest to zero probed after the first reconstruction.", "default": "3", "units": "directions", "allowed_range": "0 disables", "effect": "Each costs one gradient (two double-sided) and suppresses spurious imaginary modes.", "code": {"file": "crates/qemicore-opt/src/hessian/o1numhess.rs", "literal": "negative_probes: 3,"}},
+    {"name": "double_sided", "summary": "Central instead of single-sided differences for local directions.", "default": "false", "units": "boolean", "allowed_range": "true or false", "effect": "Doubles the local-direction gradients and removes the O(step) truncation: on RHF/STO-3G H2CO the largest error falls from 7.8 to 0.06 cm-1 (13 against 8 gradients).", "code": {"file": "crates/qemicore-opt/src/hessian/o1numhess.rs", "literal": "double_sided: false,"}}
+  ],
+  "conventions": {
+    "units": "Hartree, Bohr; Hessian in Hartree/Bohr^2; distances and margins in Bohr.",
+    "signs": "Responses are gradient differences per unit displacement, (g(x0 + D) - g0)/|D|.",
+    "orbital_phase_and_ordering": "No orbitals. Cartesian coordinates atom-major in input order; directions are in generation order (translations, rotations, breathing, local modes, negative probes).",
+    "normalization": "Directions are unit vectors; displacements are scaled so the largest component equals the step.",
+    "frozen_core": "Not applicable; the electronic method is whatever the gradient oracle evaluates."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The method gives no error estimate of its own; the fit and correction residuals are reported as diagnostics, which the paper says correlate with the numerical error but which are not calibrated bounds. Per-mode bars can be built with vibrations::uncertainty from a separate error model.",
+    "estimation": "Reported: fit residual ||G - H D||, scaled correction residual, translational residual and gradient count."
+  },
+  "validity": {
+    "domain": ["Any electronic method with analytic or numerical gradients, most useful where no analytic Hessian exists (ECP, relativistic, correlated gradient-only methods) and for molecules large enough that neighbourhoods do not cover the whole system (above about 20 atoms)."],
+    "limitations": ["Preprint (arXiv:2508.07544); the authors report errors about twice those of conventional differences, systematic ZPE and enthalpy underestimation, four Pt outliers attributed to grid error amplification, and degraded locality for systems with low-lying excited states; these must be re-measured on qemicore fixtures before any default use.", "Default single-sided differences carry O(step) truncation, which dominated the error on the small RHF fixtures (water bend 4.8 cm-1, H2CO 7.8 cm-1); double_sided removes it.", "On small molecules the neighbourhoods cover every atom and the method reduces to a single-sided Hessian in a rotated basis (3N - 4 gradients); the O(1) saving appears only for extended systems.", "UFF radii of the paper are replaced by the vendored Bondi/Mantina/Alvarez van der Waals radii; the model Hessian's linear-angle treatment differs; correction iterations are capped."],
+    "failure_modes": ["Elements without a tabulated van der Waals or covalent radius are refused.", "Fewer than two atoms, invalid settings and a reference gradient of the wrong length are refused.", "Oracle failures and cancellation propagate; a nonfinite reconstruction is an error."]
+  },
+  "scaling": {
+    "formal_time": "Gradients: 1 (reference, unless supplied) + 2 (breathing) + local directions + negative probes, saturating with size. Classical work: per local direction, one eigen-decomposition per atom of its neighbourhood block (O(N k^3) with k = 3|N(A)|); fit by CG with O((3N)^2 m) per iteration; correction O((3N)^2 m) per iteration.",
+    "formal_memory": "O((3N)^2) dense matrices (model Hessian, fit iterates) plus O(3N m) for directions and responses.",
+    "measured": ["Pair force-field n-alkanes (exact gradients): C4H10 14 atoms 35 gradients (6N = 84), MAD 1.23 cm-1; C8H18 26 atoms 47 gradients (6N = 156), MAD 1.06 cm-1; C12H26 38 atoms 47 gradients (6N = 228), MAD 1.35 cm-1, max 7.1 cm-1; debug build 1.4, 4.1 and 8.0 s.", "RHF/STO-3G: H2O 5 gradients (6N = 18), errors -4.78, -0.40, 0.56 cm-1 single-sided and 7 gradients, under 0.11 cm-1 double-sided; H2CO 8 gradients (6N = 24), max 7.8 cm-1 single-sided and 13 gradients, max 0.06 cm-1 double-sided."]
+  },
+  "validation": {
+    "tests": ["hessian::o1numhess unit tests: small alkanes against central differences of the same force field with fewer than 3N gradients; gradient count saturates from C4 to C12 while 6N triples, frequency MAD under 5 cm-1; the model Hessian is translation invariant and positive semidefinite; invalid settings are refused.", "tests/vib_hess_rhf.rs: H2O and H2CO RHF/STO-3G against central differences from the same oracle, single- and double-sided."],
+    "benchmark_sets": {"not_yet": "The paper's WCCR10 and S30L-CI sets are far beyond the no-heavy-tests rule; only small RHF molecules and force-field chains were run."},
+    "deviations": {"not_yet": "No comparison with the authors' implementation; the ZPE bias and Pt outliers have not been re-measured."}
+  },
+  "reference_deviations": ["Van der Waals radii are the vendored Bondi/Mantina/Alvarez set, not UFF, and covalent radii are Cordero's.", "Single-sided differences subtract the reference gradient (identical at an exact stationary point).", "Linear angles in the model Hessian use two perpendicular bends.", "Correction iterations are capped (100) and the number of negative-curvature probes is a setting (3)."],
+  "claims": [
+    {"field": "theory.algorithm", "statement": "The correction scales columns by eps / max(eps, ||g_j||).", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/hessian/o1numhess.rs", "function": "reconstruct", "literal": "let scale = s.epsilon / s.epsilon.max(gnorm);"}]},
+    {"field": "theory.algorithm", "statement": "Rotational responses come from the reference gradient without an evaluation.", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/hessian/o1numhess.rs", "function": "run", "literal": "let (rd, rg) = (cross(axis, d), cross(axis, g));"}]}
+  ]
+}

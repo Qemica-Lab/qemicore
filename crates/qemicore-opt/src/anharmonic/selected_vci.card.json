@@ -1,0 +1,222 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Selected vibrational configuration interaction with heat-bath selection and Epstein-Nesbet PT2",
+    "aliases": [
+      "VHCI",
+      "heat-bath VCI",
+      "selected VCI",
+      "sVCI",
+      "vibrational heat-bath configuration interaction"
+    ],
+    "module_path": "qemicore_opt::anharmonic::selected_vci",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The Watson Hamiltonian of qemicore_opt::anharmonic::watson in its harmonic-oscillator basis, with configurations restricted to the Hamiltonian's retained levels per mode and optional total-quanta and excited-mode limits. Seeds are the configurations of lowest harmonic energy plus any target configurations. Each cycle diagonalises the Hamiltonian over the current space (dense up to DENSE_LIMIT configurations, Davidson with the diagonal preconditioner above, warm-started from the previous vectors) for the lowest roots (more when a target's diagonal lies higher), then adds every configuration m outside the space with |H_mn c_n| > epsilon_1 for some n inside and some root, H_mn being the exact sum over all monomials. Cycles stop when nothing is added (converged), at a cycle limit or at the configuration ceiling. The Epstein-Nesbet correction per root is sum over m outside of (sum_n H_mn c_n)^2/(E - H_mm), keeping contributions |H_mn c_n| > epsilon_2, and is reported as each state's selection error. On request the force field's own parities are found: modes appearing an even number of times in every monomial (solutions over GF(2)), after dropping monomials at or below a tolerance and reporting them; each parity block is selected and diagonalised separately. Transition moments between states use the dipole operator applied exactly in the oscillator basis.",
+    "equations": [
+      {
+        "latex": "|H_{mn}c_{n}|>\\varepsilon_1\\ \\Rightarrow\\ m\\in V,\\qquad \\Delta E_v=\\sum_{m\\notin V}\\frac{\\big(\\sum_{n\\in V}H_{mn}c_{nv}\\big)^2}{E_v-H_{mm}}",
+        "cites": "tran2023"
+      },
+      {
+        "latex": "\\text{Davidson: } t=(\\theta-D)^{-1}(H x-\\theta x)",
+        "cites": "davidson1975"
+      }
+    ],
+    "equation_source": "The selection criterion (their Eq. 14, applied with full elements rather than the term-wise Eq. 15), the Epstein-Nesbet correction screened by epsilon_2 (their Eq. 18), the default thresholds (their Table I) and the harmonic-oscillator default are Tran and Berkelbach's. The parity blocking by elimination over GF(2) on the force field was derived for this module as a label-free substitute for Abelian symmetry adaptation."
+  },
+  "citations": [
+    {
+      "key": "tran2023",
+      "reference": "H. K. Tran and T. C. Berkelbach, \"Vibrational heat-bath configuration interaction with semistochastic perturbation theory using harmonic oscillator or VSCF modals\", J. Chem. Phys. 159, 194101 (2023), doi:10.1063/5.0172702.",
+      "covers": "Heat-bath selection, deterministic and semistochastic Epstein-Nesbet PT2 screened by epsilon_2, the thresholds epsilon_1 = 2 and epsilon_2 = 0.1 cm-1 used for acetonitrile and ethylene, 0.1-2 cm-1 agreement with converged references, and the recommendation of harmonic-oscillator modals for large spaces."
+    },
+    {
+      "key": "davidson1975",
+      "reference": "E. R. Davidson, \"The iterative calculation of a few of the lowest eigenvalues and corresponding eigenvectors of large real-symmetric matrices\", J. Comput. Phys. 17, 87 (1975).",
+      "covers": "The subspace iteration with diagonal preconditioning for a few lowest eigenpairs of a large sparse symmetric matrix."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "selection_threshold",
+      "summary": "epsilon_1 of the heat-bath criterion.",
+      "default": "2.0",
+      "units": "cm-1",
+      "allowed_range": "positive and finite",
+      "effect": "Smaller values select larger spaces and lower variational energies.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/selected_vci.rs",
+        "literal": "pub const DEFAULT_SELECTION_THRESHOLD: f64 = 2.0;"
+      }
+    },
+    {
+      "name": "pt2_threshold",
+      "summary": "epsilon_2 of the perturber screening.",
+      "default": "0.1",
+      "units": "cm-1",
+      "allowed_range": "positive, finite and at most epsilon_1",
+      "effect": "Smaller values include more perturbers in the correction.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/selected_vci.rs",
+        "literal": "pub const DEFAULT_PT2_THRESHOLD: f64 = 0.1;"
+      }
+    },
+    {
+      "name": "max_configurations",
+      "summary": "Ceiling on the variational space.",
+      "default": "1_000_000",
+      "units": "configurations",
+      "allowed_range": "at least one",
+      "effect": "Selection stops at the ceiling and the result reports that it did not converge.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/selected_vci.rs",
+        "literal": "pub const DEFAULT_MAX_CONFIGURATIONS: usize = 1_000_000;"
+      }
+    },
+    {
+      "name": "DENSE_LIMIT",
+      "summary": "Largest space diagonalised densely.",
+      "default": "1500",
+      "units": "configurations",
+      "allowed_range": "fixed",
+      "effect": "Above it the Davidson iteration is used.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/selected_vci.rs",
+        "literal": "pub const DENSE_LIMIT: usize = 1500;"
+      }
+    },
+    {
+      "name": "residual_tolerance",
+      "summary": "Davidson residual-norm convergence.",
+      "default": "1e-5",
+      "units": "cm-1",
+      "allowed_range": "positive and finite",
+      "effect": "Eigenvalue error is of the order of its square over the gap.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/selected_vci.rs",
+        "literal": "pub const DEFAULT_RESIDUAL_TOLERANCE: f64 = 1e-5;"
+      }
+    },
+    {
+      "name": "symmetry_tolerance",
+      "summary": "Block by force-field parity, dropping monomials at or below this magnitude.",
+      "default": "None",
+      "units": "cm-1",
+      "allowed_range": "None, or non-negative and finite",
+      "effect": "Splits the problem into independent blocks; dropped monomials are counted and their largest magnitude reported.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/selected_vci.rs",
+        "literal": "symmetry_tolerance: None,"
+      }
+    },
+    {
+      "name": "states",
+      "summary": "How many of the lowest states to report.",
+      "default": "8",
+      "units": "states",
+      "allowed_range": "at least one",
+      "effect": "More roots per block; targets can raise it.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/selected_vci.rs",
+        "literal": "states: 8,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies in cm-1 including the zero-point energy; excitations above the lowest state; transition moments in e bohr; intensities in km/mol.",
+    "signs": "PT2 corrections are negative for the lowest states (E below every perturber's diagonal).",
+    "orbital_phase_and_ordering": "States ascending in variational energy, ties by block; contributions by descending weight.",
+    "normalization": "Unit eigenvectors in the harmonic-oscillator configuration basis; weights are squared coefficients.",
+    "frozen_core": "Not applicable to electrons. Coriolis coupling, the Watson pseudopotential and terms beyond quartic are omitted and listed on the result."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Vibrational levels and intensities are not the electronic total energy the budget describes.",
+    "estimation": "Each state carries its Epstein-Nesbet correction as the estimate of the selection error of its variational energy, and corrected_excitation applies it to excitations. It does not cover the per-mode level truncation or the force field's error."
+  },
+  "validity": {
+    "domain": [
+      "Quartic force fields of semi-rigid molecules with up to a few tens of modes; lowest states or targeted states."
+    ],
+    "limitations": [
+      "Deterministic PT2 only; the semistochastic estimator and the sorted-list traversal of Tran and Berkelbach are not implemented, so cost grows with the number of monomials.",
+      "Harmonic-oscillator modals only.",
+      "Interior states are reached by computing all roots below them.",
+      "Parity blocking finds only parities the force field carries; symmetry-forbidden constants above the tolerance defeat it.",
+      "Coriolis terms are omitted, as throughout the family."
+    ],
+    "failure_modes": [
+      "Invalid thresholds, zero states or a target outside the truncation are refused as invalid input.",
+      "A Davidson iteration that does not reach the residual tolerance, or a perturber degenerate with its state, is refused as a numerical error.",
+      "Cancellation is honoured."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per cycle: one Hamiltonian row per selected configuration (O(T) monomial applications each) and a Davidson solve of O(roots x iterations x nonzeros); PT2 one pass over the rows.",
+    "formal_memory": "O(V T) for the sparse rows and O(roots V) for the vectors.",
+    "measured": [
+      "RHF/STO-3G water, levels 10/8/8 and total quanta 8 (163 configurations): epsilon_1 = 5 cm-1 selects 149 with worst variational error 0.0084 cm-1, reduced to 0.0006 by PT2; epsilon_1 = 1 cm-1 selects the full space.",
+      "RHF/STO-3G formaldehyde, 8 levels per mode, epsilon_1 = 0.2 cm-1 with parity blocking and the six fundamentals as targets: 9865 configurations in 4 blocks (2 parities; 64 symmetry-forbidden monomials dropped, largest 7.4e-7 cm-1), seconds in release; the dense VCI caps at 4096."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "src/anharmonic/selected_vci.rs unit tests: with vanishing thresholds the six lowest energies equal dense VCI within 1e-7 cm-1 and PT2 vanishes; parity blocking finds the single antisymmetric grading of a water-like field, splits into two blocks and leaves the levels unchanged; Davidson agrees with dense diagonalisation within 1e-9.",
+      "crates/qemicore-opt/tests/anharmonic_complete.rs: on RHF/STO-3G water the variational energies are upper bounds to dense VCI and PT2 narrows the gap at every threshold; fundamentals and intensities are compared with GVPT2."
+    ],
+    "benchmark_sets": {
+      "not_yet": "The acetonitrile, ethylene and naphthalene benchmarks of Tran and Berkelbach use published force fields not reproduced here."
+    },
+    "deviations": {
+      "not_yet": "No comparison against another program."
+    }
+  },
+  "reference_deviations": [
+    "Selection uses full matrix elements instead of the term-wise relaxation, which selects slightly fewer configurations at equal epsilon_1.",
+    "Deterministic PT2 instead of semistochastic."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Selection is the heat-bath criterion on full elements.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/selected_vci.rs",
+          "function": "solve_block",
+          "literal": "if (element * largest).abs() > settings.selection_threshold"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Perturber contributions are screened by epsilon_2.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/selected_vci.rs",
+          "function": "solve_block",
+          "literal": "if contribution.abs() > settings.pt2_threshold {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Small spaces are diagonalised densely.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/selected_vci.rs",
+          "function": "diagonalise",
+          "literal": "if n <= DENSE_LIMIT {"
+        }
+      ]
+    }
+  ]
+}

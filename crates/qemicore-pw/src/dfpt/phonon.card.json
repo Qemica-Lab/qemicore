@@ -1,0 +1,219 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Density-functional perturbation theory at a finite phonon wave vector (plane waves)",
+    "aliases": [
+      "DFPT at finite q",
+      "dynamical matrix at q",
+      "linear-response phonons",
+      "phonon dispersion from linear response"
+    ],
+    "module_path": "qemicore_pw::dfpt::phonon",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "The dynamical matrix C(q) = sum_l Phi(0 kappa; l kappa') exp(i q.R_l) of a converged, unpolarised, insulating plane-wave ground state, column by column, from the linear response to every atom kappa' of every cell moving along beta with the phase exp(i q.R_l) (lattice translation only, the convention of qemicore_opt::phonons::dynamical). The ground state's k points are completed by time reversal (a point with 2k not a reciprocal lattice vector becomes k and -k at half the weight), and the occupied states at every k and every k+q are recomputed by Davidson diagonalisation of the ground state's output potential to a fixed residual, each distinct point once; a k+q that is itself a mesh point reuses it, and the result then records that the mesh is commensurate with q. The bare perturbation is exp(i q.r) times a periodic factor whose Fourier coefficients are those of the zone centre at q+G: the local pseudopotential and model core density form factors integrated afresh at every |q+G| inside the q-shifted density sphere (K = q included, the macroscopic field of the displaced ions), times exp(-i(q+G).tau) and -i(q+G)_beta, and the Kleinman-Bylander projector derivatives with projections taken at k and expanded on the plane waves of k+q. Each occupied state of k solves its Sternheimer equation at k+q, (H_{k+q} - eps_kv + alpha P_v^{k+q}) dpsi = -P_c^{k+q} dV_SCF psi_kv, by preconditioned conjugate gradients, alpha twice the joint occupied width of k and k+q plus 0.05 Ha; a gap below 1e-3 Ha between the empty states at k+q and the occupied ones at k is refused. The complex density response dn_q = 2 f sum_k w_k sum_v psi_kv* dpsi_{k+q,v} feeds back the Hartree response 4 pi dn(q+G)/|q+G|^2, G = 0 kept unless q+G vanishes, and the exchange-correlation response of the modulated density, the functional layer's analytic linearisation applied to its real and imaginary parts with the gradients (nabla + iq) of the whole modulated field; the complex density change is Pulay-mixed as two real components. The column is 2 f sum w <W_row psi|dpsi> + int (d rho_core)* dV_xc, the terms diagonal in the atom (q-independent, those of the zone centre) and the Ewald sum at q. Columns are returned with their ion-ion part; a complete set is assembled into the matrix, made exactly Hermitian by averaging C and its conjugate transpose, with the defect reported. At Gamma the acoustic sum rule's violation is reported. A grid driver computes the complete matrices of an n1 x n2 x n3 grid, taking a point whose negative was computed before as the conjugate.",
+    "equations": [
+      {
+        "latex": "C_{\\kappa\\alpha,\\kappa'\\beta}(q)=\\sum_l\\Phi_{\\alpha\\beta}(0\\kappa;l\\kappa')\\,e^{iq\\cdot R_l},\\qquad \\Delta V_{bare}(r)=e^{iq\\cdot r}\\frac{1}{\\Omega}\\sum_G\\tilde v(|q+G|)\\,e^{-i(q+G)\\cdot\\tau_{\\kappa'}}\\,(-i(q+G)_\\beta)\\,e^{iG\\cdot r}",
+        "cites": "baroni2001"
+      },
+      {
+        "latex": "(H_{k+q}+\\alpha P_v^{k+q}-\\epsilon_{kv})|\\Delta\\psi_{k+q,v}\\rangle=-P_c^{k+q}\\Delta V_{SCF}|\\psi_{kv}\\rangle,\\qquad \\Delta n_q=2f\\sum_kw_k\\sum_v\\psi_{kv}^*\\Delta\\psi_{k+q,v}",
+        "cites": "baroni2001"
+      },
+      {
+        "latex": "\\Delta V_H(q+G)=\\frac{4\\pi\\,\\Delta n_q(G)}{|q+G|^2},\\qquad \\Delta v_{xc}=\\Delta\\frac{\\partial e}{\\partial\\rho}-(\\nabla+iq)\\cdot\\Delta h,\\quad \\Delta\\sigma=2\\nabla\\rho\\cdot(\\nabla+iq)\\Delta\\rho",
+        "cites": "baroni2001"
+      },
+      {
+        "latex": "C_{\\kappa\\alpha,\\kappa'\\beta}(q)=2f\\sum_kw_k\\sum_v\\langle W_{\\kappa\\alpha}\\psi_{kv}|\\Delta\\psi^{\\kappa'\\beta}_{k+q,v}\\rangle+\\int(\\partial_{\\kappa\\alpha}\\rho_{core})^*\\Delta v_{xc}^{\\kappa'\\beta}+\\delta_{\\kappa\\kappa'}\\Bigl[\\int n\\,\\partial^2V_{loc}+\\sum w_kf\\langle\\psi|\\partial^2V_{NL}|\\psi\\rangle+\\int v_{xc}\\partial^2\\rho_{core}\\Bigr]+C^{ion}(q)",
+        "cites": "gonze1997"
+      },
+      {
+        "latex": "C^{ion}_{\\kappa\\kappa'}(q)=-Z_\\kappa Z_{\\kappa'}\\partial\\partial S_q(\\tau_\\kappa-\\tau_{\\kappa'})+\\delta_{\\kappa\\kappa'}Z_\\kappa\\sum_{\\kappa''}Z_{\\kappa''}\\partial\\partial S_0(\\tau_\\kappa-\\tau_{\\kappa''}),\\quad S_q(r)=\\sum_le^{iq\\cdot R_l}\\frac{\\mathrm{erfc}(\\eta|r-R_l|)}{|r-R_l|}+\\frac{4\\pi}{\\Omega}\\sum_{K=q+G\\neq0}\\frac{e^{-K^2/4\\eta^2}}{K^2}e^{iK\\cdot r}",
+        "cites": "ewald1921"
+      }
+    ],
+    "equation_source": "The finite-q Sternheimer equation, the density response at q and the dynamical matrix as a second derivative follow the linear-response formulation of Baroni, de Gironcoli, Dal Corso and Giannozzi (2001) and Gonze and Lee (1997); equation numbers are not quoted here because they were not re-read for this module. The Bloch-phased Ewald sum, its self term (the Hessian 4 eta^3/(3 sqrt(pi)) of -erf(eta r)/r at the origin), the modulated exchange-correlation kernel and the projector derivatives between k and k+q were derived here as exact derivatives of the energy qemicore_pw::scf evaluates, and fixed by the tests: the zone-centre driver, the Fourier sum of a doubled cell's Ewald force constants, finite differences of the forces in the doubled cell and the non-analytic limit."
+  },
+  "citations": [
+    {
+      "key": "baroni2001",
+      "reference": "S. Baroni, S. de Gironcoli, A. Dal Corso and P. Giannozzi, \"Phonons and related properties of extended systems from density-functional perturbation theory\", Rev. Mod. Phys. 73, 515 (2001), arXiv:cond-mat/0012092.",
+      "covers": "Density-functional perturbation theory of lattice-periodic and of finite-wave-vector perturbations in insulators: the Sternheimer equation at k+q, the density response to the e^{iq.r} component and the dynamical matrix as a second derivative. Its treatment of metals and of symmetry is not implemented."
+    },
+    {
+      "key": "gonze1997",
+      "reference": "X. Gonze and C. Lee, \"Dynamical matrices, Born effective charges, dielectric permittivity tensors, and interatomic force constants from density-functional perturbation theory\", Phys. Rev. B 55, 10355 (1997).",
+      "covers": "Dynamical matrices at arbitrary wave vectors as mixed second derivatives of the energy, and the non-analytic behaviour at q -> 0 in terms of Born effective charges and the dielectric tensor, which the small-q test checks."
+    },
+    {
+      "key": "ewald1921",
+      "reference": "P. P. Ewald, \"Die Berechnung optischer und elektrostatischer Gitterpotentiale\", Ann. Phys. 369, 253 (1921).",
+      "covers": "The split of the Coulomb lattice sum into a screened real-space sum and a reciprocal-space sum, here with a Bloch phase and differentiated twice for the ion-ion dynamical matrix."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "STATE_TOLERANCE",
+      "summary": "Residual norm to which the occupied states at k and k+q are diagonalised.",
+      "default": "1e-10",
+      "units": "Hartree",
+      "allowed_range": "fixed",
+      "effect": "Bounds how far the states are from eigenstates of the operator the Sternheimer equations use; the largest residual reached is reported.",
+      "code": {
+        "file": "crates/qemicore-pw/src/dfpt/phonon.rs",
+        "literal": "pub const STATE_TOLERANCE: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "STATE_ITERATIONS",
+      "summary": "Largest number of Davidson cycles per k point of the completed and shifted meshes.",
+      "default": "300",
+      "units": "cycles",
+      "allowed_range": "fixed",
+      "effect": "States that have not reached STATE_TOLERANCE by then are refused.",
+      "code": {
+        "file": "crates/qemicore-pw/src/dfpt/phonon.rs",
+        "literal": "pub const STATE_ITERATIONS: u32 = 300;"
+      }
+    },
+    {
+      "name": "projector shift alpha",
+      "summary": "The multiple of the occupied projector at k+q added to H - eps_kv.",
+      "default": "0.05",
+      "units": "Hartree, added to twice the joint occupied width of k and k+q",
+      "allowed_range": "fixed",
+      "effect": "Makes the operator positive definite on the occupied manifold of k+q; it does not change the solution, which has no occupied component.",
+      "code": {
+        "file": "crates/qemicore-pw/src/dfpt/phonon.rs",
+        "literal": "shift: 2.0 * (highest - lowest) + 0.05,"
+      }
+    },
+    {
+      "name": "density_tolerance",
+      "summary": "Convergence threshold on the integrated modulus of the change of the complex first-order density between input and output of a response cycle; the zone-centre driver's Settings.",
+      "default": "1e-8",
+      "units": "electrons per Bohr",
+      "allowed_range": "positive",
+      "effect": "Bounds the self-consistency error of every column.",
+      "code": {
+        "file": "crates/qemicore-pw/src/dfpt.rs",
+        "literal": "density_tolerance: 1e-8,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: the dynamical matrix before division by the masses in Hartree per Bohr squared, wave vectors in reduced coordinates of the reciprocal lattice, k weights summing to one and f = 2 the spin degeneracy.",
+    "signs": "C(q) = sum_l Phi(0 kappa; l kappa') exp(i q.R_l) with the phase on the lattice translation only, so C(q + G) = C(q), C is Hermitian and C(-q) = C(q)*: the convention of qemicore_opt::phonons::dynamical, whose eigenvectors describe u(l) proportional to exp(i q.R_l).",
+    "orbital_phase_and_ordering": "The states at k and k+q are recomputed and carry the eigensolver's phases; every reported quantity is invariant under them. Rows and columns are indexed 3 kappa + alpha in site order; columns are returned in request order.",
+    "normalization": "First-order wavefunctions have no component in the occupied manifold of k+q. The assembled matrix is made exactly Hermitian; nothing is symmetrised by the crystal's operations and no sum rule is imposed.",
+    "frozen_core": "Not applicable in the molecular sense: norm-conserving pseudopotentials; a model core density moves with its atom inside the exchange-correlation functional and enters the response and the matrix."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The result is a second derivative, not the electronic total energy the budget describes intervals about. Its error terms are named on every Dynamical (OMITTED): k-mesh and cutoff incompleteness, not estimated; incomplete self-consistency of the responses and of the states, reported and not propagated; the grid's breaking of translation invariance at Gamma; and the absence of the field and of the non-analytic limit.",
+    "estimation": "No error is estimated. Reported per column: the final density residual, the largest conjugate-gradient residual and the iteration counts; per matrix: the Hermiticity defect, the largest Davidson residual of the states, the smallest gap between empty states at k+q and occupied ones at k, whether the mesh is commensurate with q, and at Gamma the acoustic sum rule's violation."
+  },
+  "validity": {
+    "domain": [
+      "Converged, unpolarised, insulating ground states of qemicore_pw::scf with fixed occupations and time-reversal reduction (or caller-supplied k points), periodic in all three directions, with LDA or GGA functionals, norm-conserving pseudopotentials with or without core correction, at any wave vector."
+    ],
+    "limitations": [
+      "Metals and smeared occupations, spin, DFT+U, slabs, space-group reduced meshes and hybrid, meta-GGA and nonlocal-correlation functionals are refused by name, as at the zone centre.",
+      "No electric field at finite q and no non-analytic limit: the dielectric tensor and the Born charges come from qemicore_pw::dfpt::run at Gamma, and the direction-dependent limit and the dipole-dipole interpolation from qemicore_opt::phonons::reciprocal.",
+      "Only when every k+q is a mesh point is the matrix the exact second derivative of the sampled energy (that of the supercell commensurate with q on the folded mesh). Otherwise k+q is sampled for this calculation alone and its states live in their own cutoff sphere: when q moves a plane wave across that sphere the result jumps, by an amount that vanishes with the cutoff. At 2.5 Ha in the tests that jump exceeds the O(q^2) approach to the non-analytic limit for |q| of order 1e-3 of a reciprocal vector along some directions; the limit test therefore uses q of 1e-4 and asserts that no plane wave crosses.",
+      "The acoustic sum rule at Gamma holds to the exchange-correlation grid's resolution only: 1.6e-3 Hartree per Bohr squared (1 % of the column) at 2.2 Ha for silicon on the 12^3 grid, 1.4e-4 on 15^3 (density grid factor 2); reported, not imposed.",
+      "Nothing is reduced by symmetry: every k of the completed mesh is solved at every q, and the grid driver uses time reversal only."
+    ],
+    "failure_modes": [
+      "An unconverged ground state, a functional that does not reproduce the ground state's exchange-correlation potential, a non-finite q, a displacement outside the cell, non-positive tolerances and a grid with a zero division return INVALID_INPUT.",
+      "A request for the electric field at finite q, partial or unequal occupations, a gap below 1e-3 Ha between empty states at k+q and occupied ones at k, and everything the zone-centre driver refuses return UNSUPPORTED, each by name.",
+      "States that do not reach STATE_TOLERANCE, a Sternheimer solve that meets non-positive curvature or exhausts its iterations, and a response that does not converge return NUMERIC.",
+      "Memory beyond the budget returns MEM_EXCEEDED; cancellation returns CANCELLED."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Davidson diagonalisation of every distinct point of the completed and shifted meshes (at most twice the completed mesh), then per column and response cycle one conjugate-gradient solve per occupied state and k point at k+q, each iteration one Hamiltonian application. A complete matrix is 3 N_atoms columns; a grid driver run is that per wave vector not related by time reversal to an earlier one.",
+    "formal_memory": "The states of the distinct points, the displacement operators of every atom on every occupied state at k+q (3 N_atoms N_k N_occ N_pw complex numbers, checked against the memory budget) and a few complex grid fields per perturbation.",
+    "measured": {
+      "not_yet": "Not timed in a release build. In the debug tests a silicon column at the L point with two k points at 2.2 Ha takes about 5 s, 22 response cycles; an AlP column at one generic k point (completed to two) at 2.5 Ha about 6 s."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-pw/tests/dfpt_phonon.rs: at q = Gamma two columns of displaced AlP at one generic k point (PBE, 2.5 Ha, core correction) equal the zone-centre driver's to 1.5e-11 Hartree per Bohr squared of 0.108, with the same ion-ion part and acoustic defect.",
+      "crates/qemicore-pw/tests/dfpt_phonon.rs: silicon at the L point q = (1/2, 0, 0) with the k points plus and minus (1/4, 0, 0), which unfold the doubled cell's (1/2, 0, 0), at 2.2 Ha where the grids are 12^3 and 24 x 12^2: the column of moving atom 0 along x equals second-order central differences (0.01 Bohr) of the analytic forces in the doubled cell, C = -sum_m dF_m/du exp(-i q.R_m), to 2.6e-6 of 0.220 (asserted 5e-5 relative); at 3 Ha, where the doubled grid is 25 x 15^2 against 15^3, the same comparison is off by 4.7e-4, the grids' disagreement.",
+      "crates/qemicore-pw/tests/dfpt_phonon.rs: for AlP at one generic k point, the real part of the column at q = (1e-4, -1e-4, 2e-4) equals the zone-centre column plus the non-analytic term (4 pi / Omega)(q-hat.Z*)(q-hat.Z*)/(q-hat.eps.q-hat) built from the zone-centre Born charges and dielectric tensor to 2e-8 of a term of 1.5e-2.",
+      "crates/qemicore-pw/tests/dfpt_phonon.rs: at a generic q the matrix is complex, Hermitian to 5e-10 and C(-q) equals C(q)* to 1e-9 of 0.27; the acoustic defect at Gamma falls from 1.0e-2 to 8.9e-4 of the column when the exchange-correlation grid is refined at fixed plane waves; results are bitwise identical on one and three threads; the field at finite q, a displacement outside the cell, a non-finite q and a smeared ground state are refused by name, and the zone-centre driver names this one for finite q.",
+      "crates/qemicore-pw/src/dfpt/ewald.rs: the ion-ion matrix at q = Gamma and (1/2, 0, 0) equals the Fourier sum of the doubled cell's zone-centre Ewald force constants to 1e-9, equals the zone-centre routine at Gamma, and at a generic q is Hermitian, conjugate at -q and periodic in q.",
+      "crates/qemicore-pw/src/dfpt/kernel.rs: the modulated exchange-correlation and Hartree response at q = 0 equals the real response of the real and imaginary parts to 1e-11 for SVWN and PBE with a core density, and at q != 0 is linear over complex scalars.",
+      "crates/qemicore-pw/tests/dfpt_phonon.rs (ignored, over a minute in debug): the complete matrices of a 3 x 1 x 1 grid for silicon, the third the exact conjugate of the second, each Hermitian to 1e-9."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set is run: the tests run far below the pseudopotentials' cutoff hints and converged k meshes, so no comparison with published phonon frequencies is made."
+    },
+    "deviations": {
+      "not_yet": "No comparison with another code's dynamical matrices is recorded."
+    }
+  },
+  "reference_deviations": [
+    "Production codes reduce the k sum to the little group of q and the q grid to its irreducible wave vectors, and symmetrise the matrices; here every k is solved and only time reversal relates grid points.",
+    "Production codes usually read the states at k+q from a non-self-consistent run they schedule; here they are diagonalised inside the call, and those at k as well."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The Hartree response keeps G = 0 at finite q and drops it only where q + G vanishes.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/dfpt/kernel.rs",
+          "function": "modulated_potential_with",
+          "literal": "4.0 * std::f64::consts::PI / k2"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The bare local perturbation carries -i(q+G) times the form factor at |q+G|.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/dfpt/phonon.rs",
+          "function": "modulated_field",
+          "literal": "* Complex::new(0.0, -k[axis]);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Whether every k+q is a mesh point is recorded.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/dfpt/phonon.rs",
+          "function": "prepare",
+          "literal": "let commensurate = targets.iter().all(|t| sources.contains(t));"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The projector shift is twice the joint occupied width of k and k+q plus 0.05 Hartree.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/dfpt/phonon.rs",
+          "function": "pair_up",
+          "literal": "shift: 2.0 * (highest - lowest) + 0.05,"
+        }
+      ]
+    }
+  ]
+}

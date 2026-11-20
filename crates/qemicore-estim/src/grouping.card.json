@@ -1,0 +1,211 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Pauli-string measurement grouping",
+    "aliases": [
+      "qubit-wise commuting grouping",
+      "QWC",
+      "commuting grouping",
+      "measurement grouping",
+      "sorted insertion"
+    ],
+    "module_path": "qemicore_estim::grouping",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Distinct Pauli strings are partitioned into sets that one measurement setting reads together. Two relations are offered. Qubit-wise commuting: on every qubit two strings carry the same Pauli or one carries the identity; a group is measured after single-qubit rotations (H for X, S-dagger then H for Y). Fully commuting: the strings commute as operators; a group is measured after an entangling Clifford circuit built by elimination on the symplectic vectors - row-reduce the x part, CX to leave each pivot row with a single X or Y, CZ and S-dagger to clear the z part, H on the pivot qubits. Minimum grouping is minimum clique cover and NP-hard, so the partition is the sorted-insertion heuristic: strings in descending weight, ties by the canonical order of the strings, each into the first group that admits it. Every member is stored with its image under the group's circuit, a sign and a Z mask. Before returning, the covering proof is re-derived from the groups: each requested string in exactly one group, each member mapped to its stored image by conjugation through the circuit gate by gate, and for qubit-wise groups each member compatible with the group's basis.",
+    "equations": [
+      {
+        "latex": "[P, Q]_{\\mathrm{qw}} = 0 \\iff \\forall j:\\; P_j = Q_j \\ \\lor\\ P_j = I \\ \\lor\\ Q_j = I",
+        "cites": "verteletskyi2020"
+      },
+      {
+        "latex": "[P,Q] = 0 \\iff \\big|\\,x_P \\wedge z_Q\\,\\big| + \\big|\\,z_P \\wedge x_Q\\,\\big| \\equiv 0 \\pmod 2",
+        "cites": "aaronson2004"
+      },
+      {
+        "latex": "U P U^\\dagger = \\pm Z_m \\quad\\Rightarrow\\quad P \\text{ reads } \\pm(-1)^{|b\\wedge m|} \\text{ from outcome } b",
+        "cites": "aaronson2004"
+      }
+    ],
+    "equation_source": "The two commutation relations are standard. The basis-change images H: X<->Z, Y->-Y; S: X->Y, Y->-X; CX: X_c->X_c X_t, Z_t->Z_c Z_t; CZ: X_a->X_a Z_b are tabulated in crates/qemicore-estim/src/clifford.rs and checked against the gates of qemicore_sim for every Pauli on every operand, not taken on trust from a reference. The diagonalising elimination is written out in the documentation of clifford.rs."
+  },
+  "citations": [
+    {
+      "key": "verteletskyi2020",
+      "reference": "V. Verteletskyi, T.-C. Yen and A. F. Izmaylov, \"Measurement optimization in the variational quantum eigensolver using a minimum clique cover\", J. Chem. Phys. 152, 124114 (2020).",
+      "covers": "Grouping Pauli strings by qubit-wise commutativity as a clique-cover problem solved heuristically. The particular heuristic here is sorted insertion, see crawford2021."
+    },
+    {
+      "key": "crawford2021",
+      "reference": "O. Crawford, B. van Straaten, D. Wang, T. Parks, E. Campbell and S. Brierley, \"Efficient quantum measurement of Pauli operators in the presence of finite sampling error\", Quantum 5, 385 (2021).",
+      "covers": "The sorted-insertion heuristic: strings taken in descending coefficient magnitude, each placed in the first compatible group. No figure of merit from the paper is reproduced or asserted here."
+    },
+    {
+      "key": "aaronson2004",
+      "reference": "S. Aaronson and D. Gottesman, \"Improved simulation of stabilizer circuits\", Phys. Rev. A 70, 052328 (2004).",
+      "covers": "The symplectic (x|z) representation of Pauli strings and the action of H, S and CNOT on it. The diagonalising elimination of this crate is its own and is checked against the statevector simulator, not transcribed from the paper."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "commutation",
+      "summary": "Which strings may share a group: qubit-wise commuting or fully commuting.",
+      "default": "QubitWise",
+      "units": "enumeration",
+      "allowed_range": "QubitWise or General",
+      "effect": "General gives fewer, larger groups and so fewer shots for the same precision, at the price of an entangling Clifford circuit of O(n^2) two-qubit gates before each measurement.",
+      "code": {
+        "file": "crates/qemicore-estim/src/grouping.rs",
+        "literal": "    #[default]\n    QubitWise,"
+      }
+    },
+    {
+      "name": "max_terms",
+      "summary": "Most distinct strings one qubit-wise grouping accepts.",
+      "default": "1 << 16",
+      "units": "strings",
+      "allowed_range": "0 to 65536",
+      "effect": "A candidate is compared with one basis string per existing group, so the work is strings times groups.",
+      "code": {
+        "file": "crates/qemicore-estim/src/grouping.rs",
+        "literal": "pub const MAX_TERMS: usize = 1 << 16;"
+      }
+    },
+    {
+      "name": "max_general_terms",
+      "summary": "Most distinct strings one fully-commuting grouping accepts.",
+      "default": "1 << 13",
+      "units": "strings",
+      "allowed_range": "0 to 8192",
+      "effect": "A candidate is compared with every member of a group, so the work can be quadratic in the string count; the ceiling is lower for that reason.",
+      "code": {
+        "file": "crates/qemicore-estim/src/grouping.rs",
+        "literal": "pub const MAX_GENERAL_TERMS: usize = 1 << 13;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Strings and groups are counted; weights are dimensionless non-negative numbers supplied by the caller, in practice the magnitude of a coefficient.",
+    "signs": "A member's image is sign times Z on the qubits of its mask: after the group's circuit the string reads sign * (-1)^(popcount(outcome AND mask)). Qubit-wise groups always have sign +1 and mask equal to the string's support; fully commuting groups can have either sign. A measurement outcome bit 1 is the eigenvalue -1 of Z.",
+    "orbital_phase_and_ordering": "No orbitals here. Qubit j is bit j of a mask and of a measurement outcome, least significant first, as in qemicore_ops and qemicore_sim. Groups are returned in the order they were opened and members in the order they were inserted, both functions of the input set alone and not of its order.",
+    "normalization": "Not applicable in the usual sense: a grouping has no norm. The invariant that plays that role is the cover - every requested string in exactly one group - which is verified before return and recorded in the coverage field.",
+    "frozen_core": "Not applicable. This module partitions Pauli strings and never sees orbitals or a Hamiltonian's origin. The field is present because the card schema requires it of every method."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A grouping is an exact partition of a set and an exact Clifford circuit; it introduces no approximation. It changes how many shots an estimate needs, which the estimators account for, not the value estimated.",
+    "estimation": "Nothing is estimated. Correctness is established by construction and re-verified: the covering proof is recomputed from the returned groups and a failure is an Internal error, never a returned grouping."
+  },
+  "validity": {
+    "domain": [
+      "Any set of distinct non-identity Pauli strings on at most 64 qubits, up to 65536 strings qubit-wise or 8192 fully commuting.",
+      "The strings of an energy, a force component or a reduced density matrix under Jordan-Wigner, which is what the estimators of this crate pass in."
+    ],
+    "limitations": [
+      "A heuristic: the number of groups is not minimal and no approximation ratio is claimed.",
+      "The diagonalising circuit of a fully commuting group is not depth- or gate-optimised, and its two-qubit gates act on arbitrary pairs: no device connectivity is respected.",
+      "Groups are disjoint. Overlapping groupings, in which one string is measured by several settings, are not produced.",
+      "The ordering weight is whatever the caller supplies; grouping to minimise the variance of a particular observable in a particular state is not attempted."
+    ],
+    "failure_modes": [
+      "An identity string, a repeated string, a string outside the register or a negative or non-finite weight: refused as InvalidInput naming the string.",
+      "More strings than the ceiling of the chosen relation, or more than 64 qubits: refused as Unsupported.",
+      "A covering proof that fails: an Internal error. No grouping that reaches a caller has failed it.",
+      "Working storage over the memory budget: MemoryExceeded; cancellation: Cancelled."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Sorting O(T log T); insertion O(T G) qubit-wise and up to O(T^2) fully commuting, for T strings and G groups; circuits and verification O(T n) qubit-wise and O(T n^2) fully commuting.",
+    "formal_memory": "About 200 bytes a string, reserved against the budget while run works.",
+    "measured": {
+      "not_yet": "No timings have been taken in either profile. The test suite runs in the debug profile on four to eight qubits (sixteen for refusals and one one-body run) and says nothing about throughput."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-estim/tests/grouping.rs: the_conjugation_table_agrees_with_the_simulator - G P = +/- Q G on a random state for all nine supported gates and all 64 Paulis of three qubits, 768 cases, through qemicore_sim.",
+      "crates/qemicore-estim/tests/grouping.rs: qubit_wise_groups_cover_exactly_and_single_qubit_rotations_diagonalise_them and commuting_groups_cover_exactly_and_clifford_circuits_diagonalise_them - all 174 strings of weight one to three on four qubits: pairwise relation checked string by string, exact cover, and U P U+ |b> = stored eigenvalue times |b> for every member and every basis state by simulation.",
+      "crates/qemicore-estim/tests/grouping.rs: the_hydrogen_hamiltonian_groups_as_counted_by_hand - five qubit-wise groups and two fully commuting ones for minimal-basis H2.",
+      "crates/qemicore-estim/tests/grouping.rs: a_random_stabiliser_family_is_diagonalised - all 31 products of five generators scrambled by a random Clifford circuit, six times over.",
+      "crates/qemicore-estim/tests/grouping.rs: the_strings_of_a_two_particle_matrix_are_grouped_and_diagonalised, the_grouping_does_not_depend_on_the_order_of_the_input, malformed_inputs_ceilings_cancellation_and_memory.",
+      "crates/qemicore-estim/src/clifford.rs: textbook_images, a_bell_basis_is_diagonalised, anticommuting_strings_are_refused, the_local_basis_change_maps_its_basis_to_z."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no external benchmark set for measurement estimators in this repository. Every reference is exact: expectation values and variances from the statevector, closed forms, and enumeration over the whole measurement ensemble."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external package (OpenFermion, Qiskit, PennyLane) has been run, by design: nothing external is available at build or test time. Agreement is established against qemicore_ops and closed forms only."
+    }
+  },
+  "reference_deviations": [
+    "Ties in the sorted insertion are broken by the canonical order of the strings (the x mask, then the z mask), so the grouping is a function of the input set. Implementations that break ties by input order return a different, equally valid grouping.",
+    "The measurement circuit of a fully commuting group is this crate's own elimination and will differ gate for gate from the circuits other packages synthesise for the same group; the measured operators are the same."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Strings are inserted in descending weight with ties broken by the canonical order of the strings.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/grouping.rs",
+          "function": "run",
+          "literal": "order.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The covering proof is re-derived from the groups before a grouping is returned.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/grouping.rs",
+          "function": "run",
+          "literal": "output.coverage = output.verify(&requested)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/grouping.rs",
+          "function": "verify",
+          "literal": "clifford::diagonal_image(&group.circuit, member.string)?"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A qubit-wise group is measured after single-qubit gates only: S-dagger then H where its basis holds a Y.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/clifford.rs",
+          "function": "local_basis_change",
+          "literal": "circuit.gate(Gate::Sdg, &[q])?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/grouping.rs",
+          "function": "close",
+          "literal": "clifford::local_basis_change(qubits, open.basis)?"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Strings that do not all commute cannot be given a diagonalising circuit and are refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/clifford.rs",
+          "function": "diagonalise",
+          "literal": "\"the strings do not all commute, so no single basis measures them\".into(),"
+        }
+      ]
+    }
+  ]
+}

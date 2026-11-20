@@ -1,0 +1,260 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "PBE and PBE0",
+    "aliases": [
+      "Perdew-Burke-Ernzerhof",
+      "PBE96",
+      "PBE1PBE",
+      "PBEh",
+      "PBE0 hybrid"
+    ],
+    "module_path": "qemicore_dft::functional::pbe",
+    "entry_points": [
+      "Pbe",
+      "Pbe0",
+      "PbeCorrelation",
+      "PbeExchange",
+      "PbeExchangeGradient",
+      "PbeExchangeVwn"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 0
+  },
+  "theory": {
+    "algorithm": "A generalized gradient approximation: the local exchange energy is multiplied by an enhancement factor depending on the reduced gradient s, and the local correlation energy gains an additive gradient term H. Six components live here. PbeExchange evaluates each spin channel as a closed-shell system at twice its own density and four times its own sigma, following the exact spin-scaling relation. PbeCorrelation adds H on top of PW92 - on top of PW92 specifically, not on top of any local correlation functional - with libxc's LDA_C_PW_MOD constants (the digits of Perdew's PBE routine), which is what libxc's GGA_C_PBE and so PySCF's PBE are built on. Pbe is their sum. Pbe0 replaces a quarter of the semilocal exchange with exact exchange, scaling the semilocal part by 3/4 and declaring 1/4 to the driver, which keeps that fraction of Hartree-Fock exchange. PbeExchangeGradient is the enhancement over Slater alone, exposed so that a hybrid can mix local exchange and its gradient correction at different coefficients. PbeExchangeVwn is PBE exchange with VWN5 correlation - a real functional, but not PBE, and named for what it is.",
+    "equations": [
+      {
+        "latex": "F_x(s) = 1 + \\kappa - \\frac{\\kappa}{1 + \\mu s^2/\\kappa},\\qquad s^2 = \\frac{\\sigma}{4\\,(3\\pi^2)^{2/3}\\rho^{8/3}}",
+        "cites": "pbe1996"
+      },
+      {
+        "latex": "e_x = -C_x\\,\\rho^{4/3}\\,F_x(s),\\qquad \\frac{\\partial s^2}{\\partial \\rho} = -\\frac{8}{3}\\frac{s^2}{\\rho}",
+        "cites": "pbe1996"
+      },
+      {
+        "latex": "E_x[\\rho_\\alpha,\\rho_\\beta] = \\tfrac{1}{2}\\left(E_x[2\\rho_\\alpha, 4\\sigma_{\\alpha\\alpha}] + E_x[2\\rho_\\beta, 4\\sigma_{\\beta\\beta}]\\right)",
+        "cites": "oliver1979"
+      },
+      {
+        "latex": "H = \\gamma\\phi^3 \\ln\\!\\left[1 + \\frac{\\beta}{\\gamma}\\,\\frac{t^2(1+At^2)}{1 + At^2 + A^2t^4}\\right],\\qquad A = \\frac{\\beta/\\gamma}{e^{-\\varepsilon_c/(\\gamma\\phi^3)} - 1}",
+        "cites": "pbe1996"
+      },
+      {
+        "latex": "t^2 = \\frac{\\sigma}{4\\phi^2 k_s^2 \\rho^2},\\qquad k_s^2 = \\frac{4k_F}{\\pi},\\qquad k_F = (3\\pi^2\\rho)^{1/3},\\qquad \\phi(\\zeta) = \\tfrac{1}{2}\\left[(1+\\zeta)^{2/3}+(1-\\zeta)^{2/3}\\right]",
+        "cites": "pbe1996"
+      },
+      {
+        "latex": "E_{xc}^{\\mathrm{PBE0}} = \\tfrac{1}{4}E_x^{\\mathrm{exact}} + \\tfrac{3}{4}E_x^{\\mathrm{PBE}} + E_c^{\\mathrm{PBE}}",
+        "cites": "adamo1999"
+      }
+    ],
+    "equation_source": "The PBE paper's own working form, with the derivatives written out rather than differentiated numerically. Two implementation details are not in the paper and are load-bearing here: the spin-scaling relation is applied at four times sigma as well as twice the density, because sigma is quadratic in the gradient - a factor that is easy to get wrong and invisible afterwards, so it has its own test - and the correlation gradient term is switched off where exp(-eps/(gamma phi^3)) - 1 approaches zero, because A diverges there. The divergence is benign analytically (H goes to zero faster than A grows) and is not benign in floating point."
+  },
+  "citations": [
+    {
+      "key": "pbe1996",
+      "reference": "J. P. Perdew, K. Burke and M. Ernzerhof, \"Generalized Gradient Approximation Made Simple\" (1996).",
+      "covers": "The exchange enhancement factor, the correlation gradient term H, and the derivation of kappa, mu, beta and gamma from constraints rather than from fits."
+    },
+    {
+      "key": "adamo1999",
+      "reference": "C. Adamo and V. Barone, \"Toward reliable density functional methods without adjustable parameters: The PBE0 model\", J. Chem. Phys. 110, 6158 (1999).",
+      "covers": "The one-quarter exact-exchange mixing of PBE0 and the perturbation-theory argument for that fraction."
+    },
+    {
+      "key": "pw1992",
+      "reference": "J. P. Perdew and Y. Wang, \"Accurate and simple analytic representation of the electron-gas correlation energy\" (1992).",
+      "covers": "The local correlation energy PBE's gradient term is built on. PBE correlation is defined on top of PW92 and on nothing else."
+    },
+    {
+      "key": "libxc2018",
+      "reference": "S. Lehtola, C. Steigemann, M. J. T. Oliveira and M. A. L. Marques, \"Recent developments in libxc - A comprehensive library of functionals for density functional theory\" (2018).",
+      "covers": "The GGA_X_PBE, GGA_C_PBE and PBE0 reference values the components are checked against pointwise, and the LDA_C_PW_MOD constant set PBE correlation's local part takes."
+    },
+    {
+      "key": "oliver1979",
+      "reference": "G. L. Oliver and J. P. Perdew, \"Spin-density gradient expansion for the kinetic energy\" (1979).",
+      "covers": "The exact spin-scaling relation for exchange, applied here to both the density and its gradient invariant."
+    },
+    {
+      "key": "lieb1981",
+      "reference": "E. H. Lieb and S. Oxford, \"An improved lower bound on the indirect Coulomb energy\" (1981).",
+      "covers": "The bound that fixes kappa: 0.804 is the largest value for which the local form of the bound still holds, which the test suite asserts rather than the number."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "KAPPA",
+      "summary": "The ceiling on the exchange enhancement factor: F_x is bounded above by 1 + kappa.",
+      "default": "0.804",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the local Lieb-Oxford bound; 0.804 is the largest value for which the bound still holds",
+      "effect": "Raising it violates the Lieb-Oxford bound and lets exchange become arbitrarily negative at large reduced gradient; lowering it (as revPBE and RPBE do, in their own ways) gives a different functional that must not be reported as PBE. It is a consequence, not a choice, and the test asserts the bound rather than the number.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/pbe.rs",
+        "literal": "const KAPPA: f64 = 0.804;"
+      }
+    },
+    {
+      "name": "MU",
+      "summary": "The gradient coefficient of the exchange enhancement factor, beta pi^2 / 3 with PBE's beta.",
+      "default": "0.219_514_972_764_517_1",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the constraint that the small-s expansion cancels the second-order gradient expansion of correlation",
+      "effect": "It is fixed so that exchange and correlation together recover the linear response of the uniform electron gas. Changing it (PBEsol does, deliberately) retunes the functional for solids and away from molecules; it is not a knob to fit.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/pbe.rs",
+        "literal": "const MU: f64 = 0.219_514_972_764_517_1;"
+      }
+    },
+    {
+      "name": "BETA",
+      "summary": "PBE correlation's gradient coefficient, fixed by the second-order gradient expansion of correlation in the high-density limit.",
+      "default": "0.066_724_550_603_149_22",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the high-density gradient expansion",
+      "effect": "Sets the strength of the correlation gradient correction. It is the constant PBEsol changes; with a different beta the functional no longer satisfies the constraint it was derived from.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/pbe.rs",
+        "literal": "const BETA: f64 = 0.066_724_550_603_149_22;"
+      }
+    },
+    {
+      "name": "GAMMA",
+      "summary": "(1 - ln 2)/pi^2, fixed by the second-order gradient expansion in the slowly varying limit.",
+      "default": "0.031_090_690_869_654_895",
+      "units": "dimensionless",
+      "allowed_range": "fixed analytically; it is not a fitted number",
+      "effect": "It sets the scale of H and appears in the exponential defining A, so it controls both the magnitude of the correlation correction and where the numerically dangerous region of that exponential begins.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/pbe.rs",
+        "literal": "const GAMMA: f64 = 0.031_090_690_869_654_895;"
+      }
+    },
+    {
+      "name": "PBE0_EXACT",
+      "summary": "Fraction of exact exchange in PBE0. The driver keeps this fraction of Hartree-Fock exchange; the functional supplies the remaining 3/4 of PBE exchange.",
+      "default": "0.25",
+      "units": "fraction",
+      "allowed_range": "0 to 1; 0.25 is argued from perturbation theory rather than fitted",
+      "effect": "Raising it increases the exact-exchange content, which reduces self-interaction error and raises cost - the driver must then build K, taking the non-bitwise-identical Fock path. The handshake matters: the functional scales its own exchange by 1 - this value, and double-counting or omitting that scaling produces something that behaves almost like PBE0.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/pbe.rs",
+        "literal": "const PBE0_EXACT: f64 = 0.25;"
+      }
+    },
+    {
+      "name": "GRADIENT_CUTOFF",
+      "summary": "Density below which the gradient terms are not evaluated at all, higher than the plain density cutoff on purpose.",
+      "default": "1e-10",
+      "units": "electrons per cubic Bohr",
+      "allowed_range": "positive, and above DENSITY_CUTOFF",
+      "effect": "The reduced gradient carries rho^(-8/3), so in the tail it is a ratio of two quantities that are both numerical noise, while the enhancement factor saturates at 1 + kappa there regardless. Lowering it turns grid noise into a large multiplier on a small number; raising it discards real gradient corrections. The cost of the cut is measured by a test rather than assumed.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/pbe.rs",
+        "literal": "const GRADIENT_CUTOFF: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "STIFFNESS_FLOOR",
+      "summary": "Floor on |exp(-eps/(gamma phi^3)) - 1| below which the correlation gradient correction is switched off.",
+      "default": "1e-12",
+      "units": "dimensionless",
+      "allowed_range": "positive; near the point where the exponential loses its significant digits",
+      "effect": "A diverges as the local correlation energy goes to zero, which it does in the tail. The divergence is analytically benign and numerically is not: the difference of an exponential from one loses every significant digit before A gets large. Lowering the floor evaluates that cancellation; raising it discards a correction that is still real.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/pbe.rs",
+        "literal": "const STIFFNESS_FLOOR: f64 = 1e-12;"
+      }
+    },
+    {
+      "name": "DENSITY_CUTOFF",
+      "summary": "Shared cutoff below which a point is treated as empty space.",
+      "default": "1e-12",
+      "units": "electrons per cubic Bohr",
+      "allowed_range": "positive; must stay below any density that carries energy",
+      "effect": "Raising it discards more of the tail and biases the energy; lowering it evaluates fractional powers of the density where the potentials diverge.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/mod.rs",
+        "literal": "pub const DENSITY_CUTOFF: f64 = 1e-12;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units. Densities in electrons per cubic Bohr, sigma (the gradient invariant) in electrons squared per Bohr to the eighth, energy densities in Hartree per cubic Bohr.",
+    "signs": "Exchange energy densities are negative; the gradient correction lowers the exchange energy further and raises the correlation energy towards zero. Both directions are asserted by tests rather than assumed.",
+    "orbital_phase_and_ordering": "Not applicable: these are density functionals. The orbital-dependent part of PBE0 is exact exchange, which the driver builds from the density matrix; the functional only declares the fraction.",
+    "normalization": "The energy density is per unit volume, so the energy is its integral - not per electron. The gradient variables are the three invariants sigma_aa, sigma_ab, sigma_bb, and the derivatives returned are with respect to those, not with respect to |grad rho|; correlation depends only on the total sigma = sigma_aa + 2 sigma_ab + sigma_bb, whose partials are therefore (1, 2, 1).",
+    "frozen_core": "Not applicable: the functional is evaluated on the total density at every grid point with no core/valence distinction."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method"
+    ],
+    "estimation": "Not estimated. No ErrorTerm is emitted by the functional layer; a GGA's method error is systematic and well characterized in the literature and nothing here quantifies it. The error models are what will fill this field, and inventing an interval in the meantime would be worse than the gap."
+  },
+  "validity": {
+    "domain": [
+      "General main-group molecular chemistry and solids, which is what PBE was constructed for: every parameter comes from a constraint rather than a fit, so it carries no empirical bias towards a training set.",
+      "PBE0 where self-interaction error matters - reaction barriers, charge-transfer states - at the cost of building exact exchange.",
+      "The full range of reduced gradient, including the uniform limit (where the LDA is recovered exactly) and gradients large enough to saturate the enhancement factor. Both ends are covered by tests."
+    ],
+    "limitations": [
+      "No dispersion. PBE and PBE0 as implemented have no van der Waals correction of any kind, so non-covalent complexes will be underbound.",
+      "PBE0's exact exchange makes the SCF take the J/K path rather than the combined closed-shell one, which is not bitwise the same arithmetic as pure Hartree-Fock and costs a separate exchange build.",
+      "PbeExchangeVwn is available and is not PBE. It pairs PBE exchange with local VWN correlation, which is a real functional but not the one PBE's constraints were derived for.",
+      "No meta-GGA ingredients: the kinetic energy density is not part of the interface, so functionals needing tau cannot be expressed here."
+    ],
+    "failure_modes": [
+      "Silent misuse of PbeExchangeVwn or PbeExchangeGradient where Pbe was meant. Reaching for the wrong component produces a plausible number, which is why each is named for what it is rather than for what it resembles.",
+      "Numerical breakdown in the density tail if either cutoff is lowered: the reduced gradient is a ratio of noise there, and A's exponential loses all significance.",
+      "An analytic derivative that is wrong by a factor or a missing chain-rule term would still converge the SCF to a wrong answer. The finite-difference checks over a spread of densities and gradients are the only defence, and they are the reason those tests exist.",
+      "Mistaking the sigma scaling in the spin-scaling relation: sigma is quadratic in the gradient, so the closed-shell evaluation takes four times sigma and twice the density. That error is invisible in the closed-shell case and has its own test."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(1) per grid point, so O(N_grid) per SCF iteration. Requiring the gradient makes the surrounding basis evaluation substantially more expensive than for a local functional - the caller must evaluate grad phi as well as phi - which is most of the added cost of a GGA over an LDA.",
+    "formal_memory": "O(1) per point in the functional itself; the caller's precomputed basis-value table grows by a factor of four when gradients are needed.",
+    "measured": {
+      "not_yet": "Never timed. No DFT path appears in the on-demand harness tests/tests/perf.rs, so neither the functional's own cost nor the gradient's cost multiplier has been measured, and no number should be quoted here until it has been."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dft/src/functional/pbe.rs: pbe_exchange_derivatives_match_finite_differences, pbe_correlation_derivatives_match_finite_differences, pbe_derivatives_match_finite_differences, the_combined_functional_derivatives_match_finite_differences - every analytic derivative, including the sigma derivatives, against finite differences of the functional's own energy over densities from 1e-6 to 40, polarizations from 0 to 1 and reduced gradients from 0 to saturation.",
+      "crates/qemicore-dft/src/functional/pbe.rs: a_uniform_density_recovers_slater_exchange, the exact limit s = 0 must reproduce.",
+      "crates/qemicore-dft/src/functional/pbe.rs: the_enhancement_factor_respects_the_lieb_oxford_bound - the constraint kappa was derived from, asserted as a bound rather than as the number 0.804.",
+      "crates/qemicore-dft/src/functional/pbe.rs: pbe_exchange_obeys_the_exact_spin_scaling_relation, the identity that pins the factor of four on sigma.",
+      "crates/qemicore-dft/src/functional/pbe.rs: a_gradient_lowers_the_exchange_energy, the_correlation_gradient_correction_raises_the_energy, correlation_vanishes_for_a_rapidly_varying_density - the three limits PBE's H was constructed to satisfy.",
+      "crates/qemicore-dft/src/functional/pbe.rs: vacuum_contributes_nothing and the_gradient_cutoff_costs_little_in_absolute_terms, which measures the cost of the cutoff rather than assuming it.",
+      "crates/qemicore-dft/src/functional/mixture.rs: the_built_in_hybrids_are_reproducible_as_mixtures, which reconstructs PBE0 from its components and requires machine-precision agreement.",
+      "crates/qemicore-dft/tests/libxc_points.rs: pbe_components_are_libxc_pbe - PbeExchange, PbeCorrelation, Pbe and Pbe0's semilocal part against libxc 7.0.0's GGA_X_PBE, GGA_C_PBE, PBE,PBE and PBE0 (through PySCF 2.13) at ten points, energy density and every first derivative to 1.5e-14 relative."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. No DFT reference set is in CI. PBE is one of the most heavily benchmarked functionals in the literature and none of that evidence applies to this implementation until a reference set is run against it."
+    },
+    "deviations": {
+      "not_yet": "No golden value exists for any PBE or PBE0 energy in this repository. Every test asserts an identity, a limit, or a derivative relation - all of which this implementation could satisfy while disagreeing with another code's PBE. This is the gap a reader should weigh most heavily."
+    }
+  },
+  "reference_deviations": [
+    "Pointwise against libxc 7.0.0 through PySCF 2.13 (crates/qemicore-dft/tests/libxc_points.rs): PBE exchange, PBE correlation, PBE and PBE0's semilocal part agree with GGA_X_PBE, GGA_C_PBE, PBE,PBE and PBE0 to 1.5e-14 relative in the energy density and all first derivatives at ten points from the tail to a core. The one exception is a convention: at an exactly zero gradient dE/dsigma is zero here and libxc's limit there; it multiplies a zero gradient either way.",
+    "Molecular energies against PySCF 2.13: PBE and PBE0 within 1.2e-10 Eh on qemicore's own fine-grid points over the def2 ECP set (tests/tests/def2_ecp_ks_jobs.rs, fixture tests/fixtures/ecp-ks) and 2.2e-11 Eh on LANL2DZ Fe ions; all-electron HBr 7.5e-7 Eh on the unpruned fine preset against PySCF's converged grid (tests/tests/fourth_row_jobs.rs). Until 2026-10-26 PBE correlation took the 1992 paper's PW92 constants and these sat 1.1e-6 to 6.3e-6 Eh below PySCF's on the same grid, the whole of that from the constants.",
+    "Two differences are predictable: the gradient and stiffness cutoffs above are implementation choices that other codes make differently, and they act in the density tail where grids also differ; and PBE0 here is the pure 1/4 mixing with PBE correlation, so any code that means something else by 'PBE1PBE' will not agree."
+  ],
+  "claims": [
+    {
+      "field": "theory.equations",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/functional/pbe.rs",
+          "function": "correlation",
+          "literal": "pw92_energy(rs, zeta)"
+        }
+      ],
+      "statement": "PBE correlation is built on PW92 and not on VWN, because its A parameter is an exponential of the local correlation energy."
+    }
+  ]
+}

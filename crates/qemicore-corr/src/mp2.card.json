@@ -1,0 +1,474 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "MP2",
+    "aliases": [
+      "second-order Moller-Plesset perturbation theory",
+      "MBPT(2)",
+      "RMP2",
+      "closed-shell MP2",
+      "SCS-MP2",
+      "SOS-MP2",
+      "spin-component-scaled MP2",
+      "scaled opposite-spin MP2",
+      "kappa-MP2",
+      "regularized MP2",
+      "sigma2-MP2"
+    ],
+    "module_path": "qemicore_corr::mp2",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Second-order Rayleigh-Schrodinger perturbation theory with the Moller-Plesset partition, on a converged closed-shell restricted Hartree-Fock reference. The AO two-electron integrals are transformed into the occupied-virtual block (ia|jb) by four successive one-index contractions (qemicore_corr::ao2mo), and the correlation energy is accumulated as a single pass over the o^2 v^2 block. Nothing is iterated: MP2 is a one-shot correction, not a self-consistent procedure. Named variants (qemicore_corr::mp2::variant, Mp2Variant, taken by run_variant, run_exact_variant, run_fitted_variant, run_unrestricted_variant and run_unrestricted_fitted_variant) reuse the same single pass: the spin-component-scaled ones (SCS-MP2, SOS-MP2 and a caller-supplied pair of coefficients, which is the second-order term of a double-hybrid functional when the orbitals are that functional's) are two coefficients on the same-spin and opposite-spin sums, and the regularised ones (kappa-MP2, sigma2-MP2) multiply each pair term by a factor of its own orbital-energy gap, accumulated beside the conventional sums. The default is conventional MP2, to the bit; no variant is ever substituted for it, and the result records the variant, its parameters, the components before scaling and, for a regularised variant, the conventional components as well.",
+    "equations": [
+      {
+        "latex": "E^{(2)} = \\sum_{ijab} \\frac{(ia|jb)\\left[2(ia|jb) - (ib|ja)\\right]}{\\varepsilon_i + \\varepsilon_j - \\varepsilon_a - \\varepsilon_b}",
+        "cites": "pople1976"
+      },
+      {
+        "latex": "(ia|jb) = \\sum_{\\mu\\nu\\lambda\\sigma} C_{\\mu i} C_{\\nu a} C_{\\lambda j} C_{\\sigma b} (\\mu\\nu|\\lambda\\sigma)",
+        "cites": "pople1976"
+      },
+      {
+        "latex": "E_{\\mathrm{SCS}} = c_{\\mathrm{OS}} E_{\\mathrm{OS}} + c_{\\mathrm{SS}} E_{\\mathrm{SS}}, \\quad c_{\\mathrm{OS}} = 6/5,\\ c_{\\mathrm{SS}} = 1/3",
+        "cites": "grimme2003"
+      },
+      {
+        "latex": "E_{\\mathrm{SOS}} = c_{\\mathrm{SOS}} E_{\\mathrm{OS}}, \\quad c_{\\mathrm{SOS}} = 1.3",
+        "cites": "jung2004"
+      },
+      {
+        "latex": "E_{\\kappa} = -\\frac{1}{4} \\sum_{ijab} \\frac{|\\langle ij \\| ab \\rangle|^2}{\\Delta_{ij}^{ab}} \\left(1 - e^{-\\kappa \\Delta_{ij}^{ab}}\\right)^2, \\quad \\Delta_{ij}^{ab} = \\varepsilon_a + \\varepsilon_b - \\varepsilon_i - \\varepsilon_j",
+        "cites": "shee2021"
+      },
+      {
+        "latex": "E_{\\sigma^2} = -\\frac{1}{4} \\sum_{ijab} \\frac{|\\langle ij \\| ab \\rangle|^2}{\\Delta_{ij}^{ab}} \\left(1 - e^{-\\sigma (\\Delta_{ij}^{ab})^2}\\right)",
+        "cites": "shee2021"
+      }
+    ],
+    "equation_source": "The closed-shell spin-summed energy expression is Pople, Binkley and Seeger (1976) eq. 3, in chemists' notation; the perturbation partition is Moller and Plesset (1934). The staged AO-to-MO transformation is standard and carries no separate citation - it is the same contraction written in four passes rather than one, and correctness is established against a direct O(N^8) evaluation in ao2mo.rs rather than against a source. The SCS coefficients are Grimme (2003) as restated in Jung, Lochan, Dutoi and Head-Gordon (2004), eq. 2 and the sentence after it; the SOS coefficient is the latter paper's c_SOS. The regularised energies are Shee, Loipersberger, Rettig, Lee and Head-Gordon (2021) eq. 7 (kappa) and eq. 4 with p = 2 (sigma squared), written there over spin orbitals; the weight depends on the gap alone, so it multiplies the spin-summed closed-shell terms and each unrestricted spin block unchanged. Sources read 2026-11-15: the LBNL report of the 2004 paper (OSTI 842680) and the eScholarship copy of the 2021 paper (item 4fb4h7h6); Grimme's own paper was not opened, its coefficients being confirmed from the 2004 paper and the TURBOMOLE and Molpro manuals."
+  },
+  "citations": [
+    {
+      "key": "moller1934",
+      "reference": "C. Moller and M. S. Plesset, \"Note on an approximation treatment for many-electron systems\", Phys. Rev. 46, 618 (1934).",
+      "covers": "The perturbation partition and the second-order energy expression as implemented."
+    },
+    {
+      "key": "pople1976",
+      "reference": "J. A. Pople, J. S. Binkley and R. Seeger, \"Theoretical models incorporating electron correlation\", Int. J. Quantum Chem. Symp. 10, 1 (1976).",
+      "covers": "The closed-shell spin-summed form of the second-order energy, which is the expression evaluated here rather than the spin-orbital one."
+    },
+    {
+      "key": "weigend2002",
+      "reference": "F. Weigend, A. Köhn and C. Hättig, \"Efficient use of the correlation consistent basis sets in resolution of the identity MP2 calculations\", J. Chem. Phys. 116, 3175 (2002).",
+      "covers": "The cc-pVXZ-RIFIT auxiliary sets the fitted path (run_fitted) expands the (ia|jb) block over, and the size of the fitting error the heuristic term budgets."
+    },
+    {
+      "key": "grimme2003",
+      "reference": "S. Grimme, \"Improved second-order Moller-Plesset perturbation theory by separate scaling of parallel- and antiparallel-spin pair correlation energies\", J. Chem. Phys. 118, 9095 (2003).",
+      "covers": "SCS-MP2: the opposite-spin coefficient 6/5 and the same-spin coefficient 1/3."
+    },
+    {
+      "key": "jung2004",
+      "reference": "Y. Jung, R. C. Lochan, A. D. Dutoi and M. Head-Gordon, \"Scaled opposite-spin second order Moller-Plesset correlation energy: An economical electronic structure method\", J. Chem. Phys. 121, 9793 (2004).",
+      "covers": "SOS-MP2: the opposite-spin coefficient 1.3 with the same-spin component left out. Only the energy definition is used; the paper's fourth-order Laplace algorithm is not implemented."
+    },
+    {
+      "key": "shee2021",
+      "reference": "J. Shee, M. Loipersberger, A. Rettig, J. Lee and M. Head-Gordon, \"Regularized second-order Moller-Plesset theory: A more accurate alternative to conventional MP2 for noncovalent interactions and transition metal thermochemistry for the same computational cost\", J. Phys. Chem. Lett. 12 (50), 2021, doi:10.1021/acs.jpclett.1c03468.",
+      "covers": "The kappa and sigma-squared regularised energies, the recommended kappa = 1.1 and sigma = 0.4, and the benchmark statistics the validity limits quote."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "frozen_core",
+      "summary": "Occupied orbitals excluded from the correlation treatment, counted from the lowest. None means all-electron. Frozen orbitals are dropped before the transformation rather than after, so freezing makes the calculation cheaper as well as different.",
+      "default": "None",
+      "units": "count of spatial orbitals",
+      "allowed_range": "0 to the number of occupied orbitals; more is refused",
+      "effect": "Freezing recovers less correlation energy, by a few millihartree per core orbital. It is off by default because that is what PySCF and psi4 do, and because two calculations differing in it are not comparable - which is why the count is recorded on the result rather than assumed.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mp2.rs",
+        "literal": "frozen_core: None"
+      }
+    },
+    {
+      "name": "fno_threshold",
+      "summary": "Frozen natural orbitals: the virtual naturals of the unrelaxed MP2 density with occupation below this are dropped, the rest are semicanonicalised, and MP2 is run again in the truncated virtual space. None keeps the whole virtual space.",
+      "default": "None",
+      "units": "natural-orbital occupation (dimensionless)",
+      "allowed_range": "strictly between 0 and 1; 1e-4 to 1e-5 is the usual range; refused without MP2 and on an open-shell reference",
+      "effect": "Recovers less correlation energy the larger the threshold, by an amount MP2 itself measures exactly: the reported correlation energy is the truncated one and the result carries the full one and the correction between them, which also enters the error budget as a bound. For MP2 alone the truncation saves nothing worth having; its point is the coupled-cluster methods that scale as the fourth power of the virtual count, which inherit the space and the correction.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mp2.rs",
+        "literal": "fno_threshold: None"
+      }
+    },
+    {
+      "name": "variant",
+      "summary": "Which second-order energy is assembled from the pair sum: Plain (conventional MP2), Scs, Sos, Scaled { opposite_spin, same_spin } with caller-supplied coefficients, Kappa { kappa } or SigmaSquared { sigma }. An argument of the *_variant entry points, not a field of Mp2Settings; the entry points without it run Plain.",
+      "default": "Plain",
+      "units": "none",
+      "allowed_range": "any variant whose parameters Mp2Variant::validate accepts; every variant other than Plain is refused together with fno_threshold",
+      "effect": "Changes the reported correlation energy and nothing about the cost. Plain reproduces the conventional number bit for bit. The result's same_spin and opposite_spin stay unscaled; correlation is the variant's total and variant records what produced it.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mp2/variant.rs",
+        "literal": "Self::Plain // conventional MP2; every other variant is asked for by name"
+      }
+    },
+    {
+      "name": "variant.scs",
+      "summary": "The opposite-spin coefficient of the Scs variant, a published constant and not a setting; its same-spin coefficient is SCS_SAME_SPIN = 1/3, and Sos carries SOS_OPPOSITE_SPIN = 1.3 with no same-spin term. Mp2Variant::Scaled { opposite_spin, same_spin } has no default: the caller states both coefficients.",
+      "default": "6.0 / 5.0",
+      "units": "dimensionless",
+      "allowed_range": "fixed for Scs and Sos; for Scaled each coefficient finite and not negative, anything else refused as INVALID_INPUT",
+      "effect": "Scales the opposite-spin component up and the same-spin component down. A double hybrid passes its own pair as Scaled with that functional's Kohn-Sham orbitals and orbital energies; no singles term is added for a reference that does not satisfy Brillouin's theorem.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mp2/variant.rs",
+        "literal": "pub const SCS_OPPOSITE_SPIN: f64 = 6.0 / 5.0;"
+      }
+    },
+    {
+      "name": "variant.kappa",
+      "summary": "Strength of the kappa regulariser, Mp2Variant::Kappa { kappa }: each pair term is multiplied by (1 - exp(-kappa * gap))^2. Mp2Variant::kappa_recommended() gives the published recommendation.",
+      "default": "1.1",
+      "units": "inverse Hartree",
+      "allowed_range": "finite and positive; zero, negative, infinite and NaN are refused as INVALID_INPUT (the limit of large kappa is conventional MP2, which is its own variant)",
+      "effect": "Smaller kappa damps small-gap pairs more strongly and recovers less correlation energy. 1.1 is the paper's optimum for noncovalent and transition-metal sets, and it is worse than conventional MP2 for barrier heights and radical stabilisation energies; 1.45 is the earlier recommendation for orbital-optimised kappa-OOMP2, which this is not.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mp2/variant.rs",
+        "literal": "pub const KAPPA_RECOMMENDED: f64 = 1.1;"
+      }
+    },
+    {
+      "name": "variant.sigma",
+      "summary": "Strength of the sigma-squared regulariser, Mp2Variant::SigmaSquared { sigma }: each pair term is multiplied by 1 - exp(-sigma * gap^2). Mp2Variant::sigma_squared_recommended() gives the published recommendation.",
+      "default": "0.4",
+      "units": "inverse Hartree squared",
+      "allowed_range": "finite and positive; refused otherwise as INVALID_INPUT",
+      "effect": "As kappa: smaller is stronger damping. The paper finds the two regularisers statistically similar. Its third form, sigma-MP2 (the first power of the gap in the exponent, recommended sigma 0.7), is not offered: unlike the other two its pair contribution does not vanish as the gap closes.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mp2/variant.rs",
+        "literal": "pub const SIGMA_SQUARED_RECOMMENDED: f64 = 0.4;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units throughout. Orbital energies and the correlation energy are in Hartree.",
+    "signs": "The correlation energy is negative, term by term: every numerator is a square or a squared-difference-like quantity, and every denominator is negative for an aufbau reference. Both spin components are therefore non-positive. The correlation energy is ADDED to the reference energy to give the total. Chemists' notation (ia|jb) throughout, matching the AO array the integral engine produces. The exchange integral in the same-spin term is (ib|ja): the virtual indices are exchanged, not the occupied ones.",
+    "orbital_phase_and_ordering": "The correlation energy is invariant to the phase of any orbital, because every orbital index appears twice in every term. It is not invariant to which orbitals are occupied, so a reference that is not an aufbau ground state produces a non-negative denominator and is refused rather than divided by.",
+    "normalization": "None applied here. The molecular orbitals arrive orthonormal from the SCF, which is what makes the denominator a difference of orbital energies rather than a generalized eigenvalue problem. The AO integrals carry whatever normalization qemicore_basis::shell applied, and it cancels: every AO index is contracted with a coefficient column.",
+    "frozen_core": "Off by default (all-electron), matching PySCF and psi4. When on, orbitals are frozen from the lowest upward and excluded before the transformation. The conventional counts are 0 for H-He, 1 for Li-Ne, 5 for Na-Zn and 9 for Ga-Kr; the fourth row follows ORCA's default (10 core electrons for K-Zn, 18 for Ga-Kr, the table the interop translation reads), H-Ar the largest noble-gas core; Rb-Rn continue ORCA's Table 7.15 (18 core electrons for Rb-Sr, 28 for Y-Cd, 36 for In-Ba and La-Yb, 46 for Lu-Hg, 68 for Tl-Rn, counting any ECP core), and past radon conventional_frozen_core refuses rather than guessing. conventional_frozen_core_with_ecp counts explicit orbitals: the conventional core less the electrons an ECP replaces (iodine with the def2 ECP: 36 - 28 = 8 electrons, 4 orbitals), refused by name where the ECP replaces more than the conventional core. The count that was actually used is on the result, because two calculations differing in it are not comparable."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method",
+      "factorization"
+    ],
+    "estimation": "One term is emitted here, as a symmetric interval of half the correlation energy with ConfidenceBasis::Heuristic, and the workflow replaces its width with an asymmetric benchmark-derived heuristic, retaining a structured applicability record. The heuristic stays in this crate because qemicore-corr sits below qemicore-uq in the layering and cannot read a calibration; where both are in scope, qemicore_workflow::contract::mp2_method_term swaps it for the interval fitted against full CI - the miss as a multiple of the correlation energy MP2 itself finds, median +0.42 with a half-width of 0.71 at 90% coverage over eleven single-reference systems within twelve qubits, so the truth lies up to 1.13 times the correlation energy below the reported value and barely above it at all. It is asymmetric because MP2 lands above the exact energy on every system in the set, and it is a multiple rather than an energy because an absolute interval from two electrons would say nothing about forty. A multireference job is outside that distribution: square H4 misses by 6.10 and is deliberately left out of the fit, which the calibration file records. The native workflow screens fitted composition/charge/spin families, basis pairs, the twelve-spin-orbital ceiling and the fitted molecules' range of bonded-distance ratios (each minimum-spanning-tree edge of the geometry over the sum of the two Cordero covalent radii; qemicore_workflow::contract::envelope). Outside that envelope it reports out_of_domain; passing the screen remains unverified because each check is a necessary condition only and no validated geometry-transfer or single-reference diagnostic exists. Job-level coverage is cleared and confidence is Heuristic in both cases; nominal benchmark coverage remains in calibration metadata. The basis-set incompleteness term is absent because it belongs to the basis layer. smallest_denominator is reported alongside: the perturbation series assumes the orbital energy gap is large compared with the coupling, and MP2 overshoots badly and without any other symptom when it is not. Below SMALL_GAP (0.1 Ha) the workflow emits an MP2_SMALL_GAP warning rather than refusing, because a small gap is a statement about the system and a caller studying a near-degenerate one means it. The fitted path (run_fitted) adds a factorization term, RI_ERROR_PER_ATOM per atom with ConfidenceBasis::Heuristic, for the RI error of the matched cc-pVXZ-RIFIT set; measured on water and methane in cc-pVDZ it is a few times smaller than budgeted."
+  },
+  "validity": {
+    "domain": [
+      "Closed-shell molecules with a well-separated HOMO-LUMO gap, where a single determinant is a good zeroth order and the perturbation is genuinely small.",
+      "Systems small enough for a dense nbf^4 AO integral array, roughly 100 basis functions, plus the o*nbf^3 intermediate the transformation allocates.",
+      "The ordinary executor differentiates MP2 numerically: central differences of complete displaced MP2 energies (SCF and correlation re-run at each geometry, step task.step or 1e-3 bohr) give the gradient for gradient, optimize, saddle and irc jobs, and central differences of that gradient (engine.hessian_step, 5e-3 bohr) the Hessian of a frequencies job; closed and open shell, exact or RI, frozen core preserved, frozen natural orbitals refused. The explicit retained engine.interaction route also differentiates complete displaced MP2 energies and supports numerical gradients, Cartesian optimization and numerical frequencies.",
+      "The named variants run on every route conventional MP2 has in this module - closed-shell and unrestricted references, exact (full or packed) and RI integrals, with or without a frozen core, all-electron or on a valence ECP reference - because they are weights on the same pair sum. Mp2Result::rescaled applies a spin-component scaling to any finished plain result, which covers the shared-interaction entry points in mp2::operators."
+    ],
+    "limitations": [
+      "Closed-shell references run the spin-summed formula; open-shell references run unrestricted MP2 over three spin blocks (alpha-alpha, beta-beta, alpha-beta) on a UHF reference, which inherits UHF's spin contamination. Restricted open-shell MP2 (ROMP2) is not offered.",
+      "MP2 is not variational. The correction can overshoot, and on a system with small orbital gaps the result can be worse than the Hartree-Fock it corrects. Nothing about the returned number indicates this except smallest_denominator.",
+      "No analytic MP2 derivatives. The ordinary executor's derivatives are numerical (6N MP2 energies per gradient, 6N(6N+1) for a Hessian; anharmonic, elastic-band, MD, IR and Raman refused, the correlated dipole not being computed). The retained spectral or THC provider route preserves frozen-core and supported restricted FNO controls in every complete displaced energy, with separate inner-gradient and outer-Hessian steps. Automatic-family derivatives, retained minimum/saddle searches and IR/Raman remain unsupported. Branch continuity and physical derivative accuracy are not certified.",
+      "Native RI paths and explicit shared-interaction adapters avoid a full AO array but still store occupied-virtual blocks. Shared adapters reuse the restricted/unrestricted energy sums and restricted FNO; unrestricted FNO is refused. The opt-in engine.interaction workflow connects native spectral/THC providers to the same SCF and MP2 interaction. Bounded reference properties, full/selected-space resources and resource-only automatic-family selection are integrated; these use the retained SCF reference, not an MP2 correlated density. See the retained_interaction capability record for individual consumers and limits. Physical accuracy certification, production compact-rank validation and a complete quantum-energy error budget remain open.",
+      "Shared-interaction references carry caller-owned basis/metric/canonicality and interaction-identity obligations. Their result budgets explicitly omit provider, reference/model and roundoff errors; absent RI metadata is not an exactness claim.",
+      "Frozen-core defaults are defined for H-Rn; past radon they are refused rather than guessed. With an ECP that replaces more than the conventional core (Rb, Sr, Cs, Ba, La, Hf-Hg with the def2 ECP) no explicit frozen core is stated and the ECP-aware rule refuses. Since 2026-10-27 the def2 ECP jobs (ECP-MP2, ECP-CCSD, ECP-CCSD(T), crates/qemicore-workflow/src/ecp/correlation.rs) take the ECP-aware rule as their default frozen core and, where it refuses, ask for method.frozen_core as \"none\" or a count; the all-electron jobs keep all-electron as their default. For K-Kr the default is ORCA's (3s3p correlated for K-Zn, 3d correlated for Ga-Kr), which differs from Gaussian's (18 core electrons for Sc-Zn, 28 for Ga-Kr with 6-31G-family bases).",
+      "The SCS (6/5, 1/3) and SOS (1.3, 0) coefficients were fitted for Hartree-Fock references and are not transferable to other orbitals; on Kohn-Sham orbitals the coefficients belong to the double-hybrid functional and are passed as Scaled. SOS-MP2 underestimates long-range dispersion, where the opposite-spin coefficient that reproduces MP2 is 2 and not 1.3 (Jung et al. 2004). SOS is evaluated here by the ordinary fifth-order pair sum; the fourth-order Laplace algorithm is not implemented, so it is no cheaper than MP2.",
+      "kappa-MP2 and sigma2-MP2 are not uniform improvements. With kappa = 1.1 Shee et al. (2021, Tables 1 and 7) report RMSDs in kcal/mol, conventional MP2 to kappa-MP2: S22 1.25 to 0.25, L7 9.24 to 1.73, MOR39 14.13 to 6.49, but RSE43 0.72 to 1.38, HTBH38 4.69 to 6.52 and NHTBH38 2.53 to 5.73; dipole moments and polarisabilities worsen too (factors 1.9 and 2.6), and W4-11 atomisation energies barely move (8.52 to 8.23). They are for noncovalent interactions and transition-metal thermochemistry, and the wrong choice for barrier heights and radical stabilisation energies. The parameters were fitted on Hartree-Fock orbitals.",
+      "A job selects a variant by method name (method.method = SCS-MP2, SOS-MP2, kappa-MP2 or sigma2-MP2, with method.mp2.kappa or method.mp2.sigma; qemicore_workflow::mp2_variants) on a plain molecular single-point energy, dense or fitted, RHF or UHF, and Mp2Variant::Scaled is the perturbative term of a double-hybrid job (qemicore_workflow::double_hybrid). Nothing else is wired: numerical derivatives, basis-set ladders, the accuracy contract, counterpoise, environments and the special routes refuse a variant by name, the workflow's benchmark-derived MP2 error interval is not applied to one, and frozen natural orbitals are refused with every variant other than Plain (the natural orbitals, the recorded full-space energy and the correction are conventional MP2's). The method term a variant result carries is the same heuristic half of its own correlation energy; no calibration of any variant exists here. The shared-interaction entry points (mp2::operators) take no variant; a regularised variant is not available on that route."
+    ],
+    "failure_modes": [
+      "A small orbital-energy denominator makes the perturbation expansion unreliable and MP2 overshoots, sometimes badly. There is no other symptom: the number returned looks ordinary. smallest_denominator is reported and a warning is emitted below 0.1 Ha. A sum with no pair of electrons to correlate has no gap: has_pairs is false, no warning is raised (Mp2Result::small_gap is the predicate the workflow asks, and it asks has_pairs first), and the result document marks it with correlation.no_pairs. There are two such cases. With every occupied orbital frozen the loops meet no denominator and smallest_denominator stores 0.0, the result schema's placeholder. With one active electron in an unrestricted reference the same-spin sum runs over i = j, where (ia|ib) = (ib|ia) and every term is identically zero, and smallest_denominator stores the 2(e_a - e_i) those terms carry, which belongs to no pair; the stored number is unchanged. Until 2026-10-12 the warning compared the stored number and fired on both: on the placeholder, and on stretched H2+ (6-31G, 12 Angstrom) at 0.088 Ha over a correlation energy of exactly zero. Still open: for an open shell that does have pairs, the stored smallest_denominator is the least the loops met, min(2 gap_alpha, 2 gap_beta, gap_alpha + gap_beta), and the first two are self-pair terms that contribute nothing, so the warning can still fire on a denominator no pair has (a unit test pins a two-electron case: 0.08 Ha reported where the only pair's denominator is 1.44). Leaving the self-pairs out would change stored open-shell values and the vendored W4-11 records, and was not done.",
+      "A reference that is not an aufbau ground state gives a non-negative denominator. This and nonfinite denominators are refused rather than divided by; an overflowed negative denominator must not silently produce a zero correction.",
+      "A stretched bond or a near-degenerate system is multireference, where MP2's zeroth order is wrong and the correction is meaningless rather than merely imprecise. Nothing here detects that beyond the gap diagnostic.",
+      "The o*nbf^3 intermediate is checked against the memory budget, so a system too large fails with MEMORY_EXCEEDED rather than being killed by the allocator.",
+      "A variant parameter outside its definition (a non-finite or negative scaling coefficient, a regularisation strength that is not finite and positive) is refused as INVALID_INPUT under corr.mp2_variant, and a variant with fno_threshold, a regularised variant asked of a finished result, and rescaling a result that is not plain or is FNO-truncated are refused as UNSUPPORTED. Regularisation damps a small-gap term; it does not make a multireference system single-reference, and smallest_denominator and the small-gap warning are reported for every variant unchanged."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N^5) for the AO-to-MO transformation, which dominates; O(o^2 v^2) for the energy accumulation. The first quarter-transformation is O(o N^4) and the remaining three are cheaper.",
+    "formal_memory": "O(o N^3) for the largest intermediate, plus O(o^2 v^2) for the retained block, on top of the O(N^4) AO array the reference already needed. For water in cc-pVDZ that is 553 KB and 72 KB against a 2.5 MB AO array.",
+    "measured": {
+      "not_yet": "No scaling exponent has been fitted. The transformation is the first O(N^5) step in the workspace and will be the first thing a benchmark suite should measure."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/fourth_row_jobs.rs: frozen_core_mp2_on_hydrogen_bromide_matches_pyscf - method.frozen_core = \"conventional\" on HBr/6-31G freezes nine orbitals (bromine's [Ar]) and the MP2 correlation energy equals PySCF 2.13's frozen=9 value to 1.5e-11 Eh (fixture tests/fixtures/fourth-row, PySCF fed the vendored basis numbers); crates/qemicore-corr/src/mp2.rs: frozen_core_follows_the_periodic_table covers 5 for K-Zn, 9 for Ga-Kr, the Rb-Rn rows and the refusal past Rn; the_frozen_core_with_an_ecp_counts_explicit_orbitals covers the def2 and LANL2DZ ECP cores and the refusals where an ECP replaces more than the conventional core.",
+      "Retained numerical frequency integration (2026-09-29, bounded final-source checkpoint verified): 562 selected common/workflow/integration/standalone CLI tests pass, including twelve public frequency regressions over 18 provider/reference recipes, frozen-core/FNO, complete native cache replay, ownership/admission, cancellation, named-isotope attribution and thread identity. Strict lint, documentation, method-card and generated-reference gates pass for that checkpoint. Numerical gradient and Cartesian optimization publication were verified separately on 2026-09-28. These later checkpoints supersede the earlier integration-pending notes below; this catalogue wording correction has separate capability/CLI publication checks. No analytic MP2 derivative or physical-accuracy certificate is implied.",
+      "Same-interaction selected resource spaces (2026-09-25, bounded cohort verified): all 15 integration, 30 capability/digest unit and two standalone CLI tests pass, including all four selectors for both providers, independent dense/full-Fock projections, frozen-core/FNO independence, core/scalar restoration, canonical controls, memory admission, cache tampering/audit and thread identity. Scoped strict lint, documentation and workspace checks pass. Open-shell selection and active-space accuracy certification remain open; subsequent allocation work is a separate under-verification adapter.",
+      "Same-interaction full-space resource adapter (2026-09-25, implemented under verification): tests/tests/interaction_jobs.rs and its independent resource_oracle module cover classical/provider parity, actual orbital-frame transport, dense coefficient norms, scalar restoration, SF/DF/THC costs, classical-only frozen/FNO semantics, both ROHF conventions, admission, cache tampering/audit and thread identity. Standalone CLI coverage includes JSON/TOML resource requests. Verification is in progress: the native numerical cases, capability/digest units and standalone CLI suite pass, while the corrected integration rerun and final build gates are pending. Active-space/allocation integration, model-error certification and published compact-rank benchmarks remain open.",
+      "tests/tests/golden_mp2.rs: water_cc_pvdz_against_pyscf, which checks the correlation energy AND both spin components separately against pyscf/mp/test/test_mp2.py. Measured agreement 8.0e-12 Ha on the total.",
+      "tests/tests/golden_mp2.rs: freezing_the_core_removes_a_few_millihartree, pinning the size of the frozen-core difference so the default is explicit.",
+      "crates/qemicore-corr/src/ao2mo.rs: the_staged_transform_matches_the_direct_one, comparing the O(N^5) staging against a direct O(N^8) transformation on small cases.",
+      "crates/qemicore-corr/src/ao2mo.rs: the_transform_is_thread_count_independent, bitwise across 1, 2, 3 and 7 threads.",
+      "crates/qemicore-corr/src/ao2mo.rs: freezing_a_core_orbital_selects_a_sub_block, which catches an off-by-one in the active offset that no dimension check could see.",
+      "crates/qemicore-corr/src/mp2.rs: an_inverted_orbital_gap_is_refused, the_spin_components_are_negative_and_sum_to_the_total.",
+      "crates/qemicore-corr/src/ao2mo/operators/tests.rs and crates/qemicore-corr/src/mp2/operators/tests.rs: all twelve shared-interaction transformation, frozen/spin/FNO component, independent-sum, admission and arithmetic-refusal regressions pass within the 41-test correlation library suite, outside the checkout with empty PATH (2026-09-25).",
+      "tests/tests/thc.rs: all three tests pass outside the checkout with empty PATH (2026-09-25), including same-interaction SCF-to-transform-to-MP2 comparisons with reconstructed compact/full-pair THC Hamiltonians and thread identity.",
+      "Why the components are checked separately: The exchange integral (ib|ja) enters the same-spin term and nothing else, so an index transposition or a sign error there moves one component and leaves the other untouched. Worse, swapping which component receives the exchange term leaves the TOTAL bitwise unchanged - it was verified by mutation that this passes a total-only comparison and fails only the component assertions. A reference that publishes only the total cannot catch that class of error at all.",
+      "tests/tests/interaction_jobs.rs and cli/qemicore-cli/tests/interaction_jobs.rs: the native opt-in engine.interaction energy route passes nine integration tests and the standalone JSON/TOML workflow, with scoped strict lint, documentation and workspace checks (2026-09-25). Coverage includes same-retained-provider HF/MP2 dense oracles, both THC objectives with actual iterations, frozen-core/restricted FNO, canonical/legacy identities, empty-source wire conventions, cache tampering/audit, both-provider admission/cancellation and 1/2/8-thread determinism. This does not validate automatic model selection, resource/property integration or published compact-rank accuracy.",
+      "crates/qemicore-corr/src/mp2.rs a_sum_over_no_pair_is_not_a_small_gap: closed- and open-shell sums with every occupied orbital frozen store the placeholder 0.0, report has_pairs false and no small gap, while the same orbitals unfrozen report their own smallest denominator (0.08 Ha, a small gap, and 2.4 Ha, not one) from arithmetic written out in the test. one_electron_has_denominators_and_no_pair: one alpha or one beta electron over product-form integrals stores the self-pair denominator 0.08 Ha, a correlation energy of exactly zero, has_pairs false and no small gap. two_same_spin_electrons_are_a_pair_only_with_two_virtuals: two alpha electrons and two virtuals give the one antisymmetrized term written out in the test to 1e-15 and has_pairs true, three electrons and one virtual give zero and has_pairs false; the same test pins the open limit, a small gap reported from a self-pair denominator. tools/calibrate/src/w4/reference/tests.rs a_job_that_correlates_no_pair_raises_no_small_gap_warning: three real jobs through the workflow, H2 with its occupied orbital frozen (the placeholder), the hydrogen atom (one electron, a recorded denominator above 1 Ha) and H2+ at 12 Angstrom (one electron, a recorded denominator below the threshold): none raises MP2_SMALL_GAP, each carries correlation.no_pairs and a correlation energy of exactly zero, and the reference-class rule reads each as no pairs; H2 with both electrons carries no marker and its denominator is read as a gap. crates/qemicore-common/src/schema/result.rs the_no_pairs_marker_is_written_only_when_set: the key is absent from a block that correlated a pair and round-trips when set.",
+      "tests/tests/def2_ecp_correlation.rs: closed_shell_mp2_matches_pyscf and open_shell_mp2_matches_pyscf - the def2 ECP route (ECP-MP2, 2026-10-27) runs run() and run_unrestricted() on the valence ECP-RHF/UHF reference: HI, AgH, AuH, Xe, PbH4 (def2-SVP) and HI (def2-TZVP) RMP2, SrH and the Ag atom UMP2, against PySCF 2.13 fed the same basis/ECP numbers and frozen core (tests/fixtures/def2-ecp-corr): correlation energies and both spin components within 5e-12 Eh. frozen_core_defaults_follow_the_ecp_rule pins conventional_frozen_core_with_ecp as the route's default (HI, Xe, PbH4 4; AgH, Ag 0) and undefined_and_unimplemented_requests_are_refused_by_name its refusal for Au and Sr.",
+      "tests/tests/lanl2dz_correlation.rs: mp2_matches_pyscf - the LANL2DZ ECP route (ECP-MP2, 2026-10-27) runs run() and run_unrestricted() on the paired valence ECP-RHF/UHF reference: NaCl, Cl2 (LANL2DZ), HCl (LANL2DZ+6-31G) and the Fe3+ sextet (UMP2) within 3.2e-13 Eh of PySCF 2.13 fed the same LANL2DZ/6-31G numbers (tests/fixtures/ecp-mr), both spin components alike; NaH within 8.9e-10 Eh, its paired reference itself 7.6e-9 Eh from PySCF's. The default frozen core is zero (Na, Cl, Fe: the conventional core is the ECP's).",
+      "crates/qemicore-corr/src/mp2/variant/tests.rs (2026-11-15, water STO-3G fitted Hamiltonian, seven functions): the_plain_variant_is_the_conventional_sum_to_the_bit - the pair loops as they stood before the variants are written out in the test and run(), run_variant(Plain), run_unrestricted() and run_unrestricted_variant(Plain) equal them by bit pattern, as do the conventional components a kappa run carries, with and without a frozen core; the_scaled_variants_are_two_coefficients_on_the_plain_components - SCS, SOS and two custom pairs equal c_os E_OS + c_ss E_SS of the plain components to 1e-12 on the dense, RI, unrestricted (five alpha, four beta) and unrestricted RI routes, components bitwise unscaled, and Mp2Result::rescaled reproduces total and method term bitwise; the_regularised_sums_are_the_published_ones - kappa-MP2 and sigma2-MP2 at three strengths equal an in-test spin-orbital evaluation of Shee et al. eqs. 7 and 4 over integrals transformed in the test, closed shell and open shell, to 1e-11, the miss from MP2 falls monotonically with kappa and is below 1e-13 at kappa = 60; the_damping_factors_are_the_published_functions; every_variant_agrees_across_reference_and_integral_routes - all seven variants agree between restricted and unrestricted and between dense and RI to 1e-11; undefined_variant_requests_are_refused. No comparison of a variant against an external program was made."
+    ],
+    "benchmark_sets": [
+      "W4-11 (Karton, Daon, Martin 2011): 140 total atomization energies over 152 species, not redistributed here: tools/calibrate/fetch-w4-11.py fetches it, hash-checked, to data/benchmarks/w4-11.json. MP2/cc-pV[DT]Z with the default frozen core, run by `cargo run --release -p calibrate -- --set w4-11`, deviates from the W4 reference by a median of +6.0 kcal/mol with a conformal half-width of 16.6 kcal/mol at 90% coverage. That interval is vendored in data/benchmarks/w4-11-calibration.json and is what the accuracy contract now carries as the reference rung's own error, in place of the earlier 3 kcal/mol literature heuristic. GMTKN55 as a whole is not vendored (redistribution terms)."
+    ],
+    "deviations": [
+      "pyscf 2.x, water/cc-pVDZ, all-electron: correlation energy to 8.0e-12 Ha, same-spin and opposite-spin components each to better than 1e-9 Ha."
+    ]
+  },
+  "reference_deviations": [
+    "Against pyscf 2.x (pyscf/mp/test/test_mp2.py, water/cc-pVDZ, all-electron): correlation energy agrees to 8.0e-12 Ha, same-spin and opposite-spin components each to better than 1e-9 Ha. The reference orbitals underneath are independently validated - the same geometry anchors an RHF/6-31G comparison against the same code in tests/tests/golden_pople.rs, agreeing to 7.0e-9 Ha.",
+    "No comparison against ORCA or Gaussian, and no frozen-core comparison against any external code. The frozen-core test pins the size of the difference rather than checking it against a published value.",
+    "The named variants (SCS, SOS, scaled, kappa, sigma squared) have no external-code comparison: they are checked against the published formulas evaluated independently in the crate's tests, and the plain components they are built from are the ones compared with pyscf above."
+  ],
+  "claims": [
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mp2.rs",
+          "function": "run_unrestricted_variant",
+          "literal": "occupied_virtual_pair(&ctx, eri, set(alpha), set(beta))"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "function": "flavour_for",
+          "literal": "\"MP2\" | \"CCSD\" | \"CCSD(T)\" if !closed_shell => Flavour::Uhf"
+        }
+      ],
+      "statement": "An open-shell reference runs unrestricted MP2: the workflow dispatches `method = \"MP2\"` on an open shell to a UHF reference, and the correlation is summed over three spin blocks with the mixed block transformed from alpha orbitals on the bra and beta orbitals on the ket. On a closed-shell reference the unrestricted sum equals the closed-shell one component by component, which the crate's tests pin."
+    },
+    {
+      "field": "parameters.frozen_core",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/settings.rs",
+          "function": "resolve_frozen_core",
+          "literal": "conventional_frozen_core(atom.z)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/settings.rs",
+          "function": "canonicalize_frozen_core",
+          "literal": "map(FrozenCoreSpec::Count)"
+        }
+      ],
+      "statement": "The job setting `method.frozen_core` is resolved before hashing: `conventional` becomes the per-atom count summed over the molecule, and the canonical spec records the count that ran, so two spellings of one count share a run id and an all-electron job's identity is unchanged."
+    },
+    {
+      "field": "scaling.fitted",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mp2.rs",
+          "function": "run_fitted_variant",
+          "literal": "let full = energy("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mp2.rs",
+          "function": "run_with",
+          "literal": "let full = energy("
+        }
+      ],
+      "statement": "RI-MP2 and exact MP2 share one energy summation; only the (ia|jb) block differs, so on the reconstructed fitted Hamiltonian the two agree to rounding and the fit is the whole difference."
+    },
+    {
+      "field": "conventions.signs",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mp2.rs",
+          "function": "energy",
+          "literal": "if !denominator.is_finite() || denominator >= 0.0 {"
+        }
+      ],
+      "statement": "A non-negative orbital-energy denominator is refused rather than divided by, so the correlation energy cannot be assembled from a reference that is not an aufbau ground state."
+    },
+    {
+      "field": "parameters.frozen_core",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/ao2mo.rs",
+          "function": "occupied_virtual_pair",
+          "literal": "active..occupied"
+        }
+      ],
+      "statement": "Frozen orbitals are excluded at the transformation rather than filtered out of the energy sum, so freezing reduces the work as well as the answer."
+    },
+    {
+      "field": "error_term.diagnostic",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-corr/src/mp2.rs",
+          "literal": "pub const SMALL_GAP"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "function": "execute_identified",
+          "literal": "MP2_SMALL_GAP"
+        }
+      ],
+      "statement": "A small orbital-energy denominator produces a warning on the result rather than a refusal or silence."
+    },
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "function": "single_point_energy",
+          "literal": "crate::numerical_derivatives::correlated(spec)"
+        }
+      ],
+      "statement": "The ordinary executor's finite-difference driver differentiates the MP2 total energy: the energy it evaluates at every displaced geometry re-runs the SCF and then MP2, so a gradient, optimisation, saddle search, reaction path or frequency job of an MP2 job is on the MP2 surface and never the reference's. This is separate from the explicit retained-interaction route."
+    },
+    {
+      "field": "validity.domain",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/interaction/nuclear_energy.rs",
+          "function": "with_energy",
+          "literal": "energy: &result.energy,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/interaction/nuclear_energy.rs",
+          "function": "prepare",
+          "literal": "let mut bare = primary.spec.clone();"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/interaction/nuclear_energy/hessian/modes/public.rs",
+          "function": "capabilities",
+          "literal": "\"methods\": [\"HF\", \"RHF\", \"UHF\", \"ROHF\", \"MP2\"]"
+        }
+      ],
+      "statement": "The explicit retained nuclear surface rebuilds the original method/provider recipe at each displaced geometry and passes the complete native energy, including MP2 correlation, to the numerical derivative consumer. The retained numerical frequency capability includes MP2; this does not enable analytic MP2 derivatives or certify physical accuracy."
+    },
+    {
+      "field": "validity.failure_modes",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mp2.rs",
+          "function": "small_gap",
+          "literal": "(self.has_pairs && self.smallest_denominator < SMALL_GAP)"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "literal": "if out.small_gap().is_some() {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mp2.rs",
+          "function": "energy_unrestricted",
+          "literal": "let same_spin_pairs = |g: &ao2mo::OvOv| g.nocc >= 2 && g.nvir >= 2;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mp2.rs",
+          "function": "energy",
+          "literal": "let has_pairs = nocc >= 1 && nvir >= 1;"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "literal": "no_pairs: !c.has_pairs,"
+        }
+      ],
+      "statement": "The small-gap warning asks whether there was a pair to correlate before it compares the denominator, a same-spin pair taking two occupied orbitals and two virtuals, so neither the no-pairs placeholder nor a one-electron self-pair denominator raises it, and the result marks both."
+    },
+    {
+      "field": "parameters.variant",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mp2.rs",
+          "function": "run",
+          "literal": "Mp2Variant::Plain,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mp2/variant.rs",
+          "function": "total",
+          "literal": "same_spin + opposite_spin"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mp2/variant.rs",
+          "function": "total",
+          "literal": "c_os * opposite_spin + c_ss * same_spin"
+        }
+      ],
+      "statement": "The entry point without a variant runs the plain one, whose total is the bare sum of the two components exactly as before; a scaled variant's total is two coefficients on the same unscaled components."
+    },
+    {
+      "field": "parameters.variant.kappa",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mp2/variant.rs",
+          "function": "damping",
+          "literal": "let one_minus = -(-kappa * gap).exp_m1();"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mp2/variant.rs",
+          "function": "damping",
+          "literal": "Self::SigmaSquared { sigma } => -(-sigma * gap * gap).exp_m1(),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mp2.rs",
+          "function": "energy",
+          "literal": "let weight = variant.damping(-denominator);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mp2.rs",
+          "function": "block_sum",
+          "literal": "regularised += variant.damping(-denominator) * term;"
+        }
+      ],
+      "statement": "The regularised variants weight each pair term by (1 - exp(-kappa gap))^2 or 1 - exp(-sigma gap^2) of that term's own positive gap, in the closed-shell sum and in each unrestricted spin block, accumulated beside the conventional sums and not in place of them."
+    },
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mp2.rs",
+          "function": "check_variant",
+          "literal": "if settings.fno_threshold.is_some() && variant != Mp2Variant::Plain {"
+        }
+      ],
+      "statement": "Frozen natural orbitals with any variant other than plain MP2 are refused before any integral is transformed."
+    }
+  ]
+}

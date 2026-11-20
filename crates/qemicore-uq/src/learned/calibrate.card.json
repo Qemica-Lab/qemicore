@@ -1,0 +1,207 @@
+{
+ "schema": "qemicore.method-card/1",
+ "identity": {
+  "name": "Split-conformal interval and out-of-distribution envelope of a learned rung",
+  "aliases": [
+   "conformal calibration of a Delta-correction",
+   "OOD flag",
+   "never-worse envelope",
+   "locally adaptive conformal score"
+  ],
+  "module_path": "qemicore_uq::learned::calibrate",
+  "entry_points": [
+   "run()"
+  ],
+  "version_introduced": "0.1.0",
+  "phase": 2
+ },
+ "theory": {
+  "algorithm": "The fitted process's own variance is not used as the uncertainty. The interval is measured on held-out configurations by the crate's existing split-conformal estimator, which is called and not reimplemented. Its training sample is the fit's leave-one-configuration-out errors, whose median becomes a training-only bias; its calibration sample is the held-out errors, predicted minus reference, and the half-width at coverage c is the ceil(c(n+1))-th smallest distance of the n held-out errors from the bias, the rank taken exactly on the binary value of c. A held-out set too small to have that order statistic is refused by the estimator's own rule. With the normalised score both samples are divided by the model's predictive deviation at each point and the half-width at a query is the quantile times the deviation there. The out-of-distribution statistic is the share of the prior variance the training set leaves unexplained at a point; its threshold is the ceil(q(n+1))-th smallest value it takes on the held-out set, from the same estimator with its bias pinned to zero by a single zero observation, so an exchangeable configuration passes with probability at least q. A configuration that does not pass gets no interval. Both samples, both quantiles and both estimator records are stored, and replayed bit for bit when a rung is read.",
+  "equations": [
+   {
+    "latex": "\\hat q=s_{(\\lceil c(n+1)\\rceil)},\\quad s_i=|e_i-b|,\\quad b=\\mathrm{median}(e^{\\mathrm{LOO}}),\\qquad \\Pr\\{|e_{n+1}-b|\\le\\hat q\\}\\ge c",
+    "cites": "angelopoulos2022split"
+   },
+   {
+    "latex": "\\tau=v_{(\\lceil q(n+1)\\rceil)},\\qquad \\Pr\\{v_{n+1}\\le\\tau\\}\\ge q,\\qquad \\Pr\\{v_{n+1}\\le\\tau\\ \\wedge\\ |e_{n+1}-b|\\le\\hat q\\}\\ge c+q-1",
+    "cites": "qemicore_delta_derivation"
+   }
+  ],
+  "equation_source": "Split-conformal calibration with the finite-sample rank is as presented by Angelopoulos and Bates (2022), section 1.1; scaling the score by a model's own uncertainty is their appendix D. The envelope threshold applies the same order-statistic argument to the variance fraction, and the joint level is the union bound; both are stated in the module documentation. The probabilities are marginal, over the held-out set and the new point together, for exchangeable data."
+ },
+ "citations": [
+  {
+   "key": "angelopoulos2022split",
+   "reference": "A. N. Angelopoulos and S. Bates, A Gentle Introduction to Conformal Prediction and Distribution-Free Uncertainty Quantification, arXiv:2107.07511v6 (2022), section 1.1 and appendix D, https://arxiv.org/html/2107.07511v6.",
+   "covers": "Held-out score calibration, the finite-sample quantile correction, score functions scaled by a model's own uncertainty estimate, and the exchangeability assumption behind marginal coverage; not evidence that any record set meets the assumption."
+  },
+  {
+   "key": "qemicore_delta_derivation",
+   "reference": "Qemicore native derivation, module documentation of crates/qemicore-uq/src/learned.rs and its submodules, 2026-10-14.",
+   "covers": "The directional derivative blocks written through the squared distance, the noise-to-signal nugget, the nested-grid search, the leave-one-configuration-out block formula, the envelope statistic and its conformal threshold, the record-hash split and the rung file."
+  }
+ ],
+ "parameters": [
+  {
+   "name": "COVERAGE",
+   "summary": "Default nominal coverage of the interval.",
+   "default": "0.90",
+   "units": "probability",
+   "allowed_range": "Strictly between 0 and 1; needs ceil(c(n+1)) <= n held-out configurations.",
+   "effect": "Higher coverage widens the interval and needs more held-out records: ten for 0.90.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/calibrate.rs",
+    "literal": "pub const COVERAGE: f64 = 0.90;"
+   }
+  },
+  {
+   "name": "KEEP",
+   "summary": "Default probability with which an exchangeable configuration passes the envelope.",
+   "default": "0.95",
+   "units": "probability",
+   "allowed_range": "Strictly between 0 and 1; needs ceil(q(n+1)) <= n held-out configurations.",
+   "effect": "Higher keeps more in-distribution jobs on the cheap rung and admits configurations further from the training set; the joint guarantee is coverage + keep - 1.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/calibrate.rs",
+    "literal": "pub const KEEP: f64 = 0.95;"
+   }
+  },
+  {
+   "name": "MAX_RECORDS",
+   "summary": "Most held-out configurations.",
+   "default": "65_536",
+   "units": "integer",
+   "allowed_range": "1..=65536.",
+   "effect": "Bounds the samples stored in a rung; more are refused.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned.rs",
+    "literal": "pub const MAX_RECORDS: usize = 65_536;"
+   }
+  }
+ ],
+ "conventions": {
+  "units": "Residuals and half-widths in Hartree; with the normalised score the bias and quantile are dimensionless multiples of the predictive deviation. The envelope statistic and threshold are dimensionless fractions in [0, 1].",
+  "signs": "A residual is predicted minus reference. The interval is centred on the model's mean less the bias and is symmetric about that centre.",
+  "orbital_phase_and_ordering": "No orbitals. Samples keep the order of the fit's configurations and of the held-out records as given.",
+  "normalization": "The estimator's exact-binary rank rule: no epsilon and no interpolation between order statistics.",
+  "frozen_core": "Not applicable: no electronic structure is evaluated here."
+ },
+ "error_term": {
+  "budget_terms": [
+   "method"
+  ],
+  "estimation": "The half-width is the rung's error against its high level, a calibrated method term at the stated marginal coverage; qemicore_uq::learned::rung turns it into an ErrorTerm with status unverified. The high level's own error against the truth is a separate term this module does not estimate."
+ },
+ "validity": {
+  "domain": [
+   "A fit and at least ceil-rule-many held-out configurations with finite references and identities distinct from each other and from the training records; up to 65536 of them."
+  ],
+  "limitations": [
+   "Marginal coverage only, and only for jobs exchangeable with the held-out records. In tests/learned_coverage.rs, with errors confined to a fifth of the range, the marginal coverage was 90.2% and the coverage inside that fifth 57%.",
+   "Coverage among the configurations that pass the envelope is not separately guaranteed; the joint statement is the union bound coverage + keep - 1.",
+   "Exchangeability is not checked and cannot be: related geometries split across training and held-out sets, or a held-out set chosen after errors were seen, void the guarantee.",
+   "The envelope statistic is a kernel-space distance to the training set. It cannot see a coordinate the descriptor omits, and it inherits the fitted length scale.",
+   "With the normalised score the half-width shrinks to the bias at a query that coincides with a training configuration fitted without noise."
+  ],
+  "failure_modes": [
+   "Identities not matching the fit, repeated identities, a non-finite reference or score, no held-out configurations, levels outside (0, 1), and a held-out set too small for either level: InvalidInput, the last naming the count and the level. More than 65536 held-out configurations: Unsupported. Memory admission and cancellation are the estimator's and the context's."
+  ]
+ },
+ "scaling": {
+  "formal_time": "One prediction, O(N d + N^2/2), per held-out configuration, then O(n log n) sorting and hashing in the two estimator calls.",
+  "formal_memory": "O(N) scratch per prediction; the estimator admits its own scratch; the stored samples are O(n_train + n_held).",
+  "measured": {
+   "not_yet": "No timing is claimed; calibration is dominated by the held-out predictions, 1.5 ms each at the ceiling."
+  }
+ },
+ "validation": {
+  "tests": [
+   "crates/qemicore-uq/tests/learned_coverage.rs: 200 seeded replications of train, calibrate and 20 fresh points on a model chemistry with a hidden coordinate. Absolute score: coverage 0.9012 against nominal 0.90 and exact 28/31, kept 0.9677 against 30/31, kept and covered 0.8830 against the bound 0.85. Normalised score: 0.9130 and 0.9030. Maximum-likelihood hyperparameters at nominal 0.80: 0.7867 on 1200 points against exact 25/31. Each asserted within three standard errors of the Beta-binomial scatter.",
+   "crates/qemicore-uq/tests/learned_ood.rs: 1000 extrapolated bond lengths all dropped with a mean error of 0.86 Hartree against a half-width of 4.7e-5; 1000 in-distribution points kept at 0.956; an unseen element dropped through the descriptor; the eligibility rule.",
+   "crates/qemicore-uq/tests/learned_rung.rs: the quantile, bias and threshold recomputed as order statistics; replay refusing a re-hashed file with an altered quantile; refusal of held-out sets too small for either level."
+  ],
+  "benchmark_sets": {
+   "not_yet": "No chemical record set has been calibrated: coverage has been measured on analytic model chemistries with seeded draws only."
+  },
+  "deviations": {
+   "not_yet": "No comparison with another conformal implementation beyond the order statistics recomputed in the tests."
+  }
+ },
+ "reference_deviations": [
+  "PySCF, ORCA and Gaussian ship no learned correction with a calibrated interval and an out-of-distribution refusal; there is no reference behaviour to deviate from. Original native Rust; no candle, burn, safetensors or any other added dependency, and no external program or data at build, test or run time."
+ ],
+ "claims": [
+  {
+   "field": "theory.algorithm",
+   "statement": "The interval comes from the existing split estimator through its dispatch boundary.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/calibrate.rs",
+     "function": "measure",
+     "literal": "let interval = SplitEstimator::new("
+    },
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/calibrate.rs",
+     "function": "measure",
+     "literal": "estimator::estimate(ctx, &interval, &interval.request(settings.coverage))"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "The envelope threshold comes from the same estimator with its bias pinned to zero.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/calibrate.rs",
+     "function": "measure",
+     "literal": "estimator::estimate(ctx, &envelope, &envelope.request(settings.keep))"
+    },
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/calibrate.rs",
+     "function": "measure",
+     "literal": "if envelope.prediction().median != 0.0 {"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "The training sample is the fit's leave-one-out errors, not its in-sample residuals.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/calibrate.rs",
+     "function": "run",
+     "literal": "residual: fit.loo_residuals[index],"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "Stored figures are replayed bit for bit.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/calibrate.rs",
+     "function": "replay",
+     "literal": "replayed.quantile.to_bits() != self.quantile.to_bits()"
+    }
+   ]
+  },
+  {
+   "field": "error_term.estimation",
+   "statement": "The model's variance is never returned as the half-width under the absolute score.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/calibrate.rs",
+     "function": "half_width",
+     "literal": "Score::Absolute => self.quantile,"
+    }
+   ]
+  }
+ ]
+}

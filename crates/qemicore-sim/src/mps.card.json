@@ -1,0 +1,300 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Matrix-product-state simulator",
+    "aliases": [
+      "MPS",
+      "tensor-network simulator",
+      "TEBD-style circuit simulator"
+    ],
+    "module_path": "qemicore_sim::mps",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The state is a chain of n rank-three tensors with open boundaries, kept in mixed canonical form with an orthogonality centre. A one-qubit gate multiplies one tensor. A two-qubit gate on neighbours moves the centre onto the pair, contracts the two tensors, applies the 4x4 gate and splits the block by a singular value decomposition (one-sided Jacobi, never the eigenvalues of M^dagger M); because the centre is on the block the singular values are the Schmidt coefficients of the whole state across that bond. Singular values are discarded by three rules in order - at or below 1e-14 of the largest; the smallest while their summed squares stay within cutoff times the block's squared norm; beyond max_bond - and the summed squares w of everything discarded, and sqrt(w), are accumulated and reported. The state is not renormalised after a truncation. A gate on distant qubits is applied by swapping one of them along the chain and back; Ccz is five two-qubit gates and Ccx is H Ccz H. Measurement moves the centre to the qubit, reads the two outcome weights off the centre tensor, draws once, projects and rescales to the prior norm. Expectation values contract the chain with a transfer matrix; sampling draws qubit by qubit from conditional distributions.",
+    "equations": [
+      {
+        "latex": "\\psi(s_0 \\ldots s_{n-1}) = A_0^{s_0} A_1^{s_1} \\cdots A_{n-1}^{s_{n-1}}",
+        "cites": "vidal2003"
+      },
+      {
+        "latex": "\\Theta_{(l s_j),(s_{j+1} r)} = \\sum_k U_{(l s_j) k}\\, \\sigma_k\\, V^{\\dagger}_{k (s_{j+1} r)},\\qquad w = \\sum_{k \\in D} \\sigma_k^2 = \\lVert (1 - P_D)\\,\\phi \\rVert^2",
+        "cites": "schollwock2011"
+      },
+      {
+        "latex": "\\lVert \\psi - \\phi \\rVert \\le \\sum_k \\sqrt{w_k},\\qquad 1 - \\frac{|\\langle \\psi | \\phi \\rangle|^2}{\\langle \\phi | \\phi \\rangle} \\le \\frac{\\big(\\sum_k \\sqrt{w_k}\\big)^2}{\\langle \\phi | \\phi \\rangle}",
+        "cites": "schollwock2011"
+      },
+      {
+        "latex": "\\mathrm{CC}Z_{abc} = \\mathrm{C}S_{ac}\\;\\mathrm{CX}_{ab}\\;\\mathrm{C}S^{\\dagger}_{bc}\\;\\mathrm{CX}_{ab}\\;\\mathrm{C}S_{bc}",
+        "cites": "barenco1995"
+      }
+    ],
+    "equation_source": "The decomposition and the two-site update follow Vidal and, in the canonical-form language used here, Schollwoeck's review. The equality w = ||(1 - P) phi||^2 is the Schmidt decomposition at the orthogonality centre. The two inequalities are derived in the module documentation: each truncation is a projection that moves the vector by sqrt(w_k), every later unitary or projection is a contraction, and the component of phi orthogonal to psi is no longer than ||psi - phi||. They are stated for unitary circuits only."
+  },
+  "citations": [
+    {
+      "key": "vidal2003",
+      "reference": "G. Vidal, \"Efficient classical simulation of slightly entangled quantum computations\", Phys. Rev. Lett. 91, 147902 (2003).",
+      "covers": "Simulating a circuit by updating a matrix-product decomposition one two-qubit gate at a time, with the cost set by the Schmidt rank across each bond, and truncating by Schmidt coefficients."
+    },
+    {
+      "key": "schollwock2011",
+      "reference": "U. Schollwock, \"The density-matrix renormalization group in the age of matrix product states\", Ann. Phys. 326, 96 (2011).",
+      "covers": "Mixed canonical form with an orthogonality centre, the statement that truncating a bond at the centre by its smallest singular values is the optimal rank reduction and discards exactly their summed squares, the transfer-matrix contraction for expectation values, and sequential sampling. The accumulated bound sum of sqrt(w_k) is the triangle inequality applied to those projections and is derived in the module documentation, not quoted."
+    },
+    {
+      "key": "hestenes1958",
+      "reference": "M. R. Hestenes, \"Inversion of matrices by biorthogonalization and related results\", J. Soc. Indust. Appl. Math. 6, 51 (1958).",
+      "covers": "The one-sided Jacobi method: orthogonalising the columns of a matrix by plane rotations, the column norms then being the singular values. The residue floor and the scaling in crates/qemicore-sim/src/svd.rs are this implementation's."
+    },
+    {
+      "key": "barenco1995",
+      "reference": "A. Barenco, C. H. Bennett, R. Cleve, D. P. DiVincenzo, N. Margolus, P. Shor, T. Sleator, J. A. Smolin and H. Weinfurter, \"Elementary gates for quantum computation\", Phys. Rev. A 52, 3457 (1995).",
+      "covers": "The construction of a doubly controlled U from two CX and three controlled-V with V^2 = U, used here with V = S to apply Ccz as five two-qubit gates."
+    },
+    {
+      "key": "steele2014",
+      "reference": "G. L. Steele Jr., D. Lea and C. H. Flood, \"Fast splittable pseudorandom number generators\", Proceedings of the 2014 ACM International Conference on Object Oriented Programming Systems Languages and Applications (OOPSLA '14), 2014.",
+      "covers": "The SplitMix64 generator the measurement stream is drawn from (crates/qemicore-sim/src/rng.rs). The implementation is checked against the reference stream for seed 1234567 in rng.rs. It does not cover the draw discipline - one draw per Measure and per Reset whether or not the outcome was random - which is this crate's own rule."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_bond",
+      "summary": "The largest bond dimension kept. A block that needs more is truncated to it and the discarded weight reported.",
+      "default": "64",
+      "units": "dimensionless",
+      "allowed_range": "1 to 1024",
+      "effect": "Raising it lowers the truncation error and raises the cost as the cube of the bond dimension. A cap of 2^(n/2) holds any state of n qubits exactly.",
+      "code": {
+        "file": "crates/qemicore-sim/src/mps.rs",
+        "literal": "pub const DEFAULT_MAX_BOND: usize = 64;"
+      }
+    },
+    {
+      "name": "cutoff",
+      "summary": "The fraction of a block's squared norm that one truncation may discard on top of the rank rule, smallest singular values first.",
+      "default": "0.0",
+      "units": "dimensionless",
+      "allowed_range": "0 inclusive to 1 exclusive",
+      "effect": "Raising it shrinks bonds and loses weight, every bit of which is reported. At zero only max_bond and the rank rule discard.",
+      "code": {
+        "file": "crates/qemicore-sim/src/mps.rs",
+        "literal": "cutoff: 0.0,"
+      }
+    },
+    {
+      "name": "rank_tolerance",
+      "summary": "A singular value at or below this fraction of the largest is rounding residue and is dropped; its squared weight is still added to the report.",
+      "default": "1e-14",
+      "units": "dimensionless",
+      "allowed_range": "not adjustable",
+      "effect": "Keeps bonds at the numerical rank. Its contribution to the reported weight is below 1e-28 per singular value, which is why an untruncated run reports about 1e-29 and not zero.",
+      "code": {
+        "file": "crates/qemicore-sim/src/mps.rs",
+        "literal": "pub const RANK_TOLERANCE: f64 = 1e-14;"
+      }
+    },
+    {
+      "name": "max_bond_ceiling",
+      "summary": "The largest bond dimension a caller may ask for.",
+      "default": "1024",
+      "units": "dimensionless",
+      "allowed_range": "not adjustable",
+      "effect": "The decomposition is a dense Jacobi SVD of a matrix twice the bond dimension on a side; above this it is no longer a sensible tool.",
+      "code": {
+        "file": "crates/qemicore-sim/src/mps.rs",
+        "literal": "pub const MAX_BOND: usize = 1024;"
+      }
+    },
+    {
+      "name": "max_sweeps",
+      "summary": "Jacobi sweeps after which the decomposition is declared failed.",
+      "default": "60",
+      "units": "sweeps",
+      "allowed_range": "not adjustable",
+      "effect": "Convergence is quadratic and normally takes under ten sweeps; reaching the limit is reported as a numerical failure, never returned as a result.",
+      "code": {
+        "file": "crates/qemicore-sim/src/svd.rs",
+        "literal": "const MAX_SWEEPS: usize = 60;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Amplitudes and singular values are dimensionless; discarded weight is in units of squared norm; angles are radians.",
+    "signs": "As the statevector backend: rotations are exp(-i theta P / 2), a measurement outcome true is the bit 1, and the circuit's global phase is applied (to the centre tensor).",
+    "orbital_phase_and_ordering": "No orbitals. Site j is qubit j, bit j of a basis-state index, least significant first; a tensor is indexed (left bond, physical, right bond). A qemicore_ops Pauli string addresses the first 64 sites and is the identity on the rest.",
+    "normalization": "The state is never renormalised after a truncation: its squared norm falls by the discarded weight and norm_squared reports it. Expectation values are the bilinear form of the stored tensors, not divided by the squared norm. Measurement rescales the surviving branch to the squared norm the state had before it. Sampling draws from the stored state's normalised distribution.",
+    "frozen_core": "Not applicable. Frozen core is a choice made when a Hamiltonian is built; a simulator executes the circuit it is given and never sees orbitals. The field is here because the card schema requires it of every method."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The truncation error is reported, but as a distance between state vectors and a fidelity bound, not as an energy in Hartree. Turning it into a budget term needs the norm of the observable being measured and is the consumer's step; nothing in the engine consumes this report yet, so no term is emitted and none is claimed.",
+    "estimation": "Each truncation's discarded weight w is the exact squared distance the state vector moves. The module accumulates sum w and sum sqrt(w); for a unitary circuit the latter bounds the distance to the exact vector and its square over the squared norm bounds the infidelity. For a circuit with mid-circuit measurement the weights are still reported and no bound is claimed."
+  },
+  "validity": {
+    "domain": [
+      "Circuits over the logical gate set whose states have limited entanglement across every cut of the qubit line: the bond dimension needed is the Schmidt rank, at most 2^(n/2).",
+      "Any circuit on a few qubits with max_bond at least 2^(n/2), where the result is exact to rounding and is checked against the statevector backend.",
+      "Long weakly entangled registers the statevector cannot hold: a GHZ state on 200 qubits has bond dimension two."
+    ],
+    "limitations": [
+      "One-dimensional, open boundaries, qubit order fixed by the circuit. No qubit reordering, no tree or two-dimensional network, no general contraction of an arbitrary tensor network: this is a basic tensor-network backend, not a tensor-network library.",
+      "The decomposition is a dense one-sided Jacobi SVD, cubic in the bond dimension with a large constant, serial, and unblocked. Bond dimensions in the hundreds are slow.",
+      "A gate between distant qubits costs a swap per site in between, each of which may truncate.",
+      "The fidelity bound is proved for unitary circuits only. After a mid-circuit measurement the discarded weight is still reported but bounds nothing.",
+      "The bound is an upper bound and can be loose: it adds the square roots of the weights as if every truncation moved the vector in the same direction.",
+      "Pauli strings beyond the first 64 sites cannot be expressed through qemicore_ops' two-mask type."
+    ],
+    "failure_modes": [
+      "A state that needs more than max_bond: truncated, with truncations > 0 and the discarded weight in the returned report. This is the method working as stated, and the report is the only signal - a caller who ignores it has an unqualified approximate state.",
+      "A bond cap above 1024, more than 4096 sites, an empty chain, a zero cap or a cutoff outside [0, 1): refused before anything runs.",
+      "A decomposition that does not converge in 60 sweeps, or a block with no norm: refused as Numeric.",
+      "A chain that would outgrow the memory budget of the context: the update is refused as MemoryExceeded and the chain and its truncation record are left as they were.",
+      "The dense expansion of more than 30 qubits, or one that does not fit the memory budget: refused."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(D^3) per two-qubit gate on neighbours at bond dimension D, times the distance for separated qubits; O(n D^3) per expectation value; O(n D^2) per sample.",
+    "formal_memory": "O(n D^2) for the chain; O(D^2) workspace per update, reserved against the budget.",
+    "measured": {
+      "not_yet": "No timings have been taken. The debug-profile tests reach bond dimension 30 on ten qubits in a few seconds in total, which says nothing about a release build."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-sim/tests/mps.rs: untruncated_states_match_the_statevector_amplitude_for_amplitude and a_twelve_qubit_state_matches_the_statevector - random circuits over the whole gate set on 2 to 12 qubits, every amplitude to 1e-10 including the global phase.",
+      "crates/qemicore-sim/tests/mps.rs: expectation_values_match_the_statevector - Pauli strings and a complex Pauli sum.",
+      "crates/qemicore-sim/tests/mps.rs: dynamic_circuits_agree_with_the_statevector_outcome_for_outcome - measurement, reset and feed-forward on one seed.",
+      "crates/qemicore-sim/tests/mps.rs: a_single_truncation_loses_exactly_the_weight_it_reports - one isolated truncation: norm 1 - w, infidelity w and displacement sqrt(w), each to 1e-13 against the exact state.",
+      "crates/qemicore-sim/tests/mps.rs: the_reported_weight_bounds_the_observed_loss_under_a_capped_bond and the_cutoff_discards_no_more_than_it_states_and_reports_it - both inequalities against the exact state for caps 2, 4, 8, 16.",
+      "crates/qemicore-sim/tests/mps.rs: a_ghz_state_on_two_hundred_qubits_has_bond_dimension_two and sampling_follows_the_exact_distribution.",
+      "crates/qemicore-sim/tests/mps.rs: a_chain_that_outgrows_the_budget_is_refused and ceilings_the_budget_cancellation_and_malformed_input_are_refused.",
+      "crates/qemicore-sim/src/mps.rs: the_chain_stays_in_mixed_canonical_form; crates/qemicore-sim/src/svd.rs: singular values against the eigenvalues of the Gram matrix from qemicore_tensor::hermitian::eigh, rank-deficient and scale-invariance cases."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set. No comparison against an external tensor-network code (ITensor, quimb, block2) has been run; none is bound in this build."
+    },
+    "deviations": {
+      "not_yet": "No external reference has been compared. Against this crate's statevector backend the untruncated amplitude error is about 5e-13 at ten qubits and bond dimension 30."
+    }
+  },
+  "reference_deviations": [
+    "The state is left unnormalised after truncation. ITensor and most TEBD codes renormalise by default; here the lost norm is the visible record of what was discarded.",
+    "The reported discarded weight is absolute (a sum of squared singular values), not divided by the block norm; the cutoff, by contrast, is relative to the block's squared norm, as ITensor's is.",
+    "Expectation values are not divided by the squared norm of the stored state."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Every truncation adds what it discarded to the report, by every rule.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/mps.rs",
+          "function": "truncate",
+          "literal": "self.truncation.discarded_weight += weight;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/mps.rs",
+          "function": "truncate",
+          "literal": "self.truncation.error_norm_bound += weight.sqrt();"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The orthogonality centre is moved onto the two-site block before it is decomposed, so the singular values are Schmidt coefficients.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/mps.rs",
+          "function": "two_site",
+          "literal": "self.move_center(ctx, if self.center <= j { j } else { j + 1 })?;"
+        }
+      ]
+    },
+    {
+      "field": "parameters.rank_tolerance",
+      "statement": "The rank rule compares each singular value with the tolerance times the largest.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/mps.rs",
+          "function": "truncate",
+          "literal": "x > RANK_TOLERANCE * largest"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The decomposition is one-sided Jacobi on the block itself; no Hermitian eigensolver is called on a Gram matrix.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-sim/src/svd.rs",
+          "literal": "fn orthogonalise("
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-sim/src/mps.rs",
+          "literal": "hermitian::eigh"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/mps.rs",
+          "function": "two_site",
+          "literal": "let d = svd(ctx, &theta, rows, cols)?;"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "Measurement rescales the surviving branch to the squared norm the state had before.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/mps.rs",
+          "function": "measure",
+          "literal": "let scale = (total / kept).sqrt();"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "The two-site workspace is reserved against the memory budget before the block is built.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/mps.rs",
+          "function": "two_site",
+          "literal": "let _memory = Reservation::new(ctx, block.saturating_mul(5))?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "The size the chain would have after an update is admitted against the budget before the new tensors are installed, and a refusal restores the truncation record.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/mps.rs",
+          "function": "two_site",
+          "literal": "&& let Err(refusal) = ctx.memory().check(bytes)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/mps.rs",
+          "function": "two_site",
+          "literal": "self.truncation = record;"
+        }
+      ]
+    }
+  ]
+}

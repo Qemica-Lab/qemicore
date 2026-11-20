@@ -1,0 +1,236 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Perdew 1986 gradient-corrected correlation (P86)",
+    "aliases": [
+      "P86",
+      "Perdew 86",
+      "P86c",
+      "GGA_C_P86",
+      "P86 on PZ81",
+      "P86 gradient correction"
+    ],
+    "module_path": "qemicore_dft::functional::p86",
+    "entry_points": [
+      "P86",
+      "P86Gradient"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Two components. P86Gradient is Perdew's 1986 gradient correction to the correlation energy: per unit volume, C(n) exp(-Phi) |grad n|^2 / (d n^(4/3)), with C(n) a rational function of the Wigner-Seitz radius, Phi proportional to |grad n| / n^(7/6) damping the correction at large gradients, and d(zeta) a spin factor that reduces to one for a closed shell. It depends on the total density, the spin polarization and the gradient of the total density only, so its three sigma derivatives are in the ratio (1, 2, 1). P86 is that correction on the Perdew-Zunger 1981 local correlation (Pz81Correlation in the lda module), the local part the 1986 paper builds on; the pair is libxc's GGA_C_P86. The correction is written once over dual numbers, so the first derivatives the Fock matrix needs and the directional second derivatives of the response kernel come from the same expression; the local part carries hand-written derivatives like the other local correlations. The gradient correction is offered as a component of its own because programs disagree on which local correlation sits under P86 (PZ81 in Gaussian, Q-Chem and libxc's GGA_C_P86; VWN5 in MOLPRO; PW92 by default in ORCA), and functionals fitted with one pairing are not the same functional with another.",
+    "equations": [
+      {
+        "latex": "E_c^{\\mathrm{P86}} = E_c^{\\mathrm{PZ81}} + \\int \\frac{C(n)\\, e^{-\\Phi}\\, |\\nabla n|^2}{d(\\zeta)\\, n^{4/3}}\\, d\\mathbf{r}",
+        "cites": "perdew1986"
+      },
+      {
+        "latex": "C(n) = 0.001667 + \\frac{0.002568 + \\alpha r_s + \\beta r_s^2}{1 + \\gamma r_s + \\delta r_s^2 + 10^4 \\beta r_s^3},\\quad \\alpha = 0.023266,\\ \\beta = 7.389\\times10^{-6},\\ \\gamma = 8.723,\\ \\delta = 0.472",
+        "cites": "perdew1986"
+      },
+      {
+        "latex": "\\Phi = 1.745\\,\\tilde f\\,\\frac{C(\\infty)}{C(n)}\\,\\frac{|\\nabla n|}{n^{7/6}},\\quad \\tilde f = 0.11,\\qquad d(\\zeta) = 2^{1/3}\\sqrt{\\left(\\tfrac{1+\\zeta}{2}\\right)^{5/3} + \\left(\\tfrac{1-\\zeta}{2}\\right)^{5/3}}",
+        "cites": "perdew1986"
+      },
+      {
+        "latex": "\\varepsilon_c^{\\mathrm{PZ81}}(r_s,\\zeta) = \\varepsilon_U + f(\\zeta)\\,(\\varepsilon_P - \\varepsilon_U),\\qquad \\varepsilon_i = \\begin{cases} \\gamma_i/(1 + \\beta_{1i}\\sqrt{r_s} + \\beta_{2i} r_s) & r_s \\ge 1 \\\\ A_i \\ln r_s + B_i + C_i r_s \\ln r_s + D_i r_s & r_s < 1 \\end{cases}",
+        "cites": "perdew1981"
+      }
+    ],
+    "equation_source": "The form and the constants were taken from libxc 7.0.0's definition of GGA_C_P86 and LDA_C_PZ (its maple sources and parameter arrays, read on 2026-11-15), which cite Perdew (1986) and Perdew and Zunger (1981); neither paper was opened. The prefactor of Phi is the paper's rounded 1.745 times 0.11 as libxc's GGA_C_P86 has it, not the exact (9 pi)^(1/6) of libxc's GGA_C_P86_FT. The spin factor is implemented as d n^(4/3) = 2^(1/3) sqrt(rho_a^(5/3) + rho_b^(5/3)) n^(1/2), which is the same expression with ((1 +- zeta)/2) written as rho_sigma/n. The implementation was then checked against libxc pointwise, which is what establishes that the transcription is right."
+  },
+  "citations": [
+    {
+      "key": "perdew1986",
+      "reference": "J. P. Perdew, \"Density-functional approximation for the correlation energy of the inhomogeneous electron gas\", Phys. Rev. B 33, 8822 (1986); erratum Phys. Rev. B 34, 7406 (1986).",
+      "covers": "The gradient correction: C(n), Phi, the spin factor d and their constants."
+    },
+    {
+      "key": "perdew1981",
+      "reference": "J. P. Perdew and A. Zunger, \"Self-interaction correction to density-functional approximations for many-electron systems\", Phys. Rev. B 23, 5048 (1981).",
+      "covers": "The local correlation under the gradient correction: the two-branch parametrization of the uniform-gas correlation energy and its constants."
+    },
+    {
+      "key": "libxc2018",
+      "reference": "S. Lehtola, C. Steigemann, M. J. T. Oliveira and M. A. L. Marques, \"Recent developments in libxc - A comprehensive library of functionals for density functional theory\" (2018).",
+      "covers": "The GGA_C_P86 and LDA_C_PZ definitions the constants were read from, and the reference values both functionals are checked against pointwise."
+    },
+    {
+      "key": "mehta2022",
+      "reference": "N. Mehta, G. Santra and J. M. L. Martin, \"Is explicitly correlated double-hybrid density functional theory advantageous for vibrational frequencies?\", arXiv:2211.03105 (2022).",
+      "covers": "Which local correlation different programs put under the P86 gradient correction, and that the published revDSD-PBEP86 parameters were obtained with Perdew-Zunger 1981."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "PHI_PREFACTOR",
+      "summary": "The prefactor of Phi, 1.745 f with f = 0.11. 1.745 is the paper's rounding of (9 pi)^(1/6) = 1.74541...",
+      "default": "1.745 * 0.11",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the functional; the exact (9 pi)^(1/6) is libxc's GGA_C_P86_FT, a different functional by about 2e-4 of the exponent, not offered",
+      "effect": "Sets how fast the correction is damped as the reduced gradient grows. f = 0.11 was chosen by Perdew to fit the correlation energy of neon.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/p86.rs",
+        "literal": "const PHI_PREFACTOR: f64 = 1.745 * 0.11;"
+      }
+    },
+    {
+      "name": "C_CONSTANT",
+      "summary": "The constant term of C(n); with C_NUMERATOR it gives C(infinity) = 0.004235, the high-density limit that Phi is scaled by.",
+      "default": "0.001_667",
+      "units": "atomic units of the gradient coefficient",
+      "allowed_range": "fixed by the functional",
+      "effect": "Part of the density dependence of the gradient coefficient.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/p86.rs",
+        "literal": "const C_CONSTANT: f64 = 0.001_667;"
+      }
+    },
+    {
+      "name": "C_NUMERATOR",
+      "summary": "The constant in the numerator of the rational part of C(n).",
+      "default": "0.002_568",
+      "units": "atomic units of the gradient coefficient",
+      "allowed_range": "fixed by the functional",
+      "effect": "Part of the density dependence of the gradient coefficient.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/p86.rs",
+        "literal": "const C_NUMERATOR: f64 = 0.002_568;"
+      }
+    },
+    {
+      "name": "GRADIENT_CUTOFF",
+      "summary": "Total density below which the gradient correction is dropped, as the other gradient-corrected functionals here do.",
+      "default": "1e-10",
+      "units": "electrons per cubic Bohr",
+      "allowed_range": "positive, and above DENSITY_CUTOFF",
+      "effect": "Below it numerator and denominator of the reduced gradient are both noise; the local part is kept down to DENSITY_CUTOFF.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/p86.rs",
+        "literal": "const GRADIENT_CUTOFF: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "PZ81 unpolarized gamma",
+      "summary": "The numerator of the low-density (rs >= 1) Pade of the unpolarized Perdew-Zunger fit; the printed constant, which is libxc's LDA_C_PZ.",
+      "default": "-0.1423",
+      "units": "Hartree per electron",
+      "allowed_range": "fixed by the parametrization; libxc's LDA_C_PZ_MOD changes C and D to make the two branches meet and is a different set, not offered",
+      "effect": "With the printed constants the two branches differ by about 3e-5 Hartree per electron at rs = 1 (unpolarized); the step is part of the functional as published and as libxc evaluates it.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/lda.rs",
+        "literal": "const PZ81_PARA: Pz81 = Pz81 {\n    gamma: -0.1423,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units. Densities in electrons per cubic Bohr, sigma (the gradient invariants) in electrons squared per Bohr to the eighth, energy densities in Hartree per cubic Bohr.",
+    "signs": "The local correlation energy density is negative; the gradient correction is positive and raises the correlation energy towards zero. Asserted by a test.",
+    "orbital_phase_and_ordering": "Not applicable: these are density functionals evaluated at a point.",
+    "normalization": "The energy density is per unit volume, so the energy is its integral - not per electron. The correction depends on the gradient only through sigma = sigma_aa + 2 sigma_ab + sigma_bb, so the derivatives with respect to the three invariants are in the ratio (1, 2, 1). At an exactly zero gradient the returned sigma derivative is the finite limit C(n)/(d n^(4/3)), which is also what libxc reports.",
+    "frozen_core": "Not applicable: the functional is evaluated on the total density at every grid point with no core/valence distinction."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method"
+    ],
+    "estimation": "Not estimated. No ErrorTerm is emitted by the functional layer; a GGA's method error is systematic and nothing here quantifies it."
+  },
+  "validity": {
+    "domain": [
+      "As the correlation part of BP86-type GGAs and of the PBEP86 double hybrids (functional::double_hybrid), through Mixture components p86, p86-gradient and pz81.",
+      "Closed- and open-shell densities over the whole polarization range, zero to strong gradients; the spin-polarized form is the one implemented."
+    ],
+    "limitations": [
+      "P86 here is the PZ81 pairing. A reference program that puts VWN5 or PW92 under the gradient correction evaluates a different functional; that pairing has to be composed explicitly from p86-gradient and the local correlation wanted.",
+      "The PZ81 energy has a step of about 3e-5 Hartree per electron at rs = 1 (the printed constants do not make the two branches meet), so the potential has a delta-like feature there that the quadrature never resolves; libxc's LDA_C_PZ has the same step.",
+      "Phi depends on |grad n| rather than its square, so the second derivative of the energy density with respect to sigma diverges as sigma^(-1/2) at zero gradient. The response kernel at an exactly zero gradient omits the sigma^(3/2) term, whose contribution in terms of grad n vanishes there.",
+      "No molecular energy with P86 has been compared with another program; only the pointwise values have."
+    ],
+    "failure_modes": [
+      "None that fail loudly: the functional returns a plausible number for any input, which is why every derivative is checked against finite differences of the energy and every value against libxc.",
+      "Comparing a BP86 or DSD-PBEP86 number with a program that uses another local correlation under P86 and reading the millihartree-level difference as an error in either."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(1) per grid point; the dual-number evaluation of the correction carries six numbers through each operation.",
+    "formal_memory": "O(1) per point.",
+    "measured": {
+      "not_yet": "Never timed. No timing of a P86-containing functional exists; the dual-number evaluation of the correction is expected to cost about what LYP's does, and that has not been measured either."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dft/tests/libxc_points.rs: pz81_and_p86_are_libxcs - Pz81Correlation against libxc 7.0.0's LDA_C_PZ and P86 against GGA_C_P86 (through PySCF 2.13.0, fixture tests/libxc_points/p86.rs) at ten points from the tail to a core, rs on both sides of the PZ81 switch, zeta to 0.975, zero to strong gradients and non-parallel spin gradients: energy density and all five first derivatives; P86Gradient against the difference of the two fixtures; the mixture pz81 + p86-gradient against GGA_C_P86.",
+      "crates/qemicore-dft/src/functional/p86.rs: p86_derivatives_match_finite_differences and pz81_derivatives_match_finite_differences - every returned first derivative against a central difference of the energy density over sixty densities.",
+      "crates/qemicore-dft/src/functional/p86.rs: the_linearized_potential_matches_a_difference_of_potentials (the response kernel of P86, P86Gradient and PZ81 against differences of the potential), the_sigma_derivative_has_its_limit_at_zero_gradient, a_uniform_density_recovers_pz81_and_the_parts_add, the_gradient_correction_raises_the_energy_and_is_damped, pz81_steps_by_the_documented_amount_at_rs_one, a_negative_spin_channel_stays_finite.",
+      "crates/qemicore-dft/src/functional/mixture.rs: p86_is_its_local_part_plus_its_gradient_correction."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. No reaction-energy or atomization-energy set has been run with a P86-containing functional here."
+    },
+    "deviations": {
+      "not_yet": "No molecular energy of a P86-containing functional has been compared with a published value or another program."
+    }
+  },
+  "reference_deviations": [
+    "Pointwise against libxc 7.0.0 through PySCF 2.13.0 (crates/qemicore-dft/tests/libxc_points.rs), a one-time fixture; nothing external runs in the tests. PZ81 agrees with LDA_C_PZ to 1.2e-15 relative and P86 with GGA_C_P86 to 1.9e-15 in the energy density and every first derivative; the gradient correction alone agrees with the difference of the two fixtures to 2.7e-14."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "P86 is the gradient correction added to PZ81 local correlation, not to VWN or PW92.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/functional/p86.rs",
+          "function": "p86",
+          "literal": "pz81(density).plus(gradient(density))"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "Phi is proportional to the square root of the total sigma times n^(-7/6), scaled by C(infinity)/C(n).",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/functional/p86.rs",
+          "function": "gradient_energy",
+          "literal": "* rho.powf(-7.0 / 6.0)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/functional/p86.rs",
+          "function": "gradient_energy",
+          "literal": "let phi = (Dual::constant(T::from_f64(C_CONSTANT + C_NUMERATOR)) / c)"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The correction reads the gradient only through sigma_aa + 2 sigma_ab + sigma_bb.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/functional/p86.rs",
+          "function": "gradient_energy",
+          "literal": "let sigma = sigma_aa + sigma_ab * 2.0 + sigma_bb;"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "PZ81 switches form at rs = 1.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/functional/lda.rs",
+          "function": "energy_and_slope",
+          "literal": "if rs.value() >= 1.0 {"
+        }
+      ]
+    }
+  ]
+}

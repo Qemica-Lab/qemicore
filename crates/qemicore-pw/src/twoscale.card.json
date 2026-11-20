@@ -1,0 +1,222 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Two-scale Brillouin-zone quadrature of a smeared metal",
+    "aliases": [
+      "two-scale k quadrature",
+      "dense-mesh Harris correction",
+      "interpolated Fermi-surface correction"
+    ],
+    "module_path": "qemicore_pw::twoscale",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A converged self-consistent ground state on a coarse k mesh supplies the density and the potential; its bands are carried to a dense Gamma-centred mesh reduced by the coarse run's operations and time reversal, and the Fermi level, occupation-weighted band energy and entropy evaluated there replace the coarse ones in the energy, the potential held at the coarse self-consistent one: the Harris-Foulkes functional of the coarse density with dense-mesh occupations, whose error against a dense self-consistent run is second order in the density difference plus the interpolation error. By default the bands are carried by a reduced-basis Hamiltonian: the bands of the converged potential on a closed grid of k points (folded points solved once, each grid point a copy with its plane-wave indices shifted) are orthonormalised into a k-independent basis, the kinetic and local blocks are built once and the projectors, from tabulated radial factors, at each dense point, and the small Hamiltonian is diagonalised there; the replaced coarse band energy and entropy are those of the same reduced Hamiltonian at the coarse points, so the basis's smooth offset from holding plane waves beyond each cutoff sphere cancels. Alternatively each band is fitted with symmetrised star functions through the coarse eigenvalues. The same evaluation at the coarse width gives the change the dense mesh makes at fixed width, reported as an estimate of the coarse mesh's quadrature error, with the reduced basis's node error (its eigenvalue error at the coarse points about its mean) or the star fit's half-star spread beside it.",
+    "equations": [
+      {
+        "latex": "E_2=E_c-\\sum_{c}w f\\varepsilon+\\sum_{d}w f\\varepsilon,\\qquad F_2=E_2-\\sigma_d S_d,\\qquad \\Delta F_k=F_d(\\sigma_c)-F_c(\\sigma_c)",
+        "cites": "harris1985"
+      },
+      {
+        "latex": "\\varepsilon(\\mathbf k)=\\sum_m c_m S_m(\\mathbf k),\\quad S_m(\\mathbf k)=\\frac{1}{|m|}\\sum_{\\mathbf R\\in m}\\cos 2\\pi\\,\\mathbf k\\cdot\\mathbf R,\\quad \\rho(R)=\\left(1-c_1x\\right)^2+c_2x^3,\\ x=(R/R_{min})^2",
+        "cites": "pickett1988"
+      },
+      {
+        "latex": "H(\\mathbf k)=T_0+\\textstyle\\sum_\\alpha k_\\alpha T_\\alpha+\\tfrac12|\\mathbf k|^2+V_{loc}+\\sum_{pq}\\langle b|\\beta_p(\\mathbf k)\\rangle D_{pq}\\langle\\beta_q(\\mathbf k)|b\\rangle,\\qquad F_2=F_c+\\big[\\textstyle\\sum wf\\varepsilon-\\sigma S\\big]^{red}_d-\\big[\\textstyle\\sum wf\\varepsilon-\\sigma S\\big]^{red}_c",
+        "cites": "shirley1996"
+      }
+    ],
+    "equation_source": "The reduced-basis Hamiltonian in k is Shirley (1996). The energy replacement is the Harris-Foulkes functional (Harris 1985; Foulkes and Haydock 1989) of the coarse self-consistent density with occupations from the dense mesh; the star-function interpolation with the roughness functional and c1 = c2 = 3/4 is Pickett, Krakauer and Allen (1988), after Shankland and Koelling-Wood. Using the dense-minus-coarse difference as an a-posteriori estimate of a smeared metal's quadrature error is this module's own construction; the error structure it targets is that of Cances et al. (2020)."
+  },
+  "citations": [
+    {
+      "key": "harris1985",
+      "reference": "J. Harris, \"Simplified method for calculating the energy of weakly interacting fragments\", Phys. Rev. B 31, 1770 (1985).",
+      "covers": "The energy functional of an input density that is stationary at self-consistency, so a density error enters at second order."
+    },
+    {
+      "key": "pickett1988",
+      "reference": "W. E. Pickett, H. Krakauer and P. B. Allen, \"Smooth Fourier interpolation of periodic functions\", Phys. Rev. B 38, 2721 (1988).",
+      "covers": "Star-function interpolation through the data points with the roughness functional minimised."
+    },
+    {
+      "key": "koelling1986",
+      "reference": "D. D. Koelling and J. H. Wood, \"On the interpolation of eigenvalues and a resultant integration scheme\", J. Comput. Phys. 67, 253 (1986).",
+      "covers": "Symmetrised plane-wave (star) interpolation of band energies."
+    },
+    {
+      "key": "cances2020",
+      "reference": "E. Cances, V. Ehrlacher, D. Gontier, A. Levitt and D. Lombardi, \"Numerical quadrature in the Brillouin zone for periodic Schroedinger operators\", Numer. Math. 144, 479 (2020).",
+      "covers": "The split of a smeared metal's k-quadrature error into a smooth width bias and a quadrature term decaying with the width times the mesh size."
+    },
+    {
+      "key": "shirley1996",
+      "reference": "E. L. Shirley, \"Optimal basis sets for detailed Brillouin-zone integrations\", Phys. Rev. B 54, 16464 (1996).",
+      "covers": "A k-independent basis from the periodic parts of Bloch states on a coarse grid, in which the Hamiltonian at any k is a small matrix."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "reduced_basis_grid",
+      "summary": "Divisions per axis of the closed k grid whose bands span the reduced basis.",
+      "default": "2",
+      "units": "divisions",
+      "allowed_range": "At least 1.",
+      "effect": "2 divisions (27 grid points, 8 distinct after folding) gave node errors below 0.25 meV/atom on every ACWF system measured; more divisions enlarge the basis and the cost.",
+      "code": {
+        "file": "crates/qemicore-pw/src/twoscale.rs",
+        "literal": "    grid: 2,"
+      }
+    },
+    {
+      "name": "reduced_basis_tolerance",
+      "summary": "Smallest residual norm, relative to the vector's own, that keeps a grid band in the Gram-Schmidt reduction.",
+      "default": "1e-3",
+      "units": "relative norm",
+      "allowed_range": "(0, 1).",
+      "effect": "Tightening it to 1e-6 left the basis unchanged on aluminium.",
+      "code": {
+        "file": "crates/qemicore-pw/src/twoscale.rs",
+        "literal": "    tolerance: 1e-3,"
+      }
+    },
+    {
+      "name": "form_step",
+      "summary": "Spacing of the tabulated projector radial factors.",
+      "default": "0.005",
+      "units": "1/Bohr",
+      "allowed_range": "Fixed.",
+      "effect": "Four-point Lagrange interpolation matches the exact factors of the bundled Al and Si projectors to 1e-9 of their largest value.",
+      "code": {
+        "file": "crates/qemicore-pw/src/twoscale/basis.rs",
+        "literal": "pub const FORM_STEP: f64 = 0.005;"
+      }
+    },
+    {
+      "name": "star_ratio",
+      "summary": "Star functions per coarse irreducible k point.",
+      "default": "8",
+      "units": "stars per point",
+      "allowed_range": "At least 2; the last length shell is completed.",
+      "effect": "More stars change the dense energies by the reported interpolation spread; measured between 4 and 32 on aluminium, the per-band errors did not change, so the coarse mesh, not the star count, limits the interpolation.",
+      "code": {
+        "file": "crates/qemicore-pw/src/twoscale.rs",
+        "literal": "pub const DEFAULT_STAR_RATIO: usize = 8;"
+      }
+    },
+    {
+      "name": "max_dense_points",
+      "summary": "Largest number of irreducible dense points evaluated.",
+      "default": "2_000_000",
+      "units": "k points",
+      "allowed_range": "Fixed.",
+      "effect": "A larger dense mesh is refused as unsupported.",
+      "code": {
+        "file": "crates/qemicore-pw/src/twoscale.rs",
+        "literal": "pub const MAX_DENSE_POINTS: usize = 2_000_000;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies in Hartree; meshes as divisions of the reciprocal lattice vectors; reduced coordinates of k.",
+    "signs": "A negative correction means the dense mesh lowers the free energy.",
+    "orbital_phase_and_ordering": "The reduced basis diagonalises a Hamiltonian at each k, so no band order is assumed; the star fit fits bands in ascending energy order at every coarse point, so a crossing leaves a kink that the expansion smooths.",
+    "normalization": "Dense weights sum to one; an unpolarised state holds two electrons.",
+    "frozen_core": "Not applicable in the molecular sense: core electrons are replaced by the norm-conserving pseudopotential of the coarse run, which this module does not touch."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The quadrature estimate is the measurement a k-point budget term will consume, but this module does not type or emit it: that is job-layer work, and its reliability depends on the interpolation, which the spread indicator does not bound.",
+    "estimation": "Two numbers are reported, neither a bound: the dense-minus-coarse free energy at the coarse width (the coarse mesh's quadrature error, if the interpolation is right) and an interpolation indicator. For the reduced basis it is the node error, the largest deviation from their mean of the interpolated-minus-exact eigenvalues at the coarse points, which are not in the basis grid; for the star fit the change from halving the star count, which was measured to miss the failure on aluminium."
+  },
+  "validity": {
+    "domain": [
+      "A converged smeared run of `qemicore_pw::scf` (unpolarised or collinear with one Fermi level); energies, not forces or stress."
+    ],
+    "limitations": [
+      "The star fit's accuracy is set by the interpolation of sorted bands: on aluminium at 11-13 point meshes it adds a near-constant bias and can end worse than the coarse run (face-centred 0.45 -> 0.65 meV/atom Delta against Quantum ESPRESSO). The reduced basis, the default, does not.",
+      "The reduced basis costs a diagonalisation of a 230-320 dimensional Hermitian matrix per dense point: 30-90 s for seven volumes on a 48^3 dense mesh, against 15-26 minutes for self-consistent runs on 31^3-39^3 meshes.",
+      "Forces and stress are not corrected.",
+      "Hybrid functionals, fixed moments and fixed occupations are refused; the reduced basis also refuses kinetic-energy-density functionals and Hubbard terms."
+    ],
+    "failure_modes": [
+      "An unconverged ground state, fixed occupations, fewer than two coarse k points, repeated or equivalent coarse points, a star ratio below two, a reduced-basis grid of zero or a tolerance outside (0, 1) return INVALID_INPUT.",
+      "A highest interpolated band occupied beyond 1e-4 on the dense mesh returns INVALID_INPUT asking for more bands.",
+      "A hybrid functional, a fixed moment, a dense mesh beyond 2,000,000 irreducible points, a reduced basis with a kinetic-energy-density or Hubbard term, and a reduced basis wider than the density grid return UNSUPPORTED; grid bands that do not converge return NUMERIC."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Reduced basis: grid solves (about one self-consistent cycle) plus, per dense point, O(N_union N_proj M) projections and an O(M^3) Hermitian eigenvalue solve for a basis of M; star fit: O(N_k^2 M) fit and O(N_dense M |star| N_bands) evaluation.",
+    "formal_memory": "The basis, N_union M complex numbers, and the dense eigenvalues.",
+    "measured": [
+      "Optimised build, 2026-11-08, 14 cores: reduced bases of 234 to 262 functions for the one-atom cells and 313 for diamond silicon; the two-scale step of a seven-volume equation of state takes 64 s on a 64^3 dense mesh (6545 irreducible points, simple cubic Al) and 31-32 s on 48^3 (about 2800 points), 90 s for diamond silicon on 48^3, beside 15-30 s of coarse self-consistent runs; 48^3 changed Delta by at most 0.003 meV/atom against 64^3 (Al SC 0.080 -> 0.082, Al FCC 0.128 -> 0.131, Si diamond unchanged). The star fit takes about 3 s per volume.",
+      "Equations of state at the seven ACWF volumes, PseudoDojo 0.4, cold smearing 0.01 Ha, Delta against Quantum ESPRESSO with the same potentials, coarse -> star fit -> reduced basis: Si SC 13^3 1.865 -> 0.060 -> 0.067 (35^3 self-consistent 0.060); Si FCC 13^3 0.263 -> 0.080 -> 0.096 (39^3: 0.216); Si BCC 15^3 0.498 -> 0.430 -> 0.056 (39^3: 0.016); Si diamond 7^3 0.035 -> 0.047 -> 0.033 (19^3: 0.005); Al FCC 13^3 0.455 -> 0.651 -> 0.128 (37^3: 0.076); Al BCC 13^3 1.159 -> 0.636 -> 0.029 (37^3: 0.040); Al SC 11^3 0.168 -> 0.246 -> 0.080 (31^3: 0.121); P SC 13^3 0.640 -> 0.302 -> 0.269 (35^3: 0.608); S SC 13^3 0.511 -> 0.333 -> 0.190 (33^3: 0.262). Means: reduced basis 0.105 against Quantum ESPRESSO and 0.424 against the all-electron average; the converged self-consistent runs 0.156 and 0.417."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-pw/tests/brillouin.rs: from a 5x5x5 run of face-centred aluminium the reduced basis brings the free energy on the 10x10x10 mesh to 6e-5 Ha of the self-consistent run there (the coarse run is 1.2e-3 Ha away) with a node error below 5e-3 Ha.",
+      "crates/qemicore-pw/tests/brillouin.rs: the star interpolation passes through every coarse eigenvalue to 1e-9 Ha; evaluated on the coarse mesh at the coarse width it reproduces the coarse free energy and Fermi level to 1e-8 Ha with zero correction; at equal widths the correction equals the quadrature estimate; the dense mesh has the irreducible points a self-consistent run on it has.",
+      "crates/qemicore-pw/tests/brillouin.rs: fixed occupations and an unconverged ground state are refused.",
+      "crates/qemicore-pw/src/twoscale/basis.rs: tabulated projector radial factors match the exact ones to 1e-9 of their largest value.",
+      "crates/qemicore-pw/src/twoscale.rs: the first stars of a simple cubic lattice have 6, 12 and 8 members and the first star function is the nearest-neighbour cosine sum."
+    ],
+    "benchmark_sets": {
+      "not_yet": "The ACWF equation-of-state comparisons in scaling.measured are calibration-driver runs, not a regression test."
+    },
+    "deviations": {
+      "not_yet": "No other code's implementation of this correction is known to compare against."
+    }
+  },
+  "reference_deviations": [
+    "Codes interpolate bands after a self-consistent run for densities of states, Fermi surfaces and transport, Shirley's basis among them; this module feeds the dense-mesh occupations back into the total energy of a metal, subtracts the same interpolation's value at the coarse points, and reports the change as a quadrature-error estimate."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The replaced band energy and entropy come out and the dense ones go in; the internal energy is the free energy less the dense entropy.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/twoscale.rs",
+          "function": "run",
+          "literal": "let free = energies.free + dense.band_energy + dense.entropy - reference;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/twoscale.rs",
+          "function": "run",
+          "literal": "let total = free - dense.entropy;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "An unconverged coarse ground state is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/twoscale.rs",
+          "function": "run",
+          "literal": "if !ground.converged {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The reduced basis replaces its own coarse-point band energy and entropy, not the coarse run's.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/twoscale.rs",
+          "function": "run",
+          "literal": "nodes.band_energy + nodes.entropy,"
+        }
+      ]
+    }
+  ]
+}

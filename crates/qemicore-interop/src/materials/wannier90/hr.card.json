@@ -1,0 +1,215 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Wannier90 real-space Hamiltonian file (_hr.dat) reader and writer",
+    "aliases": [
+      "seedname_hr.dat",
+      "Wannier90 tight-binding Hamiltonian",
+      "hr.dat"
+    ],
+    "module_path": "qemicore_interop::materials::wannier90::hr",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The first line is kept as a comment; the next two give num_wann and nrpts. From those the reader computes, with checked arithmetic, the matrix lines and the bytes of the record; it refuses counts that overflow and a text with fewer lines than they promise, admits the bytes against the memory budget, and only then allocates. The nrpts degeneracies are read however the lines divide them, each a positive integer. The matrix lines `R1 R2 R3 m n Re Im` must come in nrpts runs of num_wann^2, one lattice vector per run and no vector in two runs, so that the i-th degeneracy belongs to the i-th vector; inside a run a line is placed by its own m and n and none may repeat. Elements are stored as written, not divided by the degeneracy. The writer emits fifteen degeneracies to a line and the first index fastest.",
+    "equations": [
+      {
+        "latex": "H_{mn}(\\mathbf{k}) = \\sum_{\\mathbf{R}} \\frac{1}{N_{\\mathbf{R}}}\\, e^{i\\mathbf{k}\\cdot\\mathbf{R}}\\, H_{mn}^{(\\mathbf{R})}",
+        "cites": "w90guide_hr"
+      }
+    ],
+    "equation_source": "Assembled from the guide, files.md section `seedname_hr.dat`: it gives H_mn(k) = sum_R exp(i k.R) H_mn(R) for a file whose elements have already been divided by their degeneracy weights, and says the degeneracy block is then all ones so that a reader that divides by it is unaffected; the general case is therefore the division shown. This module does not evaluate the sum. NOT stated in that section: the energy unit (eV is taken from the Units section of the same file and from the .eig file), and the order of the matrix lines (the example keeps R fixed with m fastest)."
+  },
+  "citations": [
+    {
+      "key": "w90guide_hr",
+      "reference": "Wannier90 User Guide, Markdown sources in the repository wannier-developers/wannier90, branch develop, tree 86e487dfb580a66389eed1f3100568411b38bfdb: docs/docs/user_guide/wannier90/files.md, section `seedname_hr.dat` and Units. Read 2026-10-14.",
+      "covers": "Every layout rule this module enforces; the module documentation quotes the sentences."
+    },
+    {
+      "key": "pizzi2020",
+      "reference": "G. Pizzi et al., \"Wannier90 as a community code: new features and applications\", J. Phys.: Condens. Matter 32, 165902 (2020).",
+      "covers": "The program whose file this is, in the version the guide read here documents. Verified against the citation the guide's introduction asks for."
+    },
+    {
+      "key": "mostofi2008",
+      "reference": "A. A. Mostofi, J. R. Yates, Y.-S. Lee, I. Souza, D. Vanderbilt and N. Marzari, \"wannier90: A tool for obtaining maximally-localised Wannier functions\", Comput. Phys. Commun. 178, 685 (2008).",
+      "covers": "The original description of the program and of its interface files. Volume and page verified against docs/refs.bib of the same repository; the paper itself was not open."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "DEGENERACIES_PER_LINE",
+      "summary": "How many degeneracies the writer puts on a line, as the guide describes the file.",
+      "default": "15",
+      "units": "integers per line",
+      "allowed_range": "a compile-time constant; the reader accepts any division of the list into lines",
+      "effect": "Changes the layout of written files only. The reader is delimited by nrpts and not by the line length.",
+      "code": {
+        "file": "crates/qemicore-interop/src/materials/wannier90/hr.rs",
+        "literal": "pub const DEGENERACIES_PER_LINE: usize = 15;"
+      }
+    },
+    {
+      "name": "ELEMENT_BYTES",
+      "summary": "Bytes of record per complex matrix element, a real and an imaginary double, used to size the record from the header before anything is allocated.",
+      "default": "16",
+      "units": "bytes per element",
+      "allowed_range": "a compile-time constant fixed by the record's element type",
+      "effect": "It is the size of the element and not a tuning value: admitting less than this per element would admit records the budget cannot hold.",
+      "code": {
+        "file": "crates/qemicore-interop/src/materials/wannier90/hr.rs",
+        "literal": "const ELEMENT_BYTES: u64 = 16;"
+      }
+    },
+    {
+      "name": "MAX_SOURCE_BYTES",
+      "summary": "Largest source text the reader accepts. A file handed to the wrong reader is refused by size before it is refused line by line.",
+      "default": "64 * 1024 * 1024",
+      "units": "bytes",
+      "allowed_range": "a compile-time constant shared by every reader of the crate",
+      "effect": "Raising it admits larger files at a proportionally larger admitted memory footprint; it changes no result for an input under it. It is the ceiling on the size of the record this reader can return.",
+      "code": {
+        "file": "crates/qemicore-interop/src/text.rs",
+        "literal": "pub const MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Electronvolts by the guide's Units section and the unit of the eigenvalues; the _hr.dat section itself names no unit, and the field is named hoppings_ev on that basis. R is in units of the lattice vectors, as integers.",
+    "signs": "Values keep their written sign, including a negative zero. The phase convention of the sum the elements enter is exp(+i k.R), as the guide writes it.",
+    "orbital_phase_and_ordering": "hoppings_ev[r][m * num_wann + n] with Wannier functions from zero, the file's first index m as the row. Lattice vectors are in file order, which the writer reproduces, with degeneracy[r] beside vectors[r].",
+    "normalization": "None. The elements are NOT divided by the degeneracy: a consumer divides when it forms H(k). Hermiticity H(-R) = H(R)^dagger is not imposed or checked.",
+    "frozen_core": "Not applicable: the file holds a Hamiltonian in a Wannier basis and says nothing of what was excluded to obtain it."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A format conversion computes no energy. It is exact or it is refused, so it adds no interval to the error budget; what it could add is a wrong input, which is what the refusals and the bitwise round-trip tests are for.",
+    "estimation": "Nothing is estimated. Numbers are written in the shortest decimal form that reads back to the same bits and read with a correctly rounded parser, so the conversion itself contributes no rounding; the tests hold that on the bits and not to a tolerance."
+  },
+  "validity": {
+    "domain": [
+      "Hamiltonian files of any num_wann and nrpts whose text is under the source ceiling, with the degeneracy list broken into lines in any way.",
+      "Tight-binding models of this workspace written for programs that read _hr.dat, after conversion to eV by the caller."
+    ],
+    "limitations": [
+      "The source ceiling of 64 MiB of text bounds the record at about 4.8 million elements; larger files are refused by size.",
+      "The unit is not stated in the file or in its section of the guide; a file from a program that writes another unit reads without complaint and is wrong by that factor.",
+      "The lattice vectors are not checked to form a Wigner-Seitz set, to contain R = 0, or to come in +R/-R pairs.",
+      "Whether a file was written with write_ndegen_applied cannot be told from the file except by its degeneracies all being one; dividing by them is right in both cases.",
+      "No file written by Wannier90 or an interface code was read in the tests: the fixtures were typed by hand from the user guide, so a quirk of a real writer that the guide does not describe is untested.",
+      "The guide fixes no number format. Any finite decimal with an E or a Fortran D exponent is read; the writer emits shortest round-trip decimals such as 1e-7 and 5e-324, not the fixed-width columns of the guide's examples. Whether every Fortran list-directed reader accepts those spellings was not checked against one."
+    ],
+    "failure_modes": [
+      "Counts whose product overflows, or a text shorter than they promise: QError::InvalidInput before anything is allocated, the second at the last line of the file.",
+      "Matrices over the memory budget: QError::MemoryExceeded before they are allocated.",
+      "A degeneracy list shorter than nrpts runs into the first matrix line, whose leading zero or negative component is refused as a degeneracy; one longer than nrpts is refused where it passes the count.",
+      "A lattice vector that changes inside a run, returns in a later run, or an element given twice: refused at that line."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(L) for L lines, one hash-set insertion per lattice vector.",
+    "formal_memory": "nrpts * (16 num_wann^2 + 40) bytes for the record, admitted from the header before allocation, plus 48 bytes per lattice vector and num_wann^2 bytes held while reading.",
+    "measured": {
+      "not_yet": "Never timed. The cost is one pass over the text, and nothing in a calculation waits on it; a measurement would be made if the source-size ceiling were raised to admit production files."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-interop/tests/wannier90.rs: hoppings_land_at_their_lattice_vector_row_and_column, a hand-written file of three lattice vectors against values typed by hand at hoppings_ev[r][m * 2 + n], and the Bloch sum at k = 0 with the degeneracies against numbers worked by hand.",
+      "crates/qemicore-interop/tests/wannier90.rs: the_degeneracy_list_is_delimited_by_its_count: the list one to a line, and the lines of a run in another order.",
+      "crates/qemicore-interop/tests/wannier90.rs: malformed_hamiltonian_files_are_refused_with_the_line, 27 files: bad and overflowing counts, truncation, bad, short and long degeneracy lists, bad matrix lines, a repeated lattice vector, a run interrupted, a repeated element, surplus lines.",
+      "crates/qemicore-interop/tests/wannier90.rs: hoppings_written_and_read_are_the_same_bits, 60 random records of up to 37 lattice vectors, one of awkward values with extreme R and degeneracy, and the writer's refusals.",
+      "crates/qemicore-interop/tests/wannier90.rs: every_reader_is_admitted_against_the_memory_budget, a_header_larger_than_its_text_is_refused_before_it_is_believed, every_reader_stops_when_cancelled and mutated_hamiltonian_files_return_and_never_panic (4000 fixed-seed mutations).",
+      "crates/qemicore-interop/src/materials/wannier90/hr.rs: sizes_are_computed_or_refused_and_never_wrap and degeneracies_are_written_fifteen_to_a_line."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for a file format. The validation that would take its place is a corpus of files written by Wannier90 and its interfaces, and none is checked in: nothing here was run against a real third-party file."
+    },
+    "deviations": {
+      "not_yet": "No file written by Wannier90, pw2wannier90 or another interface has been read, and none written here has been given to Wannier90. The layout was taken from the user guide alone; the fixtures were typed by hand from it."
+    }
+  },
+  "reference_deviations": [
+    "Reads a degeneracy list in any line division, where the guide describes fifteen to a line.",
+    "Refuses a lattice vector given in two runs and an element given twice; what other readers of the format do with either was not looked up."
+  ],
+  "claims": [
+    {
+      "field": "conventions.orbital_phase_and_ordering",
+      "statement": "A matrix line is placed by its own m and n, m as the row.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/wannier90/hr.rs",
+          "function": "run",
+          "literal": "let at = m * num_wann + n;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A run holds one lattice vector, no vector opens two runs, and a degeneracy is at least one.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/wannier90/hr.rs",
+          "function": "run",
+          "literal": "Some(open) if open != r => {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/wannier90/hr.rs",
+          "function": "run",
+          "literal": "if !seen.insert(r) {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/wannier90/hr.rs",
+          "function": "degeneracies",
+          "literal": ".filter(|value| *value >= 1)"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The counts are checked against the text and the record admitted before the matrices are allocated.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/wannier90/hr.rs",
+          "function": "header",
+          "literal": "if have < need {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/wannier90/hr.rs",
+          "function": "run",
+          "literal": "ctx.memory().check(size.record_bytes)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/wannier90/hr.rs",
+          "function": "of",
+          "literal": "let lines = elements.checked_mul(nrpts)?;"
+        }
+      ]
+    },
+    {
+      "field": "parameters.DEGENERACIES_PER_LINE",
+      "statement": "The writer breaks the degeneracy list at the stated count.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/wannier90/hr.rs",
+          "function": "export",
+          "literal": "hr.degeneracy.chunks(DEGENERACIES_PER_LINE)"
+        }
+      ]
+    }
+  ]
+}

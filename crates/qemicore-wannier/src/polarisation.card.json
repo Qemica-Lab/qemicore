@@ -1,0 +1,402 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Independent-particle polarisation in plane waves, static and at imaginary frequencies",
+    "aliases": [
+      "chi0",
+      "irreducible polarisability",
+      "Adler-Wiser polarisation",
+      "constrained polarisation P_r",
+      "RPA polarisation",
+      "Lindhard function",
+      "chi0(i omega)"
+    ],
+    "module_path": "qemicore_wannier::polarisation",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "For every point q of the full mesh, the static (omega = 0) density response of non-interacting electrons in the basis of plane waves q+G with |q+G|^2/2 <= E_eps, ordered by length so that a lower cutoff is a leading block. P_GG'(q) = (2/(N_k Omega)) sum_k sum_nm (f_nk - f_m,k+q)/(e_nk - e_m,k+q) M_G [M_G']*, with M_G = <psi_nk| exp(-i(q+G).r) |psi_m,k+q>, the factor two the spin degeneracy and occupations per spin state. Matrix elements are obtained either by transforming the product of two periodic parts on the cell grid and reading it at G + G0, where k+q = k' + G0 folds the sum into the mesh, or by the sum over products of plane-wave coefficients; the automatic choice takes the cheaper by the counts N_G N_pw and N_r log2 N_r, and the sum over coefficients wherever the cell grid could not hold the transform. Only forward pairs (donor more occupied than acceptor) are computed; the reverse pairs follow from the identity M^{nm}_G(k,q) = [M^{mn}_{-G}(k+q,-q)]*, so P(q) = P_fwd(q) + conj of P_fwd(-q) with G -> -G. Time-reversal symmetry is not assumed. Pairs with both bands in the target group are left out, which gives the constrained polarisation P_r = P - P_d for a target that is a group of bands. Several band counts are accumulated in one pass. The limit q -> 0 of the head and wings is not taken here: at q = 0 the G = 0 row holds overlaps of orthogonal states and vanishes; qemicore_wannier::head computes that limit from the same pairs by k.p perturbation theory. For an entangled subspace, ladder_projected multiplies every transition by 1 - p_nk p_mk' with the weights p of the states in the subspace (Sasioglu, Friedrich and Blugel 2011), removing a transition between two states wholly in it; weights of zero and one reproduce the target-group sum bit for bit. Metals: when the Bloch set carries its occupation function (Fermi-Dirac or Gaussian, attached by bloch::run for a smeared ground state or by Bloch::with_smearing), a partially filled band outside the target is accepted. Pairs of partial states form forward transitions from the more occupied; two of equal occupation form one pair whose donor is the first in (mesh point, band) order; a transition across less than 1e-5 of the width takes the limit df/de at the mean energy; at q = 0 each partial state forms a pair with itself, the intraband (Fermi-surface) term df/de |M^nn_G(k,0)|^2, entered with half its weight because it is its own reverse. The gap floor does not apply, and a forward pair lying downhill is refused as occupations that do not fall with the energy. Without the function the old refusals stand bit for bit, and an insulator gives the same matrix with or without it. Imaginary frequencies: `imaginary` multiplies each forward weight w by Delta/(Delta - i omega) = s + i t and returns the even part H, accumulated with w s (exactly w at omega = 0, so the static matrix bit for bit), with the odd part D = F^t(q) - [F^t_{-G,-G'}(-q)]* measured relative to its two halves; a Fermi-surface pair has s = 0 at every omega > 0. On the real axis at omega = 0 a Fermi-surface pair (across less than 1e-5 of the smearing width: the intraband term at q = 0, degenerate partial states, partial states of equal energy at different mesh points) carries its static weight, the omega -> 0 value of Mermin's number-conserving relaxation form that the Drude head of qemicore_wannier::spectral follows, while every other pair carries its weight at i eta; an insulator has no such pair.",
+    "equations": [
+      {
+        "latex": "P_{GG'}(q)=\\frac{2}{N_k\\Omega}\\sum_{k}\\sum_{nm}\\frac{f_{nk}-f_{m,k+q}}{\\varepsilon_{nk}-\\varepsilon_{m,k+q}}\\,M^{nm}_{G}(k,q)\\,\\big[M^{nm}_{G'}(k,q)\\big]^*",
+        "cites": "adler1962"
+      },
+      {
+        "latex": "M^{nm}_{G}(k,q)=\\langle\\psi_{nk}|e^{-i(q+G)\\cdot r}|\\psi_{m,k+q}\\rangle=\\frac{1}{\\Omega}\\int_{cell}u^*_{nk}(r)\\,e^{-iG\\cdot r}\\,u_{m,k+q}(r)\\,d^3r",
+        "cites": "hybertsen1987"
+      },
+      {
+        "latex": "P_r=P-P_d,\\qquad P_d=\\text{the terms of }P\\text{ with }n\\text{ and }m\\text{ both in the target bands}",
+        "cites": "aryasetiawan2004"
+      },
+      {
+        "latex": "P_r=\\sum\\big(1-p_{nk}p_{m,k+q}\\big)\\,[\\ldots],\\qquad p_{nk}\\in[0,1]",
+        "cites": "sasioglu2011"
+      },
+      {
+        "latex": "\\lim_{\\varepsilon_j\\to\\varepsilon_i}\\frac{f_i-f_j}{\\varepsilon_i-\\varepsilon_j}=\\frac{\\partial f}{\\partial\\varepsilon}\\Big|_{\\bar\\varepsilon},\\qquad P^{\\rm intra}_{GG'}(q\\to0)=\\frac{2}{N_k\\Omega}\\sum_{nk}\\frac{\\partial f}{\\partial\\varepsilon}\\Big|_{\\varepsilon_{nk}}M^{nn}_G(k,0)\\,\\big[M^{nn}_{G'}(k,0)\\big]^*",
+        "cites": "lindhard1954"
+      }
+    ],
+    "equation_source": "The polarisation of a periodic solid in plane waves with local fields: Adler (1962) and Wiser (1963); the static form with matrix elements of exp(-i(q+G).r) between periodic parts as evaluated here: Hybertsen and Louie (1987). The form usually quoted for a time-reversal-symmetric insulator, a single sum over valence-conduction pairs with prefactor 4/(N_k Omega), is the 2/(N_k Omega) here times the two equal halves of the sum over ordered pairs, which this module keeps separate because it does not assume the symmetry. The removal of the target transitions: Aryasetiawan et al. (2004). The Fourier convention F(r,r') = (1/Omega_sc) sum exp(i(q+G).r) F_GG'(q) exp(-i(q+G').r') is fixed in the module documentation; under the opposite sign the matrix is the transpose. The response of a metal with its Fermi-surface (intraband) term is the Lindhard function (Lindhard 1954), here with the matrix elements of the states and a smeared occupation function; the forward/reverse split of the Fermi-surface pairs, the tie-break and the half weight of the intraband term are this module's and are derived in its docs."
+  },
+  "citations": [
+    {
+      "key": "adler1962",
+      "reference": "S. L. Adler, \"Quantum theory of the dielectric constant in real solids\", Phys. Rev. 126, 413 (1962).",
+      "covers": "The independent-particle polarisation of a crystal as a matrix in reciprocal lattice vectors."
+    },
+    {
+      "key": "wiser1963",
+      "reference": "N. Wiser, \"Dielectric constant with local field effects included\", Phys. Rev. 129, 62 (1963).",
+      "covers": "The same matrix and the macroscopic dielectric constant as the inverse of the head of the inverse matrix."
+    },
+    {
+      "key": "hybertsen1987",
+      "reference": "M. S. Hybertsen and S. G. Louie, \"Ab initio static dielectric matrices from the density-functional approach. I. Formulation and application to semiconductors and insulators\", Phys. Rev. B 35, 5585 (1987).",
+      "covers": "The static polarisation from Kohn-Sham states in plane waves, its matrix elements and its symmetrised dielectric matrix."
+    },
+    {
+      "key": "aryasetiawan2004",
+      "reference": "F. Aryasetiawan, M. Imada, A. Georges, G. Kotliar, S. Biermann and A. I. Lichtenstein, \"Frequency-dependent local interactions and low-energy effective models from electronic structure calculations\", Phys. Rev. B 70, 195104 (2004).",
+      "covers": "The constrained polarisation: the transitions inside the model subspace removed from the screening."
+    },
+    {
+      "key": "sasioglu2011",
+      "reference": "E. Sasioglu, C. Friedrich and S. Blugel, \"Effective Coulomb interaction in transition metals from constrained random-phase approximation\", Phys. Rev. B 83, 121101(R) (2011).",
+      "covers": "The projected constrained polarisation of an entangled subspace: every transition weighted by the probability that it does not take place inside the subspace."
+    },
+    {
+      "key": "lindhard1954",
+      "reference": "J. Lindhard, \"On the properties of a gas of charged particles\", Kongelige Danske Videnskabernes Selskab, Matematisk-fysiske Meddelelser 28, no. 8 (1954).",
+      "covers": "The independent-particle response of a metal, the Lindhard function, which the free-electron test reproduces on a discrete mesh."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_plane_waves",
+      "summary": "Largest number of plane waves q+G at one mesh point: the dimension of the largest matrix built here and factorised by the screening.",
+      "default": "2048",
+      "units": "plane waves",
+      "allowed_range": "Fixed.",
+      "effect": "A dielectric cutoff that holds more at any mesh point is refused before anything is allocated.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/polarisation.rs",
+        "literal": "pub const MAX_PLANE_WAVES: usize = 2048;"
+      }
+    },
+    {
+      "name": "occupation_tolerance",
+      "summary": "Distance from zero or one within which an occupation counts as empty or full; anything else is a partially filled state.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "Two empty or two full states form no pair, which drops the tail of a smearing function of at most this size over the smearing width; a partially filled state is accepted only in the target group.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/polarisation.rs",
+        "literal": "pub const OCCUPATION_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "gap_floor",
+      "summary": "Smallest accepted gap between the acceptor and the donor of a transition.",
+      "default": "1e-6",
+      "units": "Hartree",
+      "allowed_range": "Fixed.",
+      "effect": "A transition below it, or downhill, is refused as a metal rather than divided by.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/polarisation.rs",
+        "literal": "pub const GAP_FLOOR: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "elements",
+      "summary": "How matrix elements are obtained: by a transform of the product of periodic parts, by a sum over plane-wave coefficients, or whichever is cheaper.",
+      "default": "Automatic",
+      "units": "choice",
+      "allowed_range": "Automatic, Transform, Coefficients.",
+      "effect": "The two routes agree to rounding. By coefficients the cost per pair is N_G N_pw and nothing can alias; by transform it is N_r log N_r and the cell grid must hold the product, which is checked: requested explicitly on a grid that cannot, it is refused, and the automatic choice does not take it there.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/polarisation.rs",
+        "literal": "#[default]\n    Automatic,"
+      }
+    },
+    {
+      "name": "subspace_tolerance",
+      "summary": "Distance from one within which a state lies wholly in a subspace, and from [0, 1] within which a weight is accepted.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "A transition between two states within it of one is removed rather than weighted by a factor below 2e-8.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/polarisation.rs",
+        "literal": "pub const SUBSPACE_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "degenerate_fraction",
+      "summary": "Fraction of the smearing width below which the gap of a transition is treated as zero and its weight is df/de at the mean energy instead of a ratio of two nearly equal differences.",
+      "default": "1e-5",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "At this gap the midpoint derivative is wrong by about (Delta/sigma)^2/24 and the ratio by about 1e-16 sigma/Delta, both near 1e-11 of the weight.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/polarisation.rs",
+        "literal": "pub const DEGENERATE_FRACTION: f64 = 1e-5;"
+      }
+    },
+    {
+      "name": "max_frequencies",
+      "summary": "Largest number of imaginary frequencies summed in one pass.",
+      "default": "64",
+      "units": "frequencies",
+      "allowed_range": "Fixed.",
+      "effect": "More are refused before anything is summed.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/polarisation.rs",
+        "literal": "pub const MAX_FREQUENCIES: usize = 64;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: energies in Hartree, lengths in Bohr, wavevectors in inverse Bohr. k and q points are reciprocal fractional coordinates; a mesh of N1 x N2 x N3 holds k = (i/N1, j/N2, l/N3) at index (i N2 + j) N3 + l, and q runs over the same mesh. The polarisation is in inverse Hartree per cubic Bohr; the dielectric cutoff is on |q+G|^2/2 in Hartree.",
+    "signs": "Every forward weight (f_i - f_j)/(e_i - e_j) is negative, so the matrix is negative semidefinite. exp(-i(q+G).r) sits between the more occupied bra and the less occupied ket of a forward pair.",
+    "orbital_phase_and_ordering": "The matrix does not depend on the phases of the states or on rotations within degenerate multiplets, provided a band count does not cut a multiplet. Rows and columns follow the listed vectors G of each mesh point, by increasing |q+G|^2 and then by components; mesh points are in mesh order.",
+    "normalization": "States are normalised on the supercell of N_k cells; M is dimensionless with modulus at most one; the prefactor is 2/(N_k Omega) with the two the spin degeneracy.",
+    "frozen_core": "Not applicable in the molecular sense: the states come from norm-conserving pseudopotentials, so only the valence electrons the pseudopotential declares exist here; no orbital is frozen by this module."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The polarisation is an intermediate: its truncation in bands and in plane waves has no meaning as an energy until it screens an interaction. The measured terms are emitted by `qemicore_wannier::crpa` as convergence sequences and typed by `qemicore_wannier::model`.",
+    "estimation": "Nothing is estimated here. Returned beside the matrices are the number of transitions summed and removed and the smallest gap among those summed."
+  },
+  "validity": {
+    "domain": [
+      "Insulators with fixed or smeared occupations in [0, 1] on a full mesh.",
+      "Metals whose states carry their occupation function (Fermi-Dirac or Gaussian): the Fermi-surface pairs and the intraband term at q = 0 enter at the given mesh.",
+      "A partially filled (metallic) band in the target group, for any states, every pair it forms with another partially filled state removed.",
+      "Imaginary frequencies omega >= 0, at most 64 per pass."
+    ],
+    "limitations": [
+      "Imaginary frequencies only; no real-frequency polarisation.",
+      "The G = 0 row and column at q = 0 hold the orthonormality defect of the states and, for a metal, the intraband term (2/(N_k Omega)) sum df/de, minus the density of states per volume, with the Fermi-surface wings beside it: the static limit q -> 0 of a metal, which qemicore_wannier::crpa uses (Thomas-Fermi). For an insulator the limit q -> 0 of the head and wings is computed separately by qemicore_wannier::head, which refuses its k.p form for a metal.",
+      "Without an occupation function the polarisation of a metal is refused, as before; with one, convergence with the mesh and the smearing width is not measured here.",
+      "The odd part at imaginary frequencies is measured and returned, not used: the even part is the screening matrix.",
+      "A target is a list of band indices or, for an entangled subspace, a weight per state (ladder_projected); without an occupation function a partially filled state must lie wholly in the subspace.",
+      "A band count that cuts a degenerate multiplet breaks the symmetry of the result slightly (silicon, 12 of 16 bands: the on-site elements of equivalent functions differ in the fourth digit).",
+      "No symmetry reduction of k or q: the cost is that of the full double mesh."
+    ],
+    "failure_modes": [
+      "Without an occupation function, a partially filled band outside the target group and a transition with a gap below 1e-6 Ha or downhill return UNSUPPORTED naming the band and mesh point; occupations outside [0, 1] are refused with or without one; with one, a forward pair lying downhill returns NUMERIC.",
+      "More than 2048 plane waves at a mesh point, and by transform a cutoff whose plane waves the cell grid cannot resolve, return UNSUPPORTED.",
+      "A band count with no transition between an occupied and an empty state (too few empty bands), malformed band counts, a target that is not strictly ascending and a cutoff that is not positive return INVALID_INPUT.",
+      "Imaginary frequencies that are not finite, non-negative and strictly ascending, or more than 64, return INVALID_INPUT."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N_k^2 N_occ N_empty (c + N_G^2)) with c the cost of one pair: N_G N_pw by coefficients, N_r log N_r by transform; N_G is the number of plane waves inside the dielectric cutoff.",
+    "formal_memory": "O(N_k N_G^2) complex numbers per band count for the matrices, plus N_k N_bands N_r for the periodic parts by transform or N_k N_r table entries by coefficients, admitted against the memory budget.",
+    "measured": [
+      "Debug, 2026-10-14: silicon at 5 Ha, 2x2x2 mesh, 12 bands, 70 plane waves at 3 Ha, by coefficients: 0.1 s. A model of five bands on a 3x3x3 mesh with a 12^3 cell grid: 2.1 s by transform (4374 transforms of 2.7 ms each) against 0.05 s by coefficients."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-wannier/tests/crpa_polarisation.rs: matrix elements by transform equal the direct sum over plane-wave coefficients written in the test to 1e-13 for sixty random (k, n, q, m, G), and the q = 0, G = 0 element of a state with itself is one.",
+      "crates/qemicore-wannier/tests/crpa_polarisation.rs: over a complete set of 125 bands the squared matrix elements of a state sum to one to 1e-12 whenever the shifted state stays inside the basis, and fall short when it does not.",
+      "crates/qemicore-wannier/tests/crpa_polarisation.rs: for a five-band model without time-reversal symmetry, on a 3x2x1 mesh, the matrix at every q equals the double sum over all ordered pairs written in the test without transforms and without the forward/reverse identity to 1e-13, by both routes; it is exactly Hermitian, negative semidefinite, obeys P_GG'(q) = [P_-G,-G'(-q)]* to 1e-15, and its G = 0 row at q = 0 vanishes to 1e-14; the basis size is counted independently; a lower cutoff is the leading block to the bit; three band counts in one pass equal three separate runs to 1e-15.",
+      "crates/qemicore-wannier/tests/crpa_polarisation.rs: with a partially filled target group the constrained matrix equals the double sum with the target pairs skipped to 1e-13; the same occupations without the target are refused as a metal; every band in the target gives exactly zero; a full or an empty target removes nothing.",
+      "crates/qemicore-wannier/tests/crpa_polarisation.rs: the head of the model insulator on meshes of 16 and 32 points along one axis is P_00 = A q^2 + B q^4: a fit through the two smallest wavevectors predicts the third to 2 percent and half the smallest, on the finer mesh, to 0.3 percent, and the exponent between neighbouring wavevectors is 1.977 and 1.911.",
+      "crates/qemicore-wannier/tests/crpa_robustness.rs: bitwise identity by both routes at 1, 2 and 8 threads; every refusal above by name; where the operation counts favour the transform but the grid cannot hold it, the automatic route equals the sum over coefficients to the bit and the explicit transform is refused; a 512-byte memory limit and cancellation are reported.",
+      "crates/qemicore-wannier/tests/metal.rs: a free-electron gas (27 one-plane-wave bands per point, cell of side 2 pi, 4 mesh points, Fermi-Dirac mu 0.3, sigma 0.05 Ha) reproduces the discrete Lindhard function summed over momenta in the test, with no states or matrix elements, to 1e-13 (measured 3.5e-17 against 5e-2), off-diagonal elements exactly zero, and the q = 0, G = 0 element equal to minus the smeared density of states per volume to 1e-14.",
+      "crates/qemicore-wannier/tests/metal.rs: at imaginary frequencies the even part equals the real part of the Lindhard function at i omega to 1e-13 and the intraband term vanishes; the box of plane waves lacks time-reversal symmetry and the odd part says so.",
+      "crates/qemicore-wannier/tests/metal.rs: a half-filled tight-binding chain (4 bands, 6 points) equals the double sum over all ordered pairs, a state with itself at q = 0 included, written in the test, to 1e-12 (measured 1.4e-17 against 4e-2); without the intraband term the q = 0 matrix differs.",
+      "crates/qemicore-wannier/tests/metal.rs: an insulator with its occupation function attached gives the same polarisation bit for bit, and the fixed-filling one to 1e-10; a metal without the function is refused as before; 1, 2 and 8 threads give identical bits."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set is run for this module."
+    },
+    "deviations": [
+      "None recorded against another implementation. Silicon at 5 Ha, 12 bands, 8 k points, 3 Ha dielectric cutoff: the dielectric function at |q| = 0.530 inverse Bohr is 2.61 with local fields and 3.26 without. The q -> 0 constant (11.7 in experiment, about 12 to 13 in the converged RPA, recalled) is not computed and these numbers are not it."
+    ]
+  },
+  "reference_deviations": [
+    "GW and cRPA codes exploit time-reversal and crystal symmetry to reduce the k and q sums; this module uses neither, so that it is correct for states without them.",
+    "Other codes take the q -> 0 limit of the head and wings from k.p matrix elements or a shifted mesh, often inside the same routine; here it is a separate module, qemicore_wannier::head, by k.p with the nonlocal commutator.",
+    "Metals are treated here, as elsewhere, with a Fermi-surface (intraband) term at the mesh points given; its static limit q -> 0 is the q = 0 matrix itself, which qemicore_wannier::crpa screens by the Thomas-Fermi limit (other codes add a Drude head or use a shifted mesh)."
+  ],
+  "claims": [
+    {
+      "field": "validity.failure_modes",
+      "statement": "Without an occupation function, a partially filled band outside the target group is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/polarisation.rs",
+          "function": "new",
+          "literal": "if class == Fill::Partial && !in_target[band] && smearing.is_none() {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Occupations outside [0, 1] are refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/polarisation.rs",
+          "function": "new",
+          "literal": "if !(-OCCUPATION_TOLERANCE..=1.0 + OCCUPATION_TOLERANCE).contains(&occupation) {"
+        }
+      ]
+    },
+    {
+      "field": "parameters.gap_floor",
+      "statement": "Without an occupation function, a transition below the gap floor is refused, not divided by.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/polarisation.rs",
+          "function": "pair",
+          "literal": "if gap.is_nan() || gap < GAP_FLOOR {"
+        }
+      ]
+    },
+    {
+      "field": "parameters.max_plane_waves",
+      "statement": "A basis over the ceiling is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/polarisation.rs",
+          "function": "sphere",
+          "literal": "if found.len() > MAX_PLANE_WAVES {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A pair with both bands in the target group is removed.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/polarisation.rs",
+          "function": "pair",
+          "literal": "if self.in_target[donor] && self.in_target[acceptor] {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The reverse pairs come from the forward sum at the opposite mesh point, conjugated, not from an assumption of time-reversal symmetry.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/polarisation.rs",
+          "function": "ladder_with",
+          "literal": "hermitian_element(there, opposite, partner[row], partner[column])"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "The prefactor is 2/(N_k Omega).",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/polarisation.rs",
+          "function": "ladder_with",
+          "literal": "let prefactor = 2.0 / (points as f64 * cell_volume);"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A band count without any transition is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/polarisation.rs",
+          "function": "ladder_with",
+          "literal": "if let Some(stage) = (0..stages).find(|&s| kept[s] + removed[s] == 0) {"
+        }
+      ]
+    },
+    {
+      "field": "parameters.elements",
+      "statement": "The automatic choice compares N_G N_pw with N_r log2 N_r.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/polarisation.rs",
+          "function": "ladder_with",
+          "literal": "<= grid_points as f64 * (grid_points as f64).log2()"
+        }
+      ]
+    },
+    {
+      "field": "parameters.elements",
+      "statement": "The automatic choice falls to the sum over coefficients where the transform cannot be resolved.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/polarisation.rs",
+          "function": "ladder_with",
+          "literal": "|| resolvable(bloch, &spheres).is_err()"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The intraband term of a partial state with itself enters the forward sum with half its weight.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/polarisation.rs",
+          "function": "pair",
+          "literal": "0.5 * smearing.derivative(e_from) * factor"
+        }
+      ]
+    },
+    {
+      "field": "parameters.degenerate_fraction",
+      "statement": "A transition across less than the fraction of the width takes the derivative.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/polarisation.rs",
+          "function": "pair",
+          "literal": "} else if gap.abs() < DEGENERATE_FRACTION * smearing.width() {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "At omega = 0 the even factor is exactly one, so the static sum is reproduced.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/polarisation.rs",
+          "function": "frequency_factors",
+          "literal": "if omega == 0.0 {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "On the real axis at omega = 0 a Fermi-surface pair carries its static weight.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/polarisation.rs",
+          "function": "static_surface",
+          "literal": "(real && omega == 0.0 && gap.abs() < plan.surface).then_some([1.0, 0.0, 0.0, 0.0])"
+        }
+      ]
+    }
+  ]
+}

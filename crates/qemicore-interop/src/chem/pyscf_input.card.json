@@ -1,0 +1,205 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "PySCF script reader (literal subset, not executed)",
+    "aliases": [
+      "PySCF input",
+      "gto.M",
+      "Mole script"
+    ],
+    "module_path": "qemicore_interop::chem::pyscf_input",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Does not execute Python. The script is split into logical lines (a statement ends at a line break or `;` outside every bracket and string, comments removed), each is tokenised, and a small set of statement shapes is recognised: one molecule constructor (gto.M or gto.Mole with keyword arguments, optional .build), attribute assignments on the molecule, one mean-field constructor (scf or dft, R/U/RO, HF or KS) on that molecule with .run or .kernel, and `xc`. Values are taken only if they are literals - strings, numbers, booleans, lists and tuples - through a recursive literal reader with a depth ceiling. Control flow, definitions, indented statements, f-strings and non-literal values for the settings read are refused; every other simple statement is appended verbatim to `unmapped`, except imports and a statement that is only string literals (a docstring), which Python evaluates and discards.",
+    "equations": [
+      {
+        "latex": "r_{\\mathrm{bohr}} = r_{\\mathrm{\\AA}} / 0.529177210903",
+        "cites": "tiesinga2021"
+      },
+      {
+        "latex": "M = \\mathtt{spin} + 1, \\qquad \\mathtt{spin} = 2S = N_\\alpha - N_\\beta",
+        "cites": "sun2018"
+      }
+    ],
+    "equation_source": "The recognised shapes are those of the examples in the package's documentation as the author knows them. The default functional was checked on 2026-10-14 against the package's user documentation (source/user/dft.rst: `mf.xc = 'lda,vwn' # default`) and the meaning of that string against pyscf/dft/libxc.py (Slater exchange and VWN5). The meaning of `spin` and the unit strings were not re-read."
+  },
+  "citations": [
+    {
+      "key": "sun2018",
+      "reference": "Q. Sun et al., \"PySCF: the Python-based simulations of chemistry framework\", WIREs Comput. Mol. Sci. 8, e1340 (2018).",
+      "covers": "The package whose scripts are read: the Mole object and its atom, basis, charge, spin and unit settings, and the mean-field classes."
+    },
+    {
+      "key": "tiesinga2021",
+      "reference": "E. Tiesinga, P. J. Mohr, D. B. Newell and B. N. Taylor, \"CODATA recommended values of the fundamental physical constants: 2018\", Rev. Mod. Phys. 93, 025010 (2021).",
+      "covers": "The bohr radius used to convert angstrom coordinates."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "DEFAULT_XC",
+      "summary": "The functional reported for a Kohn-Sham object whose script sets none, which is the package's default as the author recalls it.",
+      "default": "lda,vwn",
+      "units": "a functional name",
+      "allowed_range": "a compile-time constant",
+      "effect": "If the package's default differs, a script that relies on it is reported with the wrong method name; a script that sets xc is unaffected.",
+      "code": {
+        "file": "crates/qemicore-interop/src/chem/pyscf_input.rs",
+        "literal": "pub const DEFAULT_XC: &str = \"lda,vwn\";"
+      }
+    },
+    {
+      "name": "MAX_NESTING",
+      "summary": "Deepest nesting of brackets in a literal; the literal reader recurses once per level.",
+      "default": "32",
+      "units": "levels",
+      "allowed_range": "a compile-time constant",
+      "effect": "Raising it admits deeper literals at a deeper recursion; an atom list nests two or three levels.",
+      "code": {
+        "file": "crates/qemicore-interop/src/chem/pyscf_input.rs",
+        "literal": "pub const MAX_NESTING: usize = 32;"
+      }
+    },
+    {
+      "name": "STATEMENT_EXCERPT_CHARS",
+      "summary": "Longest excerpt of an unrecognised statement kept in `unmapped`.",
+      "default": "120",
+      "units": "characters",
+      "allowed_range": "a compile-time constant",
+      "effect": "Affects only how much of a statement is quoted.",
+      "code": {
+        "file": "crates/qemicore-interop/src/chem/pyscf_input.rs",
+        "literal": "pub const STATEMENT_EXCERPT_CHARS: usize = 120;"
+      }
+    },
+    {
+      "name": "MAX_SOURCE_BYTES",
+      "summary": "Largest source text the reader accepts. A file handed to the wrong reader is refused by size before it is refused line by line.",
+      "default": "64 * 1024 * 1024",
+      "units": "bytes",
+      "allowed_range": "a compile-time constant shared by every reader of the crate",
+      "effect": "Raising it admits larger inputs at a proportionally larger admitted memory footprint; it changes no result for an input under it.",
+      "code": {
+        "file": "crates/qemicore-interop/src/text.rs",
+        "literal": "pub const MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Coordinates are stored in bohr. Angstrom input is converted where it is read with the conversion of qemicore_common::units, 1 bohr = 0.529177210903 angstrom (CODATA 2018).",
+    "signs": "Charge is the total charge with its sign as written. No sign is changed.",
+    "orbital_phase_and_ordering": "Not applicable in the sense of the schema: this module holds no orbitals. Atoms are kept in deck order, which fixes basis-function order downstream. Angstrom unless `unit` starts with B or is AU, in any case.",
+    "normalization": "`spin` is 2S, the number of unpaired electrons, so the multiplicity is spin + 1. The method is `hf` for a Hartree-Fock class and the `xc` string, lower-cased, for a Kohn-Sham one; the R, U or RO of the class name is the spin restriction. The basis is the script's string lower-cased.",
+    "frozen_core": "Not read. A frozen-core keyword in a deck is not understood and is listed in `unmapped`."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Reading a deck or a log computes nothing. A deck reader's failure mode is a job that differs from the deck, which is what `unmapped` and the refusals exist to expose; a log reader reports numbers another program computed, with that program's error and none added.",
+    "estimation": "Nothing is estimated. Numbers are read with a correctly rounded parser; the only arithmetic is the angstrom-to-bohr conversion, one multiplication per coordinate."
+  },
+  "validity": {
+    "domain": [
+      "Flat scripts in the shape of the package's documentation examples: one literal molecule, optionally one mean-field calculation, elements H-Rn."
+    ],
+    "limitations": [
+      "Validated on hand-written fixtures and on six scripts in the style of PySCF's examples that PySCF 2.13.0 ran on 2026-10-15; not on a corpus of real users' scripts.",
+      "Most real PySCF scripts are programs and are refused: anything with a loop, a function, a conditional, or a geometry held in a variable.",
+      "Only a single point is recognised. Post-Hartree-Fock objects, geometry optimisation and every solver setting are listed in `unmapped`, not read.",
+      "A per-element basis dictionary, labelled atoms, ghost atoms, Z-matrix entries and spin=None are refused.",
+      "The names gto, scf, dft and pyscf are matched as written; an import under another name (`from pyscf import gto as g`) is not followed, so the script reads as building no molecule and is refused.",
+      "What an `xc` string means is not decided here: `b3lyp` in particular is the VWN-RPA form in the current package and the VWN5 form in older ones. qemicore_interop::chem::translate holds that table."
+    ],
+    "failure_modes": [
+      "A script that would have to be run: QError::Unsupported naming what makes it dynamic and its line.",
+      "A setting of the wrong type or a malformed atom entry: QError::InvalidInput with the line the value is on, including a line inside a multi-line string.",
+      "A script with no recognisable molecule: refused as a whole.",
+      "A mean-field object that is built and never run is reported, with a note in `unmapped` saying no kernel() or run() call was found."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n) in the length of the script.",
+    "formal_memory": "O(length of the script); admitted at 48 bytes per source byte for the tokens of a statement.",
+    "measured": {
+      "not_yet": "Never timed. The cost is one pass over the text, and nothing in a calculation waits on it; a measurement would be made if a multi-gigabyte input ever made it matter, which the source-size ceiling currently rules out."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-interop/tests/migration.rs: a_pyscf_script_reads_into_a_neutral_job_without_being_run, a fixture script against every field written by hand.",
+      "crates/qemicore-interop/tests/migration.rs: pyscf_scripts_in_the_literal_shape_read_in_their_variants: attribute style, list-valued atom, bohr, chained build, xc as a keyword, the default functional, post-Hartree-Fock statements listed.",
+      "crates/qemicore-interop/tests/migration.rs: pyscf_scripts_that_would_have_to_be_run_are_refused, 38 scripts each with the line and wording of its refusal.",
+      "crates/qemicore-interop/src/chem/pyscf_input.rs: statements_end_outside_brackets_and_strings_only, tokens_know_the_line_they_start_on and only_literals_are_values.",
+      "crates/qemicore-interop/tests/migration.rs: the_three_decks_of_one_molecule_give_one_molecule, every_reader_honours_its_context and mutated_decks_and_logs_return_and_never_panic.",
+      "crates/qemicore-interop/tests/pyscf_files.rs: pyscf_scripts_translate_to_the_molecule_and_method_pyscf_ran, six scripts (docstrings, gto.M and attribute-built gto.Mole, bohr and angstrom, list atoms, RHF, UHF, ROHF, RKS with xc set, unset and b3lyp) against the atoms in bohr, charge, 2S, basis, class and xc PySCF 2.13.0 recorded when it ran them; geometry to 1e-9 bohr, the two programs' bohr differing by 3e-11 relatively."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for a file format. The validation that would take its place is a corpus of files written by the other programs, and none is checked in: nothing here was run against a real third-party file."
+    },
+    "deviations": {
+      "not_yet": "Compared with PySCF itself on six scripts only (tests/pyscf_files.rs): every field read agreed with what PySCF built. That comparison found that a module docstring, which every example script opens with, was listed in `unmapped` and blocked translation; it is now skipped. A wider set of real scripts has not been tried."
+    }
+  },
+  "reference_deviations": [
+    "PySCF accepts atom labels with numeric suffixes, comments inside an atom string and Z-matrix entries; all three are refused here.",
+    "PySCF's `scf.HF(mol)` chooses restricted or unrestricted from the spin; this reader reports no restriction for it."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "No process is spawned and nothing is evaluated: the reader never reaches for the process API.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-interop/src/chem/pyscf_input.rs",
+          "literal": "std::process"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "The multiplicity is spin + 1.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/pyscf_input.rs",
+          "function": "run",
+          "literal": "let multiplicity = script.spin + 1;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Control-flow and definition keywords are refused as a class.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-interop/src/chem/pyscf_input.rs",
+          "literal": "const DYNAMIC_KEYWORDS: [&str; 18] = ["
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/pyscf_input.rs",
+          "function": "run",
+          "literal": "if DYNAMIC_KEYWORDS.contains(&first) {"
+        }
+      ]
+    },
+    {
+      "field": "parameters.MAX_NESTING",
+      "statement": "The literal reader refuses beyond the stated depth.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/pyscf_input.rs",
+          "function": "literal",
+          "literal": "if depth > MAX_NESTING {"
+        }
+      ]
+    }
+  ]
+}

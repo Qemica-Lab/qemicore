@@ -1,0 +1,68 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native contributed valence SCF on the general ECP model",
+    "aliases": ["general-model restricted KS", "general-model unrestricted KS", "def2 ECP KS SCF"],
+    "module_path": "qemicore_scf::model::ks::general",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Assemble the complete general-evaluator valence Hamiltonian (local part plus s-f projectors, no atom/AO/exponent envelope), preserve physical atom identities and effective-ion bookkeeping, and run the shared contributed restricted or coupled-spin unrestricted iteration of model::ks with a checked supplied contribution: callback metadata captured once, an isolated transient quota, an explicit level shift. The iterations start from the core Hamiltonian's orbitals or from the superposed spherical valence atoms of model::general::Guess::Sad (halved per spin for unrestricted states). The returned model::ks::KohnSham records the general quadrature controls.",
+    "equations": [
+      {"latex": "F_\\sigma=T+V_{\\mathrm{ECP}}+J(P_\\alpha+P_\\beta)-aK(P_\\sigma)+V_{c,\\sigma}", "cites": "qemicore_contribution_contract"},
+      {"latex": "E=E_{\\mathrm{ion}}+\\sum_\\sigma\\operatorname{Tr}[P_\\sigma(h+\\tfrac12J-\\tfrac{a}{2}K_\\sigma)]+E_c", "cites": "qemicore_contribution_contract"}
+    ],
+    "equation_source": "Original composition of the existing native general ECP Hamiltonian, the checked FockContribution contract and the shared SCF loops. No new functional or external implementation is adopted. The contribution energy is added once, not replaced by a half-potential trace."
+  },
+  "citations": [
+    {"key": "qemicore_contribution_contract", "reference": "Qemicore contributors, native supplied finite-basis contribution contract and pre-implementation decisions (2026-10-06).", "covers": "Original in-tree interface composition, spin and energy conventions, callback checks and resource admission; not a new density functional or an external implementation."}
+  ],
+  "parameters": [
+    {"name": "level_shift", "summary": "Explicit virtual-orbital shift during iteration, never an automatic fallback.", "default": "0.0", "units": "Hartree", "allowed_range": "finite zero through one inclusive", "effect": "Can stabilize occupation changes; final energies, residuals and spectra remain unshifted and no stability certificate is supplied.", "code": {"file": "crates/qemicore-scf/src/model/ks/general.rs", "literal": "level_shift: 0.0,"}},
+    {"name": "model.quadrature.tolerance", "summary": "Largest accepted change between the 16- and 24-point radial panel rules of a projector centre.", "default": "1e-12", "units": "Ha", "allowed_range": "1e-14 through 1e-6 inclusive", "effect": "A centre that misses it is refined or refused by name; not an energy-error bound.", "code": {"file": "crates/qemicore-ints/src/relativistic/semilocal/general.rs", "literal": "tolerance: 1e-12,"}},
+    {"name": "model.guess", "summary": "Core guess (default) or the superposed spherical valence atoms.", "default": "Core", "units": "choice", "allowed_range": "Core or Sad", "effect": "Changes the starting density only; the converged state is not certified to be the same root.", "code": {"file": "crates/qemicore-scf/src/model/general.rs", "literal": "Guess::Core => Ok(None),"}}
+  ],
+  "conventions": {
+    "units": "Native normalized Gaussian AO matrices and valence-model energies in atomic units; energy_ion is the effective-charge ion repulsion.",
+    "signs": "Coulomb uses both valence spin channels; exact exchange uses the captured fraction and same-spin density. The supplied energy is added exactly once.",
+    "orbital_phase_and_ordering": "Native canonical orthogonalization and deterministic orbital ordering; coupled-spin DIIS for unrestricted states. Generalized KS eigenvalues are not ionization energies.",
+    "normalization": "Restricted callbacks receive the spin-summed density; unrestricted callbacks receive one-spin densities. A valence-guess density is spin summed; an unrestricted start takes half per spin.",
+    "frozen_core": "Physical atoms and total molecular charge are unchanged. The ECP cores are removed before occupation and effective-ion repulsion are formed; no reconstructed core density or nonlinear core correction is supplied."
+  },
+  "error_term": {
+    "budget_terms": ["numeric"],
+    "estimation": "Stationarity is heuristic only. Model quadrature/screening, contribution consistency and grid/functional error, core-density corrections, basis/ECP transferability, spin-orbit and SCF root/stability errors are explicitly omitted."
+  },
+  "validity": {
+    "domain": ["Any molecule the general evaluator admits: s-g shells, local plus s-f projector channels, no envelope beyond MAX_FUNCTIONS and memory admission; dense ERIs priced in the plan.", "Positive valence occupation alpha >= beta fitting the basis; restricted states require equal populations. Exact exchange is finite in [0,1]."],
+    "limitations": ["Supplied contribution only: no functional or grid construction here (qemicore_dft::ecp::general builds them), no stability analysis, Newton rescue, response or external field.", "The caller must provide a consistent variational energy/potential pair on the same ordered basis; matrix validation does not certify it or physical transferability."],
+    "failure_modes": ["Invalid controls, impossible or unfitting valence populations, callback name/fraction and byte overflow are refused. Nonfinite, asymmetric, wrong-sized or unequal restricted spin potentials are NUMERIC failures.", "General-evaluator quadrature, SCF nonconvergence, retained-rank failures, MEM_EXCEEDED and CANCELLED propagate without a partial reference; nonescaped owners refund."]
+  },
+  "scaling": {
+    "formal_time": "Dense ERI setup and spin contractions O(n^4), diagonalization O(n^3), plus the streamed general ECP assembly and the callback's cost per iteration.",
+    "formal_memory": "Eight MiB retained reference, sixteen MiB solver scratch, the general evaluator's value workspace and dense ERIs (8 n^4 bytes), plus an isolated MiB-rounded callback quota of eight AO matrices, 4096 bytes and the declared extra.",
+    "measured": {"not_yet": "No throughput benchmark has been performed for this adapter."}
+  },
+  "validation": {
+    "tests": ["crates/qemicore-scf/src/model/ks/general/tests.rs: a zero contribution with full exact exchange reproduces general-model RHF (HI) and UHF (HI+) within 1e-10 and 1e-9 Ha from both guesses, and its gradient the general RHF gradient within 1e-9 Ha/Bohr; plans refuse open-shell restricted populations and an out-of-range shift.", "tests/tests/def2_ecp_ks_jobs.rs (through qemicore_dft::ecp::general and workflow::execute): ECP-RKS/UKS energies against PySCF 2.13 fed the same basis, ECP and grid points, recorded in that card and in tests/fixtures/ecp-ks."],
+    "benchmark_sets": {"not_yet": "PySCF agreement on tiny systems checks integrals, data, XC and SCF together; it is not a physical accuracy or ECP transferability benchmark."},
+    "deviations": {"not_yet": "No deviation benchmark against experiment or all-electron relativistic DFT has been measured."}
+  },
+  "reference_deviations": ["Original integration of existing Apache-2.0 native kernels; def2 data notices retained. No external runtime, new parameter dataset, dependency or imported algorithm code."],
+  "claims": [
+    {"field": "theory.algorithm", "statement": "The general model's terms enter the shared contributed iteration.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/ks/general.rs", "function": "solve", "literal": "model::terms(stage, mol, basis, sites, settings.model.quadrature)"},
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/ks/general.rs", "function": "solve", "literal": "general: Some(settings.model),"},
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/ks/stability.rs", "function": "solve", "literal": "DiisMode::Coupled,"}
+    ]},
+    {"field": "theory.algorithm", "statement": "The valence guess is the general model's own superposition of atoms.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/ks/general.rs", "function": "run", "literal": "let initial = settings.model.initial(ctx, mol, basis, sites)?;"}
+    ]},
+    {"field": "scaling.formal_memory", "statement": "Dense ERIs and the general evaluator's workspace are admitted with the solver.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/ks/general.rs", "function": "work_plan", "literal": "let integral_bytes = general::workspace_bytes(basis, false)?;"},
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/ks/general.rs", "function": "work_plan", "literal": ".and_then(|bytes| bytes.checked_add(eri_bytes))"}
+    ]}
+  ]
+}

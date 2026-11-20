@@ -1,0 +1,193 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Density-corrected DFT (HF-DFT) through the job layer",
+    "aliases": [
+      "HF-DFT",
+      "DC-DFT",
+      "density-corrected DFT",
+      "method.density = hf",
+      "density sensitivity"
+    ],
+    "module_path": "qemicore_workflow::density_corrected",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The energy of a density functional evaluated on the converged Hartree-Fock density of the job instead of on its own self-consistent density. The job converges Hartree-Fock - restricted on a closed shell, unrestricted otherwise - over the dense two-electron integrals. run() then forms the exact-exchange energy of the converged spin densities from one exchange build over the same integrals, builds the functional's quadrature on the job's grid (a grid the functional admits: a meta-GGA keeps its floor), and asks the library for the functional's energy on that density: the Hartree-Fock energy, minus the exact exchange the functional does not keep, plus the functional's semilocal exchange-correlation energy. On request the density sensitivity is added: SVWN is converged self-consistently on the same grid (restricted for a restricted reference, unrestricted otherwise, with its stability analysis off), the functional is evaluated on that density the same way with the exact-exchange energy of the SVWN density, and the absolute difference of the two energies is classified against the published 2 kcal/mol cutoff. A dispersion correction named by the job is added afterwards by the executor, as on any Kohn-Sham job. The energy is not variational in the density it is evaluated on.",
+    "equations": [
+      {
+        "latex": "E_f[P_{\\mathrm{HF}}] = E_{\\mathrm{HF}} + E_{xc}^f[P_{\\mathrm{HF}}] + (a_f - 1)\\,E_x^{\\mathrm{exact}}[P_{\\mathrm{HF}}]",
+        "cites": "kohn1965"
+      },
+      {
+        "latex": "E_x^{\\mathrm{exact}}[P] = -\\tfrac12\\sum_\\sigma \\mathrm{Tr}\\,(P_\\sigma K[P_\\sigma]),\\quad K[P]_{\\mu\\nu} = \\sum_{\\lambda\\sigma} P_{\\lambda\\sigma}(\\mu\\lambda|\\nu\\sigma)",
+        "cites": "kohn1965"
+      },
+      {
+        "latex": "S = \\left|\\tilde E[n^{\\mathrm{LDA}}] - \\tilde E[n^{\\mathrm{HF}}]\\right|,\\quad S > 2\\ \\mathrm{kcal/mol} \\Rightarrow \\text{density sensitive}",
+        "cites": "sim2018"
+      }
+    ],
+    "equation_source": "The first equation is the identity of qemicore_dft::density_corrected (its card) for a Hartree-Fock source, whose own exchange-correlation term is zero and whose exact-exchange fraction is one. The density sensitivity and its cutoff are Eq. 7 of Sim, Song and Burke 2018 and the text after it."
+  },
+  "citations": [
+    {
+      "key": "sim2018",
+      "reference": "E. Sim, S. Song and K. Burke, \"Quantifying Density Errors in DFT\", J. Phys. Chem. Lett. 9, 6385 (2018).",
+      "covers": "The density sensitivity S as the functional's energy difference between the LDA and Hartree-Fock densities, and the 2 kcal/mol cutoff above which a calculation is density sensitive and the Hartree-Fock density is recommended (read as arXiv:1809.10347v2)."
+    },
+    {
+      "key": "kohn1965",
+      "reference": "W. Kohn and L. J. Sham, \"Self-Consistent Equations Including Exchange and Correlation Effects\", Phys. Rev. 140, A1133 (1965).",
+      "covers": "The Kohn-Sham energy expression whose terms the identity moves between two functionals at one density."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "diagnostic_stability",
+      "summary": "Stability analysis of the self-consistent SVWN cycle that supplies the second density of the density sensitivity.",
+      "default": "Off",
+      "units": "none",
+      "allowed_range": "fixed",
+      "effect": "The job's own stability settings analyse its Hartree-Fock reference. The diagnostic's SVWN cycle is run without the analysis: it supplies a second density for a diagnostic, and following it would add work to a number that is not the job's energy.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/density_corrected.rs",
+        "literal": "settings.stability.mode = StabilityMode::Off;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Every energy is in Hartree; the density sensitivity is also reported in kcal/mol. Geometries follow the ordinary job schema (Angstrom).",
+    "signs": "energy.scf is the converged Hartree-Fock energy; energy.total is the functional's energy on the Hartree-Fock density plus any dispersion correction; diag.mean_field.density_corrected.energy_on_hf_density is the former without dispersion. The sensitivity is an absolute value.",
+    "orbital_phase_and_ordering": "Only density matrices are read: a closed shell passes half its total density as both spin densities, an open shell its two spin densities. Orbital phases and ordering do not enter.",
+    "normalization": "The exact-exchange energy is -1/2 sum over spins of Tr(P_sigma K[P_sigma]), from one exchange build per distinct spin density over the dense integrals the Hartree-Fock cycle ran on. The quadrature's electron count on the Hartree-Fock density is reported beside the energy.",
+    "frozen_core": "Not applicable: no correlated step."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The functional's quadrature on the Hartree-Fock density and the functional's own error on a density it did not converge are not estimated; the budget names the omission instead of a term. The density sensitivity is a diagnostic of when the choice of density matters, not an error bar.",
+    "estimation": "The Hartree-Fock cycle's convergence term passes through from the stage that emits it, and a dispersion correction adds its own named omission. Nothing else is claimed."
+  },
+  "validity": {
+    "domain": [
+      "All-electron, non-relativistic molecular single-point energies on one basis set over the dense two-electron integrals: method.method HF, RHF or UHF with method.functional and method.density = \"hf\", restricted on a closed shell and unrestricted otherwise.",
+      "Pure functionals and global hybrids of the molecular table: SVWN, PBE, PBE0, B3LYP, B3LYP-G, BLYP, SCAN and the r2SCAN family. A meta-GGA is integrated on at least its grid floor, resolved as for its self-consistent job.",
+      "method.dispersion (d3bj, d3bj-atm, d4) and method.dispersion_parameters are read and the correction is added to the functional's energy on the Hartree-Fock density.",
+      "method.density_sensitivity = true adds the density sensitivity at the cost of one self-consistent SVWN cycle."
+    ],
+    "limitations": [
+      "Energies only. The energy is not variational in the Hartree-Fock density, so its nuclear gradient is not the Kohn-Sham expression (an orbital-response term is missing) and none is offered: gradients, optimisations, frequencies and every response property are refused by name.",
+      "No range-separated hybrid and no functional with nonlocal correlation (neither is a quadrature beside a scaled exchange matrix), no double hybrid, no composed method.xc, no restricted open-shell reference.",
+      "Dense integrals only: the exact-exchange energy is taken through the integral route the Hartree-Fock cycle used and only the dense one is wired, so engine.fock = \"df\" and \"direct\" are refused and the default Fock build of a density-corrected job is dense at every size. The n^4 array bounds the size of molecule.",
+      "No solvent, external charges, effective core potential, X2C, periodic cell, embedding, counterpoise, basis-set ladder, accuracy contract or export: each is refused by name by a positive list over the request.",
+      "The density sensitivity's cutoff is the authors' heuristic, established on small molecules and chemical energy differences; the sensitivity of a total energy grows with the size of the system and nothing rescales the cutoff. For a reaction energy the published procedure differences the reaction energies formed on each density, which is a combination of jobs and is not done here.",
+      "Where Hartree-Fock's density is worse than the functional's own - spin-contaminated radicals, multireference cases - evaluating the functional on it does harm, and nothing here detects that."
+    ],
+    "failure_modes": [
+      "An unsupported member of the request is a typed refusal before any work. A Hartree-Fock cycle that does not converge is the ordinary failed result of that stage; an SVWN cycle of the diagnostic that does not converge fails the job with the same error. A grid named below a meta-GGA's floor is refused naming the floor."
+    ]
+  },
+  "scaling": {
+    "formal_time": "The Hartree-Fock cycle over dense integrals, then one exchange build (two for an open shell) of O(N^4) and one exchange-correlation quadrature of O(N_grid N^2). With the density sensitivity: one self-consistent SVWN cycle, one more exchange build and two more quadratures.",
+    "formal_memory": "The dense four-index integrals, 8 N^4 bytes, and the quadrature's tables.",
+    "measured": {
+      "not_yet": "No timing or scaling benchmark of the composite has been recorded."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/density_corrected_jobs.rs: a_restricted_job_is_the_library_recipe_to_the_bit and an_unrestricted_job_is_the_library_recipe_to_the_bit - water (RHF) with PBE and PBE0 and the hydroxyl radical (UHF) with PBE0 in STO-3G: the job's Hartree-Fock energy, exact-exchange energy, semilocal energy, energy on the Hartree-Fock density, SVWN energy, energy on the SVWN density and sensitivity equal the library calls composed in the test, to the bit.",
+      "tests/tests/density_corrected_jobs.rs: the_energies_on_both_densities_agree_with_pyscf - water in 6-31G, PBE and PBE0 on the Hartree-Fock and the SVWN densities against PySCF 2.13.0 energy_tot(dm=...) on an unpruned (200, 1454) grid: within 2e-8 Eh on a (150, 41) grid here (2e-6 asserted; the library's own test records 2e-7 over four functionals), and the density sensitivity within 5e-3 kcal/mol.",
+      "tests/tests/density_corrected_jobs.rs: a_meta_gga_keeps_its_floor_and_dispersion_is_added_afterwards - r2SCAN-D4 on the Hartree-Fock density of water runs on the (150, 29) floor and its total is the library's D4 sum on the functional's energy.",
+      "tests/tests/density_corrected_jobs.rs: everything_but_the_single_point_energy_is_refused_by_name and an_absent_density_keeps_the_identity - derivatives, response properties, unsupported functionals, references, integral routes, environments, cells and exports are refused by name at the run, the plan and the canonical document; a job that names no density keeps its canonical document."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set of density-sensitive reactions (barriers, halogen bonds, anions) has been run; the tests certify the energy expression, not the published accuracy claims of HF-DFT."
+    },
+    "deviations": [
+      "The diagnostic's SVWN cycle runs with its stability analysis off.",
+      "The published recommendation is to use the Hartree-Fock density only when the sensitivity exceeds the cutoff; the job evaluates what it is asked and reports the flag, and switches nothing by itself."
+    ]
+  },
+  "reference_deviations": [
+    "Native Rust throughout: the functionals, the quadrature, the exchange build and the identity are this workspace's own; no author code or external executable is used."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The exact-exchange energy of the converged spin densities is formed from an exchange build over the integrals the cycle ran on, and the functional is evaluated with a Hartree-Fock source.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/density_corrected.rs",
+          "function": "run",
+          "literal": "let exact_exchange = exchange(ctx, alpha, beta, eri)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/density_corrected.rs",
+          "function": "run",
+          "literal": "&Source::hartree_fock(energy_hf),"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Everything outside the plain single-point energy is refused by a positive list, and a Fock build other than the dense one by name.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/density_corrected.rs",
+          "function": "validate_request",
+          "literal": "if let Some(member) = crate::mp2_variants::outside_single_point(spec, &METHOD, &ENGINE)? {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/density_corrected.rs",
+          "function": "validate_request",
+          "literal": "if let Some(fock) = spec.engine.fock.as_deref().filter(|fock| *fock != \"dense\") {"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A range-separated hybrid is refused as a target.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/density_corrected.rs",
+          "function": "validate_request",
+          "literal": "let kind = if chosen.range_separation().is_some() {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The executor holds the functional back from the self-consistent cycle of a density-corrected job, so the cycle that converges is Hartree-Fock.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "function": "execute_identified",
+          "literal": "let (functional, held_functional) = if crate::density_corrected::requested(spec) {"
+        }
+      ]
+    },
+    {
+      "field": "error_term.no_budget_term",
+      "statement": "The budget of a density-corrected job names what is not estimated.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "function": "execute_identified",
+          "literal": ".push(crate::density_corrected::NOT_ESTIMATED.into());"
+        }
+      ]
+    }
+  ]
+}

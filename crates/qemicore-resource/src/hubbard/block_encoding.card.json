@@ -1,0 +1,167 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Hubbard-model LCU block encoding, constructed as a circuit",
+    "aliases": [
+      "Hubbard block encoding circuit",
+      "Hubbard PREPARE-SELECT",
+      "constructed Hubbard LCU"
+    ],
+    "module_path": "qemicore_resource::hubbard::block_encoding",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The Hubbard Hamiltonian H = -t sum_{(i,j),sigma} (a_i,sigma^dagger a_j,sigma + h.c.) + u sum_i n_i,up n_i,down on an explicit bond graph (an open chain, or the periodic L x L lattice of the cost model) is mapped to qubits by Jordan-Wigner with spin orbital (i, sigma) on qubit sigma * S + i, and written string by string as in the one-norm of Babbush et al. Eq. (60): each bond and spin gives -(t/2) X Z...Z X and -(t/2) Y Z...Z Y, each site (u/4)(1 - Z_up - Z_down + Z_up Z_down), the S identity terms merged into one. lambda = sum |alpha| = 2 B t + S u, which is Eq. (60), 2 N t + N u / 2, on the periodic lattice (B = N, S = N/2). The circuit is the LCU block encoding PREPARE^dagger SELECT PREPARE of qemicore_qir::block_encoding on those 4B + 3S + 1 strings: a rotation-tree PREPARE on ceil(log2 L) selection qubits and a unary-iteration SELECT with Toffoli uncomputation. It is exact. The module reports lambda, the string count, the circuit's Toffolis, Ry rotations and gates, and beside them the cost model's leading-order 10N T gates per query as 10N/4 Toffolis, which this circuit does not meet: it indexes the strings directly (about 2L = 11N Toffolis on the torus) rather than the orbital registers of the paper's Majorana SELECT, and it does not use measurement-based uncomputation.",
+    "equations": [
+      {
+        "latex": "-t\\,(a^\\dagger_p a_q + a^\\dagger_q a_p) = -\\tfrac{t}{2}\\,(X_p Z_{p+1}\\cdots Z_{q-1} X_q + Y_p Z_{p+1}\\cdots Z_{q-1} Y_q),\\qquad u\\,n_p n_r = \\tfrac{u}{4}(1 - Z_p - Z_r + Z_p Z_r)",
+        "cites": "jordan1928"
+      },
+      {
+        "latex": "\\lambda = 2Bt + Su \\;\\overset{B=N,\\,S=N/2}{=}\\; 2Nt + \\tfrac{Nu}{2}",
+        "cites": "babbush2018"
+      },
+      {
+        "latex": "(\\langle 0|\\otimes 1)\\,\\mathrm{PREPARE}^\\dagger\\,\\mathrm{SELECT}\\,\\mathrm{PREPARE}\\,(|0\\rangle\\otimes 1) = \\sum_l \\frac{|\\alpha_l|}{\\lambda}\\,\\mathrm{sign}(\\alpha_l) P_l = H/\\lambda",
+        "cites": "childs2012"
+      }
+    ],
+    "equation_source": "The Jordan-Wigner strings are the standard transformation; the term-by-term decomposition and its one-norm are those behind Eq. (60) of Babbush et al. (read as arXiv:1805.03662v2), whose cost model qemicore_resource::hubbard::qubitization transcribes; the LCU identity is Childs and Wiebe's. The generalisation of Eq. (60) to an arbitrary bond graph (2Bt + Su) is this module's, from counting the strings, and reduces to Eq. (60) on the periodic lattice, which the tests check against the cost model's own lambda."
+  },
+  "citations": [
+    {
+      "key": "jordan1928",
+      "reference": "P. Jordan and E. Wigner, \"Ueber das Paulische Aequivalenzverbot\", Z. Phys. 47, 631 (1928).",
+      "covers": "The mapping of fermionic ladder operators to Pauli strings with Z strings carrying the anticommutation."
+    },
+    {
+      "key": "babbush2018",
+      "reference": "R. Babbush, C. Gidney, D. W. Berry, N. Wiebe, J. McClean, A. Paler, A. Fowler and H. Neven, \"Encoding Electronic Spectra in Quantum Circuits with Linear T Complexity\", Phys. Rev. X 8, 041015 (2018).",
+      "covers": "The Hubbard one-norm, Eq. (60), and the leading-order SELECT figure of 10N T gates per query (Fig. 19, Eq. (61)) that the construction's counts are set beside. The circuit built here is not that paper's SELECT. (Read as arXiv:1805.03662v2.)"
+    },
+    {
+      "key": "childs2012",
+      "reference": "A. M. Childs and N. Wiebe, \"Hamiltonian simulation using linear combinations of unitary operations\", Quantum Inf. Comput. 12, 901 (2012).",
+      "covers": "That PREPARE-dagger SELECT PREPARE has the weighted sum of the unitaries as its top-left block."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "maximum lowered sites",
+      "summary": "Most sites of an instance whose circuit is lowered: sixteen system qubits.",
+      "default": "8",
+      "units": "sites",
+      "allowed_range": "1 to 8",
+      "effect": "Larger instances are refused as Unsupported; their strings can still be built by operator() and their cost read from hubbard::qubitization.",
+      "code": {
+        "file": "crates/qemicore-resource/src/hubbard/block_encoding.rs",
+        "literal": "pub const MAX_SITES: usize = 8;"
+      }
+    },
+    {
+      "name": "maximum operator sites",
+      "summary": "Most sites whose Pauli sum is built: 64 qubits, the width of a string.",
+      "default": "32",
+      "units": "sites",
+      "allowed_range": "1 to 32",
+      "effect": "Covers the 4 x 4 torus (16 sites, 32 qubits) used to compare lambda with the cost model without lowering a circuit.",
+      "code": {
+        "file": "crates/qemicore-resource/src/hubbard/block_encoding.rs",
+        "literal": "pub const MAX_OPERATOR_SITES: usize = 32;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "The unit of t and u; lambda is in the same unit and the encoded block is H/lambda, dimensionless.",
+    "signs": "The hopping enters as -t; t and u must be positive, the domain of the cost model. Negative string coefficients carry their sign in SELECT, so PREPARE amplitudes are non-negative.",
+    "orbital_phase_and_ordering": "Spin orbital (i, sigma) is qubit sigma * S + i, every spin-up orbital before every spin-down one; basis-state bit j is qubit j; the system register is qubits 0 to 2S - 1, followed by the selection and scratch registers.",
+    "normalization": "lambda = sum of |alpha_l| over the strings, the identity included, so an energy read from the encoding needs no offset.",
+    "frozen_core": "Not applicable: a lattice model."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The block encoding is exact; it introduces no error. The error of a phase-estimation run built on it is costed by hubbard::qubitization.",
+    "estimation": "None needed: the tests verify the block to 1e-10 on a dense state vector."
+  },
+  "validity": {
+    "domain": [
+      "Hubbard models with uniform positive t and u on an explicit bond graph of at most 8 sites for a lowered circuit, at most 32 sites for the Pauli sum alone."
+    ],
+    "limitations": [
+      "Not the circuit of Babbush et al.: SELECT indexes the 4B + 3S + 1 strings directly, so it costs about 2L Toffolis (22 for the dimer, about 11N on the torus) against the paper's leading-order 10N/4, and uncomputes with Toffolis rather than by measurement.",
+      "PREPARE is a rotation tree of arbitrary-angle Ry rotations, which the cost model leaves uncosted; its synthesis error is not counted.",
+      "The walk operator and phase estimation over this encoding are not built here (qemicore_qir::walk and qpe take any block encoding).",
+      "The first-quantized, Bloch-orbital and pseudopotential encodings costed elsewhere in this crate are not constructed."
+    ],
+    "failure_modes": [
+      "No sites, more than 32 sites, a non-positive or nonfinite t or u, a bond outside the sites, a self-bond or a repeated bond, or a periodic side below three return InvalidInput.",
+      "More than 8 sites for a lowered circuit, or a circuit past the gate ceiling, returns Unsupported; memory admission and cancellation pass through."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(L N) to build the strings and O(L N) gates to lower, L = 4B + 3S + 1 strings on N = 2S qubits.",
+    "formal_memory": "The circuit: O(L N) instructions.",
+    "measured": {
+      "not_yet": "Not timed; the tests lower 2- and 3-site chains and check them on state vectors of up to 2^15 amplitudes."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-resource/tests/hubbard_block_encoding.rs: the_block_is_h_over_lambda_on_the_system_register. The 2- and 3-site chains: every column of (<0| x 1) U (|0> x 1) on the system register, from the lowered circuit on a dense state vector (qemicore_qir::unitary::apply), equals H/lambda to 1e-10, with H built from fermionic ladder operators and their Jordan-Wigner signs, no Pauli string in between; lambda equals 2Bt + Su.",
+      "crates/qemicore-resource/tests/hubbard_block_encoding.rs: lambda_of_the_cost_models_lattice_is_its_eq_60. The 4 x 4 torus: the one-norm of the constructed strings equals HubbardQubitization::lambda() to 1e-12 relative for two (t, u), with 177 strings.",
+      "crates/qemicore-resource/tests/hubbard_block_encoding.rs: counts_are_the_tree_walk_and_are_set_beside_the_cost_model. The string count 4B + 3S + 1 and the circuit's Toffolis against the tree count 2 sum ceil(L / 2^l); the cost model's 10N/4 beside them (dimer: 22 against 10).",
+      "crates/qemicore-resource/tests/hubbard_block_encoding.rs: malformed_and_oversized_instances_are_refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published circuit is reproduced gate for gate; the paper's SELECT is not the one built."
+    },
+    "deviations": {
+      "not_yet": "No comparison with an external circuit compiler has been made."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "No external code applies."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The hopping strings carry -t/2 each.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/hubbard/block_encoding.rs",
+          "function": "operator",
+          "literal": "let half_t = Complex::real(-0.5 * instance.hopping);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The circuit is the generic LCU block encoding of the strings.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/hubbard/block_encoding.rs",
+          "function": "run",
+          "literal": "let encoding = LcuBlockEncoding::new(&h)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The cost model's figure is computed from its own constants.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/hubbard/block_encoding.rs",
+          "function": "run",
+          "literal": "let model_t = T_PER_SPIN_ORBITAL * instance.spin_orbitals() as u64;"
+        }
+      ]
+    }
+  ]
+}

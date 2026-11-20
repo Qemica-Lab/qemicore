@@ -1,0 +1,212 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Range-separated two-electron integrals (erf- and erfc-attenuated Coulomb operators)",
+    "aliases": [
+      "long-range integrals",
+      "short-range integrals",
+      "attenuated Coulomb integrals",
+      "erf-attenuated ERIs",
+      "range-separated exchange"
+    ],
+    "module_path": "qemicore_ints::range_separated",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Two-electron integrals over erf(omega r12)/r12 (long range) or erfc(omega r12)/r12 (short range) in the native McMurchie-Davidson engine. Both operators are superpositions of Gaussian geminals, and cutting the geminal integral off at omega replaces, in the Hermite Coulomb integral between two spherical distributions of reduced exponent alpha, the Boys argument alpha R^2 by alpha' R^2 with alpha' = alpha omega^2/(alpha + omega^2) and multiplies the integral by (alpha'/alpha)^(1/2); each Hermite order brings down -2 alpha' in place of -2 alpha. The engine's Coulomb contraction takes the operator as a parameter: the attenuated operators seed the shared Hermite recurrence with their own ladder and everything after the seed (the recurrence, the expansion coefficients, the two-step contraction, the solid-harmonic transformation) is the Coulomb code path itself, not a copy. The short-range seed is the Coulomb ladder minus the long-range one. run() fills the dense n^4 array through the Coulomb engine's enumeration, batching and scatter; direct() returns an integral-direct handle whose Schwarz bounds are the attenuated operator's own diagonal; quartet() returns one shell-quartet block. Hybrid composes a Coulomb provider and a long-range provider into the exchange of a range-separated hybrid, c_SR K + (c_LR - c_SR) K^LR, building the full exchange only when c_SR is not zero.",
+    "equations": [
+      {
+        "latex": "\\frac{\\operatorname{erf}(\\omega r)}{r} = \\frac{2}{\\sqrt\\pi}\\int_0^{\\omega} e^{-u^2 r^2}\\,du,\\qquad \\frac{1}{r} = \\frac{\\operatorname{erf}(\\omega r)}{r} + \\frac{\\operatorname{erfc}(\\omega r)}{r}",
+        "cites": "mardirossian2016"
+      },
+      {
+        "latex": "R^{(n)}_{000} = \\theta\\,(-2\\alpha')^n F_n(\\alpha' R_{PQ}^2),\\qquad \\alpha' = \\frac{\\alpha\\,\\omega^2}{\\alpha+\\omega^2},\\quad \\theta = \\sqrt{\\alpha'/\\alpha},\\quad \\alpha = \\frac{pq}{p+q}",
+        "cites": "mcmurchie1978"
+      },
+      {
+        "latex": "R^{(n)}_{t+1,u,v} = t\\,R^{(n+1)}_{t-1,u,v} + X_{PQ}\\,R^{(n+1)}_{t,u,v}",
+        "cites": "mcmurchie1978"
+      },
+      {
+        "latex": "K_{\\mathrm{eff}} = c_{SR}K^{SR} + c_{LR}K^{LR} = c_{SR}K + (c_{LR}-c_{SR})K^{LR}",
+        "cites": "mardirossian2016"
+      }
+    ],
+    "equation_source": "The substitution is derived in the module documentation from the Gaussian-geminal representation of the two operators and the definition of the Boys function; it was not taken from a paper or from another implementation. The Hermite recurrence and the contraction are the McMurchie-Davidson scheme the engine already implements. The splitting of the Coulomb operator and the weights of the two exchange parts are Eqs. (4), (16) and (17) of the cited functional paper, read on 2026-10-14 as the authors' accepted manuscript. The literature on attenuated integrals (Gill and Adamson; Ahlrichs) was not read and is not cited."
+  },
+  "citations": [
+    {
+      "key": "mcmurchie1978",
+      "reference": "L. E. McMurchie and E. R. Davidson, \"One- and two-electron integrals over Cartesian Gaussian functions\", J. Comput. Phys. 26, 218 (1978).",
+      "covers": "The Hermite Gaussian expansion and the recurrence for the Hermite Coulomb integrals, which the attenuated operators reuse with a different seed."
+    },
+    {
+      "key": "boys1950",
+      "reference": "S. F. Boys, \"Electronic wave functions. I. A general method of calculation for the stationary states of any molecular system\" (1950).",
+      "covers": "The Boys function, whose argument and prefactor the attenuation rescales."
+    },
+    {
+      "key": "mardirossian2016",
+      "reference": "N. Mardirossian and M. Head-Gordon, \"wB97M-V: A combinatorially optimized, range-separated hybrid, meta-GGA density functional with VV10 nonlocal correlation\", J. Chem. Phys. 144, 214110 (2016); read as the accepted manuscript at eScholarship, item 3q00h6bb.",
+      "covers": "The erf/erfc split of the Coulomb operator and the short- and long-range exact-exchange energies (Eqs. 4, 16, 17) that the Hybrid provider composes."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "omega",
+      "summary": "The range-separation parameter of the attenuated operator, checked when an Attenuation is built.",
+      "default": "omega.is_finite() && omega > 0.0",
+      "units": "inverse Bohr",
+      "allowed_range": "Finite and positive. There is no default value: the functional that asks for the integrals states its own.",
+      "effect": "Larger omega moves weight from the short-range to the long-range operator; omega to infinity makes the long-range integral the Coulomb integral and omega to zero makes it (2 omega/sqrt(pi)) S S.",
+      "code": {
+        "file": "crates/qemicore-ints/src/range_separated.rs",
+        "literal": "if !(omega.is_finite() && omega > 0.0) {"
+      }
+    },
+    {
+      "name": "exchange fractions",
+      "summary": "The weights of exact exchange over the short- and the long-range operator in the Hybrid provider.",
+      "default": "(0.0..=1.0).contains(&fraction)",
+      "units": "dimensionless",
+      "allowed_range": "Each finite and in [0, 1]; no default.",
+      "effect": "Equal fractions reduce the provider to a global hybrid; a zero short-range fraction skips the full exchange build.",
+      "code": {
+        "file": "crates/qemicore-ints/src/range_separated.rs",
+        "literal": "if !(fraction.is_finite() && (0.0..=1.0).contains(&fraction)) {"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units: integrals in Hartree, omega in inverse Bohr.",
+    "signs": "Integrals over both operators are those of positive-definite kernels; the diagonal (ab|ab) is non-negative. Exchange matrices are plain positive contractions; the Hybrid provider returns the exchange with the two fractions applied and no minus sign.",
+    "orbital_phase_and_ordering": "Chemists' notation (mu nu|lambda sigma), the dense array indexed by eri_index, basis functions in the integral engine's atomic-orbital order, pure shells transformed inside the kernel.",
+    "normalization": "Contracted, normalised basis functions as the Coulomb engine uses them. Densities are used as given.",
+    "frozen_core": "Not applicable: integrals over all basis functions."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The integrals are evaluated to the accuracy of the Coulomb engine and this layer assembles no budget. The only approximation is the Schwarz screening the caller selects, which is exact at a zero threshold; the consumer that runs an SCF with these integrals names the screening among what its budget omits.",
+    "estimation": "Not estimated. Against an independent Gaussian-geminal quadrature the long-range integrals agree to 2e-16 absolute over twelve quartet classes up to (ff|ff), and the two parts sum to the Coulomb integral to 7e-16."
+  },
+  "validity": {
+    "domain": [
+      "Any Gaussian basis the McMurchie-Davidson engine accepts (angular momentum up to 6), Cartesian or pure shells, any finite positive omega.",
+      "Dense storage up to the memory budget; integral-direct builds beyond it."
+    ],
+    "limitations": [
+      "No density-fitted (three-index) attenuated integrals and no attenuated fitting metric.",
+      "No analytic nuclear derivatives of the attenuated integrals: range-separated hybrids have no analytic gradient here.",
+      "The recorded density-weighted screening of the direct build is refused for an attenuated handle; it digests Coulomb quartets.",
+      "The short-range seed is a difference of two Boys ladders: where omega is large against the exponents it keeps the absolute accuracy of the Coulomb integral and loses relative accuracy.",
+      "The Hybrid provider cannot check that its two providers share a basis or that the long-range one is the erf operator for the intended omega."
+    ],
+    "failure_modes": [
+      "QError::InvalidInput for an omega that is not finite and positive and for an exchange fraction outside [0, 1]; QError::Unsupported for angular momentum above the engine's bound and for density-weighted screening on an attenuated handle; QError::MemoryExceeded when the dense array is over the budget; QError::Cancelled from the Schwarz pass and from every batch or task."
+    ]
+  },
+  "scaling": {
+    "formal_time": "The Coulomb engine's: O(N^4) quartets before screening for the dense array, and the same per build for the direct handle. The attenuated seed costs one more Boys ladder per primitive quartet for the short-range operator and nothing measurable for the long-range one.",
+    "formal_memory": "8 N^4 bytes for the dense array; O(N^2) per build for the direct handle.",
+    "measured": {
+      "not_yet": "Not timed in the performance harness. The long-range kernel runs the Coulomb kernel's instructions with a different seed, so its cost is the Coulomb engine's to within the seed arithmetic."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-ints/tests/range_separated.rs: long_range_quartets_match_gaussian_geminal_quadrature_up_to_f compares 72 integrals over twelve angular-momentum classes up to (ff|ff) and two values of omega with a quadrature over the geminal exponent and a trapezoid rule in each Cartesian direction, which uses no Boys function, Hermite expansion or recurrence (largest difference 1.7e-16).",
+      "s_primitives_match_the_closed_form holds both operators to the s-primitive formula with a numerically integrated Boys function at five values of omega.",
+      "the_parts_sum_to_coulomb_and_the_limits_in_omega_hold_for_every_class_up_to_f, on two shells of each of s, p, d and f (Cartesian and pure) over four centres: erf + erfc equals Coulomb element by element (7e-16), the long-range array has the eightfold symmetry to the bit, omega = 1e9 reproduces Coulomb and omega = 1e-6 reproduces (2 omega/sqrt(pi)) S S (6e-12).",
+      "the_long_range_exchange_energy_of_hydrogen_and_helium_matches_radial_quadrature compares the long-range exchange energy of a one-orbital spherical density, through the dense and the direct exchange builds, with a radial quadrature (1e-10).",
+      "the_direct_build_is_the_dense_contraction_on_any_number_of_threads holds J and K of symmetric and general densities to a contraction written out from the dense array, and compares bits on 1, 2 and 5 threads.",
+      "the_hybrid_provider_composes_the_range_separated_exchange checks the composed exchange against separately built short- and long-range parts, the global-hybrid and zero-short-range cases; refusals covers the failure modes."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set applies to integrals. The cases are single shell quartets, an eight-shell spdf basis and water in cc-pVDZ, sized for a debug-profile test suite."
+    },
+    "deviations": [
+      "Against the Gaussian-geminal quadrature: 1.7e-16 at most. Against the radial quadrature of the long-range exchange energy: below 1e-10 Eh for hydrogen in STO-3G and a helium-like closed shell in cc-pVDZ at omega = 0.3 and 0.8."
+    ]
+  },
+  "reference_deviations": {
+    "not_yet": "Not compared against libcint, PySCF or another integral code, by rule: no external engine is used. The operator definition is the standard one, so no deviation beyond rounding is expected."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The attenuated operators share the Coulomb contraction: one function takes the operator as a parameter.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs",
+          "function": "coulomb_at",
+          "literal": "coulomb_with(Interaction::Coulomb, bra, ket, centres)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs",
+          "function": "coulomb_with",
+          "literal": "coulomb_seeded(&interaction, bra, ket, centres)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs",
+          "function": "fill",
+          "literal": "attenuated_r_table_into(r, boys, seeds, tmax, alpha, pq, *self);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The long-range seed scales the Boys argument by omega^2/(alpha + omega^2) and the short-range seed subtracts it from the Coulomb ladder.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs",
+          "function": "attenuated_r_table_into",
+          "literal": "let ratio = omega * omega / (alpha + omega * omega);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs",
+          "function": "attenuated_r_table_into",
+          "literal": "*seed = f - *seed;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The dense build and the direct handle go through the Coulomb engine's own enumeration and digestion with the operator passed down.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/range_separated.rs",
+          "function": "run",
+          "literal": "eri_dense_with(ctx, basis, screening, attenuation.interaction())"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/range_separated.rs",
+          "function": "direct",
+          "literal": "Direct::with_interaction(ctx, basis, screening, attenuation.interaction())"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A direct handle over an attenuated operator refuses the recorded density-weighted screening.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/direct.rs",
+          "function": "with_density_screening",
+          "literal": "if self.interaction != Interaction::Coulomb {"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,112 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Force-field stencil plans with dipoles at displaced points",
+    "aliases": [
+      "displacement plan",
+      "quartic force field with dipole derivatives",
+      "dipole surface from the force-field stencil",
+      "partial force-field stencil"
+    ],
+    "module_path": "qemicore_opt::anharmonic::displacements",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A Plan lists the displaced geometries of the gradient-difference stencil of qemicore_opt::anharmonic::force_field: singles (one mode at +-delta, +-2 delta), pairs (two modes at (+-delta, +-delta)) and triples (eight corners), any subset of them. geometries turns a plan into molecules for a workflow that schedules evaluations itself; assemble takes back the energy, gradient and optional dipole at the reference and every point and differences them with exactly the force field's formulas, in its push order, averaged by the same function, so the full plan returns force_field::run's constants bit for bit. A constant is assembled from whichever routes exist (phi_iijk needs the pair and the single of j) and the missing ones are counted. When every point carries a dipole, the same differences of each Cartesian component give mu_i (fourth-order single formula, or the pair's odd difference for a mode with no single), mu_ii, mu_iii, mu_ij, mu_iij and, from triples, mu_ijk, with the spread between routes reported. run evaluates a plan on the rayon pool with indexed slots and assembles it.",
+    "equations": [
+      {
+        "latex": "\\mu_i=\\frac{8[\\mu(\\delta)-\\mu(-\\delta)]-[\\mu(2\\delta)-\\mu(-2\\delta)]}{12\\delta},\\quad \\mu_{ij}=\\frac{\\mu_{++}-\\mu_{+-}-\\mu_{-+}+\\mu_{--}}{4\\delta^2},\\quad \\mu_{iij}=\\frac{\\mu_{++}-\\mu_{+-}+\\mu_{-+}-\\mu_{--}-2[\\mu(\\delta_j)-\\mu(-\\delta_j)]}{2\\delta^3}",
+        "cites": "barone2005"
+      }
+    ],
+    "equation_source": "The differences are those of the force field module applied to the dipole components; deriving property derivatives from the same displaced geometries as the cubic and quartic force constants is the practice of the perturbative engines Barone describes. The formulas were derived here and are exact for cubic polynomials, which the tests use."
+  },
+  "citations": [
+    {
+      "key": "barone2005",
+      "reference": "V. Barone, \"Anharmonic vibrational properties by a fully automated second-order perturbative approach\", J. Chem. Phys. 122, 014108 (2005).",
+      "covers": "Anharmonic properties from finite differences at the displaced geometries of the force-field computation."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "step",
+      "summary": "Step in dimensionless normal coordinates.",
+      "default": "0.05",
+      "units": "dimensionless",
+      "allowed_range": "MIN_STEP..=MAX_STEP of the force field",
+      "effect": "Trades truncation error (grows as the step squared) against round-off, exactly as in the force field.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/force_field.rs",
+        "literal": "pub const DEFAULT_STEP: f64 = 0.05;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Constants in cm-1; dipole derivatives in e bohr per unit of dimensionless q.",
+    "signs": "As the force field; dipoles about one fixed origin.",
+    "orbital_phase_and_ordering": "Slots: four per single, four per pair, eight per triple, each list sorted.",
+    "normalization": "Dimensionless normal coordinates, unrestricted sums, fully symmetric coefficients.",
+    "frozen_core": "Not applicable to electrons. Coriolis coupling, the Watson pseudopotential and terms beyond quartic are omitted and listed on the result."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Force constants and vibrational levels are not the electronic total energy the budget describes.",
+    "estimation": "The force field's route asymmetries, step sensitivity and harmonic residual, plus the largest route spread of the dipole derivatives. Diagnostics, not bounds."
+  },
+  "validity": {
+    "domain": [
+      "Stationary points with real normal modes; any subset of the stencil."
+    ],
+    "limitations": [
+      "mu_ijk with three distinct indices needs triples.",
+      "The reference dipole is not part of the surface: transition moments between orthogonal states do not see it."
+    ],
+    "failure_modes": [
+      "A plan of another size, a step that differs from the settings', dipoles on some points but not others, or a wrong gradient length is refused as invalid input.",
+      "The force field's refusals (non-stationary reference, harmonic residual, imaginary modes, linear molecules) apply.",
+      "Closure failures propagate; the lowest-indexed one is reported."
+    ]
+  },
+  "scaling": {
+    "formal_time": "One electronic-structure evaluation per point; assembly O(points x M).",
+    "formal_memory": "O(points x M) projected gradients plus the route tables.",
+    "measured": {
+      "not_yet": "Not timed; dominated by the evaluations."
+    }
+  },
+  "validation": {
+    "tests": [
+      "src/anharmonic/displacements.rs unit test: slot counts and order agree with the force field's stencil; malformed plans are refused.",
+      "crates/qemicore-opt/tests/anharmonic_stencil.rs: the full plan on a six-mode quartic surface returns force_field::run's constants, asymmetries, step sensitivity and harmonic residual bit for bit, and recovers a typed cubic dipole surface to 1e-9.",
+      "crates/qemicore-opt/tests/anharmonic_complete.rs: on RHF/STO-3G water the stencil's mu_i give the harmonic intensities of vibrations::infrared to 1e-3 relative."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None; finite differences of a supplied closure."
+    },
+    "deviations": {
+      "not_yet": "None measured; no other program was compared."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "No reference implementation compared."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "mu_iij is assembled only when the single of j exists.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/displacements.rs",
+          "function": "dipole_surface",
+          "literal": "if let Some(sj) = plan.single_slot(j) {"
+        }
+      ]
+    }
+  ]
+}

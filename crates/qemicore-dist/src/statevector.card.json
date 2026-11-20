@@ -1,0 +1,357 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Distributed statevector simulation: one register sharded over worker processes",
+    "aliases": [
+      "sharded statevector",
+      "multi-node statevector simulator",
+      "DistributedStatevector",
+      "distributed Schrodinger simulator",
+      "peer-to-peer statevector exchange",
+      "global-local qubit remapping",
+      "statevector checkpoints"
+    ],
+    "module_path": "qemicore_dist::statevector",
+    "entry_points": [
+      "run()",
+      "run_with()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "The 2^n amplitudes of one register are cut by their top w qubits into W = 2^w shards of 2^(n-w) amplitudes; worker r (connection order) holds the indices whose top w bits read r, so no process holds the whole register. Every gate is lowered by qemicore_sim::statevector::shard::lower, the lowering Statevector::apply_gate runs, into kernel applications (target, control mask, kernel). A step whose target is local is applied by every worker whose rank satisfies the step's sharded controls, to its own shard with the local controls, by the in-process sweep; runs of such steps travel as one batch. A step on a sharded target with a diagonal or one-sided phase kernel (Z, S, T, Rz, Phase, CZ, CCZ, a measurement's collapse) is applied by each worker to its own half, with no data moved. A step on a sharded target with a mixing kernel (a 2x2 matrix or an exchange) is a pairwise exchange between partner shards r and r xor 2^k, each side computing the in-process pair update's own expression (u00 p + u01 q or u10 p + u11 q, shard::apply_half) from its amplitudes and its partner's. In relay mode (the default) the partner's amplitudes pass through the coordinator one pair at a time; in peer mode the workers of a run open listeners on the interface the coordinator reached them on, receive the address table and a fresh per-run link token, link every pair (connect to higher ranks, accept lower ranks only with the token, the run, an awaited rank and the listed address), and trade amplitudes directly, every pair at once, the coordinator sending each side only the kernel and its partner's rank. With remapping on, a mixing step on a sharded qubit that the lookahead window mixes again before the next measurement is preceded by a swap of that sharded bit position with the local position the window mixes least: partner shards trade the halves whose local bit differs from their rank bit, a pure move, and a qubit map translates every later step's target and controls into positions; the swaps are undone in reverse order before every reduction, checkpoint and the end of the circuit. Measurement, norms and Pauli expectations are summed on the in-process reduction grains (2^12 consecutive amplitudes) by the simulator's own grain functions, on the in-process layout, by the worker when its shard is a whole number of grains (a bilinear form whose X mask reaches a sharded qubit gets the partner shard relayed or traded over the link), by the coordinator from assembled shards when shards are smaller than a grain; the grain partials are folded serially in grain order, as Statevector folds them. The measurement stream is the in-process one (one draw per Measure and Reset, the same collapse rule, shard::collapse), so outcomes are the in-process outcomes. With checkpoints on, every checkpoint_every instructions each worker snapshots its shard and trades a copy with its buddy r xor 1 (over the link, or relayed), beside the last complete checkpoint, which the coordinator releases only once the new one is confirmed; the coordinator keeps the instruction index, measurement stream and classical bits. A lost worker (closed, failed, silent past the timeout, or reported by a partner whose link to it broke) is dropped; the run is re-sharded over the largest power of two of the survivors and resumed from the last checkpoint, each new shard concatenated from the old shards' snapshots (the lost one's from its buddy) and restored on its host, or re-run from |0...0> when there is no usable checkpoint. The result does not depend on the shard count, the exchange mode or the qubit map, so every route ends in the same bits.",
+    "equations": [
+      {
+        "latex": "\\psi_i = \\psi^{(r)}_{j},\\quad i = r\\,2^{\\,n-w} + j,\\qquad \\begin{pmatrix}\\psi'^{(r)}_{j}\\\\ \\psi'^{(r\\oplus 2^k)}_{j}\\end{pmatrix} = \\begin{pmatrix}u_{00}&u_{01}\\\\u_{10}&u_{11}\\end{pmatrix}\\begin{pmatrix}\\psi^{(r)}_{j}\\\\ \\psi^{(r\\oplus 2^k)}_{j}\\end{pmatrix},\\ r \\wedge 2^k = 0",
+        "cites": "nielsen2000"
+      },
+      {
+        "latex": "S = \\Big(\\big(0 + s_0\\big) + s_1\\Big) + \\dots + s_{G-1},\\qquad s_g = \\Big(\\big(0 + t_{gL}\\big) + t_{gL+1}\\Big) + \\dots,\\quad L = 2^{12}",
+        "cites": "nielsen2000"
+      },
+      {
+        "latex": "\\psi'_{i} = \\psi_{\\sigma_{g\\ell}(i)},\\qquad \\sigma_{g\\ell}(i) = i \\oplus \\big((b_g(i) \\oplus b_\\ell(i))\\,(2^{g} + 2^{\\ell})\\big)",
+        "cites": "nielsen2000"
+      }
+    ],
+    "equation_source": "The first line is the pair update of the statevector card written across shards: target qubit n-w+k is bit k of the shard rank, and the two amplitudes of a pair sit at the same local index j of partner shards. The second is the in-process reduction order this module reproduces: t_i the per-amplitude term (|a_i|^2, an outcome weight, or the Pauli bilinear term), each grain of L consecutive amplitudes summed from zero in index order, the grain sums folded from zero in grain order. Both are this repository's conventions, restated from qemicore_sim::statevector; the textbook supplies the gate and measurement model only. The two parallel-simulator papers are cited for the setting, not for this scheme. The third line is the remapping swap: SWAP between bit positions g (sharded) and l (local) as a permutation of indices, b_j(i) the j-th bit of i; it moves amplitudes and computes none, and the map that records it is this module's convention."
+  },
+  "citations": [
+    {
+      "key": "nielsen2000",
+      "reference": "M. A. Nielsen and I. L. Chuang, \"Quantum Computation and Quantum Information\", Cambridge University Press, 2000.",
+      "covers": "The circuit model, the projective measurement postulate and the gate definitions. The conventions that differ between texts - bit order, the sign and half-angle of rotations, the phase gate - are fixed by qemicore_qir::circuit and restated on this card, not taken from the book."
+    },
+    {
+      "key": "deraedt2007",
+      "reference": "K. De Raedt, K. Michielsen, H. De Raedt, B. Trieu, G. Arnold, M. Richter, Th. Lippert, H. Watanabe and N. Ito, \"Massive Parallel Quantum Computer Simulator\", Comput. Phys. Commun., doi:10.1016/j.cpc.2006.08.007 (arXiv:quant-ph/0608239).",
+      "covers": "Prior work on simulating one quantum register across the processors of a parallel computer: the setting of this module. Not a source for its exchange scheme, reduction order or fault handling, which are described on this card."
+    },
+    {
+      "key": "haner2017",
+      "reference": "T. Häner and D. S. Steiger, \"0.5 Petabyte Simulation of a 45-Qubit Quantum Circuit\", Proceedings of SC17, the International Conference for High Performance Computing, Networking, Storage and Analysis, Article 33 (2017), doi:10.1145/3126908.3126947.",
+      "covers": "Prior work on a register past one node's memory, distributed with communication scheduled to reduce traffic: the setting, and the motivation for the remapping and the worker-to-worker exchange implemented here. Not a source for the swap scheme, the remapping policy, the link protocol, the checkpoints or anything else implemented here, which are described on this card."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "reduction grain",
+      "summary": "Consecutive amplitudes per reduction grain, inherited from the in-process simulator: each grain is summed from zero, the grains folded in order.",
+      "default": "1 << 12",
+      "units": "amplitudes",
+      "allowed_range": "fixed; it is the in-process simulator's constant, which bitwise equality requires",
+      "effect": "A shard of at least this many amplitudes reduces on its worker; smaller shards are assembled grain by grain on the coordinator. Either way the partials and their order are the in-process ones.",
+      "code": {
+        "file": "crates/qemicore-sim/src/statevector.rs",
+        "literal": "const GRAIN: usize = 1 << 12;"
+      }
+    },
+    {
+      "name": "max_batch",
+      "summary": "Local and diagonal steps carried by one request at most.",
+      "default": "256",
+      "units": "steps",
+      "allowed_range": "fixed",
+      "effect": "Scheduling only: fewer round trips for long runs of local gates. Never a number.",
+      "code": {
+        "file": "crates/qemicore-dist/src/statevector.rs",
+        "literal": "pub const MAX_BATCH: usize = 256;"
+      }
+    },
+    {
+      "name": "silence",
+      "summary": "Time without a reply or heartbeat after which a worker is dropped and the circuit re-run without it.",
+      "default": "10",
+      "units": "seconds",
+      "allowed_range": "several heartbeat intervals",
+      "effect": "Shorter recovers from a hung node sooner; the result is the same bits either way.",
+      "code": {
+        "file": "crates/qemicore-dist/src/coordinator.rs",
+        "literal": "silence: Duration::from_secs(10),"
+      }
+    },
+    {
+      "name": "seed",
+      "summary": "Seed of the measurement stream; None takes Ctx::seed, as in process.",
+      "default": "None",
+      "units": "dimensionless",
+      "allowed_range": "any u64",
+      "effect": "Selects the measurement trajectory; the same seed gives the in-process outcomes at every shard count and through every re-run.",
+      "code": {
+        "file": "crates/qemicore-sim/src/statevector.rs",
+        "literal": "seed: None,"
+      }
+    },
+    {
+      "name": "exchange",
+      "summary": "How the amplitudes of a mixing step on a sharded qubit travel: relayed by the coordinator, or over links between the workers.",
+      "default": "Relay",
+      "units": "dimensionless",
+      "allowed_range": "Relay or Peer",
+      "effect": "Peer moves the same amplitudes between the workers, every pair at once, and leaves the coordinator one small request per shard per step; the bits are the same either way. Peer needs every worker to reach every other on the interface the coordinator reached it on.",
+      "code": {
+        "file": "crates/qemicore-dist/src/statevector.rs",
+        "literal": "exchange: Exchange::Relay,"
+      }
+    },
+    {
+      "name": "remap",
+      "summary": "Lookahead window, in instructions, of the remapping policy; unset never remaps.",
+      "default": "None",
+      "units": "instructions",
+      "allowed_range": "at least 1; zero is refused",
+      "effect": "Remaps a sharded qubit to a local position when another mixing step on it follows within the window before the next measurement or reset. Trades exchanges for half-shard swaps; never a number.",
+      "code": {
+        "file": "crates/qemicore-dist/src/statevector.rs",
+        "literal": "remap: None,"
+      }
+    },
+    {
+      "name": "checkpoint_every",
+      "summary": "Instructions between shard checkpoints; unset takes none.",
+      "default": "None",
+      "units": "instructions",
+      "allowed_range": "at least 1; zero is refused",
+      "effect": "Shorter loses less work to a lost worker and moves the whole register between buddies more often; the bits are the same either way. A one-shard run takes none.",
+      "code": {
+        "file": "crates/qemicore-dist/src/statevector.rs",
+        "literal": "checkpoint_every: None,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Amplitudes are dimensionless complex numbers; angles are radians; probabilities are fractions of the stored squared norm.",
+    "signs": "As the statevector card: rotations exp(-i theta P / 2), Phase(theta) = diag(1, e^{i theta}), the circuit's global phase applied to every shard at the end; outcome true is the bit 1.",
+    "orbital_phase_and_ordering": "Not applicable in the molecular sense. Qubit j is bit j of a basis-state index, least significant first; the top w qubits select the shard, and shard r is the r-th live worker in connection order.",
+    "normalization": "As in process: collapse preserves the pre-measurement squared norm, expectation values are the bilinear form of the stored amplitudes and are not divided by the squared norm.",
+    "frozen_core": "Not applicable: a simulator executes the circuit it is given and never sees orbitals."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Distribution adds no error: amplitudes, outcomes and reductions are the in-process simulator's to the bit, which is exact to floating-point rounding and makes no approximation an energy interval could describe.",
+    "estimation": "No error term is estimated. Bit equality with the in-process simulator is asserted by the tests rather than modelled; the in-process simulator's own rounding is as its card states."
+  },
+  "validity": {
+    "domain": [
+      "Circuits of qemicore_qir over the full logical gate set, with mid-circuit measurement, reset and conditioned gates, on any register the workers can hold: n - w qubits per shard up to the in-process ceiling.",
+      "A power of two of workers reachable over TCP, started with the coordinator's session token, at most half as many shards as amplitudes (w <= n - 1); none, for the coordinator alone. Peer mode also needs every worker to reach every other worker's listener on the interface the coordinator reached it on."
+    ],
+    "limitations": [
+      "In relay mode every exchange passes through the coordinator, one pair of shards at a time: an uncontrolled mixing gate on a sharded qubit moves the whole register (16 2^n bytes) through the coordinator in and out. Peer mode moves the same bytes between the workers instead; the coordinator still gathers the register for amplitudes() and for reductions on shards smaller than a grain.",
+      "Remapping is undone before every measurement, reset, checkpoint and the end of the circuit, so a circuit with frequent mid-circuit measurements on sharded qubits gains little from it; the policy is a fixed lookahead, not an optimised schedule.",
+      "Checkpoints live on the workers, each shard held by its worker and its buddy r xor 1: losing both buddies, or the only worker of a one-shard run, restarts from |0...0>. Memory per worker is three shards at rest with checkpoints and five while one is taken. Links are not re-used across a loss: a resumed run links afresh.",
+      "When shards are smaller than a reduction grain (under 64 KiB each) every reduction gathers the register through the coordinator grain by grain.",
+      "No sampling of basis states from the final state, no inner products between two sharded states, no MPI, no encryption or authentication (the session and link tokens guard against cross-talk only), no recovery from losing the coordinator."
+    ],
+    "failure_modes": [
+      "INVALID_INPUT naming dist.workers for a worker count that is not a power of two, or more shards than half the register's amplitudes (w > n - 1); naming the worker when it cannot hold its shard, cannot open a link listener or cannot link with the other workers in peer mode (a refused link: wrong link token, another run, an unexpected rank, an address other than the one handed out, another protocol version, each by name); naming dist.statevector.remap or dist.statevector.checkpoint_every for a zero window or interval; for gates, qubits and Pauli strings as the in-process simulator refuses them; for a query before any run.",
+      "UNSUPPORTED for a shard past the in-process ceiling of 30 qubits.",
+      "CANCELLED from the coordinator's Ctx before every instruction and at every wait; a worker with a request in flight is dropped from the session. MEM_EXCEEDED when the coordinator holds the register alone or gathers it, or when a worker cannot hold a snapshot. NUMERIC from a measurement of a state without weight on the outcome drawn. Lost workers are recorded in the ledger and the run resumes or restarts; they are not errors."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Each gate's in-process O(2^n) arithmetic divided over W workers. Per mixing gate on a sharded qubit, 2^n amplitudes moved in each direction: through the coordinator, serially by pair (relay), or between the pairs at once (peer). A remapping swap moves 2^(n-1) amplitudes each way, once to remap and once to undo. A checkpoint moves 2^n amplitudes between buddies (twice that through the coordinator in relay mode); a resume moves the survivors' snapshots through the coordinator once. Per reduction, O(2^n / 4096) partials, or the register gathered when shards are smaller than a grain.",
+    "formal_memory": "16 2^(n-w) bytes per worker at rest, three times that with checkpoints and five while one is taken, a small multiple during an exchange; one shard in flight on the coordinator during a relayed exchange or a restore, one grain during an assembled reduction, nothing at rest. 34 qubits (256 GiB) over 16 workers is 16 GiB each, the in-process ceiling.",
+    "measured": [
+      "Coordinator bytes on the wire (frames both ways, heartbeats aside), 12 qubits over 4 thread-hosted workers on loopback, 4 layers of H and Rz on every qubit, a CX ladder, Ry and Rx on the two sharded qubits (tests/sharded.rs: links_and_remapping_cut_the_coordinators_traffic, 2026-10-19): relay 2.69e6 bytes (24 exchanges); peer 6.1e4 bytes, 44 times fewer, with 81920 amplitudes moved worker to worker; relay with remapping (window 8) 1.77e6 bytes (14 exchanges, 2 swaps made and 2 undone); peer with remapping 6.0e4 bytes. Header sizes vary by a few bytes with the run counter.",
+      "No wall-clock timing has been recorded: on loopback round trips dominate and nothing about speed-up can be read off."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dist/tests/sharded.rs: random_circuits_are_the_in_process_run_bit_for_bit_at_one_two_and_four_shards - Clifford+T circuits on 8 qubits and circuits over the full gate set on 10, with mid-circuit measurement, reset, a conditioned gate and a global phase: amplitudes, classical bits, squared norm, P(q = 1), eight Pauli expectations (X on sharded qubits included) and a Pauli sum bitwise equal to qemicore_sim::statevector::run at 0 (coordinator alone), 1, 2 and 4 thread-hosted workers.",
+      "crates/qemicore-dist/tests/sharded.rs: whole_grain_shards_reduce_on_the_workers_and_smaller_ones_here - 12, 13 and 14 qubits over 1, 2 and 4 workers, covering worker-side grain partials, the relayed partner shard of a bilinear form, and grains assembled on the coordinator, all bitwise in-process; at 14 qubits four grains make the fold order visible.",
+      "crates/qemicore-dist/tests/sharded.rs: phase_estimation_and_trotter_circuits_from_qir_are_bitwise_shard_invariant - qpe::run of a Trotter step of a 4-qubit Heisenberg-like Hamiltonian with 4 phase bits (8 qubits, measured) and trotter::run of an 8-qubit chain: phase bits, amplitudes and the chain energy bitwise in-process at 1, 2 and 4 workers.",
+      "crates/qemicore-dist/tests/sharded.rs: a_worker_lost_mid_circuit_restarts_the_run_on_the_survivors - a worker abandoning mid-circuit among four (restart on two), a stalled worker dropped after its silence limit, and every worker lost (the coordinator finishes alone), each ending in the in-process bits.",
+      "crates/qemicore-dist/tests/sharded.rs: cancellation_stops_a_run and refusals_are_named - cancellation before and during a run on a hung worker; three workers, and four shards of two qubits, refused by name; four shards of three qubits accepted.",
+      "crates/qemicore-dist/tests/sharded.rs: worker_processes_hold_the_in_process_state_through_a_crash_and_a_kill - four qemicore-dist-worker processes bitwise in-process; a process exiting mid-circuit and one killed after the run (noticed by the next query, which re-runs) leave the bits unchanged.",
+      "crates/qemicore-dist/tests/sharded.rs: every_mode_is_the_in_process_run_bit_for_bit - random circuits over the full gate set with mid-circuit measurement on 10 and 13 qubits, at 2 and 4 thread-hosted workers, in relay, peer, relay remapped, peer remapped, peer remapped and checkpointed, and relay checkpointed modes: amplitudes, classical bits, norm, P(q = 1), eight Pauli expectations (whole shards traded over links at 13 qubits) and a Pauli sum bitwise equal to the in-process run; every swap undone.",
+      "crates/qemicore-dist/tests/sharded.rs: links_and_remapping_cut_the_coordinators_traffic - the measured coordinator bytes above, with the gathered state bitwise in-process in all four modes; peer mode moves under a tenth of relay's bytes through the coordinator.",
+      "crates/qemicore-dist/tests/sharded.rs: a_lost_worker_resumes_from_the_last_checkpoint - a worker abandoning after 40 requests among four, in every mode: one restart on two shards, resumed from a checkpoint exactly when checkpoints are on (including a loss in the middle of a relayed checkpoint, which resumes from the previous one), bits unchanged.",
+      "crates/qemicore-dist/tests/sharded.rs: links_refuse_a_wrong_token_a_stranger_and_another_protocol - a hand-written coordinator and peer: the session token in place of the link token, another run, protocol version 2, and a connection from an address other than the one handed out are refused by name; the right peer is welcomed; a rank that never connects is reported lost by its partner, not by itself.",
+      "crates/qemicore-dist/tests/sharded.rs: linked_worker_processes_resume_from_checkpoints_through_a_crash_and_a_kill - four qemicore-dist-worker processes, peer mode with remapping and checkpoints: a process exiting mid-circuit and one killed after the run (noticed by the next query) are each recovered by a resume from a checkpoint, and the energy and amplitudes stay bitwise in-process."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. The simulator is the in-process one; what is validated is that sharding leaves its numbers unchanged."
+    },
+    "deviations": {
+      "not_yet": "No automated deviation feed. Equality with the in-process simulator is exact and asserted bitwise."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "No comparison with an external distributed simulator. The comparison is with this repository's in-process statevector, bit for bit."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Gates are lowered by the in-process simulator's own lowering, and each side of an exchange is the in-process pair update.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/statevector.rs",
+          "function": "evolve",
+          "literal": "for step in shard::lower(*gate, qubits, n)? {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/statevector/shard.rs",
+          "function": "apply_half",
+          "literal": "m00 * z + m01 * t"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/statevector.rs",
+          "function": "apply_gate",
+          "literal": "for &(target, controls, kernel) in lower(gate, qubits)?.applications() {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Reductions use the in-process grain functions and fold the grain partials serially in grain order.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/statevector/holder.rs",
+          "function": "partials",
+          "literal": ".chunks(REDUCTION_GRAIN)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/statevector.rs",
+          "function": "weights",
+          "literal": ".fold([0.0, 0.0], |acc, w| [acc[0] + w[0], acc[1] + w[1]]))"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/statevector.rs",
+          "function": "string_bilinear",
+          "literal": "bilinear_grain(chunk, offset, all, 0, x, z)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A measurement draws once and collapses by the in-process rule.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/statevector.rs",
+          "function": "measure",
+          "literal": "let draw = rng.next_f64();"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/statevector.rs",
+          "function": "measure",
+          "literal": "shard::collapse(qubit, p0, p1, draw)?"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A worker count that is not a power of two, and more shards than half the amplitudes, are refused by name.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/statevector.rs",
+          "function": "with_options",
+          "literal": "if live != 0 && !live.is_power_of_two() {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/statevector.rs",
+          "function": "check_layout",
+          "literal": "if layout.global > 0 && layout.global >= n {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Every remapping swap is undone before a reduction is summed, so reductions run on the in-process layout.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/statevector.rs",
+          "function": "reduce",
+          "literal": "self.unmap()?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/statevector/remap.rs",
+          "function": "unmap",
+          "literal": "while let Some((global, local)) = self.map.swaps.pop() {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A side of an exchange over a link is the same in-process pair update as a relayed one.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/statevector/holder.rs",
+          "function": "peer_pair",
+          "literal": ".pair(&step, &theirs, upper)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/statevector/holder.rs",
+          "function": "pair",
+          "literal": "h.pair(&step, &theirs, upper)"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A link is admitted only with this protocol, the run's link token, the run, an awaited rank and the address handed out for it.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/statevector/peer.rs",
+          "function": "admit",
+          "literal": "} else if !plan.token.matches(&token) {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/statevector/peer.rs",
+          "function": "admit",
+          "literal": "} else if plan.addresses[rank].ip() != from.ip() {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Older snapshots are released only after a new checkpoint is complete on every worker.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/statevector/checkpoint.rs",
+          "function": "checkpoint",
+          "literal": "let _ = self.post_link(index, &Message::ShardRelease { run, at }, &[]);"
+        }
+      ]
+    }
+  ]
+}

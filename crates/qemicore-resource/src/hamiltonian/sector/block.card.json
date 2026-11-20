@@ -1,0 +1,38 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {"name": "Native multi-root sector Ritz search", "aliases": ["block residual-subspace iteration"], "module_path": "qemicore_resource::hamiltonian::sector::block", "entry_points": ["solve_roots()"], "version_introduced": "0.1.0", "phase": 1},
+  "theory": {
+    "algorithm": "Project the native matrix-free spectral-sector action onto a fully reorthogonalized block search space. Select several low Ritz vectors, independently apply the electronic operator to every vector, and expand with unconverged residuals. At capacity retain all requested Ritz vectors. A bounded coordinate completion handles dependent expansion residuals. Converged roots remain in the trial space and are remeasured rather than hard-locked.",
+    "equations": [
+      {"latex": "(Q^T H Q)Y=Y\\Theta,\\quad X=QY_{1:r}", "cites": "bai2000"},
+      {"latex": "E_i=x_i^T Hx_i,\\quad \\rho_i=\\|Hx_i-E_i x_i\\|_2", "cites": "bai2000"}
+    ],
+    "equation_source": "General Rayleigh-Ritz projection, simultaneous iteration and retained-vector restart principles in Templates, especially sections 11.3.9 and 4.7. No LOBPCG, JDQR, preconditioner or correction-equation algorithm is claimed. Fresh residual evaluation is Qemicore's explicit diagnostic policy."
+  },
+  "citations": [{"key": "bai2000", "reference": "Z. Bai, J. Demmel, J. Dongarra, A. Ruhe and H. van der Vorst (eds.), Templates for the Solution of Algebraic Eigenvalue Problems: A Practical Guide, SIAM (2000).", "covers": "Rayleigh-Ritz extraction, block iteration, reorthogonalization and retained-vector restarts; not a claim of reproducing a named preconditioned solver."}],
+  "parameters": [
+    {"name": "max_roots", "summary": "Maximum requested orthogonal approximate states.", "default": "64", "units": "roots", "allowed_range": "One through 64, no larger than the sector; a non-full subspace must leave at least one expansion slot.", "effect": "Bounds returned storage and independent per-root actions; does not guarantee global ordering or state assignment.", "code": {"file": "crates/qemicore-resource/src/hamiltonian/sector/block.rs", "literal": "pub const MAX_ROOTS: usize = 64"}},
+    {"name": "residual_tolerance_ha", "summary": "Default all-root measured electronic residual target.", "default": "1e-9", "units": "Hartree", "allowed_range": "Finite positive f64; numerical attainability is not guaranteed.", "effect": "Convergence requires each freshly measured residual to meet this target; exhausted finite approximations remain explicit results.", "code": {"file": "crates/qemicore-resource/src/hamiltonian/sector/solver.rs", "literal": "residual_tolerance_ha: 1e-9"}},
+    {"name": "orthogonality_limit", "summary": "Maximum allowed measured root Gram-matrix defect.", "default": "1e-8", "units": "dimensionless", "allowed_range": "Fixed native refusal threshold, not a user accuracy control.", "effect": "Refuses loss of orthogonality rather than returning duplicate numerical states as independent roots.", "code": {"file": "crates/qemicore-resource/src/hamiltonian/sector/block.rs", "literal": "orthogonality > 1e-8"}}
+  ],
+  "conventions": {
+    "units": "Electronic and restored total energies and residuals in Hartree; orthogonality error dimensionless.",
+    "signs": "Returned coefficients use the existing largest-magnitude-positive phase convention; exact and near degeneracies are not spin or spectroscopic assignments.",
+    "orbital_phase_and_ordering": "The sector's ascending interleaved-alpha/beta determinant order. Roots are stably sorted by freshly measured electronic energy, not by an external state label. Cosine starting columns cos(pi (i+1/2) j / D) are reorthogonalized with two modified Gram-Schmidt passes.",
+    "normalization": "Unit Euclidean state vectors, with independently measured X-transpose-X minus identity. The small projected operator is symmetrized and scaled before native diagonalization. No physical overlap or density normalization is inferred.",
+    "frozen_core": "The supplied normal-ordered one-body operator is already core-folded. Nuclear and electronic core constants are restored once after electronic iteration and never enter residual subtraction."
+  },
+  "error_term": {"budget_terms": [], "no_budget_term": "A measured eigenpair residual is not a global-lowest-root or physical-energy certificate and does not replace any existing quantum or classical error term.", "estimation": "Every returned root has a fresh electronic residual. All roots must meet the requested tolerance for ResidualConverged; limits preserve approximations, and nonfinite arithmetic or excessive nonorthogonality refuse."},
+  "validity": {
+    "domain": ["Finite real native spectral Hamiltonians in an admitted fixed alpha/beta sector, at most 32 spatial orbitals and one million determinants; f64 adaptive iteration."],
+    "limitations": ["A starting block can exclude lower invariant eigenspaces. Residual convergence does not certify global root ordering, spin purity, physical accuracy or a floating-point enclosure.", "No preconditioner, correction equation, hard locking, differentiated roots or production-scale convergence claim is supplied. The underlying state-vector action remains scalar-generic.", "Primary molecular report scalars describe the first root while stopping applies to the whole block; coefficient vectors remain in the native API."],
+    "failure_modes": ["Invalid dimensions, dependent/nonfinite initial columns, resource limits, cancellation, nonfinite iteration and excessive root nonorthogonality produce typed errors. Iteration limits retain every finite approximate root and its residual."]
+  },
+  "scaling": {"formal_time": "At most 2 r I electronic actions for r roots and I projected solves, plus O(I (D m^2 + m^3)) projection/reorthogonalization work; no claimed calibrated wall time.", "formal_memory": "O(D m + D r + m^2 + n^2) scratch and output; factor/sector storage additional. Returned roots remain charged until drop. No D^2 sector matrix or n^4 integral tensor is formed.", "measured": {"not_yet": "Production-scale spectral convergence and comparative preconditioned-solver performance remain unvalidated."}},
+  "validation": {"tests": ["Independent small-sector Jordan-Wigner spectra, exact/near degeneracies, retained-block restart, per-root residuals, supplied excited invariant starts, memory retention, invalid inputs, cancellation and concurrent repeatability."], "benchmark_sets": {"not_yet": "No production-scale or published compact-runtime benchmark is claimed."}, "deviations": ["Residual expansion with identity preconditioning and explicit coordinate completion; no claim of being LOBPCG or JDQR."]},
+  "reference_deviations": ["Native fixed-order reductions, deterministic starts and explicit per-root residual remeasurement are pinned Qemicore choices."],
+  "claims": [
+    {"field": "theory.algorithm", "statement": "Every selected vector gets a fresh electronic operator application.", "evidence": [{"kind": "within", "file": "crates/qemicore-resource/src/hamiltonian/sector/block.rs", "function": "measure", "literal": "sector.apply(action, &coefficients, &mut image)?"}]},
+    {"field": "validity.failure_modes", "statement": "Nonorthogonal block roots are refused.", "evidence": [{"kind": "within", "file": "crates/qemicore-resource/src/hamiltonian/sector/block.rs", "function": "measure", "literal": "orthogonality > 1e-8"}]}
+  ]
+}

@@ -1,0 +1,180 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Composable hybrid functional",
+    "aliases": [
+      "Mixture",
+      "user-defined functional",
+      "custom XC",
+      "linear combination of XC components"
+    ],
+    "module_path": "qemicore_dft::functional::mixture",
+    "entry_points": [
+      "Mixture"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 0
+  },
+  "theory": {
+    "algorithm": "A functional defined as a weighted sum of named components plus a fraction of exact exchange. Every functional in this crate is such a sum, and the weights are the only thing distinguishing B3LYP from PBE0 from something nobody has named; this exposes that directly rather than hiding it behind a fixed list. Component names are resolved against a published vocabulary at construction time, the exact-exchange fraction is validated to lie in [0, 1], every coefficient is checked to be finite, and the gradient requirement is inferred as the disjunction over the components - so a mixture asks the caller to evaluate basis-function gradients exactly when at least one of its terms reads them. Evaluation adds the scaled components in the order the caller listed them, which makes the arithmetic a pure function of the specification.",
+    "equations": [
+      {
+        "latex": "e_{xc} = \\sum_i c_i\\, e_i\\big(\\rho_\\alpha,\\rho_\\beta,\\sigma\\big),\\qquad \\frac{\\partial e_{xc}}{\\partial q} = \\sum_i c_i \\frac{\\partial e_i}{\\partial q}",
+        "cites": "becke1993"
+      },
+      {
+        "latex": "E_{xc}^{\\mathrm{total}} = a_0 E_x^{\\mathrm{exact}} + \\sum_i c_i E_i,\\qquad a_0 \\in [0,1]",
+        "cites": "becke1993"
+      },
+      {
+        "latex": "\\text{B3LYP} \\equiv \\left(a_0 = 0.20;\\ 0.80\\,\\text{slater} + 0.72\\,\\Delta_{\\mathrm{B88}} + 0.19\\,\\text{vwn5} + 0.81\\,\\text{lyp}\\right)",
+        "cites": "stephens1994"
+      },
+      {
+        "latex": "\\text{PBE0} \\equiv \\left(a_0 = 0.25;\\ 0.75\\,\\text{pbe-x} + 1.00\\,\\text{pbe-c}\\right)",
+        "cites": "adamo1999"
+      }
+    ],
+    "equation_source": "There is no source: linearity is the whole content, and the equations above are the definition rather than a derivation. What is worth recording is the choice of vocabulary. The gradient corrections are offered as components in their own right (b88-gradient, pbe-x-gradient) as well as inside their usual combined functionals, because hybrids mix local exchange and its gradient correction at different coefficients - B3LYP uses 0.80 and 0.72 - and a registry offering only the combined forms could not express B3LYP at all."
+  },
+  "citations": [
+    {
+      "key": "becke1993",
+      "reference": "A. D. Becke, \"Density-functional thermochemistry. III. The role of exact exchange\", J. Chem. Phys. 98, 5648 (1993).",
+      "covers": "The three-parameter linear mixing form that this generalizes, and the reason a fraction of exact exchange is a separate quantity from the semilocal terms."
+    },
+    {
+      "key": "stephens1994",
+      "reference": "P. J. Stephens, F. J. Devlin, C. F. Chabalowski and M. J. Frisch, \"Ab initio calculation of vibrational absorption and circular dichroism spectra using density functional force fields\", J. Phys. Chem. 98, 11623 (1994).",
+      "covers": "The B3LYP coefficient set reproduced by the round-trip test, in the form in which it is conventionally quoted."
+    },
+    {
+      "key": "adamo1999",
+      "reference": "C. Adamo and V. Barone, \"Toward reliable density functional methods without adjustable parameters: The PBE0 model\", J. Chem. Phys. 110, 6158 (1999).",
+      "covers": "The PBE0 coefficient set reproduced by the same test."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "COMPONENTS",
+      "summary": "The vocabulary of component names a mixture may use. Listed as a constant rather than matched inline so that the error for an unknown name can show what is available.",
+      "default": "slater",
+      "units": "list of names",
+      "allowed_range": "slater, b88, b88-gradient, pbe-x, pbe-x-gradient, vwn5, vwn-rpa, pw92, lyp, pbe-c, pz81, p86, p86-gradient",
+      "effect": "Adding a name here makes a component reachable from a job file. The distinction between b88 and b88-gradient (and between pbe-x and pbe-x-gradient) is the one that matters: reaching for the combined form where the correction was meant double-counts local exchange and produces a plausible number, which is why both are named for what they are. Correlation has the same split for Perdew's 1986 functional: p86 is the gradient correction on its published local part (pz81), and p86-gradient is the correction alone, for stating another local correlation explicitly.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/mixture.rs",
+        "literal": "pub const COMPONENTS: &[&str] = &[\n    \"slater\","
+      }
+    },
+    {
+      "name": "exact_exchange",
+      "summary": "Fraction of exact (Hartree-Fock) exchange the driver must keep for this functional.",
+      "default": "0.0..=1.0",
+      "units": "fraction",
+      "allowed_range": "0 to 1 inclusive, and finite; anything else is refused with INVALID_INPUT at construction",
+      "effect": "Raising it hands more of the exchange energy to the exact operator, which the driver must build - so a non-zero value changes the SCF's arithmetic path as well as its cost. It is validated at construction rather than at evaluation because a functional that is invalid should not exist, not merely fail later.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/mixture.rs",
+        "literal": "if !exact_exchange.is_finite() || !(0.0..=1.0).contains(&exact_exchange) {"
+      }
+    },
+    {
+      "name": "coefficient finiteness",
+      "summary": "Every term coefficient must be finite. There is no range restriction beyond that.",
+      "default": "is_finite",
+      "units": "dimensionless",
+      "allowed_range": "any finite f64; negative coefficients are permitted, since some functional forms subtract components",
+      "effect": "A NaN coefficient would propagate silently into the energy and every potential, converging the SCF to nothing at all. Rejecting it at construction turns that into an INVALID_INPUT naming the offending term.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/mixture.rs",
+        "literal": "if !coefficient.is_finite() {"
+      }
+    },
+    {
+      "name": "needs_gradient",
+      "summary": "Whether the caller must evaluate basis-function gradients, inferred from the components rather than declared.",
+      "default": "needs_gradient |= term.needs_gradient()",
+      "units": "boolean",
+      "allowed_range": "derived; not settable",
+      "effect": "Evaluating gradients is most of the cost of a GGA step, so a purely local mixture must not pay it - and a mixture containing one gradient-dependent term must not be evaluated without them, which would silently drop that term's contribution. Deriving it removes the possibility of the two disagreeing.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/mixture.rs",
+        "literal": "needs_gradient |= term.needs_gradient();"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units, inherited unchanged from the components: energy densities in Hartree per cubic Bohr, densities in electrons per cubic Bohr.",
+    "signs": "No sign convention of its own. Coefficients may be negative, and a mixture with no terms is a pure exact-exchange functional (energy density zero everywhere) rather than an error - which is a supported way to ask for Hartree-Fock through the DFT path.",
+    "orbital_phase_and_ordering": "Not applicable: a mixture sees densities at a point. The exact-exchange fraction is the only orbital-dependent quantity and it is passed to the driver as a number.",
+    "normalization": "Coefficients are not normalized or checked for summing to anything. A mixture whose exchange coefficients sum to more than one is physically odd and is accepted, because 'odd' and 'invalid' are different and the code has no business deciding which functional the caller meant.",
+    "frozen_core": "Not applicable: the components are density functionals evaluated pointwise with no core/valence distinction."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method"
+    ],
+    "estimation": "Not estimated, and less estimable here than anywhere else: a user-composed functional has no published error statistics by construction, so even when error models exist for the named functionals, an arbitrary mixture will need either its own calibration or an explicit statement that its method error is unknown. That is a design question this card records rather than answers."
+  },
+  "validity": {
+    "domain": [
+      "Reproducing the built-in hybrids exactly, which the test suite requires to machine precision rather than approximately - this is what makes the mechanism trustworthy as a definition of those functionals.",
+      "Composing functionals that are linear combinations of the available components, including ones with no name.",
+      "Exploratory work where the coefficients themselves are the object of study.",
+      "The self-consistent step of the named double hybrids of functional::double_hybrid (B2PLYP, DSD-BLYP, DSD-PBEP86 and their 2019 refits), which carry the published exact-exchange fraction, semilocal weights, perturbative scales and damping parameters as data."
+    ],
+    "limitations": [
+      "Only linear combinations are expressible. Functionals that are not a weighted sum of these components - range-separated hybrids, meta-GGAs - cannot be built here at all, and no amount of coefficient choice approximates them. A double hybrid's self-consistent step is such a sum (functional::double_hybrid builds it), but its perturbative and dispersion terms are not part of a Mixture and no driver for them exists in this crate.",
+      "The functional's reported name is the constant 'custom' rather than the composed description, because the trait returns a 'static name for provenance and a mixture's name is built at run time. Callers that need the composition read description() instead; a provenance record that shows only 'custom' is losing information the object has.",
+      "The component vocabulary is fixed at compile time, so a new component requires a code change here as well as in the functional module.",
+      "There is no check that a composition is physically sensible, only that it is well formed."
+    ],
+    "failure_modes": [
+      "Naming b88 where b88-gradient was meant (or pbe-x where pbe-x-gradient was meant), which double-counts Slater exchange and produces a functional that behaves almost like the intended one. This is the easiest mistake to make here and the reason both forms exist under distinct names.",
+      "An unknown component name, refused with INVALID_INPUT carrying the full available vocabulary rather than a bare rejection - a caller composing by hand needs the words, not a no.",
+      "An exact-exchange fraction outside [0, 1] or a non-finite coefficient, both refused at construction.",
+      "Reporting a composed functional as one of the named ones in a publication, when a coefficient differs. The name is the caller's to choose and the code cannot check it."
+    ]
+  },
+  "scaling": {
+    "formal_time": "The sum of its components: O(1) per grid point per term, so O(k) for k terms, and O(k * N_grid) per SCF iteration. A mixture containing any gradient-dependent term makes the caller evaluate basis gradients, which is a larger cost than the mixture itself.",
+    "formal_memory": "O(k) for the boxed components; no per-point state.",
+    "measured": {
+      "not_yet": "Never timed. The indirection cost of dynamic dispatch per component per grid point relative to the monomorphic built-in functionals has not been measured, and it is the one thing about this mechanism that could matter in practice - a mixture reproducing B3LYP does four virtual calls per point where the built-in does none."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dft/src/functional/mixture.rs: the_built_in_hybrids_are_reproducible_as_mixtures - B3LYP and PBE0 rebuilt from components must equal the built-in functionals to machine precision. This is the strongest test in the DFT crate: it pins every mixing coefficient, the correction-versus-combined distinction, and the exact-exchange handshake simultaneously, and it fails if either side changes.",
+      "crates/qemicore-dft/src/functional/mixture.rs: mixture_derivatives_match_finite_differences, over the same density and gradient spread the components use.",
+      "crates/qemicore-dft/src/functional/mixture.rs: gradient_need_follows_the_components, which checks the inferred flag against the components rather than against a declaration.",
+      "crates/qemicore-dft/src/functional/mixture.rs: an_unknown_component_is_refused_with_the_vocabulary, an_out_of_range_exchange_fraction_is_refused, a_non_finite_coefficient_is_refused - the negative controls, one per validation rule.",
+      "crates/qemicore-dft/src/functional/mixture.rs: an_empty_mixture_is_pure_exchange, which fixes the meaning of the degenerate case rather than leaving it to discovery.",
+      "crates/qemicore-dft/src/functional/mixture.rs: p86_is_its_local_part_plus_its_gradient_correction - the p86 component against pz81 plus p86-gradient, with the mixture's derivatives against finite differences; crates/qemicore-dft/src/functional/double_hybrid.rs: the_mixture_carries_the_definition - the self-consistent step of every named double hybrid built as a Mixture from its tabulated weights."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None, and the concept does not quite apply: a mixture has no fixed identity to benchmark. What can be benchmarked is each component and each named functional it reproduces, and none of those is in CI either."
+    },
+    "deviations": {
+      "not_yet": "No external comparison exists. The internal round-trip against the built-in hybrids is exact (machine precision, not a tolerance), which is a strong statement about self-consistency and says nothing about agreement with any other code."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "Not compared against any other code's user-defined-functional facility. The comparison that would matter is whether a mixture specified with the conventional B3LYP coefficients reproduces another code's B3LYP, and that inherits the VWN5-versus-VWN3 ambiguity documented on the B3LYP card - the coefficients are the same in both codes and the local correlation component is not."
+  },
+  "claims": [
+    {
+      "field": "theory.summary",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/functional/mixture.rs",
+          "function": "new",
+          "literal": "COMPONENTS.join(\", \")"
+        }
+      ],
+      "statement": "An unknown component name is refused with the list of available components rather than silently dropped."
+    }
+  ]
+}

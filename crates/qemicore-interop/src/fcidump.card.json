@@ -1,0 +1,233 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "FCIDUMP integral file reader and writer",
+    "aliases": [
+      "FCIDUMP",
+      "Knowles-Handy integral dump",
+      "Molpro integral file"
+    ],
+    "module_path": "qemicore_interop::fcidump",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The reader (run) parses the &FCI namelist in any of its spellings (either terminator, either case, one line or several), checks that the electron and spin counts fit the orbitals, admits the dense arrays against the memory budget, and then reads one record per line, classifying it by which trailing indices are zero. A two-electron record is stored into all eight symmetry-equivalent slots of the flat chemists'-notation array and a one-electron record into both triangles; a slot already set by an earlier record must receive the same value to DUPLICATE_TOLERANCE, relative to one or the larger value, or the file is refused; within it the earlier value is kept, because PySCF writes both (ij|kl) and (kl|ij) from an array symmetric only to rounding. The writer (write) checks shapes, finiteness and eight-fold symmetry to a stated tolerance and emits one record per symmetry class with seventeen significant digits.",
+    "equations": [
+      {
+        "latex": "\\hat H = E_{\\mathrm{core}} + \\sum_{ij} h_{ij}\\,\\hat E_{ij} + \\tfrac12 \\sum_{ijkl} (ij|kl)\\left(\\hat E_{ij}\\hat E_{kl} - \\delta_{jk}\\hat E_{il}\\right)",
+        "cites": "knowles1989"
+      },
+      {
+        "latex": "(ij|kl) = (ji|kl) = (ij|lk) = (ji|lk) = (kl|ij) = (lk|ij) = (kl|ji) = (lk|ji)",
+        "cites": "knowles1989"
+      },
+      {
+        "latex": "E_{\\mathrm{FCI}}(\\mathrm{H_2}) = \\tfrac12(E_1+E_2) - \\sqrt{\\tfrac14(E_1-E_2)^2 + K_{12}^2}, \\quad E_p = 2h_{pp} + J_{pp}",
+        "cites": "szabo1996"
+      }
+    ],
+    "equation_source": "The file layout and index conventions were compared on 2026-10-14 with two published descriptions and agree with both: the section 'FCIDUMP format' of HANDE's manual (documentation/manual/integrals.rst in hande-qmc/hande), which gives the namelist, its two terminators and the meaning of a record by which of its indices are zero, with the Coulomb integrals 'in Chemists' notation'; and PySCF's pyscf/tools/fcidump.py, for the header it writes, the one-based indices and the order of the records. The originating paper was not open. The Hamiltonian is written in the spin-free form the integrals define. The third equation is the closed form the H2 test is held to, with the four-figure integrals tabulated for minimal-basis H2 in the cited textbook. On 2026-10-15 the module was also run against PySCF 2.13.0 itself (tests/pyscf_files.rs, fixtures under tests/fixtures/pyscf with the generator script in its README): files PySCF wrote were read to its printed digits, and a file written here was read by PySCF."
+  },
+  "citations": [
+    {
+      "key": "knowles1989",
+      "reference": "P. J. Knowles and N. C. Handy, \"A determinant based full configuration interaction program\", Comput. Phys. Commun. 54, 75 (1989).",
+      "covers": "The program whose integral file this format is: the namelist header, the `value i j k l` records, chemists' notation and the eight-fold symmetry of real-orbital integrals."
+    },
+    {
+      "key": "szabo1996",
+      "reference": "A. Szabo and N. S. Ostlund, \"Modern Quantum Chemistry: Introduction to Advanced Electronic Structure Theory\" (Dover, 1996).",
+      "covers": "The minimal-basis H2 model at R = 1.4 bohr: the molecular-orbital integrals h11, h22, J11, J12, J22, K12 to four figures, the Hartree-Fock energy -1.1167 and correlation energy -0.0206 hartree the test compares against. Chapter 3; no page or equation number is quoted because the book was not open."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_ORBITALS",
+      "summary": "Most orbitals a dump may declare. The two-electron array is dense and n^4: 128 MiB of doubles at the ceiling.",
+      "default": "64",
+      "units": "spatial orbitals",
+      "allowed_range": "a compile-time constant",
+      "effect": "Raising it by a factor of two raises the array sixteen-fold; a larger active space wants a factorised or sparse representation this module does not provide.",
+      "code": {
+        "file": "crates/qemicore-interop/src/fcidump.rs",
+        "literal": "pub const MAX_ORBITALS: usize = 64;"
+      }
+    },
+    {
+      "name": "SYMMETRY_TOLERANCE",
+      "summary": "Largest disagreement between symmetry-equivalent integrals the writer accepts, relative to the largest value or to one.",
+      "default": "1e-10",
+      "units": "dimensionless, relative",
+      "allowed_range": "a compile-time constant",
+      "effect": "Looser lets the writer discard a larger asymmetry by writing one member of a class; tighter refuses arrays that are symmetric only to rounding.",
+      "code": {
+        "file": "crates/qemicore-interop/src/fcidump.rs",
+        "literal": "pub const SYMMETRY_TOLERANCE: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "DUPLICATE_TOLERANCE",
+      "summary": "Largest disagreement the reader accepts between two records of one symmetry class, relative to one or the larger value; the record read first is kept. Defined as SYMMETRY_TOLERANCE, 1e-10.",
+      "default": "SYMMETRY_TOLERANCE",
+      "units": "dimensionless, relative",
+      "allowed_range": "a compile-time constant",
+      "effect": "Zero would refuse every FCIDUMP PySCF's from_scf, from_mo and from_mcscf write, whose (ij|kl) and (kl|ij) records differ in the sixteenth digit; looser would accept two values that are different numbers.",
+      "code": {
+        "file": "crates/qemicore-interop/src/fcidump.rs",
+        "literal": "pub const DUPLICATE_TOLERANCE: f64 = SYMMETRY_TOLERANCE;"
+      }
+    },
+    {
+      "name": "MAX_SOURCE_BYTES",
+      "summary": "Largest source text the reader accepts. A file handed to the wrong reader is refused by size before it is refused line by line.",
+      "default": "64 * 1024 * 1024",
+      "units": "bytes",
+      "allowed_range": "a compile-time constant shared by every reader of the crate",
+      "effect": "Raising it admits larger inputs at a proportionally larger admitted memory footprint; it changes no result for an input under it.",
+      "code": {
+        "file": "crates/qemicore-interop/src/text.rs",
+        "literal": "pub const MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree for every value, as the format has no unit field and every writer uses atomic units. MS2 is 2 S_z = N_alpha - N_beta, not the multiplicity.",
+    "signs": "Values are taken and written as given. The core energy is added to every eigenvalue. An absent record is +0.0; a -0.0 is written explicitly so the round trip is an identity on the bits.",
+    "orbital_phase_and_ordering": "Orbitals are numbered from one in the file and from zero in the arrays, in file order; no orbital is reordered or rephased. Two-electron integrals are chemists' notation (pq|rs) at ((p n + q) n + r) n + s, the layout of qemicore_ops::jordan_wigner::hamiltonian and qemicore_corr::casci. ORBSYM labels are kept as the writer numbered them and are not interpreted.",
+    "normalization": "None. The reader fills all eight symmetry partners with the value of the first record of a class and checks later records of the class against it to DUPLICATE_TOLERANCE; the writer emits the i>=j, k>=l, (ij)>=(kl) member of each class and refuses an array whose partners differ by more than SYMMETRY_TOLERANCE.",
+    "frozen_core": "Whatever frozen core the producer folded in is inside the one-electron integrals and the core energy; this module neither freezes nor unfolds anything and cannot tell whether a core was frozen."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A format conversion computes no energy. It is exact or it is refused, so it adds no interval to the error budget; what it could add is a wrong input, which is what the refusals and the bitwise round-trip tests are for.",
+    "estimation": "Nothing is estimated. Numbers are written in a decimal form that reads back to the same bits and read with a correctly rounded parser, so the conversion itself contributes no rounding; the tests hold that on the bits and not to a tolerance. The writer's symmetry tolerance is a refusal threshold, not an estimate: below it the canonical member of a class is written unchanged."
+  },
+  "validity": {
+    "domain": [
+      "Restricted FCIDUMPs over real spatial orbitals with at most 64 orbitals, from any producer that follows the common layout.",
+      "Active-space Hamiltonians from this workspace going to a code that reads FCIDUMP."
+    ],
+    "limitations": [
+      "Unrestricted dumps (separate alpha and beta blocks) and complex dumps (six-field records, four-fold symmetry) are refused, not read.",
+      "Dense n^4 storage only: 64 orbitals is the ceiling.",
+      "Header keys other than NORB, NELEC, MS2, ORBSYM, ISYM and UHF are returned in other_keys and not interpreted or written back.",
+      "A file with no core-energy record is refused as truncated, which rejects a legitimate file from a writer that omits a zero core energy.",
+      "Files from one third-party program only: PySCF 2.13.0 (water in STO-3G, full space and a 4-in-4 active space). No file written by Molpro, NECI, Psi4 or another producer has been read."
+    ],
+    "failure_modes": [
+      "Symmetry-equivalent records that disagree by more than DUPLICATE_TOLERANCE: QError::InvalidInput at the second record's line, since the file has no single meaning.",
+      "A truncated file: refused for its missing core-energy record. A truncation that happens to leave that record in place cannot be detected, because absent integrals are zero by convention.",
+      "An unrestricted dump without the UHF header flag: refused at its second `0 0 0 0` record, which that layout uses as a block separator.",
+      "NORB above the ceiling or arrays over the memory budget: refused before allocation."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(L + n^4) for L lines and n orbitals on read; O(n^4) on write, including the symmetry check.",
+    "formal_memory": "9 n^4 bytes on read (the array plus a one-byte-per-slot mask held for the call) and the output text on write; admitted from NORB before anything is allocated.",
+    "measured": {
+      "not_yet": "Never timed. The cost is one pass over the text, and nothing in a calculation waits on it; a measurement would be made if a multi-gigabyte input ever made it matter, which the source-size ceiling currently rules out."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-interop/tests/fcidump.rs: the_h2_dump_has_the_full_ci_energy_of_minimal_basis_h2, a hand-written H2/STO-3G dump whose ground state in the one-alpha-one-beta sector, through qemicore_ops::jordan_wigner::hamiltonian and a dense eigensolve, matches the closed form of the 2x2 CI to 1e-12 and the literature total energy -1.1373 hartree to the 1e-4 that four-figure integrals allow.",
+      "crates/qemicore-interop/tests/fcidump.rs: records_land_where_the_index_conventions_say, each value of that file at the array position the convention assigns, including Coulomb versus exchange.",
+      "crates/qemicore-interop/tests/fcidump.rs: one_record_fills_all_eight_symmetry_partners_and_nothing_else, the eight slots listed by hand.",
+      "crates/qemicore-interop/tests/fcidump.rs: write_then_read_is_the_identity_on_the_bits (40 random symmetric dumps including both zeros and arbitrary-exponent values) and read_then_write_then_read_is_a_fixed_point.",
+      "crates/qemicore-interop/tests/fcidump.rs: headers_read_in_every_spelling_the_format_allows, consistent_duplicates_are_read_and_inconsistent_ones_refused, malformed_files_are_refused_with_the_line (27 files) and the_writer_refuses_what_it_would_have_to_discard.",
+      "crates/qemicore-interop/tests/fcidump.rs: the_ceiling_and_the_context_are_honoured and mutated_dumps_return_and_never_panic (1500 fixed-seed mutations).",
+      "crates/qemicore-interop/src/fcidump.rs: the_writer_visits_each_symmetry_class_once, 55 classes for four orbitals counted independently of the loop.",
+      "crates/qemicore-interop/tests/pyscf_files.rs: pyscf_fcidumps_read_to_the_arrays_pyscf_printed_beside_them and native_configuration_interaction_on_the_pyscf_fcidumps_gives_pyscfs_energies, PySCF 2.13.0's own FCIDUMP files for water (from_scf, 7 orbitals; from_mcscf, 4 in 4) read to every slot of the arrays PySCF printed, and native CASCI on them equal to PySCF's FCI and CASCI energies to 3e-14 hartree.",
+      "crates/qemicore-interop/tests/pyscf_files.rs: pyscf_reads_our_fcidump_as_the_hamiltonian_we_wrote, a file from write() read by PySCF's tools.fcidump.read: its core energy survives the orbital-energy records, and PySCF's FCI on it agrees with PySCF's own to 2.5e-8 hartree, the STO-3G data difference between the two programs."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for a file format. In its place, files written by one other program, PySCF 2.13.0, are checked in with the arrays and energies PySCF printed for them; no other producer's files are."
+    },
+    "deviations": {
+      "not_yet": "Measured against PySCF only: its files read to its printed sixteen digits and to 3e-14 hartree in the CI energy; PySCF reads ours to 2.5e-8 hartree in the FCI energy, which is the difference between the two STO-3G data sets, not a format effect. No other program's reader or writer has been compared."
+    }
+  },
+  "reference_deviations": [
+    "The H2 total energy agrees with the commonly quoted full-CI value -1.1372838 hartree to about 1e-6, which is better than the four-figure integrals guarantee and is asserted only to 1e-4.",
+    "Stricter than most readers: a missing core-energy record and duplicates that differ by more than DUPLICATE_TOLERANCE are refused where other codes take zero and the last value.",
+    "PySCF's reader has no orbital-energy records: it takes any record whose last three indices are zero for the core energy and keeps the last. The writer here puts orbital energies before the core energy, so that reader ends on the right value; a file from another writer with the two the other way round would be misread there, not here."
+  ],
+  "claims": [
+    {
+      "field": "conventions.normalization",
+      "statement": "One two-electron record stands for eight index orders, all of which are filled.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/fcidump.rs",
+          "function": "partners",
+          "literal": "[k, l, i, j],"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/fcidump.rs",
+          "function": "record",
+          "literal": "for [p, q, r, s] in partners(i - 1, j - 1, k - 1, l - 1) {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A slot set twice must receive the same value to the stated tolerance.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/fcidump.rs",
+          "function": "store",
+          "literal": "(*slot - value).abs() > DUPLICATE_TOLERANCE * scale"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The dense array is admitted and the working mask reserved before either is allocated.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/fcidump.rs",
+          "function": "run",
+          "literal": "ctx.memory().check(dense_bytes(n, 8))?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/fcidump.rs",
+          "function": "run",
+          "literal": "Reservation::new(ctx, dense_bytes(n, 1))?;"
+        }
+      ]
+    },
+    {
+      "field": "parameters.MAX_ORBITALS",
+      "statement": "The orbital ceiling is enforced where the header's counts are checked.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/fcidump.rs",
+          "function": "check_counts",
+          "literal": "orbitals > MAX_ORBITALS"
+        }
+      ]
+    },
+    {
+      "field": "parameters.SYMMETRY_TOLERANCE",
+      "statement": "The writer's symmetry check uses the stated tolerance, scaled by the largest value.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/fcidump.rs",
+          "function": "validate",
+          "literal": "SYMMETRY_TOLERANCE * scale"
+        }
+      ]
+    }
+  ]
+}

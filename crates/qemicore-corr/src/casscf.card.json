@@ -1,0 +1,853 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "CASSCF",
+    "aliases": [
+      "complete-active-space self-consistent field",
+      "state-specific CASSCF",
+      "two-step second-order MCSCF",
+      "state-averaged CASSCF (SA-CASSCF)",
+      "quasi-Newton CASSCF (SR1 secant correction)",
+      "coupled orbital-CI second-order CASSCF",
+      "CASSCF on a selected-CI wavefunction (heat-bath CASSCF, HCISCF)"
+    ],
+    "module_path": "qemicore_corr::casscf",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "State-specific complete-active-space SCF for the lowest state of one (N_alpha, N_beta) determinant sector, over real spatial orbitals partitioned into doubly occupied core (optionally with a frozen part that is never rotated), active and virtual. Two-step and second order in the orbitals. Each macro-iteration transforms all nmo^4 two-electron integrals to the current orbitals, folds the core into the active Hamiltonian, solves it exactly with the configuration solver Settings::ci names (casci: the dense determinant solver by default, at most 4096 determinants; with Solver::Auto the direct string-driven Davidson solver above that, or with Solver::Direct at any size, the densities and <S^2> then contracted from the same string tables), contracts the spin-summed active one- and two-particle densities from the CI vector, extends them over the closed core, and forms the generalised Fock matrix and the orbital gradient 2(F_pa - F_ap) over the non-redundant rotations (core-active, core-virtual, active-virtual; rotations inside a subspace are redundant for a complete active space and are not parameters). The step is the minimiser of the quadratic model with the exact orbital Hessian at fixed densities inside a trust sphere, the Hessian in one of two forms (Settings::hessian): stored - built over every rotation with its o^2 n^2 intermediate and diagonalised, the default here - or applied - never formed, its products with vectors contracted from one-index-transformed integrals, A_x[m,k,y] = sum_z (xm|kz) K_zy and B_x[m,k,y] = sum_z (xz|mk) K_zy, and the step solved over a Krylov subspace (Davidson for the lowest eigenpair from the normalised gradient, a fixed pseudo-random vector and the unit vectors of the four smallest diagonal elements, extended by diagonally preconditioned residuals; the trust-region subproblem solved on the projected Hessian by the stored form's own rules; the shifted Newton residual checked in the full space to 1e-8 of the gradient norm; the basis collapsed onto the gradient, the eight lowest Ritz vectors and the current step at 40 vectors). Either way the step is the Newton step when the Hessian is positive beyond a small floor and the step fits, otherwise a level-shifted step on the sphere, completed along the lowest eigenvector when the Hessian has a negative eigenvalue and the gradient has no component along it. Orbitals are updated as C exp(K) with the matrix exponential of the antisymmetric step. A step that raises the computed energy is discarded and retaken at a quarter of its length; the radius doubles when the model predicted at least three quarters of the actual decrease at the sphere's surface. The coupling between orbital rotations and CI coefficients is not in the Hessian, so convergence is linear. Convergence requires the last energy change, the gradient norm and the absence of a descending orbital-Hessian eigenvalue together. run_state_averaged minimises the weighted average sum_I w_I E_I of the lowest states of the sector whose total spin is the one the sector is high-spin for, S = |N_alpha - N_beta|/2 (casci::lowest_of_spin: the dense eigensolver's vectors walked upward, each level of eigenvalues within 1e-8 Eh having S^2 diagonalised in its span, the vectors with S(S+1) kept), with normalised positive weights (StateAverage). The energy is linear in the densities, so the gradient and fixed-density Hessian are the formulas above with the weighted one- and two-particle densities. Because re-solving the states lowers the energy along any rotation, the fixed-density Hessian bounds the relaxed one from above; every point the model accepts in a state average is therefore checked: the lowest eigenpair of the relaxed Hessian is found by a Davidson iteration (three unit-vector guesses on the smallest model diagonal elements, up to 16 diagonally preconditioned extensions, residual 1e-3) on central differences of the exact gradient at rotations of 1e-4 rad, and below -1e-4 Eh/rad^2 the iteration steps down that mode (either sign, from the first trust radius halving to 1e-3 until the energy falls) and resumes. The step described so far is Settings::optimizer = Optimizer::FixedDensity, the default, unchanged to the bit. Two other optimisers take the same trust-region step on a better model, with the same acceptance test on the computed energy and the same stopping test on the exact gradient. Optimizer::QuasiNewton adds to the fixed-density Hessian H0 a symmetric rank-one (SR1) estimate of the left-out coupling: each accepted step s from gradient g to g' records the defect d = (g' - g) - H0 s (one extra Hessian-vector product), and the correction is rebuilt from zero over the last 8 pairs by r = d - Delta s, Delta += r r^T/(r^T s), an update skipped when |r^T s| < 1e-6 |r||s| or r is rounding. Pairs are recorded only from steps inside the trust sphere taken on a model without a descending mode; any other step clears the history, as does an escape from a relaxed saddle. A step the corrected model proposes that raises the energy discards the correction and is retaken at the same radius on the fixed-density model. At a stationary candidate the model, and so the curvature tested and reported, is the fixed-density Hessian's. Optimizer::SecondOrder adds the coupling itself, applied to a rotation vector x: the first-order change H' of the active Hamiltonian (the occupied-block integrals with one index rotated at a time, folded over the core); for each state I the response |I'> = -sum_{K != I} |K><K|H'|I>/(E_K - E_I), outside the optimised states by preconditioned conjugate gradients on (H - E_I)|I'> = -Q H'|I> with products of the active Hamiltonian with vectors from the string tables (casci::direct::hamiltonian_product, for both configuration solvers) and the determinant diagonal averaged over each spatial occupation as preconditioner, between two averaged states of different weight explicitly; the symmetrised transition densities by polarisation of the state densities, (1/2)[D(I + I') - D(I - I')]; and the gradient formula evaluated with them, the closed core's own part left out. For states chosen by spin the response operator carries the penalty (S^2 - s(s+1))^2 so that states of another spin lying below are not a negative mode. The Hessian is then that of the energy with the states re-solved; it is applied in the Krylov form only, and the lowest curvature tested and reported is the relaxed energy's, which for a state average replaces the finite-difference check. run_selected optimises the orbitals for the variational state of a selected configuration interaction (qemicore_corr::sci) instead of the complete sector's, in two levels so that the optimiser sees a smooth function. At the current orbitals the determinant space is selected (sci's variational stage, heat-bath or perturbative criterion, by default closed under spin flips), starting from the determinants already held; with that list frozen the macro-iteration above runs to convergence, every evaluation diagonalising the active Hamiltonian in exactly the list (sci::diagonalise_space) and contracting the one- and two-particle densities of that vector (sci::two_particle_density); then the space is selected again at the converged orbitals, and the calculation has converged when that adds no determinant. The spaces are nested and a step is accepted only if the energy does not rise, so the energy never rises from the first selection to the last. The function minimised is E_var: the densities reproduce E_var and not E_var + E_PT2, and the amplitudes are variational in the fixed space, so the generalised-Fock gradient is exact for it. While the list is not the whole sector the rotations between pairs of active orbitals are parameters, appended to the default set, with the same gradient 2(F_pa - F_ap) and the same fixed-density Hessian (the formulas hold for any pair of orbitals); for a whole sector they are left out. The Epstein-Nesbet second-order correction is evaluated once, deterministically, on the converged orbitals and reported beside E_var. The default optimiser and Optimizer::QuasiNewton run unchanged on a frozen list; Optimizer::SecondOrder, state averaging and a sampled second-order tail are refused.",
+    "equations": [
+      {
+        "latex": "E=\\sum_{pq}h_{pq}D_{pq}+\\tfrac12\\sum_{pqrs}(pq|rs)\\,d_{pqrs},\\qquad d_{pqrs}=\\sum_{\\sigma\\tau}\\langle a^\\dagger_{p\\sigma}a^\\dagger_{r\\tau}a_{s\\tau}a_{q\\sigma}\\rangle",
+        "cites": "siegbahn1981"
+      },
+      {
+        "latex": "F_{pq}=\\sum_r D_{pr}h_{qr}+\\sum_{rst}d_{prst}(qr|st),\\qquad \\frac{\\partial E}{\\partial x_{ap}}=2\\,(F_{pa}-F_{ap}),\\qquad C\\to C\\,e^{K},\\ K_{ap}=x_{ap}=-K_{pa}",
+        "cites": "siegbahn1981"
+      },
+      {
+        "latex": "\\frac{\\partial^2E}{\\partial x_{ap}\\partial x_{br}}=(1-P_{pa})(1-P_{rb})\\left[2D_{pr}h_{ab}-(F_{pr}+F_{rp})\\delta_{ab}+2Y_{parb}\\right],\\quad Y_{pqrs}=\\sum_{mn}\\left[(d_{pmrn}+d_{pmnr})(qm|ns)+d_{prmn}(qs|mn)\\right]",
+        "cites": "helgaker2000"
+      },
+      {
+        "latex": "(Hx)_{ap}=M_{pa}-M_{ap},\\quad M_{wx}=2\\sum_{y}D_{wy}(hK)_{xy}+2\\sum_{yz}Y_{wxyz}K_{zy}+\\big((F+F^{T})K\\big)_{wx},\\quad K_{ap}=x_{ap}=-K_{pa}",
+        "cites": "helgaker2000"
+      },
+      {
+        "latex": "E_{\\mathrm{SA}}=\\sum_I w_I E_I,\\quad \\sum_I w_I=1,\\quad D=\\sum_I w_I D^{(I)},\\ d=\\sum_I w_I d^{(I)},\\qquad H_{\\mathrm{relaxed}}\\,v\\approx |v|\\,\\frac{g(e^{hK(\\hat v)})-g(e^{-hK(\\hat v)})}{2h}",
+        "cites": "werner1981"
+      },
+      {
+        "latex": "\\frac{\\partial^2 E}{\\partial x\\,\\partial x'}=\\sum_I w_I\\Big[\\langle I|H^{xx'}|I\\rangle+2\\langle I|H^{x}|I'(x')\\rangle\\Big],\\qquad |I'(x')\\rangle=-\\sum_{K\\neq I}|K\\rangle\\frac{\\langle K|H^{x'}|I\\rangle}{E_K-E_I}",
+        "cites": "werner1981"
+      },
+      {
+        "latex": "d_k=(g_{k+1}-g_k)-H_0^{(k)}s_k,\\qquad r=d_k-\\Delta s_k,\\qquad \\Delta\\leftarrow\\Delta+\\frac{r\\,r^{T}}{r^{T}s_k},\\qquad B=H_0+\\Delta",
+        "cites": "conn1991"
+      }
+    ],
+    "equation_source": "The energy, generalised Fock matrix and gradient are the standard second-order MCSCF expressions (Siegbahn, Almlof, Heiberg and Roos 1981, for a complete active space); the Hessian is written for a general density over the occupied orbitals in the form given by Helgaker, Jorgensen and Olsen. Neither is trusted as transcribed: the unit test in casscf/orbital.rs differentiates a brute-force integral-transformed energy numerically for random densities and compares gradient and Hessian element by element, and tests/casscf_exact.rs compares the gradient with finite differences of the CASCI energy. No external code or table is incorporated. The Hessian-vector product is the Hessian's row summed against the antisymmetric generator of the vector, derived here from the stored expression; casscf/orbital.rs tests it against the stored Hessian times a vector and column by column (1e-12 relative), and against Richardson-extrapolated central differences of the analytic gradient at rotated orbitals carried back to the parameters through the derivative of the matrix exponential (4e-9 of a Hessian of norm 27). The state average is the weighted energy of Werner and Meyer 1981; its gradient and fixed-density Hessian are the expressions above with weighted densities, which tests/casscf_state_average.rs checks against central differences of the weighted CASCI energies (closed shell, high spin, odd electron), and the relaxed Hessian's lowest eigenvalue against the full finite-difference Hessian over every rotation (1e-5). The coupled second derivative is second-order perturbation theory of the eigenvalues E_I(x) written with the first-order states, as in the quadratically convergent MCSCF of Werner and Meyer; it is checked here against central differences of the exact gradient, not against a transcription. The secant correction is the SR1 update of Conn, Gould and Toint applied to the defect of the fixed-density Hessian instead of to the whole Hessian."
+  },
+  "citations": [
+    {
+      "key": "siegbahn1981",
+      "reference": "P. E. M. Siegbahn, J. Almlof, A. Heiberg and B. O. Roos, \"The complete active space SCF (CASSCF) method in a Newton-Raphson formulation with application to the HNO molecule\", J. Chem. Phys. 74, 2384 (1981).",
+      "covers": "The CASSCF model and its second-order (Newton-Raphson) orbital optimisation: energy functional of the densities, generalised Fock matrix, orbital gradient."
+    },
+    {
+      "key": "roos1980",
+      "reference": "B. O. Roos, P. R. Taylor and P. E. M. Siegbahn, \"A complete active space SCF method (CASSCF) using a density matrix formulated super-CI approach\", Chem. Phys. 48, 157 (1980).",
+      "covers": "The complete-active-space wavefunction: a full CI among active orbitals over a closed core, and the redundancy of rotations inside each subspace."
+    },
+    {
+      "key": "helgaker2000",
+      "reference": "T. Helgaker, P. Jorgensen and J. Olsen, \"Molecular Electronic-Structure Theory\", Wiley, 2000.",
+      "covers": "The orbital-rotation gradient and Hessian of an energy that is a functional of general one- and two-particle densities, in the exponential parametrisation used here (chapters 10 and 12)."
+    },
+    {
+      "key": "werner1981",
+      "reference": "H.-J. Werner and W. Meyer, \"A quadratically convergent MCSCF method for the simultaneous optimization of several states\", J. Chem. Phys. 74, 5794 (1981).",
+      "covers": "The state-averaged MCSCF energy functional: a weighted sum of state energies optimised in common orbitals."
+    },
+    {
+      "key": "conn1991",
+      "reference": "A. R. Conn, N. I. M. Gould and Ph. L. Toint, \"Convergence of quasi-Newton matrices generated by the symmetric rank one update\", Math. Program. 50, 177-195 (1991).",
+      "covers": "The symmetric rank-one secant update, its skipping rule for a small denominator, and its use with a trust region, where an indefinite approximation is admissible."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "frozen_core",
+      "summary": "How many core orbitals, lowest column of the partition's core list first, stay exactly as supplied: doubly occupied, in the mean field, excluded from every rotation.",
+      "default": "0",
+      "units": "count of spatial orbitals",
+      "allowed_range": "0 to the number of core orbitals; more is refused",
+      "effect": "Freezing removes rotations and gives an energy that is never below the unfrozen one. With a frozen core the energy is bounded below by full CI over the remaining orbitals with the same frozen orbital, which is how the tests bound it.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "frozen_core: 0, // every core orbital is optimised"
+      }
+    },
+    {
+      "name": "energy_tolerance",
+      "summary": "Largest change of the total energy in the last accepted step at convergence.",
+      "default": "1e-9",
+      "units": "Hartree",
+      "allowed_range": "positive and finite; anything else is refused",
+      "effect": "Tighter costs macro-iterations, each a full integral transformation and CI solve. Must hold together with gradient_tolerance.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "energy_tolerance: 1e-9,"
+      }
+    },
+    {
+      "name": "gradient_tolerance",
+      "summary": "Largest Euclidean norm of the orbital gradient over the non-redundant rotations at convergence.",
+      "default": "1e-6",
+      "units": "Hartree per radian",
+      "allowed_range": "positive and finite; anything else is refused",
+      "effect": "The energy error of the returned point is second order in this: about half its square over the lowest orbital curvature. Tighter costs iterations at the linear rate of the method.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "gradient_tolerance: 1e-6,"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Macro-iterations (evaluations at accepted orbitals) allowed before the calculation is an error carrying its history.",
+      "default": "60",
+      "units": "count",
+      "allowed_range": "at least 1; 0 is refused",
+      "effect": "Raising it only matters for slowly converging cases; an unconverged energy is never returned.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "max_iterations: 60,"
+      }
+    },
+    {
+      "name": "trust_radius",
+      "summary": "Radius of the first trust sphere, the Euclidean norm of the rotation angles of one step.",
+      "default": "0.3",
+      "units": "radians",
+      "allowed_range": "positive, finite and not above max_trust_radius",
+      "effect": "A larger first radius reaches the quadratic region in fewer iterations when the start is good and costs rejected steps when it is not; it does not change the converged result.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "trust_radius: 0.3,"
+      }
+    },
+    {
+      "name": "max_trust_radius",
+      "summary": "Largest radius the sphere may grow to.",
+      "default": "1.0",
+      "units": "radians",
+      "allowed_range": "positive and finite",
+      "effect": "Bounds how far one step may move the orbitals however well the model has been predicting.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "max_trust_radius: 1.0,"
+      }
+    },
+    {
+      "name": "hessian",
+      "summary": "Whether the orbital Hessian is stored and diagonalised or applied to vectors in a Krylov subspace (OrbitalHessian::Stored, ::Applied); Automatic is stored in this module and applied in casscf::factorized.",
+      "default": "Automatic",
+      "units": "choice",
+      "allowed_range": "Automatic, Stored or Applied",
+      "effect": "Applied removes the o^2 n^2 intermediate, the four r^2 arrays and the MAX_ROTATIONS ceiling; memory is then linear in the rotation count. Converged energies agree with the stored form to 3e-13 Eh on the same number of macro-iterations in the tests; each macro-iteration costs a few tens of Hessian-vector products.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "hessian: OrbitalHessian::Automatic, // stored in run, applied in factorized::run"
+      }
+    },
+    {
+      "name": "MAX_ORBITALS",
+      "summary": "Largest number of molecular orbitals the dense form accepts.",
+      "default": "128",
+      "units": "count of spatial orbitals",
+      "allowed_range": "fixed",
+      "effect": "Above it the calculation is refused by name; memory admission usually refuses first.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "pub const MAX_ORBITALS: usize = 128;"
+      }
+    },
+    {
+      "name": "MAX_ROTATIONS",
+      "summary": "Largest number of non-redundant orbital rotations the stored Hessian accepts: its dimension.",
+      "default": "2048",
+      "units": "count",
+      "allowed_range": "fixed",
+      "effect": "Above it a stored-Hessian calculation is refused, naming the applied form; the applied form has no rotation ceiling of its own.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "pub const MAX_ROTATIONS: usize = 2048;"
+      }
+    },
+    {
+      "name": "ORTHONORMALITY_TOLERANCE",
+      "summary": "Largest deviation of C^T S C from the identity accepted for the starting orbitals and after every step.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Starting orbitals outside it are refused as invalid input; orbitals drifting outside it during the run are a numeric error.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "pub const ORTHONORMALITY_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "NEGATIVE_CURVATURE",
+      "summary": "An orbital-Hessian eigenvalue below the negative of this is a descending direction: the point is not accepted as converged and the step follows that mode.",
+      "default": "1e-6",
+      "units": "Hartree per radian squared",
+      "allowed_range": "fixed",
+      "effect": "Decides whether a stationary point is returned or left; a redundant rotation with curvature at rounding level is not mistaken for a saddle.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "pub const NEGATIVE_CURVATURE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "DENSITY_ENERGY_TOLERANCE",
+      "summary": "Largest relative disagreement tolerated between the energy recomputed from the densities and the CI eigenvalue, checked at every evaluation.",
+      "default": "1e-9",
+      "units": "relative to max(1, |E|)",
+      "allowed_range": "fixed",
+      "effect": "A larger gap means the densities do not belong to the Hamiltonian and stops the run with a numeric error.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "pub const DENSITY_ENERGY_TOLERANCE: f64 = 1e-9;"
+      }
+    },
+    {
+      "name": "CURVATURE_FLOOR",
+      "summary": "Smallest eigenvalue of the level-shifted Hessian a step is solved with; zero shift when the spectrum already starts above it.",
+      "default": "1e-6",
+      "units": "Hartree per radian squared",
+      "allowed_range": "fixed",
+      "effect": "Makes the step along a rotation with zero gradient and zero curvature zero instead of 0/0; biases the Newton step only for modes softer than the floor.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf/orbital.rs",
+        "literal": "pub(super) const CURVATURE_FLOOR: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "MAX_SUBSPACE",
+      "summary": "Basis vectors the applied Hessian's Krylov subspace holds before it is collapsed onto the gradient, the eight lowest Ritz vectors and the current step.",
+      "default": "40",
+      "units": "count of vectors",
+      "allowed_range": "fixed",
+      "effect": "Bounds the applied form's memory at 2 x 40 vectors over the rotations; a smaller subspace collapses more often.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf/krylov.rs",
+        "literal": "pub(super) const MAX_SUBSPACE: usize = 40;"
+      }
+    },
+    {
+      "name": "MAX_PRODUCTS",
+      "summary": "Hessian-vector products allowed at one point before the applied solve is a numeric error.",
+      "default": "2000",
+      "units": "count",
+      "allowed_range": "fixed",
+      "effect": "Refuses rather than returns an unconverged step; the tests use 16 to 33 per macro-iteration.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf/krylov.rs",
+        "literal": "pub(super) const MAX_PRODUCTS: u32 = 2000;"
+      }
+    },
+    {
+      "name": "EIGEN_TOLERANCE",
+      "summary": "Residual of the lowest Ritz pair at which the applied form accepts the lowest curvature.",
+      "default": "1e-8",
+      "units": "relative to max(1, max |diag H|)",
+      "allowed_range": "fixed",
+      "effect": "The reported lowest curvature and the saddle test use this eigenvalue; its error is of order the residual squared over the gap.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf/krylov.rs",
+        "literal": "pub(super) const EIGEN_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "STEP_TOLERANCE",
+      "summary": "Residual of the shifted Newton system at which the applied form accepts a step, floored at 1e-13 max(1, max |diag H|).",
+      "default": "1e-8",
+      "units": "relative to the gradient norm",
+      "allowed_range": "fixed",
+      "effect": "The step equals the stored form's to this; the macro-iterations take the same path.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf/krylov.rs",
+        "literal": "pub(super) const STEP_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "weights (StateAverage)",
+      "summary": "The relative weights of the states of a state average, lowest first; stored divided by their sum. Absent a list, StateAverage::equal gives every state 1.0 before normalising.",
+      "default": "1.0",
+      "units": "dimensionless",
+      "allowed_range": "1 to MAX_STATES positive finite weights; zero, negative and non-finite weights are refused",
+      "effect": "Each weight scales its state's densities in the gradient and Hessian. [1, 1] and [0.5, 0.5] are bitwise one average. With one weight the result is the lowest state of the sector's own spin, which run() (the lowest state whatever its spin) need not be.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "Self::new(&vec![1.0; states])"
+      }
+    },
+    {
+      "name": "MAX_STATES",
+      "summary": "Largest number of states a StateAverage holds.",
+      "default": "64",
+      "units": "count",
+      "allowed_range": "fixed",
+      "effect": "A ceiling on the request, not the machine: the states' vectors and densities are priced by state_averaged_workspace_bytes.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "pub const MAX_STATES: usize = 64;"
+      }
+    },
+    {
+      "name": "RELAXED_NEGATIVE_CURVATURE",
+      "summary": "Relaxed-Hessian eigenvalue below which a state average's converged point is a saddle to leave.",
+      "default": "1e-4",
+      "units": "Hartree per radian squared",
+      "allowed_range": "fixed",
+      "effect": "Well above the central difference's error (gradient tolerance over the 1e-4 rad step, plus the step squared times the third derivative). A curvature between -1e-4 and 0 is returned as found, and recorded.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf/relaxed.rs",
+        "literal": "pub const RELAXED_NEGATIVE_CURVATURE: f64 = 1e-4;"
+      }
+    },
+    {
+      "name": "ci",
+      "summary": "The configuration solver inside every evaluation (casci::Solver).",
+      "default": "Dense",
+      "units": "none",
+      "allowed_range": "Auto | Dense | Direct",
+      "effect": "Dense (the library default): the sector matrix, at most 4096 determinants, the results this module always gave. Auto (the default of a job, method.multireference.ci_solver): the dense solver up to 4096 determinants, bitwise those results, and the direct solver above. Direct forces the string-driven solver, whose states agree with the dense ones to its convergence (residual 1e-10).",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "ci: casci::Solver::Dense,           // the reference solver, with its ceiling"
+      }
+    },
+    {
+      "name": "optimizer",
+      "summary": "How a macro-iteration chooses its orbital step (casscf::Optimizer).",
+      "default": "FixedDensity",
+      "units": "none",
+      "allowed_range": "FixedDensity | QuasiNewton | SecondOrder (method.multireference.optimizer: default | quasi-newton | second-order)",
+      "effect": "FixedDensity: the Newton step on the fixed-density Hessian, linear convergence, the results this module always gave. QuasiNewton: that Hessian plus an SR1 estimate of the orbital-CI coupling from the exact gradients of the steps taken; a third of the default's macro-iterations where the coupling is large (open shell, state average), about the same where it is small. SecondOrder: the coupling itself, applied; quadratic convergence in the tail, each Hessian-vector product then costing one conjugate-gradient response solve per state. All three reach the same stationary point to the tolerances; the path, the iteration count and the last digits differ.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "optimizer: Optimizer::FixedDensity, // the iteration this module always ran"
+      }
+    },
+    {
+      "name": "HISTORY (secant)",
+      "summary": "Accepted steps whose secant pairs the quasi-Newton correction is built from.",
+      "default": "8",
+      "units": "count",
+      "allowed_range": "fixed",
+      "effect": "Bounds the rank of the correction and its memory, 3 x 8 + 3 vectors over the rotations. The oldest pair is dropped.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf/secant.rs",
+        "literal": "pub(super) const HISTORY: usize = 8;"
+      }
+    },
+    {
+      "name": "SKIP (secant)",
+      "summary": "Smallest |r^T s| relative to |r||s| at which an SR1 update is made.",
+      "default": "1e-6",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Below it the update's denominator is rounding and the pair adds nothing to the correction.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf/secant.rs",
+        "literal": "const SKIP: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "SECANT_INTERIOR",
+      "summary": "Fraction of the trust radius below which a step counts as inside the sphere; the quasi-Newton optimiser records pairs from such steps only, and only from a model without a descending mode.",
+      "default": "0.99",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "A step on the sphere or on an indefinite model clears the history: the energy is not yet quadratic along it.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "const SECANT_INTERIOR: f64 = 0.99;"
+      }
+    },
+    {
+      "name": "RESIDUAL_TOLERANCE (coupled)",
+      "summary": "Residual of a first-order response equation of the second-order optimiser at which it is accepted, relative to its right-hand side.",
+      "default": "1e-11",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Sets how symmetric the applied coupled Hessian is; the Krylov solver's own tolerances (1e-8) sit above it.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf/coupled.rs",
+        "literal": "pub(super) const RESIDUAL_TOLERANCE: f64 = 1e-11;"
+      }
+    },
+    {
+      "name": "MAX_ITERATIONS (coupled)",
+      "summary": "Conjugate-gradient iterations allowed for one response equation.",
+      "default": "400",
+      "units": "count",
+      "allowed_range": "fixed",
+      "effect": "Exceeding it, or meeting a direction of non-positive curvature, is a NUMERIC error naming the singular response; no step is taken on an unsolved product.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf/coupled.rs",
+        "literal": "pub(super) const MAX_ITERATIONS: u32 = 400;"
+      }
+    },
+    {
+      "name": "SPIN_PENALTY (coupled)",
+      "summary": "Weight of (S^2 - s(s+1))^2 in the operator a response of spin-selected states (a state average) is solved with.",
+      "default": "1.0",
+      "units": "Hartree",
+      "allowed_range": "fixed",
+      "effect": "Zero on the spin of the states, so the response is unchanged; at least 4 Eh on any other spin, which lifts lower states of another multiplicity above the ones solved for. Without it rounding along those negative modes was amplified to 1e-10 of the right-hand side in twenty iterations and the solve broke down.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf/coupled.rs",
+        "literal": "pub(super) const SPIN_PENALTY: f64 = 1.0;"
+      }
+    },
+    {
+      "name": "Selection::max_selections",
+      "summary": "Determinant spaces a run_selected may optimise on, the first included, before the space is declared not to have settled.",
+      "default": "20",
+      "units": "count of determinant spaces",
+      "allowed_range": "at least 1; zero is refused",
+      "effect": "Each space is the previous one enlarged, so the count is bounded by the growth of the space; a run whose space is still growing at the limit is a NUMERIC error carrying every space, not an energy.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf/selected.rs",
+        "literal": "max_selections: 20,"
+      }
+    },
+    {
+      "name": "Selection::perturbative",
+      "summary": "Whether the Epstein-Nesbet second-order correction of the final selected state is evaluated on the converged orbitals.",
+      "default": "true",
+      "units": "none",
+      "allowed_range": "true | false",
+      "effect": "The correction never enters the function optimised. Evaluated, its magnitude is the budget's selection term; not evaluated, the selection error is listed as omitted. The energies and orbitals are the same bits either way.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf/selected.rs",
+        "literal": "perturbative: true,"
+      }
+    },
+    {
+      "name": "Selection::options.spin_closure",
+      "summary": "Close every selected space of a run_selected under spin flips (sci::Options::spin_closure).",
+      "default": "true",
+      "units": "none",
+      "allowed_range": "true | false",
+      "effect": "On, which is this route's default and not sci::run's, the state the orbitals are optimised for is a spin eigenfunction to the accuracy of the diagonalisation. The optimiser does not need it - the densities are spin-summed - and off is accepted, with a state of mixed spin reported through <S^2>.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf/selected.rs",
+        "literal": "spin_closure: true, // a spin-pure state for the orbitals"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units. Energies and tolerances in Hartree; rotation angles in radians; the gradient in Hartree per radian.",
+    "signs": "Chemists' notation (pq|rs), flat arrays indexed ((p*n+q)*n+r)*n+s. Rotating the pair (a, p) by x replaces column p by cos x p + sin x a and column a by cos x a - sin x p; the reported gradient is dE/dx for that rotation. Total energy is electronic plus the caller's nuclear repulsion, added once.",
+    "orbital_phase_and_ordering": "The partition names columns of the coefficient matrix: listed core orbitals are doubly occupied, listed active orbitals hold the sector's electrons, every other column is virtual. Returned orbitals keep the caller's column positions. Determinants use the casci convention: bit 2t is active orbital t with alpha spin, 2t+1 with beta. The energy is invariant to rotations inside each subspace and the returned orbitals are not canonicalised in any of them. Natural orbitals are eigenvectors of the spin-summed active density by descending occupation, phase-fixed by the workspace convention; the wavefunction and densities are expressed in the optimised active orbitals, not in the natural ones.",
+    "normalization": "Orbitals orthonormal in the supplied overlap to 1e-8, checked at the start and after every step. CI vector normalised by the eigensolver. Spin-summed densities: the one-particle density has trace N_active, the two-particle density Gamma[t,u,v,w] = sum over spins of <a+_t a+_v a_w a_u> has sum_v Gamma[t,u,v,v] = (N_active - 1) D[t,u].",
+    "frozen_core": "Optional, off by default. Frozen orbitals are doubly occupied and enter the core energy and the mean field exactly like the rest of the core; they differ only in carrying no rotation, so the returned frozen columns are the supplied ones bit for bit."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "Numeric: a symmetric interval of the energy tolerance plus half the squared gradient norm over the lowest orbital curvature, ConfidenceBasis::Heuristic. The correlation outside the active space is not estimated: it is listed in Budget::omitted, so the budget has no numerical total until a perturbative correction or an active-space probe supplies that term."
+  },
+  "validity": {
+    "domain": [
+      "Real orthonormal starting orbitals with the exact dense two-electron integrals of the same Hamiltonian, up to 128 orbitals (and 2048 rotations with the stored Hessian), and an active sector of at most 4096 determinants on the dense configuration solver, which is this module's default; with Settings::ci = Auto or Direct the direct solver runs above that, bounded by the memory casci::direct::workspace_bytes admits.",
+      "Any (N_alpha, N_beta) sector, equal or unequal, even or odd: the densities are spin-summed and the orbitals spatial, so high-spin and open-shell sectors are covered by the same equations.",
+      "run_selected: one state of one sector on dense integrals, an active space of at most 32 orbitals whose selected space stays within sci::Settings::max_determinants (at most 2^18); the complete sector's dimension is not a limit. Admission is by selected_workspace_bytes: the arrays above without the determinant matrix, sci::workspace_bytes_with for the selection's ceilings, m^4 doubles for the two-particle density and the determinant lists."
+    ],
+    "limitations": [
+      "run() optimises one state of one sector; run_state_averaged() a weighted average of the lowest states of the sector's own spin. No state-specific excited state (one state other than the lowest of its spin), no dynamic weighting, no state averaging across sectors or spins.",
+      "run(): the state is the lowest eigenvector of the sector whatever its total spin; nothing selects or holds a multiplicity, <S^2> is reported, and if the lowest state changes character between macro-iterations the optimisation follows the energy. run_state_averaged() takes the states of spin S = M_S only, and follows the energies of that spin.",
+      "A degenerate lowest eigenvalue does not define a unique density in run(); the result then depends on the eigensolver's choice within the degenerate space. run_state_averaged() refuses an average whose last state falls inside a level (within 1e-8 Eh) holding more states of that spin, at the evaluation where it happens.",
+      "Linear convergence: the Hessian has no orbital-CI coupling. Observed contraction of the gradient norm per macro-iteration in the tail: 0.07 to 0.41 in the test systems.",
+      "Convergence certifies a stationary point with no descending orbital direction at fixed densities. For run() an instability that needs CI coefficients to move with the orbitals is not detected. For run_state_averaged() it is checked by the relaxed Hessian's lowest eigenpair at every accepted point and left when below -1e-4 Eh/rad^2; the check is a finite-difference Davidson iteration, which finds the lowest eigenvalue of its subspace, not a proof that none lower exists. Neither searches for a lower solution elsewhere: an average can have several minima (water 6-31G (4,4), three singlets: three, at -75.75838, -75.75770 and -75.76262 Eh), and which one is reached depends on the start.",
+      "Dense storage: two nmo^4 integral arrays and a full transformation every macro-iteration; no density fitting (casscf::factorized has it). The direct configuration solver lifts the determinant ceiling only: every macro-iteration solves it from its fixed start vectors, with no warm start, and the perturbation theories built on a CASSCF result (mrpt, nevpt2, dyall) still hold their sectors to 4096 determinants. The stored Hessian is the default here; the applied form is a setting.",
+      "No analytic nuclear gradients, no symmetry adaptation, no automatic active-space choice (see qemicore_corr::active).",
+      "Integral symmetry: the solver needs the eight permutation images of an integral equal to 1e-12 of the largest, and the transformation leaves about 2e-16 max|C|^4 (2e-10 for N2/aug-cc-pVDZ). The active block is measured at every evaluation and, only when the solver would refuse it, all nmo^4 integrals are replaced by the mean of their images, provided the AO integrals are symmetric and every difference is within the derived rounding bound of the transformation (qemicore_corr::ao2mo::symmetry); the returned all-orbital integrals are settled the same way. A run whose active block passes is bit for bit what it was without the check. The result records the defect, whether either array was symmetrised, and whether the solver's own integrals were. An asymmetry beyond the bound is not touched and is refused by casci, by name.",
+      "The applied Hessian finds its lowest eigenvalue by a Krylov iteration from a start with a component along every direction; like any such solver it could converge to a higher eigenvalue if that component were lost to rounding, which is the one way it can disagree with the stored form about a saddle. At a symmetric saddle the two forms may leave along opposite signs of the descending mode, which the eigenvector phase decides in either form.",
+      "State averaging runs on both forms of the integrals: casscf::factorized::run_state_averaged shares the solver and the relaxed check. mrpt::run refuses a state-averaged result; mrpt::run_states corrects each of its states on its own (no multi-state perturbation theory).",
+      "A state average's convergence is linear with a slower tail than one state's (gradient contraction about 0.8 per macro-iteration on water 6-31G (4,4), two singlets), because the coefficient response left out of the Hessian is larger; the default max_iterations may not suffice at tight tolerances. Each relaxed check costs two evaluations per Davidson vector (26 for the three-singlet water average).",
+      "Optimizer::QuasiNewton and Optimizer::SecondOrder are opt-in: the default iteration is linear. The quasi-Newton correction is an estimate (the two gradients of a pair are in the orbitals of their own points, and the model Hessian is the one at the point the step left); nothing rests on it, since a step is accepted on the computed energy and the stopping test is the default's, but its gain is not guaranteed: measured from 12 to 8 (LiH), 13 to 11 and 15 to 11 (water closed-shell), 43 to 13 (water triplet) and 41 to 14 (two-singlet average) macro-iterations.",
+      "Optimizer::SecondOrder solves one response equation per state for every Hessian-vector product, and the Krylov step makes 10 to 40 products per macro-iteration, each product of the active Hamiltonian with a vector rebuilding its string tables: measured 229 to 9308 such products per calculation in the test systems, and 4 to 8 times the default's wall time on them, where the integral transformation is negligible. It is the slower optimiser on every small case measured; what it buys is the relaxed curvature at the returned point and second-order convergence where each evaluation is expensive. A response that is singular (a degenerate level just outside the optimised states) is a NUMERIC error, not a regularised step. Refused with OrbitalHessian::Stored.",
+      "With Optimizer::SecondOrder the point returned for one state is a minimum of the energy with the state re-solved, which the default does not test for run(); from a start where the default stops at a saddle of the relaxed energy the two return different points, the second-order one lower. No such case occurred in the test systems for one state.",
+      "run_selected minimises E_var of a selected space, which is an upper bound to the CASSCF energy and equals it only when the space holds every determinant the state is coupled to. The final space is the one reached by enlarging the first: it satisfies the selection criterion at the final orbitals and holds determinants selected at earlier ones, so it is not the space a selection from one determinant at the final orbitals would build. A selected wavefunction is not invariant to active-active rotations and such calculations are known to have several local minima (Levine et al. 2020 report two selected-CI SCF methods disagreeing on a ground state); nothing here searches for a lower one, and no relaxed-curvature check is made on this route.",
+      "run_selected: the fixed-density Hessian leaves out the response of the amplitudes, which is most of the curvature along active-active rotations of a nearly complete space, so those rotations converge linearly. Measured on H2O/6-31G CAS(4,4) at eps1 = 1e-2 (12 of 36 determinants): 22 macro-iterations with the default optimiser, 18 with the quasi-Newton one, to the same energy. No larger case has been run. Each space costs its own optimisation, Settings::max_iterations bounds the macro-iterations on each space and not their sum, and every selection after the first is one more variational stage of selected CI.",
+      "run_selected exists for dense integrals only; casscf::factorized has no selected route. Settings::ci is not read by it. Its wavefunction is a SparseWavefunction, not a casci::Reference: NEVPT2, CASPT2, MC-PDFT and the other consumers of a complete sector do not take it."
+    ],
+    "failure_modes": [
+      "INVALID_INPUT: arrays that disagree in shape, non-finite or asymmetric matrices, non-orthonormal starting orbitals, a partition that repeats, misorders or misnames an orbital, a sector that does not hold the declared active electrons, an electron count the partition does not reproduce, more frozen than core orbitals, settings out of range.",
+      "UNSUPPORTED: more than 128 orbitals, more than 2048 rotations with the stored Hessian, or an active sector above the 4096-determinant ceiling of the dense solver.",
+      "MEM_EXCEEDED when workspace_bytes does not fit the budget; CANCELLED on cancellation, checked every macro-iteration, every trial step and inside the transformation, the CI solve, the Hessian and between Hessian-vector products.",
+      "NUMERIC: no convergence within max_iterations, or no step lowering the energy down to a radius of 1e-7 - both carry the full iteration history in the message - and densities whose energy disagrees with the CI eigenvalue, or orbitals that lose orthonormality; with the applied Hessian, a Krylov solve that stagnates or exceeds MAX_PRODUCTS products at one point.",
+      "NUMERIC (second-order optimiser): a response equation with a direction of non-positive curvature or not converged in 400 conjugate-gradient iterations; a state that is not an eigenvector of the active Hamiltonian to 1e-6. UNSUPPORTED: Optimizer::SecondOrder with OrbitalHessian::Stored.",
+      "run_selected: UNSUPPORTED for a state average, Optimizer::SecondOrder, sci::Options::pt2_tail, more than 32 active orbitals, and a selection that would pass sci::Settings::max_determinants; INVALID_INPUT for max_selections = 0 and settings sci refuses; MEM_EXCEEDED above selected_workspace_bytes; NUMERIC when the space is still growing after max_selections spaces (the message lists every space), when a diagonalisation of a space does not converge, and - with the correction asked for - when an external determinant lies within sci::MINIMUM_DENOMINATOR of E_var."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per macro-iteration: O(nmo nbf^4) for the full integral transformation; O(D^3) for the dense CI eigensolve plus O(D N^2 m^2 log D) for the two-particle density (D determinants, N active electrons, m active orbitals); O(o^4 nmo) for the generalised Fock matrix and O(o^4 nmo^2) for the Hessian intermediate (o = core + active orbitals); O(r^3) for the Jacobi diagonalisation of the r x r stored Hessian; applied instead, O(n^2 o^3 + n o^4 + r n) per Hessian-vector product and no intermediate, a few tens of products per macro-iteration. A rejected step costs one more transformation and CI solve. With the direct configuration solver the O(D^3) eigensolve and the O(D N^2 m^2 log D) density are replaced by Davidson products of O(D k_alpha k_beta) each and a density of O(D (k_alpha + k_beta)^2) (casci card). Optimizer::QuasiNewton adds one Hessian-vector product per accepted step and O(8 r) per model product (O(8 r^2) to add the correction to a stored Hessian). Optimizer::SecondOrder adds, per Hessian-vector product, O(o^4 nmo) for the Hamiltonian's derivative and, per state, one conjugate-gradient solve of some tens of Hamiltonian-vector products of O(D k_alpha k_beta) each (plus two S^2 products of O(D m^2 log D) per iteration for a state average), four density contractions and one generalised Fock build.",
+    "formal_memory": "O(nmo^4): two nmo^4 arrays (current and trial point; the returned all-orbital Hamiltonian replaces the second), two o^4 densities, o^2 nmo^2 and four r^2 for the stored Hessian (applied instead: (2 x 40 + 12) r + 5 x 40^2 + nmo^2 + 4 nmo o + 2 o^4 + 2 t o^3 for t threads), plus the transformation's nmo nbf^3 + nmo^2 nbf^2 intermediates and the CI solver's 8 D^2; the caller's nbf^4 integrals are additional. workspace_bytes states the figure and is admitted before allocation. With the direct configuration solver the 8 D^2 term is casci::direct::workspace_bytes, 8 D (8 roots + 2) bytes of vectors plus string tables (workspace_bytes_with). Beside these (optimizer_workspace_bytes): Optimizer::QuasiNewton holds 3 x 8 + 3 vectors over the rotations and one Hessian-vector product's scratch; Optimizer::SecondOrder holds the applied form's Krylov vectors, eleven vectors over the determinants, 6 (m^4 + m^2) + 3 o^4 + nmo^2 doubles, and the direct solver's workspace for one product (casci::direct::workspace_bytes with one root).",
+    "measured": [
+      "Macro-iterations to the default tolerances from canonical RHF orbitals (debug build, tests/casscf_exact.rs systems): H2/cc-pVDZ CAS(2,2) 8; LiH/STO-3G CAS(2,2) 12, CAS(2,5) 3; H2O/6-31G CAS(4,4) 18, CAS(6,5) 13; N2 at 3.2 bohr/STO-3G CAS(4,4) 3, CAS(6,6) 5. No step was rejected in any of them.",
+      "Tail contraction of the gradient norm per macro-iteration: H2O CAS(4,4) 0.41, H2O CAS(6,5) 0.38, LiH CAS(2,2) 0.35, H2 0.12, N2 CAS(6,6) 0.07: linear, as expected without orbital-CI coupling. No wall-time scaling has been measured.",
+      "Stored against applied Hessian, dense, from the same start (debug build, tests/casscf_applied.rs): H2O/6-31G CAS(4,4) 23 and 23 macro-iterations, energy difference 3.0e-13 Eh, 26.9 Hessian-vector products per macro-iteration for 54 rotations; triplet 41 and 41, 2.8e-14, 28.8; CAS(6,5) frozen 1s 17 and 17, 2.8e-14, 23.5 for 41 rotations; LiH/6-31G CAS(2,2) 26 and 26, 1.2e-14, 20.6 for 26 rotations; stretched N2/STO-3G CAS(4,4) 3 and 3, 1.4e-14, 18.3 for 29 rotations.",
+      "Optimisers from canonical RHF orbitals to the default tolerances (debug build, tests/casscf_optimizer.rs; macro-iterations default / quasi-newton / second-order, then wall seconds): LiH/STO-3G CAS(2,2) 12 / 8 / 7, 0.01 / 0.01 / 0.06; H2O/6-31G CAS(2,2) 13 / 11 / 9, 0.16 / 0.14 / 0.77; CAS(4,4) 15 / 11 / 9, 0.26 / 0.20 / 1.97; CAS(4,4) triplet 43 / 13 / 13, 0.64 / 0.20 / 2.52; CAS(4,4) two singlets 41 / 14 / 8 (57 / 31 / 8 evaluations with the relaxed check), 0.93 / 0.45 / 4.11. Energies agree with the default's within 3e-12 Eh, each accelerated one at or below it. Tail contraction of the default: 0.77 (triplet), 0.79 (average), no rejected step, the trust radius inactive: the left-out coupling, not step control. Second-order tail on the STO-3G average: gradient norms 3.4e-4, 6.3e-6, 2.1e-9, 1.2e-14 (|g'| about 54 |g|^2). Second-order products of the active Hamiltonian with vectors: 229, 758, 3051, 4215, 9308."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/tests/casscf_exact.rs: equals full CI (casci) in one macro-iteration with zero gradient when every orbital is active, from RHF and from scrambled orbitals (H4, LiH); orbital gradient equals central differences of the CASCI energy computed through active::hamiltonian and casci::run for every rotation, closed-shell, high-spin and odd-electron sectors, with and without frozen core; H2/cc-pVDZ CAS(2,2) below fixed-orbital CASCI and stationary by finite differences; invariance to rotations inside core, active and virtual subspaces (H2O/6-31G); variational ordering E_FCI <= E_CASSCF(larger) <= E_CASSCF(smaller) <= E_CASCI <= E_HF (LiH all-electron, BeH2 frozen core); ordering and internal consistency of every returned quantity on H2O/6-31G and stretched N2/STO-3G, including agreement with selected CI at zero threshold on the returned active Hamiltonian; size consistency of two H2 at 100 bohr as CAS(4,4) to 1e-8; H2 dissociation to twice the hydrogen-atom energy of the basis to 1e-7 where RHF is 0.2 Eh above.",
+      "crates/qemicore-corr/tests/casscf_contract.rs: refusals by name for every inconsistent partition, electron count, sector, reference and setting; the determinant ceiling; non-convergence as an error carrying the history; cancellation before and during the run; memory refusal one byte under workspace_bytes and success at exactly that figure; bitwise identity on 1, 2 and 8 threads; restart from converged orbitals in one iteration; column positions preserved for a non-contiguous partition.",
+      "crates/qemicore-corr/tests/integral_symmetry.rs: energies of H2O/STO-3G CAS(4,4) and LiH/aug-cc-pVDZ CAS(2,2) asserted bit for bit against values recorded before the symmetry check existed; H2/aug-cc-pVDZ CAS(2,12), whose transformed integrals fail the solver's check at 1.8e-10, converging between full CI in all eighteen orbitals and its fixed-orbital start, with the full-CI energy of the symmetrised integrals equal to 1e-9 to that of a determinant-space Hamiltonian assembled by independent code from the unsymmetrised ones; an AO integral perturbed by 1e-6 refused by name.",
+      "crates/qemicore-corr/src/casscf/orbital.rs (unit): gradient and Hessian against finite differences of a brute-force transformed energy for random densities; trust-region step closed forms including the saddle-point and redundant-rotation cases.",
+      "crates/qemicore-corr/src/casscf/rdm.rs (unit): the two-particle density reproduces the CI eigenvalue and the one-particle trace for random Hamiltonians in closed- and open-shell sectors, and the closed-form density of a closed-shell determinant.",
+      "crates/qemicore-corr/tests/casscf_applied.rs: the applied Hessian against the stored one from the same start - dense water singlet and triplet, water CAS(6,5) with a frozen core, LiH and stretched N2 to 1e-9 Eh (observed at most 3e-13) on the same number of macro-iterations with the same lowest curvature to 1e-8; factorised N2/cc-pVDZ under a memory limit equal to the applied workspace, below the stored one, where the stored form is refused and the applied one runs to the stored result; the rotation ceiling refusing the stored form only; the same bits on 1, 2 and 8 threads.",
+      "crates/qemicore-corr/src/casscf/orbital.rs and casscf/krylov.rs (unit): the Hessian-vector product and the diagonal against the stored Hessian (1e-12) and against differences of the analytic gradient; the same bits on 1, 3 and 8 threads; cancellation; the Krylov step, predicted change and lowest eigenvalue against the stored eigendecomposition for positive, indefinite, saddle-point and flat-mode Hessians and for 160 rotations with a clustered spectrum that forces collapses; cancellation between products.",
+      "tests/tests/ecp_multireference.rs: casscf_matches_pyscf - on the ECP valence reference (ECP-CASSCF, 2026-10-27; core Hamiltonian = kinetic plus the reference's model attraction, dense valence integrals, effective-ion repulsion; crates/qemicore-workflow/src/ecp/multireference.rs) CASSCF(2,2) of HI at 3.0 Angstrom, HI in its natural (2,2) space, AgH and AVAS-selected AgH, CASSCF(4,4) of H2Te at 2.6 Angstrom and the ROHF-started CASSCF(3,4) of the SrH doublet (def2-SVP) agree with PySCF 2.13 fed the same basis/ECP numbers (tests/fixtures/ecp-mr) within 1.1e-12 Eh at gradient 1e-9, natural occupations within 1e-6; NaH (LANL2DZ+6-31G) within 1.8e-9 Eh above each code's reference. PySCF's own CASSCF stops near |g| = 2e-6 (central differences of exact CASCI energies) and is polished by exact-CI Newton steps before the comparison; from the SrH ROHF orbitals it stops at a stationary point 12 mEh above the one this code reaches from the same orbitals, and is started from rotated orbitals to reach that one. all_electron_molecules_reproduce_the_all_electron_route: ECP-CASSCF of LiH/def2-SVP equals the all-electron CASSCF within 1.8e-15 Eh.",
+      "crates/qemicore-corr/tests/casscf_state_average.rs: with every orbital active the average is the weighted full-CI energies of the sector's states of its spin, those taken as the sector's spectrum less the next projection's (no S^2 evaluation), from HF and scrambled orbitals; the averaged gradient equals central differences of the weighted CASCI energies (closed-shell two singlets, high-spin triplets, odd-electron doublets); the converged water 6-31G two-singlet average is stationary by central differences, below its value in the HF and state-specific orbitals, with its lowest state above the state-specific CASSCF; one state equals run() where the lowest state has its own spin; [1,1] and [2,2] give bitwise one result; a level-splitting average (two H2 1000 bohr apart) is refused; the relaxed check leaves the saddle the model stops at for three water singlets and its curvature equals the full finite-difference Hessian's lowest eigenvalue to 1e-5. src/casci/roots.rs: lowest_of_spin returns exactly the spin-S states of a degenerate two-fragment model, refuses every count that cuts a level and every count beyond them.",
+      "tests/tests/sa_casscf_jobs.rs: CASSCF and ECP-CASSCF jobs with method.multireference.states against PySCF 2.13 (tests/fixtures/sa-casscf; PySCF's lowest stationary point over the reference orbitals and six rotations, polished below 1e-9): water 6-31G two singlets equal and 3:1 and three singlets, H2Te/def2-SVP three singlets 2:1:1, SrH/def2-SVP its 2-Sigma+ and both 2-Pi components, NaH/LANL2DZ+6-31G two singlets; averages within 2.6e-13 Eh (1.7e-10 above the reference on LANL2DZ), every state within 5.4e-10 Eh, natural occupations within 1e-6.",
+      "crates/qemicore-corr/tests/casscf_direct.rs (2026-11-15): Settings::ci = Direct against Dense from the same start - LiH/STO-3G CAS(2,2), H2O/6-31G CAS(2,2), CAS(4,4), the M_S = 1 CAS(4,4) sector and a two-singlet state average - same macro-iteration counts and energies within 2e-13 Eh (asserted 1e-9), <S^2> and natural occupations equal; Auto bitwise equal to Dense at these sizes.",
+      "crates/qemicore-corr/tests/casscf_optimizer.rs: the quasi-Newton and second-order optimisers reach the default's energy to 1e-9 Eh, its natural occupations and <S^2>, in no more macro-iterations (LiH/STO-3G CAS(2,2); H2O/6-31G CAS(2,2), CAS(4,4), CAS(4,4) triplet, CAS(4,4) two-singlet average, the last two in at most 20 against 43 and 41); the second-order optimiser's lowest curvature equals the lowest eigenvalue of the relaxed Hessian by central differences of the exact gradient over every rotation to 2e-6 for a triplet, an equal-weight and a 2:1 two-singlet average (H2O/STO-3G CAS(4,4)), lies below the default's at the same point, is carried as the relaxed check of an average without a difference taken, and its tail squares the gradient norm; factorised integrals (Cholesky to 1e-12, stored and applied Hessian) and the direct configuration solver give the same energies; cancellation before and during the run, non-convergence as an error with every record, memory admission at workspace_bytes + optimizer_workspace_bytes to the byte, the stored Hessian refused with the second-order optimiser in both integral forms, and bitwise identical energies, orbitals and histories on 1, 2 and 8 threads. Unit tests in casscf/secant.rs (a rank-3 missing part recovered exactly from three pairs, satisfied and null pairs skipped, bounded history) and casscf/coupled.rs (the S^2 product against sci::spin_squared, the occupation-averaged diagonal, the eight-fold symmetrisation).",
+      "crates/qemicore-corr/tests/casscf_selected.rs: run_selected against this crate's own dense CASSCF, selected CI and finite differences (no external reference exists for systems this small; every active space is at most (4e,4o)). With eps1 = 0 the energy equals the dense route's to 1e-8 Eh (measured 2e-15 to 1e-13), the natural occupations to 1e-6, <S^2> to 1e-7 and the active subspace to 1e-5 for LiH/STO-3G CAS(2,2) and H2O/6-31G CAS(2,2), CAS(4,4) and the M_S = 1 CAS(4,4), whose symmetry-broken solution is reached as the mirror image of the dense route's. Over eps1 = 1e-1, 3e-2, 1e-2, 3e-3, 1e-3, 1e-4, 0 on H2O/6-31G and N2/STO-3G CAS(4,4) the energy is never below the exact CASSCF energy, never rises as eps1 falls and reaches it; no energy rises along any history; E_PT2 is never positive. The gradient of the frozen-list energy - every active-active pair and a sample of the others - equals central differences at the Hartree-Fock orbitals to 1e-6 (measured 7e-9, with active-active elements up to 2e-2), and at convergence every element is below 1e-6 analytically and every active-active central difference is below 1e-6 (measured 1e-9). The returned space is closed under the criterion at the returned orbitals, E_var and E_PT2 are those of sci::run_with there, the densities contract to E_var and not E_var + E_PT2, <S^2> is zero to 1e-8 under the default spin closure, and the budget carries the selection term or names its omission. The default and quasi-Newton optimisers with the stored and the applied Hessian reach one energy to 1e-8 on one space; spin closure off, the perturbative criterion and a batched correction run; bitwise identity of the energy, orbitals, wavefunction, history and E_PT2 on 1 and 4 threads (stored) and 1 and 3 (applied); refusals by code of a state average, the second-order optimiser, a sampled tail, zero spaces and a ceiling the selection passes; admission refused one byte below selected_workspace_bytes and granted at it with nothing left reserved, and a (16e,16o) space the dense count refuses priced. crates/qemicore-corr/src/casscf/orbital.rs (unit): with the active-active pairs added to the rotations the gradient and every Hessian element with such a pair equal central differences of the brute-force transformed energy for random densities, and the applied Hessian and its diagonal equal the stored one to 1e-12."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set has been run. Validation is against exact identities and full-CI results computed natively; no statistical accuracy claim is made."
+    },
+    "deviations": {
+      "not_yet": "No published CASSCF energy is asserted in the tests: none was available to the author with its geometry and basis to the digits a test needs, so there is no external reference to deviate from yet."
+    }
+  },
+  "reference_deviations": [
+    "Convergence is tested on the energy change, the true orbital-gradient norm and the sign of the lowest orbital-Hessian eigenvalue together; PySCF and most codes test the energy change and gradient only, and would return a symmetric saddle point this code steps away from.",
+    "The Hessian omits the orbital-CI coupling that the full Newton-Raphson method of the cited paper and the default one-step solvers of Molpro, OpenMolcas and PySCF include or approximate; convergence here is linear where theirs is quadratic or superlinear. The applied form is matrix-free like theirs but applies the same fixed-density Hessian, so it changes the memory, not the convergence rate.",
+    "Returned orbitals are not canonicalised and active orbitals are not rotated to natural orbitals; codes that do so return different orbitals spanning the same three subspaces. Natural orbitals are returned separately.",
+    "The state is the lowest of the (N_alpha, N_beta) sector with no spin constraint; determinant-based codes commonly add a spin penalty or use a spin-adapted basis to hold a multiplicity.",
+    "A state average holds the states of the sector's own spin by diagonalising S^2 within each level of the determinant solver's spectrum; PySCF and others add a spin penalty (fix_spin_) or use a spin-adapted basis. The states are the same; the fixture uses PySCF's penalty.",
+    "A state average's converged point is checked against the relaxed Hessian and left when it is a saddle. PySCF's one-step solver carries the coefficient response approximately and does not test the curvature: from the reference orbitals it stops at higher stationary points on water's three-singlet average (-75.75770 Eh, against -75.76262) and on HI at 3.0 A (two singlets), which its rotated starts and qemicore both leave.",
+    "The second-order optimiser is not the simultaneous orbital-CI augmented-Hessian iteration of Werner-Meyer-Knowles or of trust-region augmented-Hessian (TRAH) codes: the configuration block is eliminated exactly for every orbital trial vector (a Schur complement, one response solve per state per product) and the states are re-solved exactly at every accepted point, so the macro-iteration is Newton's method on the relaxed energy. It reaches the same stationary points; it costs more configuration products per macro-iteration than a one-product-per-trial-vector coupled Davidson would."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Each evaluation transforms all integrals, solves the active space with the configuration solver the settings name (dense by default up to its ceiling) and contracts the two-particle density from its vector.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf.rs",
+          "function": "transform",
+          "literal": "let mut g = ao2mo::full(ctx, reference.eri, &coefficients)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf.rs",
+          "function": "solve",
+          "literal": "let state = casci::lowest_with(ctx, active, sector, ci)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf.rs",
+          "function": "solve",
+          "literal": "let gamma = two_particle_density_with(ctx, m, sector, &state, ci)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Convergence needs the stationarity test and the absence of a descending Hessian eigenvalue together; the step is the trust-region minimiser, applied through the matrix exponential, and accepted only if the energy does not rise.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf.rs",
+          "function": "iterate",
+          "literal": "if stationary && !descending {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf.rs",
+          "function": "iterate",
+          "literal": "let (step, predicted) = model.step("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf.rs",
+          "function": "iterate",
+          "literal": "linalg::expm_skew(&orbital::generator(n, rotations, &step))?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf.rs",
+          "function": "iterate",
+          "literal": "if actual <= noise {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf.rs",
+          "function": "iterate",
+          "literal": "radius = 0.25 * length.min(radius);"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The correlation outside the active space is recorded as an omitted budget contribution, not estimated.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf.rs",
+          "function": "convergence_budget",
+          "literal": "budget.omitted.push("
+        }
+      ]
+    },
+    {
+      "field": "conventions.frozen_core",
+      "statement": "Rotations start above the frozen orbitals and never pair two orbitals of one subspace.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/orbital.rs",
+          "function": "rotations",
+          "literal": "for p in self.frozen..self.core {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/orbital.rs",
+          "function": "rotations",
+          "literal": "for a in self.occupied()..self.orbitals {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "At a negative eigenvalue with the shifted step inside the sphere, the step is completed along the lowest eigenvector.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/orbital.rs",
+          "function": "assemble",
+          "literal": "reduced[0] += along;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/orbital.rs",
+          "function": "solve",
+          "literal": "let base = (CURVATURE_FLOOR - self.lowest()).max(0.0);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "With the applied form the model is a Krylov subspace built from Hessian-vector products, whose steps are accepted only when the shifted Newton residual meets its tolerance in the full space; the product is assembled from the occupied rows of M and the Fock term.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf.rs",
+          "function": "at",
+          "literal": "let apply = |x: &[f64]| model_product(ctx, point, problem, secant, coupling, x);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/krylov.rs",
+          "function": "step",
+          "literal": "let converged = norm(&residual) <= tolerance;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/orbital.rs",
+          "function": "hessian_product_with",
+          "literal": "occupied_row(p, a) - backward"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf.rs",
+          "function": "model_product",
+          "literal": "let mut out = point.hessian_product(ctx, &problem.rotations, x)?;"
+        }
+      ]
+    },
+    {
+      "field": "parameters",
+      "statement": "Only the stored form is refused above MAX_ROTATIONS.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf.rs",
+          "function": "run_with",
+          "literal": "check_stored_rotations(problem.rotations.len())?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A state average solves for the lowest states of the sector's own spin and weights their densities.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf.rs",
+          "function": "solve",
+          "literal": "let roots = casci::lowest_of_spin_with(ctx, active, sector, average.states(), ci)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf.rs",
+          "function": "solve",
+          "literal": "electronic += weight * root.reference.energy;"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A state average's accepted point is checked against the relaxed Hessian and left below -RELAXED_NEGATIVE_CURVATURE.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf.rs",
+          "function": "iterate",
+          "literal": "let probe = relaxed::lowest(ctx, &point, n, rotations, evaluate)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf.rs",
+          "function": "iterate",
+          "literal": "if probe.value >= -RELAXED_NEGATIVE_CURVATURE {"
+        }
+      ]
+    },
+    {
+      "field": "parameters",
+      "statement": "The default optimiser adds nothing to the fixed-density model: the secant correction and the coupling enter the model's product only when the optimiser names them.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf.rs",
+          "function": "iterate",
+          "literal": "let mut corrected = accelerate && !stationary && !secant.is_empty();"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf.rs",
+          "function": "iterate",
+          "literal": "let coupling = if second_order && !rotations.is_empty() {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A step proposed by the corrected quasi-Newton model that raises the energy discards the correction and is retaken on the fixed-density model.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf.rs",
+          "function": "iterate",
+          "literal": "*model = Model::at(ctx, &point, problem, stored, None, None)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The coupled product solves each state's response by conjugate gradients on products of the active Hamiltonian with vectors and refuses a direction of non-positive curvature.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/coupled.rs",
+          "function": "solve",
+          "literal": "let mut image = self.apply(ctx, point.active(), &direction)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/coupled.rs",
+          "function": "solve",
+          "literal": "if !(curvature.is_finite() && curvature > 0.0) {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "On the selected route every evaluation inside a space diagonalises exactly the frozen list and contracts that vector's two-particle density; the space changes only between optimisations, and the run ends when a selection at the converged orbitals returns the list it started from.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/selected.rs",
+          "function": "solve_space",
+          "literal": "let found = sci::diagonalise_space(ctx, active, sector, list, settings)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/selected.rs",
+          "function": "solve_space",
+          "literal": "let gamma = sci::two_particle_density(ctx, m, &found.determinants, &found.coefficients)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/selected.rs",
+          "function": "run_selected",
+          "literal": "let next = select(&point.active, &list)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/selected.rs",
+          "function": "run_selected",
+          "literal": "if next == list {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The active-active rotations are parameters only while the selected space is not the whole sector, and they follow the default set.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/selected.rs",
+          "function": "rotations_for",
+          "literal": "let mut rotations = layout.rotations();"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/selected.rs",
+          "function": "rotations_for",
+          "literal": "rotations.extend(active_rotations(layout));"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A state average, the second-order optimiser and a sampled second-order tail are refused on the selected route before anything is computed.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/selected.rs",
+          "function": "check_selection",
+          "literal": "if average.is_some() {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/selected.rs",
+          "function": "check_selection",
+          "literal": "if settings.optimizer == Optimizer::SecondOrder {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/selected.rs",
+          "function": "check_selection",
+          "literal": "if selection.options.pt2_tail.is_some() {"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,299 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Bare Coulomb interactions between Wannier functions",
+    "aliases": [
+      "Hubbard U (bare)",
+      "Hund's J (bare)",
+      "inter-site V",
+      "unscreened Coulomb integrals"
+    ],
+    "module_path": "qemicore_wannier::interactions",
+    "entry_points": [
+      "run()",
+      "run_with()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Each Wannier function is built on the real-space grid of the Born-von Karman supercell by one inverse transform. Densities |w_i|^2 and pair densities w_i* w_j are formed there and transformed to rho(Q) for every reciprocal vector Q of the supercell, which are the q+G of the mesh. An interaction is (1/Omega_sc) sum_{Q != 0} (4 pi/Q^2) rho_a(Q)* rho_b(Q) plus xi rho_a(0)* rho_b(0), where xi is the Madelung constant of the supercell lattice, minus twice the Ewald energy of one unit charge per supercell in a neutralising background. Returned are the density-density matrix U_ij in the home cell (its diagonal is the Hubbard U), the exchange matrix J_ij, and the density-density elements V_ij(R) for the requested shells of lattice vectors, a translated density entering through the phase exp(-iQ.R). `run` returns the bare 1/|r-r'| and applies no screening. The same assembly, given the correction of a screened interaction, returns the statically screened elements: `qemicore_wannier::crpa` supplies it and labels the result, so bare and screened values share every convention; the Q = 0 term is shared too unless the screened interaction carries the limit q -> 0, in which case the correction replaces xi by the Madelung constant of the screened kernel.",
+    "equations": [
+      {
+        "latex": "U_{ij}=\\iint\\frac{|w_i(r)|^2\\,|w_j(r')|^2}{|r-r'|},\\quad J_{ij}=\\iint\\frac{w_i^*(r)w_j(r)\\,w_j^*(r')w_i(r')}{|r-r'|}",
+        "cites": "hubbard1963"
+      },
+      {
+        "latex": "\\iint\\frac{\\rho_a^*\\rho_b}{|r-r'|}\\approx\\frac{1}{\\Omega_{sc}}\\sum_{Q\\neq0}\\frac{4\\pi}{Q^2}\\tilde\\rho_a^*(Q)\\tilde\\rho_b(Q)+\\xi\\,\\tilde\\rho_a^*(0)\\tilde\\rho_b(0)",
+        "cites": "makov1995"
+      },
+      {
+        "latex": "\\Delta\\approx\\frac{2\\pi}{3\\Omega_{sc}}\\big(\\Omega_a+\\Omega_b+d^2\\big)",
+        "cites": "makov1995"
+      }
+    ],
+    "equation_source": "The on-site repulsion as a model parameter: Hubbard (1963). The periodic-image expansion, the Madelung term and the quadrupole term: Makov and Payne (1995), whose energy expansion for one charge is written here for the interaction of two unit charges with second moments Omega_a, Omega_b a distance d apart. Constrained RPA (Aryasetiawan et al. 2004) is what `qemicore_wannier::crpa` adds through this module's assembly."
+  },
+  "citations": [
+    {
+      "key": "hubbard1963",
+      "reference": "J. Hubbard, \"Electron correlations in narrow energy bands\", Proc. R. Soc. Lond. A 276, 238 (1963).",
+      "covers": "The lattice model with nearest-neighbour hopping and an on-site repulsion."
+    },
+    {
+      "key": "makov1995",
+      "reference": "G. Makov and M. C. Payne, \"Periodic boundary conditions in ab initio calculations\", Phys. Rev. B 51, 4014 (1995).",
+      "covers": "The expansion of the energy of a periodically repeated charge in a neutralising background: the Madelung term and the quadrupole term in the inverse cell volume."
+    },
+    {
+      "key": "aryasetiawan2004",
+      "reference": "F. Aryasetiawan, M. Imada, A. Georges, G. Kotliar, S. Biermann and A. I. Lichtenstein, \"Frequency-dependent local interactions and low-energy effective models from electronic structure calculations\", Phys. Rev. B 70, 195104 (2004).",
+      "covers": "The constrained random-phase approximation for the screened interaction of a downfolded model, computed by `qemicore_wannier::crpa` and assembled here."
+    },
+    {
+      "key": "marzari2012",
+      "reference": "N. Marzari, A. A. Mostofi, J. R. Yates, I. Souza and D. Vanderbilt, \"Maximally localized Wannier functions: Theory and applications\", Rev. Mod. Phys. 84, 1419 (2012).",
+      "covers": "Review of the method, its conventions and Wannier interpolation."
+    },
+    {
+      "key": "ismailbeigi2006",
+      "reference": "S. Ismail-Beigi, \"Truncation of periodic image interactions for confined systems\", Phys. Rev. B 73, 233103 (2006).",
+      "covers": "The slab-truncated Coulomb kernel used by `run_with` with `Coulomb::Slab`."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "shells",
+      "summary": "Number of shells of nonzero lattice vectors, by increasing length, for which inter-site elements are computed.",
+      "default": "1",
+      "units": "shells",
+      "allowed_range": "Any; zero computes none.",
+      "effect": "A shell that reaches the boundary of the Wigner-Seitz supercell is refused: a vector there cannot be told from its periodic images.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/interactions.rs",
+        "literal": "shells: 1,"
+      }
+    },
+    {
+      "name": "exchange",
+      "summary": "Whether the exchange elements J_ij are computed, one supercell transform per pair.",
+      "default": "true",
+      "units": "flag",
+      "allowed_range": "true or false.",
+      "effect": "Off saves J(J-1)/2 transforms.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/interactions.rs",
+        "literal": "exchange: true,"
+      }
+    },
+    {
+      "name": "madelung_bound",
+      "summary": "Largest accepted bound on what the Ewald cutoffs omit from the Madelung energy.",
+      "default": "1e-9",
+      "units": "Hartree",
+      "allowed_range": "Fixed.",
+      "effect": "A supercell lattice whose sum cannot be bounded is refused.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/interactions.rs",
+        "literal": "pub const MADELUNG_BOUND: f64 = 1e-9;"
+      }
+    },
+    {
+      "name": "norm_tolerance",
+      "summary": "Largest accepted deviation of a Wannier function's norm on the supercell grid from one.",
+      "default": "1e-6",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "A function that misses it is refused: its density would not be a unit charge.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/interactions.rs",
+        "literal": "pub const NORM_TOLERANCE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "slab_leak",
+      "summary": "Largest accepted fraction f of a Wannier density farther than a quarter of the cell height from its centre along the normal, for the slab-truncated interaction; a density-density element then misses at most (f_a + f_b)/z_c by the truncation.",
+      "default": "1e-2",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "A density that leaks more is refused: use a taller cell.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/interactions.rs",
+        "literal": "pub const SLAB_LEAK: f64 = 1e-2;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: energies in Hartree, lengths in Bohr, wavevectors in inverse Bohr, spreads in Bohr squared. k points are reciprocal fractional coordinates; a mesh of N1 x N2 x N3 holds k = (i/N1, j/N2, l/N3) at index (i N2 + j) N3 + l. Interactions are in Hartree.",
+    "signs": "All density-density elements are positive. J_ij is the self-repulsion of the pair density, so J_ij >= 0, and U_ij >= J_ij and U_ij <= sqrt(U_ii U_jj) follow from the positivity of the kernel; U_ii >= U_ij is observed for equivalent functions, not guaranteed in general.",
+    "orbital_phase_and_ordering": "Matrices are row-major J x J in the order of the Wannier functions; V_ij(R) has function i in the home cell and j in cell R. Results do not depend on the phases of the functions.",
+    "normalization": "rho(0) is the charge: one for a density, zero for a pair density of orthogonal functions. Integrals are without a factor one half.",
+    "frozen_core": "Not applicable in the molecular sense: the states come from norm-conserving pseudopotentials, so only the valence electrons the pseudopotential declares exist here; no orbital is frozen by this module."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "This module applies no screening and emits no screening term; the measured screening terms come from `qemicore_wannier::crpa`. The finite-size term below is typed and placed on the model by `qemicore_wannier::model`, not here.",
+    "estimation": "Beside every density-density element the leading periodic-image excess (2 pi/3 Omega_sc)(Omega_a + Omega_b + d^2) is returned: an estimate, the isotropic term only, exact to this order for a cubic supercell and reproduced to three digits by Gaussian charges. It does not include the change of the Wannier functions themselves with the mesh, which on coarse meshes is larger: silicon's U falls 0.496, 0.466, 0.456 Ha on 2^3, 3^3, 4^3 meshes while the stated excess is 0.007, 0.003, 0.001 Ha. Convergence with the mesh is to be measured by running two meshes. Exchange elements carry no estimate."
+  },
+  "validity": {
+    "domain": [
+      "Any gauge over a Bloch set whose cell grid holds products of two states without aliasing (the plane-wave engine's density grid does) and whose mesh divisions have prime factors 2, 3 and 5 only."
+    ],
+    "limitations": [
+      "`run` returns bare interactions only: values are upper estimates of what a low-energy model should carry. Screened values come from `qemicore_wannier::crpa`, statically; no frequency dependence exists anywhere.",
+      "Only density-density and exchange elements; no general four-index tensor, no pair hopping or correlated hopping.",
+      "The finite-size estimate is isotropic; for a strongly anisotropic supercell, such as a chain in a vacuum box, the transverse image interaction does not shrink with the mesh and is not captured.",
+      "Memory and time grow with the supercell grid: N_k times the cell grid per function; the grid is limited to 2^30 points and, below that, by the memory budget."
+    ],
+    "failure_modes": [
+      "A mesh whose supercell grid has no transform returns UNSUPPORTED; so does a cell grid too coarse for products of two states.",
+      "An inter-site shell on the boundary of the Wigner-Seitz supercell returns INVALID_INPUT naming the vector.",
+      "A Wannier function whose norm on the grid misses one, or a supercell whose Ewald sum cannot be bounded, returns NUMERIC.",
+      "A gauge that does not match the Bloch set returns INVALID_INPUT."
+    ]
+  },
+  "scaling": {
+    "formal_time": "One transform of the supercell grid per function, per density and per exchange pair: O((2J + J^2/2) N_sc log N_sc) with N_sc = N_k N_grid, plus O(J^2 N_shell N_sc) for the kernel sums.",
+    "formal_memory": "O(J N_sc) complex numbers for functions and densities, admitted against the memory budget.",
+    "measured": [
+      "Debug, 2026-10-14: silicon valence functions, 3x3x3 mesh (54^3 grid) with exchange and one shell, 5 s; 4x4x4 mesh (72^3 grid) without exchange, 11 s."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-wannier/tests/coulomb.rs: the Madelung constant of a simple cubic lattice times its side is 2.837297479 to 1e-8 at two sides.",
+      "crates/qemicore-wannier/tests/coulomb.rs: the self-repulsion of a Gaussian charge on cubic boxes of side 8, 10 and 12 Bohr exceeds the closed form sqrt(2 alpha/pi) by the stated leading term 2 pi/(alpha L^3) to within 5 percent (measured: equal to three digits), and the excess falls as L^-3; two different Gaussians a quarter box apart reproduce erf(mu d)/d with the stated excess to 15 percent and are symmetric under exchange of the two to 1e-13.",
+      "crates/qemicore-wannier/tests/coulomb.rs: Wannier functions of a model built from Gaussian orbitals give U within the stated excess of sqrt(2/pi)/sigma on 2^3 and 3^3 meshes, six equal nearest-neighbour V above erf(d/(sigma sqrt 2))/d by about the stated excess, and a refusal of the neighbour shell on the 2^3 mesh.",
+      "crates/qemicore-wannier/tests/silicon.rs: four equal U, symmetric matrices, U >= U' >= J >= 0 for all pairs, twelve nearest-neighbour vectors with every V below U, and U decreasing from the 2^3 to the 3^3 mesh.",
+      "crates/qemicore-wannier/tests/chain.rs: a hydrogen chain gives U between 0.5 and 0.625 Ha (the isolated 1s value is 5/8), V below U, and U decreasing with the mesh by less at each refinement (0.614, 0.602, 0.598 Ha).",
+      "crates/qemicore-wannier/tests/robustness.rs: bitwise identity at 1, 2 and 8 threads; a mesh with a factor of seven, a gauge of another Bloch set, cancellation and a memory limit are refused or reported.",
+      "crates/qemicore-wannier/tests/crpa_limits.rs and crates/qemicore-wannier/tests/crpa_real.rs: the bare elements returned beside a screened interaction equal `run` to the bit, and a screened interaction with a vanishing polarisation equals them to the bit.",
+      "crates/qemicore-wannier/tests/slab.rs: with the slab kernel two modulated Gaussian sheets interact as isolated ones to 1e-10 (the periodic kernel adds their image sum, also to 1e-10); uniform sheets differ by -2 pi A <|z - z'|> to 1e-9; a Gaussian charge's self-repulsion with the two-dimensional Madelung constant is 1/sqrt(pi v) to 2e-6 (measured 1e-10) and a displaced pair matches erf(r/2 sqrt v)/r plus the directly summed in-plane image term to 1e-7; model Gaussian Wannier functions give U = sqrt(2/pi)/sigma to 1e-4 (measured 4e-8, periodic 6e-4 off) and V at 10 Bohr above the point value by the stated quadrupole estimate to 30 percent; a mesh across the vacuum and a tilted third vector are refused; bitwise identity at 1 and 8 threads.",
+      "crates/qemicore-wannier/src/sheet.rs and supergrid.rs (unit): Parry's two-dimensional Madelung sum is independent of the splitting to 1e-12; the two-pass supercell transform equals the single plan bit for bit and is independent of the thread count; grids past 2^30 points or a 2^24-point plane are refused by name."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set is run for this module."
+    },
+    "deviations": [
+      "None recorded against another implementation. Bare values measured at a 5 Ha cutoff: silicon bond-centred functions on a 3^3 mesh, U = 0.466 Ha, U' = 0.265 Ha, J = 0.010 Ha, nearest-cell V = 0.159 Ha."
+    ]
+  },
+  "reference_deviations": [
+    "Codes that compute model interactions (RESPACK, and cRPA implementations in GW codes) return screened values and bare values side by side; so does `qemicore_wannier::crpa`, which returns this module's bare value from the same assembly.",
+    "The Q = 0 term is the Madelung constant of the supercell, with the remaining image error stated; other codes use spherical truncation or auxiliary-function integration of the singularity, which converge differently."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "`run` is the assembly without a correction, labelled bare.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/interactions.rs",
+          "function": "run_with",
+          "literal": "let mut all = assemble_with(ctx, bloch, wannier, controls, &[], false, coulomb)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/interactions.rs",
+          "function": "assemble_with",
+          "literal": "kind: Kind::Bare,"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The interaction kinds are the bare one and the two static screened ones; none is frequency dependent.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-wannier/src/interactions.rs",
+          "literal": "    CrpaStatic,\n    /// The static RPA interaction `W(ω = 0)`: screened by every transition.\n    RpaStatic,\n}"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-wannier/src/interactions.rs",
+          "literal": "Dynamic"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The Q = 0 term is the Madelung constant times the two charges.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/interactions.rs",
+          "function": "energy",
+          "literal": "total.scale(1.0 / self.volume) + (a[0].conj() * b[0]).scale(self.madelung)"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "An inter-site vector on the Wigner-Seitz boundary is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/interactions.rs",
+          "function": "assemble_with",
+          "literal": "if d != 1 {"
+        }
+      ]
+    },
+    {
+      "field": "parameters.norm_tolerance",
+      "statement": "A Wannier function whose grid norm misses one is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/interactions.rs",
+          "function": "assemble_with",
+          "literal": "if norm_defect.is_nan() || norm_defect > NORM_TOLERANCE {"
+        }
+      ]
+    },
+    {
+      "field": "parameters.madelung_bound",
+      "statement": "The Madelung sum is accepted only inside its truncation bound.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/interactions.rs",
+          "function": "madelung",
+          "literal": "Some(b) if b <= MADELUNG_BOUND => Ok(-2.0 * sum.components().total.as_hartree()),"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "With `Coulomb::Slab` the kernel is the slab-truncated one and the Q = 0 term is the two-dimensional Madelung constant of the in-plane supercell lattice.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/interactions.rs",
+          "function": "with_coulomb",
+          "literal": "Some(sheet) => sheet.kernel(q, n[2]),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/interactions.rs",
+          "function": "with_coulomb",
+          "literal": "Some(sheet) => sheet.madelung(ctx)?,"
+        }
+      ]
+    },
+    {
+      "field": "parameters.slab_leak",
+      "statement": "A Wannier density with more than SLAB_LEAK of its weight beyond a quarter of the cell height is refused for the slab-truncated interaction.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/interactions.rs",
+          "function": "assemble_with",
+          "literal": "if leak.is_nan() || leak > SLAB_LEAK {"
+        }
+      ]
+    }
+  ]
+}

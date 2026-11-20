@@ -1,0 +1,56 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native Niggli crystal rebasing",
+    "aliases": ["site-preserving reduced-cell representation"],
+    "module_path": "qemicore_pbc::niggli::crystal",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Reduce the bulk lattice with the native Niggli metric algorithm. Compute the exact integer inverse of its proper unimodular row transformation using cofactors and verify determinant +1. Apply the transpose inverse to each fractional coordinate column in fixed order, retaining the original elements and site order without wrapping. Reconstruct old and new Cartesian positions independently through their lattice maps and refuse any site exceeding the explicit caller tolerance. Retain the reduced crystal, forward/inverse transforms, lattice diagnostics, maximum measured site residual and admitted output storage.",
+    "equations": [
+      {"latex": "A'=A U^T,\\qquad f'=U^{-T}f,\\qquad A'f'=Af", "cites": "niggli_crystal_basis_conventions"}
+    ],
+    "equation_source": "The fractional inverse relation follows directly from preserving Cartesian position under the stated column-basis change. Cofactor inversion, exact-integer range guards and caller-tolerance reconstruction checks are native numerical policies, not a published physical-accuracy bound."
+  },
+  "citations": [
+    {"key": "niggli_crystal_basis_conventions", "reference": "Spglib documentation, Definitions and conventions, transformation of basis vectors and atomic point coordinates. https://spglib.readthedocs.io/en/stable/definition.html", "covers": "Column-basis and inverse fractional-coordinate conventions only. No external code, database, setting convention or runtime is imported."}
+  ],
+  "parameters": [
+    {"name": "inverse_integer_limit", "summary": "Maximum magnitude for exact f64 conversion of integer inverse entries.", "default": "9_007_199_254_740_992", "units": "dimensionless", "allowed_range": "Fixed at 2^53.", "effect": "Refuses an inverse whose integer coefficients are not all guaranteed exactly representable in f64.", "code": {"file": "crates/qemicore-pbc/src/niggli/crystal.rs", "literal": "cofactor[j][i].abs() > 9_007_199_254_740_992"}}
+  ],
+  "conventions": {
+    "units": "Lattice vectors and explicit reconstruction tolerance use typed Length, Bohr internally. Fractional sites and integer basis transforms are dimensionless. Metric tolerance remains separately controlled by Niggli Settings.",
+    "signs": "The exact determinant +1 basis transform preserves input handedness and the Cartesian body frame. No origin shift is applied.",
+    "orbital_phase_and_ordering": "No orbitals are used. Every output site corresponds to the same input index and element; no permutation, merging, wrapping or position averaging occurs.",
+    "normalization": "The output retains the same lattice, volume and motif multiplicity in a reduced basis. Same-index unwrapped Cartesian positions are checked directly, not modulo a lattice image.",
+    "frozen_core": "No electronic charge, spin, Ewald point charge, Hamiltonian or core approximation is computed or transferred."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A crystal representation change supplies no electronic-energy uncertainty term.",
+    "estimation": "Measured maximum same-index Cartesian reconstruction residual and the underlying lattice volume discrepancy are retained. Neither is an outward-rounded enclosure or physical-accuracy certificate."
+  },
+  "validity": {
+    "domain": ["Bulk native crystals within the Niggli lattice domain, with finite input/output fractional magnitudes strictly below 2^52.", "Explicit nonnegative finite site tolerance is required; zero permits exact reconstruction only. Niggli metric tolerance and transformation-work settings retain their independent meanings and have no implicit defaults."],
+    "limitations": ["The private inverse test and all five corrected integration cases pass outside the checkout with empty PATH. The admission fixture exercises storage above the shared reservation threshold, and the independent helper passes after arithmetic-preserving lint repair. Final strict checks remain pending.", "This rebases a motif but does not find primitive translations, detect/assign space groups, select conventional cells or label Wyckoff sites. Native detection and primitive reduction may consume the returned geometry separately.", "No JobSpec integration, external-engine setting compatibility or broad published structure-set validation is claimed.", "Site coordinates remain unwrapped. Equivalent reduced Cartesian bases at metric boundaries are not one universal canonical crystal identity."],
+    "failure_modes": ["Partial periodicity, invalid tolerance, lattice/work refusals, excessive fractional or inverse-integer values, Cartesian reconstruction loss, memory exhaustion and cancellation return typed errors without a partial crystal."]
+  },
+  "scaling": {
+    "formal_time": "Bounded native lattice reduction followed by constant-size exact integer inversion and linear work in the number of sites.",
+    "formal_memory": "Linear retained crystal-site storage goes through the shared reservation policy before lattice reduction; fixed-size integer and coordinate scratch. Storage at or above the shared 1 MiB threshold is charged and owned by the result until drop; smaller buffers are intentionally untracked under the existing workspace policy.",
+    "measured": {"not_yet": "No broad crystallographic performance or physical validation benchmark has been completed."}
+  },
+  "validation": {
+    "tests": ["All five corrected integration cases pass (0.03 s) outside the checkout with empty PATH: unwrapped multi-element sites under shear, handedness and origin shifts; native symmetry/primitive searches on a reduced high-shear BCC cell at unchanged search ceilings; transformed-coordinate/work/zero-tolerance roundoff refusals; 1/2/8-thread identical crystal documents and transforms; and admission/input/cancellation checks. The initial admission assertion incorrectly expected tracking below the shared 1 MiB threshold. The corrected 8192-site fixture verifies exact/short admission and late-error release alongside the small-buffer policy, without changing production memory policy or numerical tolerances.", "The private integer inverse test passes within the 23-case periodic library suite, checking the full inverse matrix, both multiplication orders and nonunimodular/handedness-changing refusals. Integration checks independently reconstruct positions, forward/inverse coordinates, volumes, input immutability and idempotence. Final strict checks remain pending."],
+    "benchmark_sets": {"not_yet": "Only native mathematical lattice/motif fixtures are specified; no external runtime or crystallographic database is used."},
+    "deviations": ["Unwrapped index-preserving sites and explicitly bounded reconstruction replace implicit wrapping or geometry fitting. Partial-periodic cells are refused rather than mixing vacuum and periodic lattice directions."]
+  },
+  "reference_deviations": ["Native exact-integer and existing lattice operations only; no external symmetry runtime, downloaded database, new dependency or script."],
+  "claims": [
+    {"field": "scaling.formal_memory", "statement": "Site storage is admitted before lattice reduction and retained in the result.", "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/niggli/crystal.rs", "function": "run", "literal": "let storage = admit(ctx, crystal.sites().len(), 128)?;"}, {"kind": "within", "file": "crates/qemicore-pbc/src/niggli/crystal.rs", "function": "run", "literal": "_storage: storage"}]},
+    {"field": "conventions.normalization", "statement": "Each Cartesian site reconstruction is checked against the caller tolerance.", "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/niggli/crystal.rs", "function": "run", "literal": "residual > tolerance.as_bohr()"}]}
+  ]
+}

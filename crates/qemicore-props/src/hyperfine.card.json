@@ -1,0 +1,171 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "First-order EPR hyperfine coupling tensors",
+    "aliases": [
+      "hyperfine coupling constants",
+      "Fermi-contact and spin-dipolar hyperfine tensor",
+      "A-tensor"
+    ],
+    "module_path": "qemicore_props::hyperfine",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "The first-order hyperfine tensor A of each requested nucleus in H = S.A.I is an expectation value over the AO spin density P^s = P^alpha - P^beta, so any open-shell reference supplying the two spin densities (UHF, ROHF, UKS) gives it without a response solve. The isotropic Fermi-contact part samples the spin density at the nucleus through the Fermi-contact matrix chi_mu(N) chi_nu(N); the anisotropic part is the traceless principal-value spin-dipolar operator (3 r_k r_l - delta_kl r^2)/r^5 at the nucleus, both from qemicore_ints::magnetic. Both are scaled by K_N = alpha^2 g_e g_N mu_N/(4S) E_h/h with the nuclear g-factor of the chosen isotope (default: the element's most abundant magnetic isotope), the free-electron g-factor magnitude, the nuclear magneton mu_N = mu_B m_e/m_p with mu_B = 1/2 and S = (multiplicity - 1)/2. Results are in MHz, with the spin density at the nucleus in atomic units and the principal values of the total tensor.",
+    "equations": [
+      {
+        "latex": "A_{kl}=K_N\\left[\\frac{8\\pi}{3}\\rho_s(\\mathbf N)\\delta_{kl}+\\sum_{\\mu\\nu}T^N_{kl,\\mu\\nu}P^s_{\\nu\\mu}\\right],\\qquad K_N=\\frac{\\alpha^2 g_e g_N\\mu_N}{4S}\\frac{E_h}{h}",
+        "cites": "sun2018"
+      }
+    ],
+    "equation_source": "The expression and its prefactor are those of PySCF's properties extension, pyscf/prop/hfc/uhf.py make_fcdip (github.com/pyscf/properties, commit 4eee5a43), read for this module: fac = alpha^2/(2S) (g_e/2) E_h/h and nuc_gyro = g_N (m_e/m_p)/2, multiplying the contraction of (nabla nabla 1/r - 1 tr) with the spin density, which is T + (8 pi/3) F. The H atom with rho_s(0) = 1/pi gives 1422.81 MHz with these constants, which a test reproduces to 0.3 % in a fifteen-function even-tempered s basis. The primary hyperfine literature (Fermi; the cited JCP papers in the PySCF module header) was not read for this card and is not cited."
+  },
+  "citations": [
+    {
+      "key": "sun2018",
+      "reference": "Q. Sun et al., \"PySCF: the Python-based simulations of chemistry framework\", WIREs Comput. Mol. Sci. 8, e1340 (2018).",
+      "covers": "The package whose properties extension (pyscf.prop.hfc.uhf make_fcdip) was read for the hyperfine expression, its prefactor and its default isotopes, and which generated the reference fixture."
+    },
+    {
+      "key": "stone2014_moments",
+      "reference": "N. J. Stone, \"Table of Nuclear Magnetic Dipole and Electric Quadrupole Moments\", IAEA INDC(NDS)-0658 (2014), as tabulated in the EasySpin nuclear isotope database distributed with PySCF 2.13 (pyscf/data/nuclear_g_factor.dat).",
+      "covers": "Nuclear spins, g-factors and natural abundances of the stable magnetic isotopes Z <= 36, extracted mechanically from the EasySpin file; the IAEA report itself was not read."
+    },
+    {
+      "key": "codata2018_magnetic",
+      "reference": "CODATA recommended values of the fundamental physical constants: 2018, NIST https://physics.nist.gov/cuu/Constants/ArchiveASCII/allascii_2018.txt.",
+      "covers": "The electron g-factor, the proton-electron mass ratio and the hartree-hertz relationship, read from the NIST 2018 table."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "CONTACT_WEIGHT",
+      "summary": "The coefficient of the spin density at the nucleus in the isotropic coupling.",
+      "default": "8.0 * std::f64::consts::PI / 3.0",
+      "units": "dimensionless",
+      "allowed_range": "Fixed by the Fermi-contact interaction; not a user control.",
+      "effect": "Scales the isotropic Fermi-contact coupling; with the traceless dipolar operator it makes the total tensor's trace three times A_iso.",
+      "code": {
+        "file": "crates/qemicore-props/src/hyperfine.rs",
+        "literal": "pub const CONTACT_WEIGHT: f64 = 8.0 * std::f64::consts::PI / 3.0;"
+      }
+    },
+    {
+      "name": "G_ELECTRON",
+      "summary": "Magnitude of the free-electron g-factor (CODATA 2018), with the electron's negative moment carried by the spin-Hamiltonian sign convention.",
+      "default": "2.002_319_304_362_56",
+      "units": "dimensionless",
+      "allowed_range": "A physical constant; not a user control.",
+      "effect": "Scales every coupling linearly.",
+      "code": {
+        "file": "crates/qemicore-props/src/spectroscopy.rs",
+        "literal": "pub const G_ELECTRON: f64 = 2.002_319_304_362_56;"
+      }
+    },
+    {
+      "name": "PROTON_ELECTRON_MASS_RATIO",
+      "summary": "m_p/m_e (CODATA 2018), which fixes the nuclear magneton in atomic units.",
+      "default": "1_836.152_673_43",
+      "units": "dimensionless",
+      "allowed_range": "A physical constant; not a user control.",
+      "effect": "Scales every coupling inversely.",
+      "code": {
+        "file": "crates/qemicore-props/src/spectroscopy.rs",
+        "literal": "pub const PROTON_ELECTRON_MASS_RATIO: f64 = 1_836.152_673_43;"
+      }
+    },
+    {
+      "name": "HARTREE_MHZ",
+      "summary": "The hartree-hertz relationship E_h/h in MHz (CODATA 2018).",
+      "default": "6.579_683_920_502e9",
+      "units": "MHz per hartree",
+      "allowed_range": "A physical constant; not a user control.",
+      "effect": "Converts the coupling from hartree to MHz.",
+      "code": {
+        "file": "crates/qemicore-props/src/spectroscopy.rs",
+        "literal": "pub const HARTREE_MHZ: f64 = 6.579_683_920_502e9;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Positions in Bohr; couplings in MHz; the spin density at the nucleus in a0^-3. The fine-structure constant is 1/SPEED_OF_LIGHT_AU of qemicore_common::units.",
+    "signs": "H = S.A.I with g_e taken positive, so a positive spin density at a nucleus of positive g_N gives a positive A_iso; a negative g_N (15N, 17O) flips the sign. Dipolar components are symmetric and traceless; rows and columns are x y z of the molecular frame.",
+    "orbital_phase_and_ordering": "Densities in the integral engine's AO order; the per-spin densities are P = sum_occ C C^T without a factor of two. Nuclei are reported in request order.",
+    "normalization": "The spin S is (multiplicity - 1)/2 of the molecule, not derived from the densities, as in PySCF (mol.spin/2).",
+    "frozen_core": "Not applicable: the full spin density is used."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "No term is estimated. The PropertyBudget (unit MHz) names four omissions, so it has no total: basis-set incompleteness at the nucleus (the dominant Fermi-contact error, usually one-signed), spin polarisation and correlation beyond the reference, the second-order spin-orbit (PSO) contribution of order alpha^4, and finite nuclear size with rovibrational averaging.",
+    "estimation": "Not estimated. The even-tempered H atom test shows the basis-at-the-nucleus error directly: 0.27 % short of the point-nucleus value with fifteen s functions; 6-31G gives 1331.6 MHz against 1422.8."
+  },
+  "validity": {
+    "domain": [
+      "Any open-shell reference whose per-spin AO densities are supplied (UHF, ROHF, UKS), molecular multiplicity above one.",
+      "Nuclei of elements with a stable magnetic isotope, hydrogen to krypton."
+    ],
+    "limitations": [
+      "First order only: no spin-orbit (PSO) correction, which PySCF's HFC.kernel adds through a coupled UHF solve.",
+      "Point nucleus; no finite-nucleus contact density.",
+      "No Gauss or other field-unit conversion, and no nuclear quadrupole coupling.",
+      "ROHF gives no core spin polarisation, so a pi radical's A_iso at the carrying atom is then near zero by construction."
+    ],
+    "failure_modes": [
+      "QError::InvalidInput for a closed-shell molecule, a density of the wrong shape or non-finite, an atom out of range or requested twice, or an isotope missing from the table; integral errors (QError::Unsupported, QError::MemoryExceeded) and QError::Cancelled pass through."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n_nuclei n_shell^2 K^2): the Fermi-contact matrix and the six spin-dipolar matrices per nucleus, then seven matrix contractions.",
+    "formal_memory": "Seven N x N matrices per nucleus at a time, plus the spin density.",
+    "measured": {
+      "not_yet": "Not timed in the performance harness; the three open-shell fixture cases including their UHF runs take well under a second in a debug build."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-props/tests/spectroscopy.rs: methyl_sto3g_matches_pyscf, amidogen_631g_matches_pyscf and hydrogen_atom_631g_matches_pyscf compare every atom's tensor with pyscf.prop.hfc.uhf make_fcdip (fixtures/SPECTRO.md) in atomic units (largest deviation 1.5e-8, tolerance 1e-7) and in MHz with each code's CODATA edition (1e-6 relative).",
+      "hydrogen_atom_approaches_the_point_nucleus_value: an even-tempered fifteen-function s basis gives A_iso within 0.5 % of, and below, the exact point-nucleus 1422.81 MHz, with a zero dipolar tensor.",
+      "open_shell_refusals: isotope selection (2H scales 1H by the g-factor ratio exactly, 12C refused), repeated and out-of-range nuclei, closed shells.",
+      "crates/qemicore-props/src/spectroscopy/isotopes.rs: one default isotope per element and the familiar defaults; spectroscopy.rs: the nuclear magneton and E_h/h against independent CODATA 2018 SI values."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set has been run; the cases are three small radicals sized for a debug test suite. Experimental hyperfine data would test the method and basis, not this code."
+    },
+    "deviations": [
+      "Against PySCF 2.13 + pyscf.prop: at most 1.5e-8 in the atomic-unit contraction (NH2/6-31G, limited by the two UHF convergences)."
+    ]
+  },
+  "reference_deviations": [
+    "PySCF uses CODATA 2014 constants and one isotope per element; this module uses CODATA 2018 and lets the caller choose the isotope, so MHz values differ from PySCF's by parts in 10^9 and by the isotope ratio when another isotope is chosen."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The isotropic coupling is the contact weight times the spin density at the nucleus times the prefactor.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/hyperfine.rs",
+          "function": "run",
+          "literal": "let isotropic = factor * CONTACT_WEIGHT * rho;"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "The spin is taken from the molecule's multiplicity.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/hyperfine.rs",
+          "function": "run",
+          "literal": "let spin = f64::from(mol.multiplicity - 1) / 2.0;"
+        }
+      ]
+    }
+  ]
+}

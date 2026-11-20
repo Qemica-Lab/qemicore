@@ -1,0 +1,171 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "pKa by the direct and the relative thermodynamic cycle",
+    "aliases": [
+      "pKa",
+      "direct cycle",
+      "isodesmic pKa",
+      "proton-exchange scheme"
+    ],
+    "module_path": "qemicore_opt::answers::acidity",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Each species' free energy in solution at one mole per litre is its gas-phase free energy plus its solvation free energy, with the change of standard state computed from the stated convention of the solvation free energy and the stated standard state of the gas-phase record. Direct route: pKa = [G(A-) + G(H+) - G(HA)] / (k_B T ln 10) with the proton's gas-phase record and solvation free energy supplied explicitly. Relative route: the proton-exchange free energy against a reference acid is added, in pKa units, to the reference's pKa. Everything is linear in the free energies, so the interval is exact for the stated sources. A helper computes the proton's gas-phase record from the Sackur-Tetrode equation.",
+    "equations": [
+      {
+        "latex": "\\mathrm{p}K_a=\\frac{\\Delta G^\\circ_{aq}}{k_BT\\ln 10},\\qquad \\Delta G^\\circ_{aq}=G_{aq}(\\mathrm{A^-})+G_{aq}(\\mathrm{H^+})-G_{aq}(\\mathrm{HA})",
+        "cites": "liptak_shields_2001"
+      },
+      {
+        "latex": "G_{aq}=G_{gas}(c)+\\Delta G_{solv}+k_BT\\ln\\frac{c^*}{c},\\qquad k_BT\\ln\\frac{1\\,\\mathrm{M}}{p/RT}=1.89\\ \\mathrm{kcal/mol}\\ (1\\ \\mathrm{atm},\\ 298.15\\ \\mathrm{K})",
+        "cites": "ben_naim_1978"
+      },
+      {
+        "latex": "\\mathrm{p}K_a(\\mathrm{HA})=\\mathrm{p}K_a(\\mathrm{HRef})+\\frac{G_{aq}(\\mathrm{A^-})+G_{aq}(\\mathrm{HRef})-G_{aq}(\\mathrm{HA})-G_{aq}(\\mathrm{Ref^-})}{k_BT\\ln 10}",
+        "cites": "ho_coote_2010"
+      }
+    ],
+    "equation_source": "The direct and proton-exchange cycles of the cited papers, with the standard-state bookkeeping of Ben-Naim made explicit per species."
+  },
+  "citations": [
+    {
+      "key": "liptak_shields_2001",
+      "reference": "M. D. Liptak and G. C. Shields, Accurate pKa Calculations for Carboxylic Acids Using Complete Basis Set and Gaussian-n Models Combined with CPCM Continuum Solvation Methods, J. Am. Chem. Soc. 123, 7314 (2001).",
+      "covers": "The direct thermodynamic cycle for pKa through the gas phase, the proton's gas-phase free energy and the 1 atm to 1 M standard-state correction."
+    },
+    {
+      "key": "ben_naim_1978",
+      "reference": "A. Ben-Naim, Standard thermodynamics of transfer. Uses and misuses, J. Phys. Chem. 82, 792 (1978).",
+      "covers": "The fixed-concentration standard state for transfer (solvation) free energies and its relation to the gas-pressure standard state."
+    },
+    {
+      "key": "ho_coote_2010",
+      "reference": "J. Ho and M. L. Coote, A universal approach for continuum solvent pKa calculations: are we there yet?, Theor. Chem. Acc. 125, 3 (2010).",
+      "covers": "Direct and proton-exchange (relative) thermodynamic cycles for pKa and their error cancellation."
+    },
+    {
+      "key": "qemicore_answers_derivation_acidity",
+      "reference": "Qemicore native derivation, module documentation of crates/qemicore-opt/src/answers/acidity.rs, 2026-10-14.",
+      "covers": "Typed solvation conventions that make the standard-state change impossible to omit or double count, and the exact linear interval."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MOLAR",
+      "summary": "The solution standard state every species is brought to.",
+      "default": "1.0",
+      "units": "mol/L",
+      "allowed_range": "Fixed.",
+      "effect": "pKa is defined at one mole per litre; gas-phase records at any pressure are converted to it explicitly.",
+      "code": {
+        "file": "crates/qemicore-opt/src/answers.rs",
+        "literal": "pub const MOLAR: Self = Self::Solution { molarity: 1.0 };"
+      }
+    },
+    {
+      "name": "ATMOSPHERE_PASCAL",
+      "summary": "One standard atmosphere, the gas standard state of much pKa literature.",
+      "default": "101_325.0",
+      "units": "Pa",
+      "allowed_range": "Exact by definition.",
+      "effect": "Offered as a named standard state; nothing defaults to it.",
+      "code": {
+        "file": "crates/qemicore-opt/src/answers.rs",
+        "literal": "pub const ATMOSPHERE_PASCAL: f64 = 101_325.0;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Free energies in Hartree per molecule; the reference pKa and the result in pKa units; temperature in Kelvin; pressure in Pascal; concentration in mol/L.",
+    "signs": "The cycle's free energy is products minus reactants of the deprotonation (direct) or of HA + Ref- -> A- + HRef (relative). A solvation free energy is negative for a favourable transfer.",
+    "orbital_phase_and_ordering": "No orbitals. Species and error sources keep the order they were supplied in; the dominant-term report is sorted by fraction, largest first.",
+    "normalization": "All species at one mole per litre; the net standard-state correction that was applied is reported on the result.",
+    "frozen_core": "Not applicable: no electronic structure is evaluated; energies arrive as plain data."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The relation adds no error term of its own to the budget: it propagates the terms supplied on its input free energies and reports which dominates. Model error of the relation itself (see limitations) is not estimated.",
+    "estimation": "Exact for the stated sources: pKa is linear in the free energies. The proton's solvation free energy and the reference pKa enter with whatever sources the caller attaches."
+  },
+  "validity": {
+    "domain": [
+      "Records of every species at one temperature, a solvation free energy per species with its convention stated, and for the direct route an explicit proton."
+    ],
+    "limitations": [
+      "No default proton solvation free energy is supplied: literature values differ by several kcal/mol and the choice is the caller's.",
+      "Ideal solutions; no activity coefficients, ionic-strength or concentration corrections.",
+      "The solvation free energy carries no temperature of its own; that it matches the gas-phase record's temperature is the caller's statement.",
+      "Conformational averaging and explicit-solvent corrections are outside this relation.",
+      "The proton's gas-phase record from the helper counts no nuclear-spin degeneracy and uses the hydrogen-1 mass less one electron."
+    ],
+    "failure_modes": [
+      "Records at different temperatures, a species listed twice, malformed records or reference pKa, a gas-to-solution solvation convention whose pressure is not the gas-phase record's standard state, and cancellation return errors."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(species x sources).",
+    "formal_memory": "O(species x sources).",
+    "measured": {
+      "not_yet": "No production timing is claimed; every call is arithmetic on a handful of records."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/tests/answers_solution.rs: the proton's gas-phase free energy against the Sackur-Tetrode equation in SI with the CODATA proton mass (-6.274 kcal/mol at 298.15 K and 1 atm); a direct cycle against its hand sum including the 1.894 kcal/mol standard-state term; the same cycle with the proton quoted in the 1 atm -> 1 M convention; refusal of a mismatched convention; the linear interval and its dominant term; the relative cycle by hand, its cancellation of a shared solvation-model error, and closure against two direct cycles.",
+      "crates/qemicore-opt/src/answers/solution.rs unit test: both solvation conventions giving one free energy in solution, and refusal of a double-counted standard-state change."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No experimental or computed chemical benchmark set is run through this relation; the inputs of the end-to-end tests are synthetic and labelled so."
+    },
+    "deviations": {
+      "not_yet": "No comparison with measured pKa values; test inputs are of realistic size and are not claims about any acid."
+    }
+  },
+  "reference_deviations": [
+    "Continuum-solvation workflows commonly add 1.89 kcal/mol by hand; here the correction is computed from the stated standard states and a solvation free energy that already contains it cannot be paired with a record that would count it again."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Every species is brought to one mole per litre by the solution bookkeeping.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/answers/acidity.rs",
+          "function": "run",
+          "literal": "solvated.in_solution(ctx, 1.0, combination)?"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A gas-to-solution solvation free energy is refused against a record at another standard state.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/answers/solution.rs",
+          "function": "in_solution",
+          "literal": "!self.gas.standard_state.matches(&gas_side)"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The proton helper derives its mass from the hydrogen-1 atomic mass.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/answers/acidity.rs",
+          "function": "proton_gas",
+          "literal": "qemicore_mol::element::mass(1)?"
+        }
+      ]
+    }
+  ]
+}

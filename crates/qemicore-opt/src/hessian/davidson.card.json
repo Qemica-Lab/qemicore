@@ -1,0 +1,65 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Jacobi-Davidson lowest vibrational modes from Hessian-vector products",
+    "aliases": ["mode tracking", "finite-difference Davidson", "lowest-modes solver", "Hessian-free stationary-point check"],
+    "module_path": "qemicore_opt::hessian::davidson",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "The operator is A = c^2 P M^{-1/2} H M^{-1/2} P with P the projector off the mass-weighted translations and rotations and c the Hartree-to-wavenumber factor, so eigenvalues are signed squared wavenumbers. H is never formed: each search direction costs one Hessian-vector product, supplied by a closure (an analytic directional CPHF response, an explicit matrix, or two gradients by a central difference along the direction; a forward variant from a known reference gradient costs one). A dense approximate Cartesian Hessian K (optimiser quasi-Newton Hessian, model Hessian or cheap-level analytic Hessian) is mass-weighted, projected, its rigid directions lifted far above the spectrum, and diagonalized once. The starting space is the supplied guesses (mass-weighted) filled with K's lowest eigenvectors up to roots + 2. Each iteration does Rayleigh-Ritz in the space, forms residuals r = (A - theta) u for the wanted roots, and expands with the Jacobi-Davidson one-step correction t = -(K - theta)^{-1} r + epsilon (K - theta)^{-1} u with epsilon chosen so t is orthogonal to u; this is the exact solution of the correction equation projected orthogonal to u with K in place of A, and costs no product. Plain Davidson t = -(K - theta)^{-1} r is available for comparison only: with an accurate K it returns -u, which lies in the space, and the iteration stalls. Thick restart onto the Ritz vectors keeps the space bounded without products. A root converges when its residual norm is below the tolerance; the reported wavenumber bound maps |theta - lambda| <= ||r|| through the signed square root.",
+    "equations": [
+      {"latex": "(I-uu^T)(K-\\theta I)(I-uu^T)\\,t=-r,\\quad t\\perp u \\;\\Rightarrow\\; t=-(K-\\theta)^{-1}r+\\varepsilon(K-\\theta)^{-1}u,\\quad \\varepsilon=\\frac{u^T(K-\\theta)^{-1}r}{u^T(K-\\theta)^{-1}u}", "cites": "sleijpen1996"},
+      {"latex": "r=(A-\\theta I)u,\\quad \\theta=u^TAu,\\quad A=c^2PM^{-1/2}HM^{-1/2}P", "cites": "davidson1975"},
+      {"latex": "Hv\\approx\\|v\\|\\,\\frac{g(x+h\\hat v)-g(x-h\\hat v)}{2h}", "cites": "reiher2003"}
+    ],
+    "equation_source": "Standard forms, written here: the Davidson subspace iteration and residual from Davidson (1975), the projected correction equation and its one-step solution from Sleijpen and van der Vorst (1996, read as citation metadata; the formula is the textbook one-step approximation), and the finite-difference Hessian-vector product used for mode tracking as described by Reiher and Neugebauer (2003, read via the research notes and citation). The mass-weighting, rigid-mode projection and rigid-direction lift of the preconditioner are this implementation's own."
+  },
+  "citations": [
+    {"key": "davidson1975", "reference": "E. R. Davidson, \"The iterative calculation of a few of the lowest eigenvalues and corresponding eigenvectors of large real-symmetric matrices\", J. Comput. Phys. 17, 87 (1975).", "covers": "The subspace (Rayleigh-Ritz) iteration and residual-based expansion for a few lowest eigenpairs."},
+    {"key": "sleijpen1996", "reference": "G. L. G. Sleijpen and H. A. van der Vorst, \"A Jacobi-Davidson iteration method for linear eigenvalue problems\", SIAM J. Matrix Anal. Appl. 17, 401 (1996), doi:10.1137/S0895479894270427.", "covers": "The correction equation projected orthogonal to the current Ritz vector, whose one-step solution with a preconditioner avoids the Davidson stall when the preconditioner is accurate."},
+    {"key": "reiher2003", "reference": "M. Reiher and J. Neugebauer, \"A mode-selective quantum chemical method for tracking molecular vibrations applied to functionalized carbon nanotubes\", J. Chem. Phys. 118, 1634 (2003).", "covers": "Davidson-type iteration on Hessian-vector products from displaced gradients to obtain selected vibrational modes without the full Hessian."}
+  ],
+  "parameters": [
+    {"name": "roots", "summary": "Number of lowest vibrational modes wanted.", "default": "3", "units": "count", "allowed_range": "1 to 3N minus the rigid-mode count", "effect": "More roots cost more products roughly in proportion; three suffice to classify a minimum or first-order saddle with margin.", "code": {"file": "crates/qemicore-opt/src/hessian/davidson.rs", "literal": "roots: 3,"}},
+    {"name": "residual_tolerance", "summary": "Residual norm at which a root counts as converged.", "default": "100.0", "units": "cm^-2 (operator eigenvalues are signed squared wavenumbers)", "allowed_range": "positive", "effect": "Lower is tighter and costs more products; first-order wavenumber error is at most ||r||/(2|nu|), so 100 bounds a 100 cm-1 mode to 0.5 cm-1. Central-difference products of 1e-8 Hartree/Bohr gradients have a noise floor near 30 cm^-2, and finite-difference products are not exactly linear in the direction, so tolerances far below that do not converge.", "code": {"file": "crates/qemicore-opt/src/hessian/davidson.rs", "literal": "residual_tolerance: 100.0,"}},
+    {"name": "max_products", "summary": "Hessian-vector product budget.", "default": "60", "units": "products", "allowed_range": "any; the run stops unconverged when reached", "effect": "Caps cost; each product is one CPHF solve or two gradients.", "code": {"file": "crates/qemicore-opt/src/hessian/davidson.rs", "literal": "max_products: 60,"}},
+    {"name": "max_subspace", "summary": "Search-space size that triggers a thick restart onto the current Ritz vectors.", "default": "24", "units": "vectors", "allowed_range": "above roots", "effect": "Larger keeps more history (fewer products) at more memory; restart costs no products.", "code": {"file": "crates/qemicore-opt/src/hessian/davidson.rs", "literal": "max_subspace: 24,"}},
+    {"name": "correction", "summary": "How the search space is expanded each iteration.", "default": "Correction::JacobiDavidson", "units": "enum", "allowed_range": "JacobiDavidson or Davidson", "effect": "Davidson is kept to demonstrate the stall with accurate preconditioners and should not be used in production.", "code": {"file": "crates/qemicore-opt/src/hessian/davidson.rs", "literal": "correction: Correction::JacobiDavidson,"}},
+    {"name": "shift_floor", "summary": "Smallest |mu - theta| the preconditioner inverse divides by.", "default": "1.0", "units": "cm^-2", "allowed_range": "positive", "effect": "Regularizes (K - theta)^{-1} when the Ritz value meets an eigenvalue of K; larger damps the correction.", "code": {"file": "crates/qemicore-opt/src/hessian/davidson.rs", "literal": "shift_floor: 1.0,"}}
+  ],
+  "conventions": {
+    "units": "Inputs in Hartree, Bohr and u; the operator in cm^-2; reported wavenumbers in cm^-1 (negative when imaginary), eigenvalues in Hartree/(Bohr^2 m_e), residuals in cm^-2.",
+    "signs": "Imaginary modes are negative wavenumbers, as in qemicore_opt::vibrations. A root counts as imaginary only when its whole interval theta +- ||r|| is negative.",
+    "orbital_phase_and_ordering": "No orbitals. Roots ascend. Cartesian modes are normalized to one; their sign is arbitrary.",
+    "normalization": "Mass-weighted eigenvectors are unit vectors; Cartesian displacement patterns are normalized as vibrations::NormalMode::displacements.",
+    "frozen_core": "Not applicable; the electronic method is whatever the product closure evaluates."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The solver reports per-root residual norms and wavenumber bounds (|theta - lambda| <= ||r|| for exact products) in its result, but emits no error-budget term itself: the bound is rigorous only for exact products, and a missed eigenvalue (starting space orthogonal to its eigenvector) is improbable rather than excluded.",
+    "estimation": "Residual-based eigenvalue inclusion for symmetric operators. Product noise (finite-difference truncation and gradient noise) is not included; combine with vibrations::uncertainty for a full Hessian when a certified bar is needed."
+  },
+  "validity": {
+    "domain": ["Molecules at or near stationary points, any electronic method with gradients or directional response, any approximate Hessian as preconditioner (model, quasi-Newton, cheap analytic)."],
+    "limitations": ["Lowest modes only; interior modes need a target shift that is not implemented.", "Finite-difference products carry O(h^2) truncation that is not linear in the direction, giving a residual floor.", "An updated or model Hessian never replaces the exact Hessian for a final verdict; this solver gives the lowest modes of the exact Hessian behind the products, at the products' accuracy."],
+    "failure_modes": ["Budget exhaustion returns converged = false with the best Ritz pairs.", "A stall (no new direction survives orthogonalization) returns stalled = true; with JacobiDavidson this indicates a degenerate preconditioner rather than an accurate one.", "Mis-shaped or asymmetric preconditioners, invalid settings and product failures are refused as errors."]
+  },
+  "scaling": {
+    "formal_time": "One O((3N)^3) dense eigen-decomposition of the preconditioner, then per iteration O(m^3 + m 3N) subspace work and one product per added direction; products dominate.",
+    "formal_memory": "O((3N)^2) for the preconditioner and its eigenvectors plus O(m 3N) for the space and its images.",
+    "measured": ["RHF/STO-3G with exact matrix products and the stretch-only model Hessian as preconditioner: H2O 3 products (3N = 9), NH3 6 (3N = 12), ethylene 6 (3N = 18), lowest three roots within 0.01 cm-1 of the full analysis.", "Planar NH3 (inversion transition state), central-difference products of RHF/STO-3G gradients: 6 products = 12 gradients against 24 for the full Hessian, roots -1117.9, 1852.2, 1852.2 cm-1, exactly one imaginary mode, matching the full Hessian to 0.1 cm-1."]
+  },
+  "validation": {
+    "tests": ["hessian::davidson unit tests: lowest modes of a pairwise Morse ethylene from matrix products and from central-difference products agree with the full analysis; with the exact Hessian as preconditioner and model-Hessian starting vectors plain Davidson stalls after the starting products while Jacobi-Davidson converges; invalid settings are refused.", "tests/vib_hess_rhf.rs: lowest three modes of H2O, NH3, ethylene (RHF/STO-3G) match the full Hessian; planar NH3 has exactly one imaginary mode from finite-difference products."],
+    "benchmark_sets": {"not_yet": "No published benchmark set run; validation is against the engine's own full finite-difference Hessians."},
+    "deviations": {"not_yet": "No comparison with another code's mode-tracking output has been made."}
+  },
+  "reference_deviations": ["Unlike classic mode tracking, which targets modes by overlap with a guess, this targets the lowest eigenvalues; a guess space can be supplied (run_with_guess) but selection is by eigenvalue. The one-step Jacobi-Davidson correction uses the dense preconditioner exactly instead of an inner Krylov solve with the true operator, so no extra products are spent inside an iteration."],
+  "claims": [
+    {"field": "theory.algorithm", "statement": "The rigid directions of the preconditioner are lifted above the spectrum before it is diagonalized.", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/hessian/davidson.rs", "function": "run_with_guess", "literal": "let lift = 2.0 * k.max_abs() + 1.0;"}]},
+    {"field": "theory.algorithm", "statement": "The Jacobi-Davidson correction adds epsilon (K - theta)^{-1} u.", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/hessian/davidson.rs", "function": "run_with_guess", "literal": "let epsilon = probe::dot(u, &kr) / denominator;"}]}
+  ]
+}

@@ -1,0 +1,780 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "CASPT2",
+    "aliases": [
+      "complete-active-space second-order perturbation theory",
+      "internally contracted CASPT2",
+      "CASPT2N",
+      "MS-CASPT2",
+      "XMS-CASPT2",
+      "XDW-CASPT2"
+    ],
+    "module_path": "qemicore_corr::mrpt::caspt2",
+    "entry_points": [
+      "run()",
+      "run_report()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Internally contracted second-order perturbation theory on a complete-active-space reference with the projected generalised Fock operator as zeroth-order Hamiltonian, in two evaluations of one definition. Common to both: the reference is re-solved from the supplied all-orbital integrals and the spin-averaged generalised Fock matrix formed from its one-particle density; orbitals are reordered and the correlated-core and external Fock blocks diagonalised; the internally contracted functions E_pq E_rs|0> of the eight classes are built as explicit vectors and orthonormalised per set of core and external indices (functions under a norm threshold discarded, the unit-diagonal overlap diagonalised, directions under the overlap threshold discarded, the orthonormalisation repeated once); the energy is the Hylleraas functional of the unshifted operator at the amplitudes found, which for a real shift is the shifted energy with its first-order back-correction. On request the zeroth-order Hamiltonian carries the IPEA shift: for each set of core and external labels the generating functions of the block-diagonalising formulation — E_ti E_uv, E_at E_uv, E_ai E_tu and E_ti E_au, and the sums and differences E_ti E_uj +- E_ui E_tj, E_at E_bu +- E_au E_bt, E_ti E_aj +- E_tj E_ai, E_at E_bi +- E_bt E_ai — are written in the quasi-canonical active orbitals (eigenvectors of the active Fock block, reached by rotating the generating functions, not the integrals), normalised and canonically orthonormalised above the overlap threshold, and the shift, epsilon/2 times D_p for every excitation into an active orbital p and (2 - D_p) for every excitation out of it, is added on their diagonal and transformed to the orthonormal functions; it is part of the label-preserving operator from then on, in every denominator and in the functional. Also on request the diagonal denominators — the eigenvalues of the label-preserving part of the operator within one label set — are replaced in the equations solved by Delta + epsilon^2/Delta (the imaginary shift in its diagonal form) or by Delta/(1 - exp(-(|Delta|/epsilon)^p)), p = 1 or 2 (sigma-p regularisation); the label-moving part is left as it is, the energy is the Hylleraas functional of the operator without the regulariser, and the uncorrected <0|H|Psi_1> is reported beside it. Factored (default): a function is held as its active part alone, an active-space operator string applied to the reference, with the core and external labels carried by the integrals as in the factored NEVPT2. The Fock operator is split into the part that keeps every core hole and external electron in place (diagonal core and external blocks, active block) and the part that moves one (core-active, active-external and core-external blocks). The first is the same matrix for every label set of a class up to an orbital-energy shift and is diagonalised once per class and coincidence pattern, giving the diagonal denominators. The second connects each label set to those with one label more or fewer; its matrix elements between kept functions are label-independent tables, built by applying one more excitation operator to each listed function as a string of six ladder operators brought to canonical order, applied to the reference in the active space and projected, and contracted with f_ti or f_at per label value or scaled by f_ai. The first-order equations over all label sets are solved by conjugate gradients preconditioned with the diagonal denominators: (A + eps) c = -b for no shift or a real shift, and (A^2 + eps^2) c = -A b for an imaginary shift, which is the real part of the solution of the complex-shifted coupled equations. With a regulariser of the diagonal denominators the unknowns are already amplitudes in the basis that makes the label-preserving part diagonal, so only the diagonal of the operator changes; the regularised operator B need not be positive, and a conjugate-gradient direction of non-positive curvature restarts the solve on B^2 c = -B b. The smallest denominator the perturbation couples to is found by the Lanczos iteration on A started from H|0>: the eigenvalues of its tridiagonal matrix and the squared first components of their eigenvectors are the nodes and weights of a Gauss quadrature of the spectral measure of A with respect to H|0>, so each Ritz value comes with its coupling, and the lowest one whose coupling is above COUPLING_FLOOR is taken — the frame's criterion — while lower eigenvalues of other symmetries, whose weights are at the square of roundoff, are passed over. The iteration is unpreconditioned, because a preconditioner would change the measure. A real-shifted or unshifted run is refused on that denominator when it is not positive. Frame: every function is a vector over determinants of all orbitals; F - E_0 with the full Fock matrix is applied to every orthonormal function and projected back, giving the dense matrix of the zeroth-order operator, which is diagonalised; the amplitudes follow from its eigenvalues and every coupled eigenvalue below SMALL_DENOMINATOR is listed. With a regulariser each label set's diagonal block is diagonalised, its regularised function replaces it, and the regularised matrix is diagonalised a second time for the amplitudes. Several states (run_multistate, always in the frame): the model space is the d lowest states of the sector's own spin. Each reference solves its own first-order equations in the functions contracted on it alone, and the effective Hamiltonian <a|H|b> + <a|H|Psi_1^b> is assembled from the dot products of each first-order function with H applied to the other references in the same frame; its symmetric part is diagonalised and the largest asymmetry reported. MS-CASPT2 takes the CAS eigenstates with the Fock operator of each state's own density, so its diagonal is the single-state result bit for bit. XMS-CASPT2 takes the Fock operator of the equal-weight average density for every state and the references that diagonalise it within the model space. XDW-CASPT2 takes those references, each with the Fock operator of the mixture of their densities weighted by exp(-zeta Delta^2), Delta the difference of the references' energies.",
+    "equations": [
+      {
+        "latex": "\\hat H_0=\\hat P_0\\hat F\\hat P_0+\\hat P_K\\hat F\\hat P_K+\\hat P_{SD}\\hat F\\hat P_{SD}+\\hat P_{TQ\\dots}\\hat F\\hat P_{TQ\\dots},\\qquad \\hat F=\\sum_{pq}f_{pq}\\hat E_{pq}",
+        "cites": "andersson1990"
+      },
+      {
+        "latex": "f_{pq}=h_{pq}+\\sum_{rs}D_{rs}\\left[(pq|rs)-\\tfrac12(pr|sq)\\right]",
+        "cites": "andersson1992"
+      },
+      {
+        "latex": "\\hat P_{SD}(\\hat F-E_0)\\hat P_{SD}\\Psi_1=-\\hat P_{SD}\\hat H\\Psi_0,\\qquad E_2=\\langle\\Psi_0|\\hat H|\\Psi_1\\rangle",
+        "cites": "andersson1992"
+      },
+      {
+        "latex": "E_2^{LS}=\\tilde E_2-\\varepsilon\\langle\\tilde\\Psi_1|\\tilde\\Psi_1\\rangle",
+        "cites": "roos1995"
+      },
+      {
+        "latex": "c_k=-\\beta_k\\frac{\\Delta_k}{\\Delta_k^2+\\varepsilon^2}",
+        "cites": "forsberg1997"
+      },
+      {
+        "latex": "\\hat F=\\hat F_D+\\hat F_N,\\quad \\hat F_D=\\sum_i\\varepsilon_i\\hat E_{ii}+\\sum_a\\varepsilon_a\\hat E_{aa}+\\sum_{tu}f_{tu}\\hat E_{tu},\\quad \\hat F_N=\\sum_{ti}f_{ti}(\\hat E_{ti}+\\hat E_{it})+\\sum_{at}f_{at}(\\hat E_{at}+\\hat E_{ta})+\\sum_{ai}f_{ai}(\\hat E_{ai}+\\hat E_{ia})",
+        "cites": "andersson1992"
+      },
+      {
+        "latex": "\\mathbf c=-\\mathbf A(\\mathbf A^2+\\varepsilon^2)^{-1}\\mathbf b=\\operatorname{Re}\\left[-(\\mathbf A+i\\varepsilon)^{-1}\\mathbf b\\right]",
+        "cites": "forsberg1997"
+      },
+      {
+        "latex": "B_{\\mu\\mu}\\leftarrow B_{\\mu\\mu}+s_\\mu S_{\\mu\\mu},\\qquad s_\\mu=\\frac{\\varepsilon}{2}\\Big[\\sum_{p\\,\\in\\,\\text{into}}D_{pp}+\\sum_{p\\,\\in\\,\\text{out of}}(2-D_{pp})\\Big]",
+        "cites": "ghigo2004"
+      },
+      {
+        "latex": "\\Delta\\rightarrow\\Delta+\\frac{\\varepsilon^2}{\\Delta}",
+        "cites": "forsberg1997"
+      },
+      {
+        "latex": "\\Delta\\rightarrow\\frac{\\Delta}{1-e^{-\\sigma|\\Delta|^p}},\\qquad \\sigma=\\varepsilon^{-p},\\quad p=1,2",
+        "cites": "battaglia2022"
+      },
+      {
+        "latex": "E_2=2\\,\\mathbf b^{T}\\mathbf c+\\mathbf c^{T}\\mathbf A\\,\\mathbf c,\\qquad \\tilde E_2=\\mathbf b^{T}\\mathbf c",
+        "cites": "battaglia2022"
+      },
+      {
+        "latex": "H^{\\mathrm{eff}}_{\\alpha\\beta}=\\langle\\alpha|\\hat H|\\beta\\rangle+\\langle\\alpha|\\hat H|\\Psi_1^{\\beta}\\rangle,\\qquad \\hat P_{SD}(\\hat F^{\\beta}-E_0^{\\beta})\\hat P_{SD}\\Psi_1^{\\beta}=-\\hat P_{SD}\\hat H|\\beta\\rangle",
+        "cites": "finley1998"
+      },
+      {
+        "latex": "\\mathbf D^{sa}=\\frac1d\\sum_{\\alpha}\\mathbf D^{\\alpha},\\qquad \\tilde\\Psi_\\alpha=\\sum_\\beta U_{\\beta\\alpha}\\Psi_\\beta,\\qquad \\langle\\tilde\\Psi_\\alpha|\\hat f^{sa}|\\tilde\\Psi_\\beta\\rangle=0\\ (\\alpha\\neq\\beta)",
+        "cites": "shiozaki2011"
+      },
+      {
+        "latex": "\\bar{\\mathbf D}^{\\alpha}=\\sum_\\beta\\omega_\\alpha^\\beta\\tilde{\\mathbf D}^{\\beta},\\qquad \\omega_\\alpha^\\beta=\\frac{e^{-\\zeta\\Delta_{\\alpha\\beta}^2}}{\\sum_\\gamma e^{-\\zeta\\Delta_{\\alpha\\gamma}^2}},\\qquad \\Delta_{\\alpha\\beta}=\\left|\\langle\\tilde\\Psi_\\alpha|\\hat H|\\tilde\\Psi_\\alpha\\rangle-\\langle\\tilde\\Psi_\\beta|\\hat H|\\tilde\\Psi_\\beta\\rangle\\right|",
+        "cites": "battaglia2020"
+      }
+    ],
+    "equation_source": "Definitions of the zeroth-order Hamiltonian, the first-order space and the shifts from the cited papers. The working equations are original: overlaps and Fock matrix elements between contracted functions are inner products of explicit vectors, not the papers' contractions of up to four-particle density matrices. The split of the Fock operator into a label-preserving and a label-changing part and the iterative solution preconditioned by the first follow the structure of Andersson, Malmqvist and Roos (1992); the coupling tables from operator strings, the solution of the imaginary-shifted equations through A^2 + eps^2 and the selection of the smallest coupled denominator by Lanczos quadrature weights are this implementation's. The IPEA shift is the definition of Ghigo, Roos and Malmqvist (2004); which generating functions carry it, the occupation count of each class and the unit-diagonal canonical orthonormalisation were read from the OpenMolcas source (src/caspt2/mkba_dp.F90, mkbb.F90, mkbc_dp.F90, mkbd.F90, mkbe.F90, mkbf.F90, mkbg.F90 and sbdiag.F90, master branch, 2026-11-15); no code was taken. The regularised denominators are those of Battaglia et al. (2022) with sigma = epsilon^-p as in OpenMolcas (src/caspt2/sgmdia.F90, resdia.F90, same date). The multi-state variants are written from Battaglia and Lindh (2020), section 2: Eqs. 6 and 9 for the effective Hamiltonian and the multi-partitioned zeroth-order Hamiltonian of MS-CASPT2, Eqs. 13 to 17 for the state-averaged Fock operator and the rotated references of XMS-CASPT2, and Eqs. 21, 23 and 26 for the dynamically weighted densities, with zeta = 50 as used there (arXiv:1911.04996v1, read 2026-11-17). The symmetrisation of the effective Hamiltonian by its symmetric part is this implementation's choice and is not taken from a cited equation."
+  },
+  "citations": [
+    {
+      "key": "andersson1990",
+      "reference": "K. Andersson, P.-A. Malmqvist, B. O. Roos, A. J. Sadlej and K. Wolinski, \"Second-order perturbation theory with a CASSCF reference function\", J. Phys. Chem. 94, 5483 (1990).",
+      "covers": "The CASPT2 model: internally contracted first-order space and a zeroth-order Hamiltonian built from a one-particle Fock-type operator projected on the reference, the rest of the active space and the first-order space."
+    },
+    {
+      "key": "andersson1992",
+      "reference": "K. Andersson, P.-A. Malmqvist and B. O. Roos, \"Second-order perturbation theory with a complete active space self-consistent field reference function\", J. Chem. Phys. 96, 1218 (1992).",
+      "covers": "The full, non-diagonal generalised Fock operator in the zeroth-order Hamiltonian, which couples the excitation classes; this is the operator implemented."
+    },
+    {
+      "key": "roos1995",
+      "reference": "B. O. Roos and K. Andersson, \"Multiconfigurational perturbation theory with level shift - the Cr2 potential revisited\", Chem. Phys. Lett. 245, 215 (1995).",
+      "covers": "The real level shift and the first-order back-correction of the shifted second-order energy."
+    },
+    {
+      "key": "forsberg1997",
+      "reference": "N. Forsberg and P.-A. Malmqvist, \"Multiconfiguration perturbation theory with imaginary level shift\", Chem. Phys. Lett. 274, 196 (1997).",
+      "covers": "The imaginary level shift: the real part of the first-order amplitudes of the complex-shifted equations, on the coupled operator (Shift::Imaginary) or on the diagonal denominators (Regulariser::Imaginary)."
+    },
+    {
+      "key": "ghigo2004",
+      "reference": "G. Ghigo, B. O. Roos and P.-A. Malmqvist, \"A modified definition of the zeroth-order Hamiltonian in multiconfigurational perturbation theory (CASPT2)\", Chem. Phys. Lett. 396, 142 (2004).",
+      "covers": "The IPEA shift of the zeroth-order Hamiltonian: half the parameter times the occupation of an active orbital for an excitation into it and times two minus the occupation for an excitation out of it, on the diagonal of the internally contracted functions. Off unless asked for."
+    },
+    {
+      "key": "battaglia2022",
+      "reference": "S. Battaglia, L. Fransén, I. Fdez. Galván and R. Lindh, \"Regularized CASPT2: an intruder-state-free approach\", J. Chem. Theory Comput. 18, 4814 (2022).",
+      "covers": "The sigma-p regularisation of the diagonal denominators, p = 1 and 2, with the energy from the Hylleraas functional."
+    },
+    {
+      "key": "hestenes1952",
+      "reference": "M. R. Hestenes and E. Stiefel, \"Methods of conjugate gradients for solving linear systems\", J. Res. Natl. Bur. Stand. 49, 409 (1952).",
+      "covers": "The conjugate-gradient iteration the factored evaluation solves the first-order equations with."
+    },
+    {
+      "key": "lanczos1950",
+      "reference": "C. Lanczos, \"An iteration method for the solution of the eigenvalue problem of linear differential and integral operators\", J. Res. Natl. Bur. Stand. 45, 255 (1950).",
+      "covers": "The three-term iteration that finds the smallest coupled denominator in the factored evaluation."
+    },
+    {
+      "key": "golub1969",
+      "reference": "G. H. Golub and J. H. Welsch, \"Calculation of Gauss quadrature rules\", Math. Comp. 23, 221 (1969).",
+      "covers": "Eigenvalues of the tridiagonal matrix and squared first eigenvector components as the nodes and weights of a Gauss quadrature, which is how each Ritz value is given its coupling to H|0>."
+    },
+    {
+      "key": "finley1998",
+      "reference": "J. Finley, P.-A. Malmqvist, B. O. Roos and L. Serrano-Andres, \"The multi-state CASPT2 method\", Chem. Phys. Lett. 288, 299 (1998).",
+      "covers": "MS-CASPT2: several CASSCF states coupled at second order through an effective Hamiltonian, each with the zeroth-order Hamiltonian of its own Fock operator."
+    },
+    {
+      "key": "granovsky2011",
+      "reference": "A. A. Granovsky, \"Extended multi-configuration quasi-degenerate perturbation theory: The new approach to multi-state multi-reference perturbation theory\", J. Chem. Phys. 134, 214113 (2011).",
+      "covers": "The invariance requirement on a multi-state theory and the zeroth-order Hamiltonian projected on the whole model space that meets it."
+    },
+    {
+      "key": "shiozaki2011",
+      "reference": "T. Shiozaki, W. Gyorffy, P. Celani and H.-J. Werner, \"Communication: Extended multi-state complete active space second-order perturbation theory: Energy and nuclear gradients\", J. Chem. Phys. 135, 081106 (2011).",
+      "covers": "XMS-CASPT2: the state-averaged Fock operator and the rotation of the reference states that diagonalises it in the model space."
+    },
+    {
+      "key": "battaglia2020",
+      "reference": "S. Battaglia and R. Lindh, \"Extended dynamically weighted CASPT2: the best of two worlds\", J. Chem. Theory Comput. 16, 1555 (2020).",
+      "covers": "XDW-CASPT2: the rotated references of XMS-CASPT2 with Fock operators of dynamically weighted densities, the weight function and its exponent; also the statement of MS- and XMS-CASPT2 this module follows."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "frozen_core",
+      "summary": "Core orbitals kept doubly occupied in the first-order space.",
+      "default": "0",
+      "units": "orbitals",
+      "allowed_range": "0 to the number of core orbitals",
+      "effect": "Excludes the first frozen_core core orbitals of the partition from every excitation and from the semicanonical rotation.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+        "literal": "frozen_core: 0,"
+      }
+    },
+    {
+      "name": "shift",
+      "summary": "Level shift of the coupled zeroth-order operator: none, real or imaginary.",
+      "default": "Shift::None",
+      "units": "Hartree",
+      "allowed_range": "Shift::None, or a positive finite value",
+      "effect": "A real shift adds epsilon to every denominator and the energy is back-corrected to first order; an imaginary shift replaces a denominator Delta of the coupled operator by Delta + epsilon^2/Delta, in both evaluations. Echoed on the result and in its label. No literature default is applied.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+        "literal": "shift: Shift::None,"
+      }
+    },
+    {
+      "name": "ipea",
+      "summary": "IPEA shift of the zeroth-order Hamiltonian.",
+      "default": "0.0",
+      "units": "Hartree",
+      "allowed_range": "finite and not negative; 0 is the unmodified zeroth-order Hamiltonian",
+      "effect": "Raises the denominator of every excitation into an active orbital by ipea/2 times its occupation and of every excitation out of one by ipea/2 times two minus its occupation, in the quasi-canonical active orbitals. Part of H_0: nothing is corrected back. The published value is 0.25; it is not a default here, so that existing numbers do not move.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+        "literal": "ipea: 0.0,"
+      }
+    },
+    {
+      "name": "regulariser",
+      "summary": "Regulariser of the diagonal denominators: none, the diagonal imaginary shift, sigma-1 or sigma-2.",
+      "default": "Regulariser::None",
+      "units": "Hartree",
+      "allowed_range": "Regulariser::None, or a positive finite parameter; not together with a level shift",
+      "effect": "Imaginary(eps) replaces a diagonal denominator Delta by Delta + eps^2/Delta; SigmaOne(eps) and SigmaTwo(eps) by Delta/(1 - exp(-(|Delta|/eps)^p)). The energy is the Hylleraas functional of the operator without the regulariser, and the uncorrected energy is reported beside it.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+        "literal": "regulariser: Regulariser::None,"
+      }
+    },
+    {
+      "name": "overlap_threshold",
+      "summary": "Eigenvalue of a group's unit-diagonal overlap matrix below which a contracted direction is discarded.",
+      "default": "OVERLAP_THRESHOLD",
+      "units": "dimensionless",
+      "allowed_range": "strictly between 0 and 1",
+      "effect": "Sets the dimension of the equations; the discarded count is reported. The energy depends on it through nearly dependent directions.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+        "literal": "overlap_threshold: OVERLAP_THRESHOLD,"
+      }
+    },
+    {
+      "name": "evaluation",
+      "summary": "How the energy is evaluated: factored or in the determinant frame.",
+      "default": "Evaluation::Factored",
+      "units": "choice",
+      "allowed_range": "Evaluation::Factored or Evaluation::Frame",
+      "effect": "Factored bounds the total orbital count by memory and solves iteratively; Frame is the dense reference implementation, at most 32 orbitals and 4096 functions. The two agree to the convergence of the iteration.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+        "literal": "evaluation: Evaluation::Factored,"
+      }
+    },
+    {
+      "name": "tolerance",
+      "summary": "Relative residual norm at which the factored evaluation stops the first-order equations.",
+      "default": "TOLERANCE",
+      "units": "dimensionless",
+      "allowed_range": "strictly between 0 and 1",
+      "effect": "The energy's error is of second order in it; the split by class, the first-order norm and the reference weight of first order. Not read by the frame.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+        "literal": "tolerance: TOLERANCE,"
+      }
+    },
+    {
+      "name": "TOLERANCE",
+      "summary": "Default residual tolerance of the first-order equations.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "fixed default",
+      "effect": "The value tolerance takes unless the caller sets another.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+        "literal": "pub const TOLERANCE: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Conjugate-gradient iterations after which the factored evaluation gives up.",
+      "default": "MAX_ITERATIONS",
+      "units": "iterations",
+      "allowed_range": "at least 1",
+      "effect": "Exceeding it is a NUMERIC error carrying the residual history. Not read by the frame.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+        "literal": "max_iterations: MAX_ITERATIONS,"
+      }
+    },
+    {
+      "name": "MAX_ITERATIONS",
+      "summary": "Default ceiling on conjugate-gradient iterations.",
+      "default": "400",
+      "units": "iterations",
+      "allowed_range": "fixed default",
+      "effect": "The value max_iterations takes unless the caller sets another. Measured needs: 1 to 16 without or with a real shift, up to 28 with an imaginary shift.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+        "literal": "pub const MAX_ITERATIONS: usize = 400;"
+      }
+    },
+    {
+      "name": "DENOMINATOR_TOLERANCE",
+      "summary": "Residual norm of the Ritz pair at which the Lanczos search for the smallest coupled denominator stops, relative to the larger of one Hartree and the denominator.",
+      "default": "1e-6",
+      "units": "Hartree",
+      "allowed_range": "fixed",
+      "effect": "The denominator's error is of the order of the square of this over the gap to the next coupled eigenvalue; measured agreement with the frame's spectrum is 1e-9 or better.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/factored/caspt2.rs",
+        "literal": "pub(in crate::mrpt) const DENOMINATOR_TOLERANCE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "DENOMINATOR_ITERATIONS",
+      "summary": "Lanczos steps after which the search for the smallest denominator gives up.",
+      "default": "2000",
+      "units": "iterations",
+      "allowed_range": "fixed",
+      "effect": "Exceeding it is a NUMERIC error. Measured needs: at most the number of coupled states on small systems, 68 to 100 at 48 to 58 orbitals.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/factored/caspt2.rs",
+        "literal": "pub(in crate::mrpt) const DENOMINATOR_ITERATIONS: usize = 2000;"
+      }
+    },
+    {
+      "name": "OVERLAP_THRESHOLD",
+      "summary": "Default overlap eigenvalue threshold.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "fixed default",
+      "effect": "The value overlap_threshold takes unless the caller sets another; see that parameter for its effect.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt.rs",
+        "literal": "pub const OVERLAP_THRESHOLD: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "NORM_THRESHOLD",
+      "summary": "Squared norm below which an internally contracted function is discarded before the overlap matrix is formed.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Functions that vanish identically, or nearly, are not normalised into noise.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt.rs",
+        "literal": "pub const NORM_THRESHOLD: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "MAX_FUNCTIONS",
+      "summary": "Ceiling of the frame evaluation on the internally contracted functions, counted before linear dependence is removed.",
+      "default": "4096",
+      "units": "functions",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "Bounds the frame's dense zeroth-order matrix; a larger first-order space is refused there. The factored evaluation has no such matrix and no such ceiling.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+        "literal": "pub const MAX_FUNCTIONS: usize = 4096;"
+      }
+    },
+    {
+      "name": "FRAME_ORBITALS",
+      "summary": "Ceiling of the frame evaluation on the total number of orbitals — core, active and external.",
+      "default": "32",
+      "units": "orbitals",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "A determinant of all orbitals is one 64-bit word; the frame refuses more orbitals. The factored evaluation is bounded by memory instead (orbital_ceiling).",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt.rs",
+        "literal": "pub const FRAME_ORBITALS: usize = 32;"
+      }
+    },
+    {
+      "name": "MAX_SUPPORT",
+      "summary": "Ceiling of the frame evaluation on the determinant amplitudes of the first-order space.",
+      "default": "1 << 24",
+      "units": "amplitudes",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "The frame refuses a larger first-order space; nothing is screened to fit. The factored evaluation does not store those amplitudes.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt.rs",
+        "literal": "pub const MAX_SUPPORT: usize = 1 << 24;"
+      }
+    },
+    {
+      "name": "SMALL_DENOMINATOR",
+      "summary": "Coupled eigenvalue of the zeroth-order operator below which an intruder is reported.",
+      "default": "0.1",
+      "units": "Hartree",
+      "allowed_range": "fixed",
+      "effect": "Sets intruder() and the list of small denominators; not a refusal.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt.rs",
+        "literal": "pub const SMALL_DENOMINATOR: f64 = 0.1;"
+      }
+    },
+    {
+      "name": "LISTED_DENOMINATORS",
+      "summary": "Small denominators listed on a result.",
+      "default": "10",
+      "units": "entries",
+      "allowed_range": "fixed",
+      "effect": "Only the smallest are listed. The factored evaluation finds the single smallest coupled denominator, so it lists one or none.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+        "literal": "pub const LISTED_DENOMINATORS: usize = 10;"
+      }
+    },
+    {
+      "name": "COUPLING_FLOOR",
+      "summary": "Squared coupling, relative to the squared norm of H|0> outside the active space, at or below which a coupling is treated as roundoff.",
+      "default": "1e-20",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Such a state does not count as an intruder and, without an imaginary shift, is left out when its denominator is not positive. The factored evaluation applies the same floor to the coupling of each Lanczos Ritz value.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt.rs",
+        "literal": "pub const COUPLING_FLOOR: f64 = 1e-20;"
+      }
+    },
+    {
+      "name": "METHOD_ERROR_FRACTION",
+      "summary": "Fraction of the second-order energy budgeted as method error.",
+      "default": "0.25",
+      "units": "dimensionless",
+      "allowed_range": "fixed heuristic",
+      "effect": "Sets the symmetric Method term of the budget; uncalibrated.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt.rs",
+        "literal": "pub const METHOD_ERROR_FRACTION: f64 = 0.25;"
+      }
+    },
+    {
+      "name": "XDW_EXPONENT",
+      "summary": "The exponent zeta of the dynamical weights of XDW-CASPT2 used in the paper that introduces it.",
+      "default": "50.0",
+      "units": "inverse squared Hartree",
+      "allowed_range": "Variant::Xdw takes any finite exponent that is not negative; this constant is the published choice, not a default applied anywhere",
+      "effect": "Zero gives equal weights and XMS-CASPT2; a large value gives each rotated reference the Fock operator of its own density. Checked against Battaglia and Lindh (2020), where zeta = 50 is the value used throughout.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/caspt2/multistate.rs",
+        "literal": "pub const XDW_EXPONENT: f64 = 50.0;"
+      }
+    },
+    {
+      "name": "FOCK_DEGENERACY",
+      "summary": "Difference of two eigenvalues of the state-averaged Fock operator in the model space at or under which XMS- and XDW-CASPT2 are refused.",
+      "default": "1e-8",
+      "units": "Hartree",
+      "allowed_range": "fixed",
+      "effect": "Within it the rotated references are whatever the eigensolver returns, and with functions contracted on one reference at a time the energies depend on them: UNSUPPORTED, with MS-CASPT2 named as what still runs.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/caspt2/multistate.rs",
+        "literal": "pub const FOCK_DEGENERACY: f64 = 1e-8;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree. Energies are electronic and include the supplied Hamiltonian's constant once; the nuclear repulsion is added only by mrpt::run, from the CASSCF result.",
+    "signs": "Real chemists' integrals (pq|rs), flat ((p*n+q)*n+r)*n+s. Determinants are bit strings with alpha (even bit) and beta (odd bit) interleaved by orbital, as in casci. Second-order energies are negative; denominators are zeroth-order excitation energies and positive for a well-defined expansion.",
+    "orbital_phase_and_ordering": "Core and active index lists strictly ascending and disjoint; every other orbital is external. Internally the orbitals are reordered to frozen core, correlated core, active, external; correlated core and external orbitals are rotated to diagonalise their generalised Fock blocks, ascending in energy; frozen and active orbitals are not rotated. The returned rotation has the frame orbitals as columns in the supplied ones.",
+    "normalization": "The reference is the normalised lowest eigenvector of the active sector, solved internally. The first-order function is in intermediate normalisation; reference_weight is 1/(1+<Psi1|Psi1>).",
+    "frozen_core": "frozen_core counts core orbitals, the first of the partition's core list, that stay doubly occupied in every function of the first-order space. Default 0: all core electrons are correlated. Frozen orbitals are not rotated and are excluded from the semicanonicalisation."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method"
+    ],
+    "estimation": "Method: a symmetric interval of METHOD_ERROR_FRACTION times the magnitude of the second-order energy, tagged heuristic and described as uncalibrated in its source string. It is not a bound; in particular it does not grow when an intruder state makes the energy meaningless, which intruder() and reference_weight report separately. mrpt::run appends the CASSCF convergence term."
+  },
+  "validity": {
+    "domain": [
+      "Real orthonormal spin-independent orbitals with all one- and two-electron integrals; a complete-active-space reference that is the lowest state of its (N_alpha, N_beta) sector (run, run_report), or state k of the lowest states of the sector's own spin (run_report_root with casci::Root::OfSpin), the generalised Fock operator built from that state's own density. CASSCF orbitals are not required: single excitations are part of the first-order space, and the orbitals need not be canonical within the core and external spaces — both evaluations rotate to semicanonical orbitals themselves.",
+      "Factored (default): any number of core and external orbitals that workspace_bytes admits — orbital_ceiling gives it for a budget; for CAS(6,6) with four correlated core orbitals and a pool of 14 threads, 81 orbitals in 64 MiB, 439 in 1 GiB — with every reached active sector within the dense determinant ceiling of casci (4096). The caller's own dense integral array, 8 n^4 bytes, is usually the tighter limit.",
+      "Frame: at most FRAME_ORBITALS (32) orbitals in all, MAX_FUNCTIONS internally contracted functions and MAX_SUPPORT determinant amplitudes, with the same ceiling on the active sectors.",
+      "Several states (run_multistate, mrpt::run_multistate): two or more of the lowest states of the sector's own spin, in the frame's limits whatever evaluation is asked for. Level shifts and regularisers act on each state's equations as in the single-state theory; the IPEA shift is accepted by MS-CASPT2 only."
+    ],
+    "limitations": [
+      "The factored evaluation finds one denominator of the coupled operator — the smallest the perturbation couples to — where the frame lists up to ten under SMALL_DENOMINATOR: small_denominators holds one entry or none. The diagonal denominators it reports per class through run_report are eigenvalues of the label-preserving part of the operator only, another quantity that may lie on either side of the coupled one (H2O/cc-pVTZ, smallest diagonal against smallest coupled: 0.732 against 0.533 Eh with CASSCF(4,4) orbitals, 0.690 against 0.754 with CASSCF(6,6)).",
+      "The smallest coupled denominator is the lowest Lanczos Ritz value whose coupling to H|0> is above the frame's floor, taken when its residual has converged. A lower state that couples so weakly that it has not emerged by then is not seen; emerging takes a number of steps that grows with the logarithm of the inverse coupling, so the limit is a coupling orders of magnitude above the floor of 1e-20 relative, not the floor itself. The frame resolves every state. On every case compared the two agree to 1e-9 or better, including water in 6-31G with CASSCF(4,4) orbitals, where two eigenvalues of other symmetries lie under the coupled spectrum (0.570 and 0.657 against 1.050 Eh).",
+      "The active space keeps its ceiling in both evaluations: every sector with up to two electrons added or removed must hold at most 4096 determinants, which excludes CAS(8,8) and limits CAS(n,8) to few electrons.",
+      "Dense input integrals: the caller supplies (pq|rs) over all orbitals, 8 n^4 bytes, which is what bounds a real calculation — 86 MiB at 58 orbitals, 3.0 GiB at 142 — before the 41 MiB or so of this evaluation's own workspace.",
+      "The frame is for small systems only: its zeroth-order operator is a dense matrix over the first-order space, fully diagonalised. H2O/6-31G with CAS(4,4), 1881 kept functions, takes 18 s in a release build against 0.035 s factored.",
+      "The IPEA shift follows the block-diagonalising formulation it was published with — the generating functions, the occupation counts and the orthonormalisation were checked against that program's source — but no energy of another program has been compared: the reference of the tests is an independent dense implementation of the same reading. The shift is defined in the quasi-canonical active orbitals; where the active Fock block has degenerate eigenvalues those are not unique and the shifted energy depends on which are found. It is not invariant to the choice of generating functions, shifts single excitations written as E_at E_uu or E_ti E_uu by more than the excitation itself, and depends on the overlap threshold through how linear dependence is removed. No value is a default: 0.25 Eh is the published one, and numbers are comparable with programs whose default it is only when it is asked for.",
+      "No multi-state or extended multi-state treatment: each state is corrected on its own (the lowest of its sector, or one state of the sector's spin by run_report_root), so states are not coupled at second order.",
+      "Not exactly size-consistent, a property of the projected zeroth-order Hamiltonian. Measured on exactly non-interacting fragments: zero to roundoff beside a closed-shell atom (also at 37 orbitals, factored), -3.0e-7 Eh for two CAS(2,2) hydrogen molecules treated as CAS(4,4) in 6-31G by both evaluations and -2.5e-7 Eh in aug-cc-pVDZ at 36 orbitals, and -5.8e-5 Eh for H4 CAS(2,2) beside an all-active stretched H2 that has no correction of its own.",
+      "Intruder states: a small or negative denominator makes the unshifted energy meaningless. They are reported, and refused when not positive; a shift or a regulariser gives a finite energy but does not make it the unshifted one. A regulariser acts on the diagonal denominators only: the coupled operator it leaves can still be close to singular, and the regularised equations are refused only when it is singular exactly. A regulariser and a level shift are not combined, and a diagonal denominator of exactly zero is refused by every regulariser.",
+      "The energy depends weakly on the overlap threshold through nearly linearly dependent directions.",
+      "No gradients or properties.",
+      "Multi-state CASPT2 is evaluated in the determinant frame only (at most 32 orbitals, 4096 functions): the factored evaluation holds no first-order function to couple through. The functions are contracted on one reference at a time (single-state, single-reference contraction), so XMS-CASPT2 is invariant to the basis the model space is given in only because its rotated references are unique, which needs distinct eigenvalues of the state-averaged Fock operator in the model space; it is not the fully invariant theory contracted on the whole model space.",
+      "With a level shift or a regulariser the diagonal of the effective Hamiltonian is the corrected energy (the Hylleraas functional of the unshifted operator) and the couplings are <a|H|Psi_1^b> at the shifted amplitudes, uncorrected. The effective Hamiltonian is symmetrised by taking its symmetric part; the asymmetry is reported and reached 1.3e-2 Eh on LiH/STO-3G with Hartree-Fock orbitals."
+    ],
+    "failure_modes": [
+      "INVALID_INPUT for malformed integrals, partitions and sectors, more frozen than core orbitals, an overlap threshold outside (0, 1), a shift or a regulariser's parameter that is not positive and finite, a regulariser together with a shift, an IPEA shift that is negative or not finite and, factored, a tolerance outside (0, 1) or zero iterations allowed; UNSUPPORTED above the determinant ceiling of a reached sector; MEM_EXCEEDED when workspace_bytes does not fit; NUMERIC when the rotated reference fails its residual guard and, without an imaginary shift and without a regulariser, when a coupled state has a denominator that is not positive after the real shift; with a regulariser, when a diagonal denominator is zero or the regularised operator is singular on a coupled state; CANCELLED on cancellation, including inside either iteration.",
+      "Frame only: INVALID_INPUT above 32 orbitals; UNSUPPORTED above MAX_FUNCTIONS or the support ceiling.",
+      "Factored only: NUMERIC when the first-order equations have not reached the tolerance after max_iterations, with the residual history in the message, or stall above it; when a conjugate-gradient direction has non-positive curvature (the intruder refusal); when the Lanczos search for the smallest denominator does not converge in DENOMINATOR_ITERATIONS steps.",
+      "run_multistate: INVALID_INPUT for fewer than two states and an XDW exponent that is negative or not finite; UNSUPPORTED for an IPEA shift with XMS- or XDW-CASPT2 and for two eigenvalues of the state-averaged Fock operator in the model space within FOCK_DEGENERACY (a spatially degenerate pair of states); the refusals of casci::lowest_of_spin for a model space that cuts a degenerate level; and every refusal of the frame evaluation for each state, an intruder state of one state included."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Factored, with c correlated core, m active and v external orbitals and d the largest sector dimension: the integrals and active-space vectors of the factored NEVPT2, O((m+v)^2 (c+m)^2 (c+m+v)) and O(m^3 d + m^2 d^2); per class and coincidence pattern the orthonormalisation and diagonalisation of up to m^3 functions; per coupling table O(m^4) operator strings applied to the reference and projected, 45 tables at most; per iteration one product with the operator, O(c^2 v^2) label sets each with a constant number of neighbours through one label and O(c v) neighbours for the label sets with at most one hole and one external electron, times the small class dimensions. Two products per iteration with an imaginary shift. The search for the smallest denominator is one product per Lanczos step, unpreconditioned, about a hundred steps at 50 to 60 orbitals, and as many again when a denominator under SMALL_DENOMINATOR has to be given its class. Frame, with M orthonormal functions of up to L determinants each, N electrons in n orbitals: O(f^2 L) per group of f listed functions for the orthonormalisation; O(M L N n) determinant operations to apply the Fock operator; O(M^3) for the dense eigendecomposition. The IPEA shift adds, per class and coincidence pattern (factored) or per label set (frame), a second overlap diagonalisation among the generating functions and their dense coefficients over the listed functions, O(f^2 L + f^3) for f functions. A regulariser adds nothing per iteration when the regularised operator is positive and one more product per iteration when it is not; in the frame it adds one diagonalisation per label set and a second dense diagonalisation of the whole matrix.",
+    "formal_memory": "Factored: the retained integrals 8 (m+v)^2 (c+m)^2 bytes and as much again while they are rotated; every reached sector's dense active Hamiltonian, 8 d^2 each; per class the kept functions and their expansions; per coupling table one matrix per value of the label; and ten vectors of the number of unknowns U = O(c^2 v^2): the right-hand side and the diagonal, and eight for the linear solve. workspace_bytes returns the admitted figure, with U counted before linear dependence is removed. Frame: 32 M^2 bytes for the zeroth-order matrix, its eigenvectors and the eigensolver, with M at most MAX_FUNCTIONS (537 MB at the ceiling); the contracted functions; and the frame. With an IPEA shift the admission of a template under construction grows by its functions twice over and five square matrices among them; with a regulariser the linear solve is admitted twelve vectors instead of eight, and the frame 32 M^2 bytes more.",
+    "measured": [
+      "Release build, one laptop, 1s orbitals frozen, factored, wall time of the whole evaluation after the integrals: H2O/cc-pVTZ CAS(6,6), RHF orbitals, 58 orbitals, 74226 unknowns: 5 conjugate-gradient iterations and 92 Lanczos steps for the smallest denominator, 0.48 s, admitted workspace 41.0 MiB beside an 86 MiB input array; 1.65 / 1.00 / 0.51 s on 1 / 2 / 8 threads with identical bits.",
+      "Same conditions, CASSCF orbitals, where the coupling between label sets is at full strength: H2O/cc-pVTZ CASSCF(4,4), 52045 unknowns: 16 iterations (15 with a real shift of 0.3, 28 with an imaginary shift of 0.2) and 100 Lanczos steps, 0.14 s, 7.3 MiB. CASSCF(6,6), 76006 unknowns: 16 / 15 / 27 and 84, 0.57 s, 41.0 MiB.",
+      "C2H4/cc-pVDZ CAS(6,6), RHF orbitals, two 1s frozen, 48 orbitals, 73544 unknowns: 4 iterations and 68 Lanczos steps, 0.47 s, 38.5 MiB.",
+      "Debug build: H2O/aug-cc-pVDZ CAS(4,4), 41 orbitals, 24114 unknowns: about 2 s. H2O/6-31G CAS(4,4), 13 orbitals, 1881 unknowns: a fraction of a second factored against about 370 s in the frame; in a release build 0.035 s against 18 s. N2/STO-3G CAS(6,6): about 4 s factored against 43 s in the frame.",
+      "Frame, debug build, canonical RHF orbitals: LiH/6-31G CAS(2,2), 11 orbitals, 455 functions of which 267 are kept: 0.6 s. Admitted frame workspace for H2O/6-31G CAS(4,4), 2349 listed functions: 192 MB."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/tests/mrpt_caspt2_options.rs: without an option, correction, total and first-order norm of both evaluations with no shift, a real one and the coupled imaginary one keep the bits recorded from the library before the options existed (H6 CAS(2,2) singlet and triplet, LiH frozen core; 18 rows). With options, both evaluations against mrpt_support::dense_caspt2_options — an independent dense implementation that rotates the integrals to quasi-canonical orbitals, builds the generating functions of every label set from spin-free generator matrices over the full determinant space, adds the shift on their diagonal, diagonalises each label set's block by Jacobi rotations for the diagonal denominators and solves the coupled system by elimination — for IPEA 0.25, the diagonal imaginary shift, sigma-1, sigma-2 and IPEA with each regulariser on H6 CAS(2,2) singlet and triplet, H6 in orbitals mixed across all three spaces, H6 CAS(4,4) and LiH with a frozen core: corrected energy, uncorrected energy, reference and dimension to 2e-9 (observed 1e-16); the second singlet of H6 by run_report_root likewise. Invariance of the IPEA energy to a rotation of the supplied active orbitals to 1e-9; no shift for a doubly occupied or an empty single active orbital; the limit of a vanishing parameter, the rise of the energy with the IPEA shift and of the uncorrected energy with a regulariser's parameter, and unregularised <= corrected <= uncorrected; equality of the diagonal and the coupled imaginary shift with the label-moving part switched off; factored against frame class by class; the constructed intruder tamed by each regulariser at a small positive, a negative coupled and a negative diagonal denominator, equal to the dense implementation to 1e-9; refusals by name; bitwise identity on 1, 2 and 8 threads.",
+      "crates/qemicore-corr/tests/mr_factorized_exact.rs: an_interleaved_partition_in_scf_orbitals_with_a_constant — CASPT2 from exact three-index factors with IPEA 0.25 alone and with sigma-2 equals the dense-integral evaluation to 1e-9, corrected and uncorrected.",
+      "crates/qemicore-corr/tests/mrpt_states.rs: run_root on excited states (each of three singlets and three triplets of LiH/STO-3G CAS(2,3), core 1s, RHF orbitals) against the independent dense evaluation of mrpt_support with its reference the eigenvector nearest the state energy by inverse iteration and its Fock matrix and Dyall Hamiltonian from that state's density: reference energy, PC and uncontracted NEVPT2 by both evaluations and CASPT2 by both evaluations and its first-order dimension, all to 1e-9; SC factored against frame to 1e-10. run_states on a 2:1 LiH state average equals run_root on each state bitwise, its CASSCF lines are the states' energies, a one-state average is the state-specific baseline to 1e-10, and each entry point refuses the other's input.",
+      "crates/qemicore-corr/tests/mrpt_caspt2_factored_agree.rs: the factored evaluation against the frame — second-order energy, every class, first-order norm, reference weight, the counts of listed, kept and discarded functions and the support to 1e-9 (observed 3e-14 or better), the smallest coupled denominator to 1e-8 (observed 1e-11 or better) — with no shift, a real shift of 0.3 and an imaginary shift of 0.2, on H4 singlet and both triplet components, all-active H4, LiH CAS(2,2) with and without frozen core and CAS(2,3), LiH and H2O with no active orbital, H2O CAS(4,3), H6 CAS(4,4), CAS(2,2) and three CAS(3,3) sectors, H6 with rotated and shuffled orbitals, CASSCF references of H2O at one and two bond lengths, H6 at two spacings and H4 singlet and triplet, and eight model Hamiltonians each switching on one class. Water in 6-31G with linear dependence among the functions against the frame's energy measured once. The coupling between label sets switched off in both evaluations: agreement to 1e-9 on LiH/6-31G CASSCF(2,2), and the difference the coupling makes, +3.64e-5 Eh, equal in both; H2O/6-31G CASSCF(4,4) against the frame's two numbers measured once, -1.382e-3 Eh between them, and against the frame's smallest coupled denominator, 1.0503 Eh, under which two eigenvalues of other symmetries lie. The constructed intruder: the same small denominator, contribution and class in both evaluations, the same refusal once it crosses, and the frame's shifted energies past it.",
+      "crates/qemicore-corr/tests/mrpt_caspt2_factored_large.rs: above 32 orbitals. Equality with mp2::run to 1e-10 with no active orbital at 41 orbitals; H2O CAS(4,3) beside a non-interacting neon atom in cc-pVTZ, 37 orbitals, equal class by class to the frame's energy of the molecule plus mp2::run of the atom to 1e-9; invariance to rotations inside the correlated core and the external space to 1e-9 on H2O/aug-cc-pVDZ CAS(4,4), 41 orbitals and 24114 unknowns, and bitwise identity there on 1, 2 and 8 threads; the size-consistency deviation of two hydrogen molecules equal in both evaluations in 6-31G and of the same sign and order at 36 orbitals.",
+      "crates/qemicore-corr/tests/mrpt_caspt2_factored_contract.rs: the default evaluation and the report of its iterations; refusals by name including the tolerance and the iteration count; admission of 33 and more orbitals and of function counts the frame refuses, the orbital ceiling at three budgets, the active-sector ceiling; memory admission at exactly workspace_bytes and refusal one byte short; cancellation between the seven stages and inside both iterations; non-convergence returned with its residual history; bitwise identity on 1, 2 and 8 threads with each kind of shift.",
+      "crates/qemicore-corr/tests/mrpt_exact.rs (default evaluation, so the factored one): zero correction with every orbital active; equality with mp2::run to 1e-10 with no active orbital, all-electron and frozen-core; equality of the energy and of the dimension of the first-order space with an independent dense evaluation (every E_pq E_rs|0> over all four indices from spin-free generator matrices over the full determinant space, Gram-Schmidt, Gauss elimination, non-canonical orbitals) to 1e-9 on H4 singlet and triplet, LiH with and without frozen core, H6 CAS(4,4) and CAS(2,2), and to 1e-10 on eight model Hamiltonians each switching on one class.",
+      "crates/qemicore-corr/tests/mrpt_invariance.rs: invariance to rotations inside the core, active and external spaces and to orbital order; the measured size-consistency deviation.",
+      "crates/qemicore-corr/tests/mrpt_physics.rs: a constructed intruder state: detection, the refusal once the intruder crosses the reference, and real- and imaginary-shifted energies equal to independent dense solutions of the shifted and of the complex-shifted equations to 1e-10; water, H6 and the H4 singlet-triplet gap against full CI.",
+      "crates/qemicore-corr/tests/mrpt_contract.rs: refusals by name including every invalid shift, the frame's function and orbital ceilings, cancellation, memory admission at exactly workspace_bytes, bitwise identity on 1, 2 and 8 threads.",
+      "tests/tests/ecp_multireference.rs: all_electron_molecules_reproduce_the_all_electron_route - ECP-CASPT2 (2026-10-27) on an all-electron def2 molecule, where the ECP route's model attraction is -Z/r alone, equals the all-electron CASPT2 job of LiH/def2-SVP (2,2) within 1.8e-15 Eh, baseline line by line; multireference_jobs_are_bitwise_across_worker_counts holds NaH (LANL2DZ+6-31G) ECP-CASPT2 bitwise at one and three workers. No external CASPT2 reference on an ECP Hamiltonian exists here (PySCF has no CASPT2); the Hamiltonian it is handed is the one validated by the ECP CASCI, CASSCF and NEVPT2 comparisons.",
+      "crates/qemicore-corr/tests/mrpt_multistate.rs: MS-, XMS- and XDW-CASPT2 (exponent 50) against mrpt_support::dense_multistate, an independent evaluation over the full determinant space (eigenstates by inverse iteration, Fock matrices from the generators, model-space Fock matrix by Jacobi rotations, first-order functions by elimination, couplings with the full Hamiltonian matrix): diagonal, couplings, asymmetry and energies to 1e-9 Eh and equal first-order dimensions, for LiH/STO-3G with Hartree-Fock orbitals at 3.015, 5 and 7 bohr, two and three singlet states in CAS(2,2) and CAS(2,3); measured agreement 1e-14 Eh. The diagonal of MS-CASPT2 equals run_report_root in the frame bit for bit without options and with a real shift, the coupled imaginary shift, sigma-2 and the IPEA shift. XMS and XDW energies from three rotated bases of the model space agree to 1e-10 Eh (measured 1e-14) while MS-CASPT2 moves by 2e-5 to 2e-3 Eh; XDW with exponent zero is XMS to 1e-11 Eh and with exponent 1e9 has unit weights; a sigma-pi state is uncoupled from two sigma states to 1e-12 Eh and keeps its single-state energy; a degenerate pi pair is refused by XMS and XDW; mrpt::run_multistate on a state-averaged CASSCF(2,2) adds the nuclear repulsion and refuses a state-specific CASSCF."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set has been run. Validation is against exact limits, an independent dense evaluation and full CI computed natively in minimal bases."
+    },
+    "deviations": [
+      "No published CASPT2 energy and no energy of another program is asserted, with or without the IPEA shift: none was available to the author with geometry, basis, active space, frozen-core and IPEA convention to the digits a test needs, PySCF has no CASPT2, and output of the one other program installed may not enter the repository. The IPEA and regulariser conventions are therefore verified against the published definitions and a second implementation of them, not against a second program.",
+      "Above 32 orbitals there is no independent total energy for a system with an active space; what is asserted there is listed under tests. Measured once in a release build, factored, 1s frozen, in Hartree: H2O/cc-pVTZ (58 orbitals) CAS(6,6) with RHF orbitals -0.2581169977 (real shift 0.3: -0.2566427188; imaginary shift 0.2: -0.2581123854), reference weight 0.940, smallest denominator 1.0587, beside SC-NEVPT2 -0.2441726972; with CASSCF(4,4) orbitals -0.2052025583 (smallest denominator 0.5329) and with CASSCF(6,6) orbitals -0.1649913031 (0.7544); C2H4/cc-pVDZ (48 orbitals) CAS(6,6) with RHF orbitals -0.2595326991 (0.7731).",
+      "Measured against full CI (STO-3G, all electrons correlated, CASSCF(4,4) reference): H2O at equilibrium 0.93 mEh, at twice the equilibrium bond length -0.05 mEh (CASSCF 4.01 and 1.15; RHF-based MP2 14.0 and 107; CCSD 0.12 and -9.8). H6 chain: 10.5 mEh at 1.8 bohr spacing and 47.8 mEh at 3.0 bohr, where four active orbitals are too few.",
+      "Constructed intruder (two half-filled sites, one external level): smallest denominator 0.027 Eh, plain energy -0.3126 Eh with reference weight 0.08, against -0.0521 with a real shift of 0.3, -0.0153 with an imaginary shift of 0.2, and SC-NEVPT2 -0.0182 with smallest denominator 0.54.",
+      "What the label-changing blocks of the Fock operator contribute, measured by both evaluations alike on CASSCF references (energy without them less energy with them): -1.382e-3 Eh for H2O/6-31G CAS(4,4), +3.64e-5 for LiH/6-31G CAS(2,2), +4.033e-4 for N2/STO-3G CAS(6,6).",
+      "The options, measured (Hartree, STO-3G, RHF orbitals): H6 CAS(2,2) -0.0526580652 unmodified, -0.0499325024 with IPEA 0.25, -0.0476274964 corrected with IPEA 0.5 and sigma-2 0.4; H6 triplet -0.0785095521 and -0.0662633999 with IPEA 0.25; LiH CAS(2,2), 1s frozen, -0.0125632095 and -0.0118883636. Diagonal against coupled imaginary shift of 0.3 with IPEA 0.25 on H6 in mixed orbitals: -0.0539616497 against -0.0539648262. Constructed intruder, smallest coupled denominator 0.027 Eh, plain -0.3126 with reference weight 0.08: -0.0325 (weight 0.970) with a diagonal imaginary shift of 0.2, -0.0868 (0.801) with sigma-1 0.2, -0.0352 (0.964) with sigma-2 0.2; with the level below the reference, where the plain energy is refused, -0.0120, -0.1236 and -0.0122.",
+      "No MS-, XMS- or XDW-CASPT2 energy of another program or of a paper is asserted: PySCF has none of them, OpenMolcas and BAGEL are not installed, and no published number was found for a system of the size the tests allow. The variants are verified against the cited definitions through a second, dense implementation and through their invariants."
+    ]
+  },
+  "reference_deviations": [
+    "Evaluated with explicit vectors instead of the density-matrix formulas of the cited papers. The factored evaluation follows the papers' structure — a block-diagonalising basis and an iterative solution of the coupled equations — but builds the coupling between label sets from operator strings applied to the reference, not from density-matrix contractions; the frame solves by one dense diagonalisation.",
+    "Shift::Imaginary applies the imaginary shift to the full coupled zeroth-order operator on the first-order space in both evaluations, which is exactly the real part of the solution of the complex-shifted equations; Regulariser::Imaginary applies it to the diagonal denominators of the label-preserving part, as block-diagonalising programs do, and gives slightly different numbers.",
+    "Shifted energies are always the Hylleraas functional of the unshifted operator at the shifted amplitudes. For the real shift that is identically the cited first-order back-correction.",
+    "The denominators reported are eigenvalues of the coupled operator, not the diagonal denominators of a block-diagonalised one that other programs print; the factored evaluation finds the smallest of them by Lanczos quadrature and returns the diagonal ones separately.",
+    "The linear-dependence thresholds (norm, then eigenvalue of the unit-diagonal overlap per index group, then a second orthonormalisation) are this implementation's own.",
+    "The IPEA shift is written in quasi-canonical active orbitals by rotating the generating functions instead of the orbitals and the reference, which is the same operator. Its linear-dependence treatment is this implementation's: squared norm above NORM_THRESHOLD, then the eigenvalues of the unit-diagonal overlap of the generating functions above the overlap threshold; another program's thresholds and scaling details were not reproduced.",
+    "A regulariser is not combined with a real or coupled imaginary shift, which other programs allow. The regularised equations are solved for any spectrum, by conjugate gradients on the squared operator when it is not positive.",
+    "Multi-state CASPT2 uses the single-state, single-reference contraction: each state's first-order function is expanded in functions generated from that state's reference alone, as OpenMolcas does according to Battaglia and Lindh (2020), not the multi-state contraction of Shiozaki et al. (2011) on the union of the model states.",
+    "XMS- and XDW-CASPT2 refuse the IPEA shift, and a model space in which the state-averaged Fock operator is degenerate; the cited methods are defined there. The couplings of a level-shifted or regularised multi-state calculation are not corrected for the shift."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The frame assembles the zeroth-order matrix by applying the full Fock operator to each orthonormal function and solves by one dense diagonalisation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+          "function": "on_frame",
+          "literal": "space.column(row, column);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+          "function": "on_frame",
+          "literal": "linalg::eigh(ctx, &matrix)?"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "In the frame the energy is the Hylleraas functional of the unshifted operator, and a coupled state whose denominator is not positive is refused unless the shift is imaginary.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+          "function": "on_frame",
+          "literal": "let contribution = 2.0 * beta * amplitude + value * amplitude * amplitude;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+          "function": "on_frame",
+          "literal": "Shift::Imaginary(shift) => value / (value * value + shift * shift),"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The factored evaluation solves the coupled equations iteratively, the imaginary shift through the square of the operator, and refuses a search direction of non-positive curvature as an intruder.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored/caspt2.rs",
+          "function": "finish",
+          "literal": "solve::amplitudes("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored/caspt2/solve.rs",
+          "function": "amplitudes",
+          "literal": "product(scratch, out)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored/caspt2/solve.rs",
+          "function": "amplitudes",
+          "literal": "return Err(intruder(curvature / dot(&p, &p) - real));"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The factored evaluation refuses, as the frame does, when the smallest coupled denominator is not positive after the real shift.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored/caspt2.rs",
+          "function": "finish",
+          "literal": "return Err(solve::intruder(value));"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The coupling between label sets is built from operator strings brought to canonical order, with images outside the upper group's blocks projected away.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored/caspt2/coupling.rs",
+          "function": "images",
+          "literal": "classes::canonical(&ops)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored/caspt2/coupling.rs",
+          "function": "images",
+          "literal": "active.apply(&string, sector, &mut scratch)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The IPEA shift is added to the label-preserving operator of each label set in both evaluations, and the result states the value used.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+          "function": "on_frame",
+          "literal": "if let Some(shift) = &basis.ipea {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored/caspt2/basis.rs",
+          "function": "build",
+          "literal": "let shift = ipea::matrix(ctx, generators, &functions, &orthonormal, threshold)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+          "function": "on_frame",
+          "literal": "ipea_shift: settings.ipea,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored/caspt2.rs",
+          "function": "finish",
+          "literal": "ipea_shift: settings.ipea,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The occupation count of a function excited out of two active orbitals and into one is 4 - D_t - D_v + D_u, and the regularised denominators are Delta + eps^2/Delta and the sigma-p form.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/ipea.rs",
+          "function": "generators",
+          "literal": "4.0 - d(k) - d(n) + d(l)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/ipea.rs",
+          "function": "regularised",
+          "literal": "Regulariser::Imaginary(shift) => value + shift * shift / value,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/ipea.rs",
+          "function": "regularised",
+          "literal": "value / -(-exponent).exp_m1()"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A regulariser changes the equations solved in both evaluations and not the functional: the frame solves the regularised matrix separately and the factored evaluation takes the image under the operator without it.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+          "function": "on_frame",
+          "literal": "let found = regularised_amplitudes("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored/caspt2.rs",
+          "function": "finish",
+          "literal": "let mut solution = solve::regularised("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored/caspt2.rs",
+          "function": "finish",
+          "literal": "product(&solution.amplitudes, &mut solution.image)?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "The frame's function count is bounded before anything is allocated; the factored evaluation admits its workspace before anything is built.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+          "function": "checked_shape",
+          "literal": "if shape.functions > MAX_FUNCTIONS {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored/caspt2.rs",
+          "function": "evaluate",
+          "literal": "ctx.memory().check(retained + transient)?;"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The budget holds one heuristic method term.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/caspt2.rs",
+          "function": "on_frame",
+          "literal": "budget.push(method_term(\"CASPT2\", correction));"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored/caspt2.rs",
+          "function": "finish",
+          "literal": "budget.push(method_term(\"CASPT2\", correction));"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The smallest denominator is the lowest Ritz value whose Lanczos quadrature weight, the coupling to H|0>, is above the floor.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored/caspt2/solve.rs",
+          "function": "lowest",
+          "literal": ".filter(|&j| (first[j] * length).powi(2) > floor)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The multi-state effective Hamiltonian is assembled from each state's frame and symmetrised by its symmetric part, with the asymmetry kept.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/caspt2/multistate.rs",
+          "function": "multistate",
+          "literal": "let (result, couplings) = on_frame("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/caspt2/multistate.rs",
+          "function": "multistate",
+          "literal": "let value = 0.5 * (raw.get(i, j) + raw.get(j, i));"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/caspt2/multistate.rs",
+          "function": "multistate",
+          "literal": "asymmetry = asymmetry.max((raw.get(i, j) - raw.get(j, i)).abs());"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "The IPEA shift is refused with the rotated variants and a degenerate state-averaged Fock operator is refused, not resolved by the eigensolver.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/caspt2/multistate.rs",
+          "function": "multistate",
+          "literal": "if settings.ipea != 0.0 && variant != Variant::Ms {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/caspt2/multistate.rs",
+          "function": "multistate",
+          "literal": ".find(|pair| pair[1] - pair[0] <= FOCK_DEGENERACY)"
+        }
+      ]
+    }
+  ]
+}

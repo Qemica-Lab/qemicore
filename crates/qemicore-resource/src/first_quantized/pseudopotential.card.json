@@ -1,0 +1,225 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "First-quantized plane-wave qubitization with GTH pseudopotentials",
+    "aliases": [
+      "non-local pseudopotential block encoding",
+      "GTH pseudopotential first quantization",
+      "HGH pseudopotential resource estimate",
+      "Berry et al. 2024"
+    ],
+    "module_path": "qemicore_resource::first_quantized::pseudopotential",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Costs qubitized phase estimation of the first-quantized electronic Hamiltonian in plane waves on a general Bravais lattice with the Goedecker-Teter-Hutter pseudopotential: kinetic, electron-electron, local and non-local pseudopotential terms, each with its own one-norm. The kinetic one-norm is the electron number times half the largest squared momentum on the grid; the electron-electron one-norm is a lattice sum of inverse squared momentum differences through the Gramian of the reciprocal vectors; both are definitions and are computed, the second by explicit summation. The local and non-local one-norms are maxima of the pseudopotential's radial functions over nested boxes and are taken as inputs. The block encoding prepares the pseudopotential's terms over species, box, angular momentum and projector pair, computes one argument and one interpolated exponential in b-bit arithmetic, and applies the amplitude by an inequality test; its cost is given by the source at leading order as a list of items, the largest being the controlled swaps of the selected electrons' momentum registers. The module adds up the printed items, takes the Gramian-dependent norm and dot-product costs as inputs, and multiplies by the number of walk steps.",
+    "equations": [
+      {
+        "latex": "\\lambda_T = \\frac{\\eta}{8}\\max\\|(N_x-1)\\boldsymbol g^{(1)}\\pm(N_y-1)\\boldsymbol g^{(2)}\\pm(N_z-1)\\boldsymbol g^{(3)}\\|^2",
+        "cites": "berry2024"
+      },
+      {
+        "latex": "\\lambda_V = \\frac{2\\pi}{\\Omega}\\eta(\\eta-1)\\sum_{\\nu\\in G_0}\\frac{1}{\\|\\nu_x\\boldsymbol g^{(1)}+\\nu_y\\boldsymbol g^{(2)}+\\nu_z\\boldsymbol g^{(3)}\\|^2}",
+        "cites": "berry2024"
+      },
+      {
+        "latex": "C_{\\rm B.E.}\\left\\lceil\\frac{\\lambda\\pi}{2\\epsilon}\\right\\rceil,\\qquad \\lambda=\\lambda_T+\\lambda_V+\\lambda_{\\rm loc}+\\lambda_{\\rm nonloc}",
+        "cites": "berry2024"
+      },
+      {
+        "latex": "4\\eta(n_x+n_y+n_z)+4\\eta-8,\\qquad n_x^2+n_y^2+n_z^2+2(n_x+n_y+n_z)b,\\qquad 11\\tfrac14 b^2+14b",
+        "cites": "berry2024"
+      },
+      {
+        "latex": "\\lambda_V = \\frac{\\eta(\\eta-1)}{2\\pi\\Omega^{1/3}}\\sum_{\\nu\\in G_0}\\frac{1}{\\|\\nu\\|^2}",
+        "cites": "su2021"
+      }
+    ],
+    "equation_source": "Eqs. (24), (53), (60), (66), (C5) and (C15), Section VI D steps 1-16 and Section VII D items (i)-(ix) of Berry et al., read from arXiv:2312.07654v2 (TeX source and PDF) on 2026-10-14. The arithmetic total is the stated maximum 11 1/4 b^2 + 14 b less the four savings listed under it; the listed steps add to 12 1/4 b^2 + 16 b, which is recorded. Linear interpolation is (7/4) b^2, as step 9 and the stated saving imply, not the (3/4) b^2 of Section VI C. Table XVI's vectors are read as columns, the only reading with a_i . g_j = 2 pi delta_ij."
+  },
+  "citations": [
+    {
+      "key": "berry2024",
+      "reference": "D. W. Berry, N. C. Rubin, A. O. Elnabawy, G. Ahlers, A. E. DePrince III, J. Lee, C. Gogolin and R. Babbush, \"Quantum simulation of realistic materials in first quantization using non-local pseudopotentials\", npj Quantum Information 10, 130 (2024). Read as arXiv:2312.07654v2.",
+      "covers": "Eqs. (60) and (66) for lambda_T and lambda_V; Sections VI D and VII D for the block-encoding cost at leading order; Appendix C for the Gramian-dependent norm and dot-product costs; Tables IX-XI and XVI. It gives no logical-qubit expression, and lambda_loc (Eq. (77)) and lambda_nonloc (Eq. (80)) are not transcribed here."
+    },
+    {
+      "key": "su2021",
+      "reference": "Y. Su, D. W. Berry, N. Wiebe, N. Rubin and R. Babbush, \"Fault-tolerant quantum simulation of chemistry in first quantization\", PRX Quantum 2, 040332 (2021). Read as arXiv:2105.12767v3.",
+      "covers": "Eq. (25), the cubic-cell lambda_V that Eq. (66) of Berry et al. reduces to, and Table II, whose lines the block-encoding cost is listed against."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "arithmetic_bits",
+      "summary": "Bits b of all coherent arithmetic.",
+      "default": "20",
+      "units": "bits",
+      "allowed_range": "above the widest momentum component, to 64",
+      "effect": "The pseudopotential arithmetic grows as b squared and the phase and norm costs linearly in b. Twenty is the value behind the source's Table IX.",
+      "code": {
+        "file": "crates/qemicore-resource/src/first_quantized/pseudopotential.rs",
+        "literal": "pub const DEFAULT_ARITHMETIC_BITS: u32 = 20;"
+      }
+    },
+    {
+      "name": "interpolation_points",
+      "summary": "Points of the QROM interpolating the negative exponential; one Toffoli each.",
+      "default": "256",
+      "units": "points",
+      "allowed_range": "a power of two from 2 to 2^20",
+      "effect": "Adds its own value to the block-encoding cost; the source pairs 256 points with linear interpolation for a relative error near 1e-6.",
+      "code": {
+        "file": "crates/qemicore-resource/src/first_quantized/pseudopotential.rs",
+        "literal": "pub const DEFAULT_INTERPOLATION_POINTS: u64 = 256;"
+      }
+    },
+    {
+      "name": "rotation_bits",
+      "summary": "Bits b_r of the ancilla rotation in equal-superposition preparations.",
+      "default": "7",
+      "units": "bits",
+      "allowed_range": "1 to 64",
+      "effect": "Enters item (ii) as 8 b_r and the preparation over nuclei as 2 b_r, doubled.",
+      "code": {
+        "file": "crates/qemicore-resource/src/first_quantized/pseudopotential.rs",
+        "literal": "pub const DEFAULT_ROTATION_BITS: u32 = 7;"
+      }
+    },
+    {
+      "name": "max_difference_points",
+      "summary": "Most momentum differences the lattice sum of Eq. (66) is taken over.",
+      "default": "1 << 27",
+      "units": "points",
+      "allowed_range": "up to eight bits on every axis",
+      "effect": "A finer grid is refused rather than summed for minutes or extrapolated.",
+      "code": {
+        "file": "crates/qemicore-resource/src/first_quantized/pseudopotential.rs",
+        "literal": "pub const MAX_DIFFERENCE_POINTS: u64 = 1 << 27;"
+      }
+    },
+    {
+      "name": "max_angular_momentum",
+      "summary": "Largest angular momentum of a non-local projector the costing covers.",
+      "default": "2",
+      "units": "dimensionless",
+      "allowed_range": "0 to 2",
+      "effect": "The source computes Legendre polynomials only up to degree two; a species with f projectors is refused.",
+      "code": {
+        "file": "crates/qemicore-resource/src/first_quantized/pseudopotential.rs",
+        "literal": "pub const MAX_ANGULAR_MOMENTUM: u32 = 2;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: reciprocal vectors in inverse bohr, the cell volume in cubic bohr, every lambda and the precision in Hartree. Counts are Toffolis.",
+    "signs": "All reported quantities are non-negative; the reciprocal vectors may have either handedness, the volume being the absolute determinant.",
+    "orbital_phase_and_ordering": "Plane waves are indexed by signed Miller indices of n_i bits per axis, N_i = 2^n_i - 1; momentum differences run over the doubled box. Reciprocal vectors are given one Cartesian vector per entry.",
+    "normalization": "lambda is the plain sum of four one-norms. lambda_V is Eq. (66) over the set the caller names: the G_0 of Section II, or the larger range nu_i in [-N_i, N_i] that the source's tables use. lambda_loc and lambda_nonloc are whatever the caller supplies. The precision is the phase-estimation error only; the source's tables carry no budget for the arithmetic and interpolation errors.",
+    "frozen_core": "The pseudopotential is the frozen core: eta counts valence electrons only, and which core is frozen is the choice of pseudopotential (large-core GTH-LDA in the source's tables), entering through eta and the supplied lambda_loc and lambda_nonloc."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The precision is an input of a cost model that computes no energy. The pseudopotential transferability and plane-wave cutoff terms a materials estimate needs are owned by the periodic stack.",
+    "estimation": "Only the phase-estimation precision enters. The source quotes relative errors near 1e-6 for b = 20 with 256 linear interpolation points but does not fold them into its totals, and neither does this module."
+  },
+  "validity": {
+    "domain": [
+      "At least two electrons; three finite, linearly independent reciprocal vectors; at least two bits per momentum component and at most 2^27 momentum differences.",
+      "One or more species, each with 1-5 local terms, 1-18 non-local terms, angular momentum up to 2 and one to three projectors.",
+      "Arithmetic of more bits than the widest momentum component; a power-of-two number of interpolation points; a dot-product cost no smaller than the norm cost."
+    ],
+    "limitations": [
+      "Table IX of the source, the block-encoding cost, is not reproduced: the model is the source's leading-order costing and is 0.1-5.5% below the table on the thirteen rows tested.",
+      "lambda_loc (Eq. (77)) and lambda_nonloc (Eq. (80)) are inputs; they are not computed.",
+      "lambda_V matches the source's tables only over nu_i in [-N_i, N_i]; over the G_0 the source defines it is 1.3-3.3% lower.",
+      "No logical-qubit total: the source gives no expression. Only the system register is reported, and the estimate does not convert to the block-encoding Cost shape.",
+      "The norm and dot-product costs through the Gramian are inputs; Appendix C gives them lattice by lattice in prose, and only the worst case is offered here.",
+      "Items (i) and (iii) of Section VII D and every complexity the source calls O(1) or linear in b are not included."
+    ],
+    "failure_modes": [
+      "A missing or zero lambda_loc or lambda_nonloc is refused with the equations that define them.",
+      "A grid beyond the summation ceiling, coplanar reciprocal vectors, or a species beyond l = 2 is refused by name.",
+      "A cancelled context stops the lattice sum; a count outside the range this build holds is a Numeric error."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N_x N_y N_z) terms for the lattice sum of Eq. (66), about four million at n = (6,6,7); O(1) for everything else.",
+    "formal_memory": "O(1): the sum allocates nothing.",
+    "measured": [
+      "Thirteen table rows, each with both summation ranges, take about 0.2 s together in the debug profile."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-resource/tests/pseudopotential_tables.rs: the_kinetic_one_norm_of_eq_60_reproduces_tables_x_and_xi. Thirteen rows from Table XVI's vectors.",
+      "crates/qemicore-resource/tests/pseudopotential_tables.rs: the_electron_one_norm_reproduces_the_tables_only_over_the_larger_set. Thirteen rows, both ranges, both numbers.",
+      "crates/qemicore-resource/tests/pseudopotential_tables.rs: the_qpe_totals_of_tables_x_and_xi_follow_from_their_printed_inputs.",
+      "crates/qemicore-resource/tests/pseudopotential_tables.rs: table_ix_is_not_reproduced_and_the_deviation_is_held and the_block_encoding_is_the_sum_of_the_printed_items_by_hand.",
+      "crates/qemicore-resource/tests/pseudopotential_tables.rs: a_cubic_cell_gives_the_one_norms_of_su_et_al. Eq. (66) against the existing shell-table lattice sum, and the dimensional check."
+    ],
+    "benchmark_sets": [
+      "Berry et al. 2024, Tables X and XI, column lambda_T: thirteen rows to seven or more figures from the reciprocal vectors of Table XVI.",
+      "Berry et al. 2024, Tables X and XI, column lambda_V: the same thirteen rows to seven figures, summed over nu_i in [-N_i, N_i].",
+      "Berry et al. 2024, Tables X and XI, column QPE-Toffolis: thirteen rows to one unit in the fifth printed figure, from the printed lambda and Table IX's block-encoding cost."
+    ],
+    "deviations": [
+      "Table IX block-encoding cost: 23,552 against the printed 23,576 for diamond; 19,561 against 20,697 for Pt(111) 2x2 with CO at n = (5,5,7); 0.1-5.5% low across thirteen rows.",
+      "lambda_V over the defined G_0: 532,754.7 against the printed 541,362.75 for diamond; 1.3-3.3% low across thirteen rows."
+    ]
+  },
+  "reference_deviations": [
+    "The arithmetic total follows the source's stated maximum and savings rather than the sum of its listed steps, which is b^2 + 2 b larger.",
+    "Steps 1 to 4 of the pseudopotential's preparation are doubled for their inverses, as the last sentence of Section VI A says of the preparation as a whole."
+  ],
+  "claims": [
+    {
+      "field": "theory.equations",
+      "statement": "The controlled swaps cost 4 eta (n_x + n_y + n_z) + 4 eta - 8.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/src/first_quantized/pseudopotential.rs",
+          "literal": "let momentum_swaps = 4 * eta * sum_bits + 4 * eta - 8;"
+        }
+      ]
+    },
+    {
+      "field": "theory.equation_source",
+      "statement": "The arithmetic starts from 11 1/4 b^2 + 14 b, held in quarter Toffolis.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/src/first_quantized/pseudopotential.rs",
+          "literal": "let mut quarters = 45 * b * b + 56 * b;"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "The defined set stops one short of N_i on each axis.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/src/first_quantized/pseudopotential.rs",
+          "literal": "DifferenceSet::Defined => 1,"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Every estimate says what was and was not held to a table.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/src/first_quantized/pseudopotential.rs",
+          "literal": "pub const TABLE_CHECK: &str = \"lambda_T reproduces Berry et al. Tables X and XI from the reciprocal vectors of Table XVI"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,315 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Climbing-image nudged elastic band",
+    "aliases": [
+      "NEB",
+      "CI-NEB",
+      "nudged elastic band",
+      "chain of states",
+      "reaction path search"
+    ],
+    "module_path": "qemicore_opt::neb",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A chain of images between intended minima, relaxed by nudged forces and FIRE. Optional native endpoint RFO and fresh local Hessian checks precede product superposition and linear/IDPP initialization. Each iteration evaluates all interior energies and gradients, builds the improved tangent, and applies the perpendicular true force plus parallel spring force. Optional sampling refinement splits a violating adjacent segment at its Cartesian midpoint, retaining existing images. With max_energy_gap enabled, the largest violating absolute adjacent-image energy gap takes priority; otherwise the longest over-threshold Cartesian segment is selected. Exact ties favor the lowest segment index. At most one midpoint is inserted per evaluated iteration, only if both image capacity and a later evaluation iteration remain. If no insertion occurs, optional prune removes one eligible crowded interior image above min_images. Both adjacent distances must meet min_spacing, strictly below half max_spacing; merged geometric and optional energy-gap limits must hold. Endpoints, the current climbing image, first highest interior image and strict sampled extrema are protected. The smallest adjacent-distance sum wins, with lowest-index ties. Any topology change resets FIRE momentum/time-step/mixing and climbing selection, then evaluates the changed band before any further step. This energy-first/geometric rule is a local implementation heuristic, not a transcription of AutoNEB. Without a topology change, settled forces allow climbing-image selection and normal FIRE relaxation. Final geometric-spacing, energy-gap and interior-force convergence diagnostics are independent.",
+    "equations": [
+      {
+        "latex": "\\mathbf{F}_i = -\\nabla E_i + (\\nabla E_i \\cdot \\hat{\\tau}_i)\\hat{\\tau}_i + k\\left(|\\mathbf{R}_{i+1}-\\mathbf{R}_i| - |\\mathbf{R}_i-\\mathbf{R}_{i-1}|\\right)\\hat{\\tau}_i",
+        "cites": "jonsson1998"
+      },
+      {
+        "latex": "\\hat{\\tau}_i \\propto \\begin{cases} \\mathbf{R}_{i+1}-\\mathbf{R}_i & E_{i+1} > E_i > E_{i-1} \\\\ \\mathbf{R}_i-\\mathbf{R}_{i-1} & E_{i+1} < E_i < E_{i-1} \\end{cases}",
+        "cites": "henkelman2000a"
+      },
+      {
+        "latex": "\\mathbf{F}_{\\mathrm{climb}} = -\\nabla E + 2(\\nabla E \\cdot \\hat{\\tau})\\hat{\\tau}",
+        "cites": "henkelman2000b"
+      }
+    ],
+    "equation_source": "The nudged force, the improved tangent and the climbing image are the standard forms and are written here from those forms rather than transcribed. Two implementation choices are worth naming. The band is relaxed by FIRE, damped dynamics, because a quasi-Newton method would build a model of a function the nudged force is not the gradient of. And the climbing image is engaged only after the band has settled, measured by the PERPENDICULAR force - gating on the full gradient instead is a mistake this implementation made and the tests caught, because along a converged band the gradient is large wherever the path is steep and the climbing image then never engages at all."
+  },
+  "citations": [
+    {
+      "key": "jonsson1998",
+      "reference": "H. Jonsson, G. Mills and K. W. Jacobsen, \"Nudged elastic band method for finding minimum energy paths of transitions\", in Classical and Quantum Dynamics in Condensed Phase Simulations, World Scientific (1998).",
+      "covers": "The nudged elastic band itself: the force projection that removes corner-cutting and sliding-down, which is the whole of the method."
+    },
+    {
+      "key": "henkelman2000a",
+      "reference": "G. Henkelman and H. Jonsson, \"Improved tangent estimate in the nudged elastic band method for finding minimum energy paths and saddle points\", J. Chem. Phys. 113, 9978 (2000).",
+      "covers": "The improved tangent, which takes the uphill segment where an image sits on a slope and a weighted mix only at a local extremum. Only the form is taken; no numerical parameter comes from this reference."
+    },
+    {
+      "key": "henkelman2000b",
+      "reference": "G. Henkelman, B. P. Uberuaga and H. Jonsson, \"A climbing image nudged elastic band method for finding saddle points and minimum energy paths\", J. Chem. Phys. 113, 9901 (2000).",
+      "covers": "The climbing image: inverting the parallel force on the highest image and removing its springs, so one image converges on the saddle while the band holds the path."
+    },
+    {
+      "key": "bitzek2006",
+      "reference": "E. Bitzek, P. Koskinen, F. Gahler, M. Moseler and P. Gumbsch, \"Structural relaxation made simple\", Phys. Rev. Lett. 97, 170201 (2006).",
+      "covers": "FIRE, the damped-dynamics relaxation used for the band. Its five constants - the delay, the growth and shrink factors, the initial mixing and its decay - are the conventional ones and are recalled rather than transcribed; they affect how fast the band relaxes and not where it relaxes to, which is why that is acceptable here and the model Hessian parameters are documented the same way."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "adaptive",
+      "summary": "Optional deterministic energy-gap/geometric midpoint insertion and conservative crowded-image pruning.",
+      "default": "None",
+      "units": "max_images: interior count; max_spacing: full-3N Cartesian distance in Bohr; optional max_energy_gap: Hartree; prune.min_images: interior count; prune.min_spacing: Bohr",
+      "allowed_range": "absent, or both max_images at least the initial image count and positive finite max_spacing, with an optional positive finite max_energy_gap; cap plus endpoints must fit; optional prune requires min_images between one and initial images and positive finite min_spacing strictly below half max_spacing",
+      "effect": "After an evaluated iteration, insert one midpoint when capacity and a later iteration remain. The largest absolute energy gap above optional max_energy_gap takes priority, otherwise the longest segment above max_spacing wins. Exact ties select the lowest segment index. Insertion retains existing images; optional pruning may remove one crowded image when no insertion occurs. Protect endpoints, climbing/highest interior and strict sampled extrema, require merged segment limits, and never pass the image floor. Reset FIRE and climbing selection after either change and reevaluate before further motion. Admit scratch for the maximum image count before callbacks. Report actual insertions, largest final spacing and spacing_satisfied independently of force convergence; NEB_SPACING_UNRESOLVED warns if the requested spacing is unmet. Optional largest_energy_gap and energy_gap_satisfied diagnose the final evaluated energies; NEB_ENERGY_GAP_UNRESOLVED warns if the requested energy gap remains unmet. Optional prune records its min_images/min_spacing and actual removals. The floor is not a requested final count. No path certificate or error bound is supplied. Omission preserves fixed-size behavior and canonical identities; omitting max_energy_gap preserves geometric-only behavior and identity, and omitting prune preserves insertion-only behavior, identity and JSON.",
+      "code": {"file": "crates/qemicore-opt/src/neb.rs", "literal": "adaptive: None,"}
+    },
+    {
+      "name": "endpoint_opt",
+      "summary": "Optional native unconstrained RFO optimization of both endpoints before alignment and interpolation.",
+      "default": "None",
+      "units": "RFO cycle/force/displacement/trust controls in atomic units",
+      "allowed_range": "absent or validated RFO settings; engine.neb.endpoint_opt accepts an empty object for defaults, optional verify=true, and refuses constraints and saddle-only controls",
+      "effect": "Adds two independent optimizations through the same energy/gradient callback and records initial energies, actual evaluation counts and full optimizer results in original input frames. The product is aligned only afterward. Cycle-limited endpoints remain in the band with convergence flags and workflow warnings; interior-band convergence does not certify endpoint convergence, minimum character or distinct basins. The new workflow controls are identity-bearing; omission preserves previous fixed-input behavior. No external engine or runtime data is needed.",
+      "code": {"file": "crates/qemicore-opt/src/neb.rs", "literal": "endpoint_opt: None,"}
+    },
+    {
+      "name": "endpoint_verify",
+      "summary": "Optional fresh native Hessian character checks at converged optimized endpoints before band alignment.",
+      "default": "None",
+      "units": "central-difference displacement in Bohr",
+      "allowed_range": "absent or positive finite displacement with endpoint_opt enabled; workflow engine.neb.endpoint_opt.verify=true uses engine.hessian_step",
+      "effect": "Both RFO runs finish first. Converged endpoints receive fresh 6N-atom gradient stencils and native non-rigid vibrational analysis. Counts, imaginary modes, up to three lowest wavenumbers and displacement are retained separately; failed local character emits NEB_ENDPOINT_CHARACTER without changing the endpoint or band. Unconverged endpoints are skipped. No global-minimum or distinct-basin certification. Absent/false preserves previous identities and work.",
+      "code": {"file": "crates/qemicore-opt/src/neb.rs", "literal": "endpoint_verify: None,"}
+    },
+    {
+      "name": "images",
+      "summary": "Interior images, excluding the two fixed endpoints.",
+      "default": "7",
+      "units": "count",
+      "allowed_range": "at least one; zero is refused because a band with no interior image is two endpoints and no path",
+      "effect": "More images resolve the profile more finely and cost one gradient each per iteration, which is the dominant cost of the whole method. Inside the job's identity because a band of a different length relaxes to different image positions. Worth knowing for a SYMMETRIC reaction: an odd count puts the middle image exactly on the saddle by construction, so a non-climbing band appears to reach it. That is a property of the symmetry and not of the method, and it is what two of this module's tests had to be rewritten to avoid measuring.",
+      "code": {
+        "file": "crates/qemicore-opt/src/neb.rs",
+        "literal": "pub const IMAGES: usize = 7;"
+      }
+    },
+    {
+      "name": "spring",
+      "summary": "Spring constant between neighbouring images, Hartree per Bohr squared.",
+      "default": "0.1",
+      "units": "Hartree per Bohr squared",
+      "allowed_range": "any positive finite value",
+      "effect": "Sets the spacing of images along the path and little else - the band's SHAPE is insensitive to it, which is exactly what the nudging buys. Too soft and the images pile up at the ends under the true forces; too stiff and the parallel spring force competes with the perpendicular true force near the saddle.",
+      "code": {
+        "file": "crates/qemicore-opt/src/neb.rs",
+        "literal": "pub const SPRING: f64 = 0.1;"
+      }
+    },
+    {
+      "name": "max_force",
+      "summary": "Largest perpendicular force component that counts as converged, Hartree per Bohr.",
+      "default": "5e-3",
+      "units": "Hartree per Bohr",
+      "allowed_range": "any positive finite value",
+      "effect": "Looser than a geometry optimization's by an order of magnitude, deliberately. The band is a GUESS GENERATOR: its highest image is handed to a saddle search that will converge it properly, and tightening this spends many gradients refining a structure that is about to be refined again.",
+      "code": {
+        "file": "crates/qemicore-opt/src/neb.rs",
+        "literal": "pub const MAX_FORCE: f64 = 5e-3;"
+      }
+    },
+    {
+      "name": "climbing",
+      "summary": "Whether the highest image climbs to the saddle once the band has settled.",
+      "default": "true",
+      "units": "flag",
+      "allowed_range": "on or off",
+      "effect": "With it on, one image converges at the saddle and the barrier is an estimate of it. With it off the band BRACKETS the saddle - no image sits at it - and the barrier is a lower bound, which is exactly the kind of number that gets quoted as though it were the other thing. A NEB_NO_CLIMBING_IMAGE warning fires when it is absent for that reason. Inside the job's identity: it changes the answer, not the display.",
+      "code": {
+        "file": "crates/qemicore-opt/src/neb.rs",
+        "literal": "climbing: true,"
+      }
+    },
+    {
+      "name": "climb_threshold",
+      "summary": "Perpendicular force below which the climbing image is engaged.",
+      "default": "5e-2",
+      "units": "Hartree per Bohr",
+      "allowed_range": "compiled in; not exposed as a job setting",
+      "effect": "Ten times looser than the convergence criterion, so the two phases happen in order: the band relaxes onto the path, then one image climbs it. Engaging the climbing image before the band has settled sends it up a path that is not yet the reaction path and it arrives somewhere else.",
+      "code": {
+        "file": "crates/qemicore-opt/src/neb.rs",
+        "literal": "pub const CLIMB_THRESHOLD: f64 = 5e-2;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units throughout: coordinates in Bohr, energies in Hartree, forces in Hartree per Bohr, the spring constant in Hartree per Bohr squared. Image zero is the reactant and the last image is the product, in that order, so the reported profile reads left to right as the reaction proceeds.",
+    "signs": "The reported force per image is the NUDGED force, not the true one: the true force's parallel component has been projected away and a spring force added. That is what convergence is measured on, and it is why a converged image can still sit on a steep part of the true surface - the gradient there is large and entirely along the path. The barrier is E(highest) minus E(reactant) and is positive; the reaction energy is E(product) minus E(reactant) and has either sign.",
+    "orbital_phase_and_ordering": "Not applicable - no orbital enters. Atom order is the input order and must be the SAME in both endpoints: a band interpolates between atom i of the reactant and atom i of the product, so a permuted product describes a different reaction. That is checked and refused rather than interpolated.",
+    "normalization": "The tangent is normalized before use. The product is superposed onto the reactant before interpolation - see qemicore_opt::align - because a band between misaligned structures passes through geometries where atoms overlap, and every energy on it is enormous for a reason nothing points at. Rigid-body motion is purged from each image's force so the band cannot drift or turn as a whole; a translating image moves relative to its neighbours and corrupts every tangent that touches it.",
+    "frozen_core": "Not applicable. The two endpoints are fixed during band relaxation. By default they are the supplied structures; optional endpoint_opt prepares both independently with RFO before alignment and interpolation, changing the endpoint question explicitly. No coordinate within an image is constrained."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "No term reaches the section 14.1 budget. The barrier is a difference of two energies this module did not compute, so an interval about it belongs to the method and basis that produced them. The error this module introduces is of a different kind and is not an energy interval: the highest image is a GUESS at the saddle, converged to a tolerance chosen to be loose because a saddle search will refine it. Dressing that as an uncertainty would invite the barrier to be quoted with an error bar it has not earned - the honest statement is that the number is provisional until refined, which is what the climbing-image and convergence flags say.",
+    "estimation": "Reported instead are the per-image perpendicular forces, whether the band converged, and whether a climbing image was engaged. The last is the one that changes what the barrier MEANS: without it the band brackets the saddle and the barrier is a lower bound."
+  },
+  "validity": {
+    "domain": [
+      "Two structures intended as minima of the same surface, with the same atoms in the same order and the same charge and multiplicity. Correspondence is checked; optional fresh endpoint Hessians diagnose local character. RFO force convergence alone is not a Hessian check, and no global-minimum claim is made.",
+      "Reactions where a straight line between the endpoints is a usable starting band. That covers most bond-making and bond-breaking; it does not cover a large internal rotation, where linear interpolation passes atoms through one another.",
+      "Any method whose energy and gradient this engine can produce, since the band takes a closure. The cost is one gradient per interior image per iteration, which makes this by a wide margin the most expensive thing in this crate."
+    ],
+    "limitations": [
+      "Linear and IDPP interpolation are available. Neither guarantees a collision-free initial path or the intended reaction channel for arbitrary endpoints.",
+      "Endpoints are taken as given by default. Optional endpoint_opt uses native RFO before alignment; cycle-limited endpoints are retained with explicit NEB_ENDPOINT_NOT_CONVERGED warnings and still define the band. Optional Hessian verification skips unconverged endpoints and warns on negative curvature; no distinct-basin check is performed, so two refinements may reach the same basin. Small or nearly zero modes can be sensitive to displacement and force convergence; zero imaginary modes is not a strict positive-curvature certificate.",
+      "Optional insertion prioritizes the largest absolute energy gap above max_energy_gap when enabled, then the longest violating full-Cartesian segment. Energy-first selection may exhaust capacity before geometric spacing is met. Energy differences do not bound barrier errors or reveal extrema between equally energetic images. No image is removed unless prune is explicitly enabled. Removal preserves selected sampled extrema, not all plateaus, and may shortcut curved paths or miss unsampled features; it is not an accuracy or barrier guarantee. Midpoints do not rerun IDPP and can encounter collisions or the wrong channel. The global iteration budget includes refinement, and a cap or budget can leave energy gaps or spacing unresolved even if interior forces converge. Satisfied sampling thresholds do not certify path quality.",
+      "Cartesian coordinates. A band in internal coordinates needs fewer images for the same resolution on a floppy system, for the same reasons internals help a minimizer.",
+      "One climbing image. Schemes with several are used when a path has more than one barrier; here a multi-barrier path relaxes correctly but only its highest point is refined."
+    ],
+    "failure_modes": [
+      "A band that runs out of iterations. Reported: `converged` is false and NEB_NOT_CONVERGED fires, and the highest image is a poorer guess than its numbers suggest.",
+      "No climbing image engaged. The band brackets the saddle rather than reaching it and the barrier is a lower bound; NEB_NO_CLIMBING_IMAGE says so, because a bracket quoted as a barrier is a plausible wrong number.",
+      "Interpolation through an atomic collision. The energy of an interior image is enormous, the band pushes hard to escape it, and it may relax to a path that is not intended. IDPP interpolation is available as an alternative, not a guarantee.",
+      "A misaligned product. Handled by superposing it first, which is why that step exists; without it the band interpolates between two frames and every image is nonsense.",
+      "Converging to the wrong path. A band relaxes to a minimum-energy path between its endpoints, and a surface with more than one such path has more than one answer. Nothing here detects that; an IRC from the refined saddle is what confirms which path was found."
+    ]
+  },
+  "scaling": {
+    "formal_time": "One gradient per current interior image per iteration, plus two fixed-endpoint evaluations. Adaptive insertion/pruning consumes iterations from the same global ceiling and changes the current image count, with at most one topology change per iteration. All remaining interiors are reevaluated after a change, with no extra evaluation outside that loop. Optional endpoint RFO adds two separate callback sequences; optional verification adds 6N_atoms callbacks per converged endpoint, counted separately. Initial IDPP is its native pair-potential optimization, not electronic evaluations. Iteration-limited bands retain the last evaluated geometry/energy/force snapshot without a final unevaluated insertion, removal or FIRE step.",
+    "formal_memory": "O(N_images * N_atoms) band arrays. Adaptive mode admits conservative arrays and replacement buffers for max_images before any callback, plus dense alignment/IDPP/RFO scratch. Endpoint preparation adds both growing cycle traces; optional verification increases dense Hessian/vibration admission. Checked arithmetic, cancellation and malformed-callback validation precede further work. Chemistry memory is admitted independently. Returned data is caller-owned. The fixed-size no-preparation path retains its existing allocation behavior.",
+    "measured": [
+      "H + H2 -> H2 + H at UHF/STO-3G with the default seven interior images: converged in 64 iterations, roughly 450 gradient evaluations. Under two seconds on this machine.",
+      "The climbing image lands at r(H-H) = 0.9105 Angstrom on both sides with a barrier of 22.26 kcal/mol, against a saddle search's 0.9132 Angstrom and 22.16 kcal/mol - 0.003 Angstrom and 0.1 kcal/mol apart, which is what a band-then-refine workflow should look like.",
+      "The reaction energy comes out at 0.000000 Hartree for this symmetric reaction, and the energy profile is symmetric image by image to better than 1e-4 Hartree, neither of which is imposed anywhere."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "Five adaptive unit tests cover exact longest-segment tie handling and Cartesian distances, cap/threshold stopping, evaluated final snapshots and callback counts at iteration limits, unchanged linear/IDPP endpoint preparation and bands when no insertion occurs, early validation/cap admission, and malformed callbacks/cancellation after insertion. Three native UHF integrations check identities/refusals, independently reevaluated image energies, unchanged endpoint records, JSON/report diagnostics, explicit caps and bitwise 1/2/4-thread results. Standalone CLI insertion uses an empty executable PATH. Three energy-gap unit tests cover priority, absolute slopes, energy offsets, ties, geometric fallback, evaluated snapshots at image/iteration caps, invalid controls and overflowing differences. Three native integrations cover identity/legacy JSON, final energy gaps, independent native image energies, cap/satisfaction diagnostics and bitwise 1/2/4-thread results. A separate standalone CLI case exercises energy-only insertion. Four pruning unit tests cover protected samples and ties, shortest-sum selection, energy/spacing limits and insertion priority, capacity/floors, reevaluated survivors and callback counts, invalid controls and post-removal cancellation/failure cleanup. Three native pruning integrations cover identity/refusals, native image-energy checks, retained endpoints, bitwise 1/2/4-thread results, legacy JSON and no-removal equivalence. Standalone CLI pruning uses an empty executable PATH.",
+      "Four endpoint verification unit tests pin fresh final-geometry stencils and exact callback counts, unchanged optimizations/bands, skipped cycle-limited endpoints, stationary-saddle detection, early validation/memory refusal, and malformed callbacks/cancellation after a completed endpoint check. Three native integration tests cover independent UHF frequency agreement, additive JSON, reports, identity/refusals and bitwise 1/2/4-thread checks. Standalone atomic verification succeeds without external executables.",
+      "crates/qemicore-opt/src/neb.rs: five endpoint tests compare preparation to separate RFO plus linear/IDPP bands, retain evaluated points at endpoint/band limits, check pre-callback validation/admission, release memory on second-endpoint failure/cancellation, and pin zero-cycle atomic evaluation counts. Native neb integrations cover canonical identity/refusals, separate UHF optimizations and band agreement, old/new JSON, reports, cycle-limit warnings, cancellation and 1/2/4-thread repeatability. The standalone CLI exercises preparation under an empty executable PATH.",
+      "tests/tests/neb.rs: the_bands_guess_agrees_with_a_saddle_search. The sharpest check available: the band's climbing image is compared against a partitioned-RFO saddle search run separately. The two methods share the energy and the gradient and nothing else - one relaxes a chain of images under projected forces, the other takes quasi-Newton steps from a computed Hessian - so arriving at the same structure is evidence neither gives alone.",
+      "tests/tests/neb.rs: the_band_finds_a_symmetric_barrier, which requires the profile to read the same backwards image by image. The symmetry is imposed nowhere: the two endpoints are given as separate structures and the band never sees that one is the other's mirror.",
+      "tests/tests/neb.rs: a_band_without_a_climbing_image_warns_that_it_brackets, which had to be rewritten to use an EVEN number of images - with an odd count the middle image lands on a symmetric saddle by construction and the comparison is vacuous rather than false.",
+      "tests/tests/neb.rs: the_second_endpoint_belongs_to_a_band_and_nothing_else, mismatched_endpoints_are_refused, the_band_settings_are_inside_the_identity.",
+      "crates/qemicore-opt/src/neb.rs: the_climbing_image_reaches_the_saddle, comparing the climbing image's energy against the exact saddle of a surface whose saddle is written down in advance.",
+      "crates/qemicore-opt/src/neb.rs: the_images_stay_spread_along_the_path, which is what the spring force is for - without it the true forces carry every image into one basin and nothing is left near the barrier.",
+      "crates/qemicore-opt/src/neb.rs: the_endpoints_are_fixed, mismatched_endpoints_are_refused, settings_that_cannot_describe_a_band_are_refused.",
+      "crates/qemicore-opt/src/align.rs: a_rigid_motion_is_undone and a_mirror_image_is_not_superposed, which validate the superposition the band depends on - including that it never reflects, the property Horn's method gets for free and Kabsch's needs a determinant correction for."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. A reaction-barrier set is the natural comparison and needs the calibration machinery. It would also be the first test of this method on a reaction where linear interpolation is not obviously adequate."
+    },
+    "deviations": [
+      "No comparison against ORCA, Gaussian or VASP bands. The H3 band is validated against this engine's own saddle search and by its own symmetry, neither of which needs a reference value.",
+      "No test on an asymmetric reaction, where the profile symmetry check does not apply and the reaction energy is not zero.",
+      "No test on a reaction where linear interpolation fails, which is exactly where IDPP interpolation would be needed."
+    ]
+  },
+  "reference_deviations": [
+    "Native IDPP, optional endpoint preparation/Hessian checks and energy-gap/geometric adaptive midpoint insertion with optional conservative pruning are available. The full AutoNEB algorithm, internal-coordinate bands and distinct-basin certification remain absent. The adaptive insertion rule is not attributed to the cited NEB force papers.",
+    "Mature implementations often relax the band with L-BFGS despite the force not being a gradient. This uses FIRE, which needs only a force and is the honest choice for a projected force.",
+    "The convergence criterion here is deliberately loose because the band feeds a saddle search. A band converged to a geometry-optimization tolerance would cost several times as many gradients for a structure that is about to be refined anyway."
+  ],
+  "claims": [
+    {
+      "field": "parameters.adaptive",
+      "statement": "Insertion retains existing images, prioritizes violating energy gaps then geometric spacing under the cap, and resets dynamics only when a subsequent evaluated iteration remains.",
+      "evidence": [
+        {"kind": "within", "file": "crates/qemicore-opt/src/neb.rs", "function": "insert_midpoint", "literal": "coordinates.len() - 2 >= a.max_images"},
+        {"kind": "within", "file": "crates/qemicore-opt/src/neb.rs", "function": "insert_midpoint", "literal": "coordinates.insert(index + 1, midpoint);"},
+        {"kind": "within", "file": "crates/qemicore-opt/src/neb.rs", "function": "longest_segment", "literal": "if spacing > longest.1"},
+        {"kind": "within", "file": "crates/qemicore-opt/src/neb.rs", "function": "run_band", "literal": "if iteration + 1 < settings.max_iterations"},
+        {"kind": "within", "file": "crates/qemicore-opt/src/neb.rs", "function": "run_band", "literal": "(dt, mix, downhill, climbing) = (FIRE_DT, FIRE_MIX, 0, None);"}
+      ]
+    },
+    {
+      "field": "parameters.endpoint_verify",
+      "statement": "Verification skips unconverged endpoints and builds fresh Hessians at the optimized geometry; it does not reuse the optimizer model.",
+      "evidence": [
+        {"kind": "within", "file": "crates/qemicore-opt/src/neb.rs", "function": "verify_endpoint", "literal": "if !endpoint.optimized.converged"},
+        {"kind": "within", "file": "crates/qemicore-opt/src/neb.rs", "function": "verify_endpoint", "literal": "let mol = &endpoint.optimized.molecule;"},
+        {"kind": "within", "file": "crates/qemicore-opt/src/neb.rs", "function": "verify_endpoint", "literal": "crate::hessian::build(ctx, mol, step,"},
+        {"kind": "within", "file": "crates/qemicore-opt/src/neb.rs", "function": "verify_endpoint", "literal": "crate::vibrations::run(ctx, mol, &hessian.matrix)?"}
+      ]
+    },
+    {
+      "field": "parameters.endpoint_opt",
+      "statement": "Optional endpoint RFO completes before the aligned band is constructed, and records are retained separately.",
+      "evidence": [
+        {"kind": "within", "file": "crates/qemicore-opt/src/neb.rs", "function": "run", "literal": "if let Some(opt) = settings.endpoint_opt"},
+        {"kind": "within", "file": "crates/qemicore-opt/src/neb.rs", "function": "refine_endpoint", "literal": "let optimized = crate::run(&stage, mol, settings,"},
+        {"kind": "within", "file": "crates/qemicore-opt/src/neb.rs", "function": "run", "literal": "band.endpoint_optimizations = Some([first, last]);"}
+      ]
+    },
+    {
+      "field": "scaling.formal_time",
+      "statement": "An exhausted iteration budget does not take an unevaluated final FIRE step.",
+      "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/neb.rs", "function": "run_band", "literal": "if iteration + 1 == settings.max_iterations"}]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Only the perpendicular part of the true force and the parallel part of the spring force act, which is what the word nudged means.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/neb.rs",
+          "function": "nudged",
+          "literal": "-g + along * t + stretch * t"
+        }
+      ]
+    },
+    {
+      "field": "theory.equation_source",
+      "statement": "The climbing image is engaged from the perpendicular force rather than the full gradient, so it engages at all.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/neb.rs",
+          "function": "run_band",
+          "literal": "let settled = largest <= settings.max_force || largest < settings.climb_threshold;"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "The product is superposed onto the reactant before the band is interpolated.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/neb.rs",
+          "function": "run_band",
+          "literal": "crate::align::superpose(ctx, reactant, product)?"
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "Endpoints whose atoms do not correspond are refused rather than interpolated between.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/neb.rs",
+          "function": "check_correspondence",
+          "literal": "same atoms in the same order"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A band with no climbing image produces a warning saying the barrier is a lower bound.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "function": "elastic_band",
+          "literal": "NEB_NO_CLIMBING_IMAGE"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,456 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "RRHO thermochemistry",
+    "aliases": [
+      "rigid rotor harmonic oscillator",
+      "RRHO",
+      "thermochemistry",
+      "free energy correction",
+      "thermal correction",
+      "ideal gas statistical thermodynamics"
+    ],
+    "module_path": "qemicore_opt::thermo",
+    "entry_points": [
+      "run()",
+      "run_with_masses()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Ideal-gas statistical thermodynamics with the molecular partition function factorized into translational, rotational, vibrational and electronic parts. Translation is a particle in a box of volume kT/P, giving the Sackur-Tetrode entropy. Rotation is a rigid rotor about the principal moments of inertia of the equilibrium structure, divided by the rotational symmetry number. Vibration is a set of independent harmonic oscillators at the computed frequencies. The electronic partition function is taken as the spin multiplicity, which assumes no thermally accessible excited states. Imaginary modes are excluded, which is the convention that makes a transition state's free energy the one that is quoted. Optionally the vibrational entropy is computed under Grimme's quasi-RRHO instead, which interpolates each mode between the harmonic oscillator and a one-dimensional free rotor with a damping function that is a half at the cutoff. The internal energy stays harmonic under both entropy models: Grimme's interpolation is defined for the entropy alone. Separately and opt-in (enthalpy_model), the vibrational energy can be interpolated by Li, Gomes, Sharada, Bell and Head-Gordon's quasi-RRHO enthalpy with the same damping weight, toward kT/2 per soft mode - the energy of a free rotational coordinate - instead of the harmonic kT: eq 4 of that paper (HeadGordon, the zero-point level damped too, as Q-Chem's qRRHO does) or eq 14 (HeadGordonUndampedZpe, the zero-point level kept). The weight is evaluated at the thermal-population frequency.",
+    "equations": [
+      {
+        "latex": "S_{\\mathrm{trans}} = k\\left[\\ln\\left(\\left(\\frac{M k T}{2\\pi}\\right)^{3/2} \\frac{kT}{P}\\right) + \\frac{5}{2}\\right]",
+        "cites": "mcquarrie2000"
+      },
+      {
+        "latex": "q_{\\mathrm{rot}} = \\frac{\\sqrt{\\pi}}{\\sigma}\\left(\\frac{T^{3}}{\\Theta_A \\Theta_B \\Theta_C}\\right)^{1/2}, \\quad \\Theta_i = \\frac{\\hbar^{2}}{2 I_i k}",
+        "cites": "mcquarrie2000"
+      },
+      {
+        "latex": "S_{\\mathrm{vib}} = k \\sum_i \\left[\\frac{x_i}{e^{x_i}-1} - \\ln\\left(1 - e^{-x_i}\\right)\\right], \\quad x_i = \\frac{h\\nu_i}{kT}",
+        "cites": "mcquarrie2000"
+      },
+      {
+        "latex": "G - E_{\\mathrm{elec}} = E_{\\mathrm{ZPE}} + \\frac{3}{2}kT + U_{\\mathrm{rot}} + U_{\\mathrm{vib}} + kT - TS",
+        "cites": "mcquarrie2000"
+      },
+      {
+        "latex": "S_{\\mathrm{vib}}^{\\mathrm{qRRHO}} = \\sum_i \\left[ w(\\nu_i) S^{\\mathrm{HO}}_i + (1 - w(\\nu_i)) S^{R}_i \\right], \\quad w(\\nu) = \\frac{1}{1 + (\\nu_0/\\nu)^4}",
+        "cites": "grimme2012"
+      },
+      {
+        "latex": "S^{R} = k\\left[\\tfrac{1}{2} + \\tfrac{1}{2}\\ln\\left(2\\pi \\mu' k T\\right)\\right], \\quad \\mu = \\frac{\\hbar}{2\\omega}, \\quad \\mu' = \\frac{\\mu B}{\\mu + B}",
+        "cites": "grimme2012"
+      },
+      {
+        "latex": "U^{\\mathrm{vib}}_i = w(\\nu_i)\\left[\\tfrac{1}{2}h\\nu_i + \\frac{h\\nu_i}{e^{h\\nu_i/kT}-1}\\right] + \\left(1-w(\\nu_i)\\right)\\tfrac{1}{2}kT, \\quad w(\\nu) = \\frac{1}{1+(\\nu_0/\\nu)^4},\\ \\nu_0 = 100\\ \\mathrm{cm^{-1}}",
+        "cites": "li2015qrrho"
+      }
+    ],
+    "equation_source": "The partition functions are the standard ideal-gas ones and are written here from that standard form rather than transcribed. The citation covers the treatment, not any numerical parameter; every constant comes from qemicore_common::units and each is tested. The one non-obvious implementation choice is exp_m1 in place of exp() - 1 in the vibrational sums: at 3000 cm-1 and room temperature the argument is about 14 and either works, but a soft mode drives it toward zero where the subtraction loses most of its significant digits."
+  },
+  "citations": [
+    {
+      "key": "mcquarrie2000",
+      "reference": "D. A. McQuarrie and J. D. Simon, \"Molecular Thermodynamics\", University Science Books (1999); D. A. McQuarrie, \"Statistical Mechanics\", University Science Books (2000).",
+      "covers": "The ideal-gas partition functions and their factorization, the Sackur-Tetrode equation, and the rigid-rotor and harmonic-oscillator treatments as implemented. No numerical parameter is taken from this reference."
+    },
+    {
+      "key": "grimme2012",
+      "reference": "S. Grimme, \"Supramolecular Binding Thermodynamics by Dispersion-Corrected Density Functional Theory\", Chem. Eur. J. 18, 9955 (2012).",
+      "covers": "The quasi-RRHO treatment: interpolating a low-frequency mode's entropy between a harmonic oscillator and a free rotor with a Head-Gordon damping function, and the averaging moment that bounds the free rotor. The three numerical constants - the 100 cm-1 cutoff, the fourth-power damping and the 1e-44 kg m squared averaging moment - are recalled from this work rather than transcribed from it, which is stated here because it is the reason quasi-RRHO is not the default entropy model."
+    },
+    {
+      "key": "li2015qrrho",
+      "reference": "Y.-P. Li, J. Gomes, S. M. Sharada, A. T. Bell and M. Head-Gordon, \"Improved Force-Field Parameters for QM/MM Simulations of the Energies of Adsorption for Molecules in Zeolites and a Free Rotor Correction to the Rigid Rotor Harmonic Oscillator Model for Adsorption Enthalpies\", J. Phys. Chem. C 119, 1840 (2015), doi:10.1021/jp509921r.",
+      "covers": "The quasi-RRHO vibrational energy (eq 4, adopted by the paper, which also damps the zero-point level) and its undamped-zero-point variant (eq 14), interpolating each mode between the harmonic oscillator and a free rotor's kT/2 with the Chai-Head-Gordon damping function of eq 5 at a 100 cm-1 cutoff and fourth power. Read 2026-11-09 from the eScholarship (UC Berkeley) open-access copy."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "masses_u",
+      "summary": "Explicit per-atom masses for isotope-aware thermochemistry.",
+      "default": "None",
+      "units": "unified atomic mass units",
+      "allowed_range": "one finite value per input atom in 1e-6..=1e6 u",
+      "effect": "run_with_masses uses these masses for translation and inertia and detects rotations that preserve element and exact mass. Its supplied frequencies must use the same masses. The frequency workflow guarantees this through engine.thermo.masses_u, records the array in results and hashes non-default masses. Equal isotope labels require identical numeric masses; the accepted domain is not a physical isotope certificate.",
+      "code": {
+        "file": "crates/qemicore-opt/src/thermo.rs",
+        "literal": "evaluate(ctx, mol, group, wavenumbers, multiplicity, conditions, None)"
+      }
+    },
+    {
+      "name": "frequency_scale",
+      "summary": "User-supplied uniform multiplier for positive vibrational frequencies in thermochemistry only.",
+      "default": "1.0",
+      "units": "dimensionless",
+      "allowed_range": "positive finite; unrepresentable scaled quanta or corrections are refused",
+      "effect": "Scales the frequencies used for thermal vibrational energy, entropy, quasi-RRHO damping, low-frequency diagnostics and thermochemical ZPE, except where thermal_scale, entropy_scale or zpe_scale independently override the corresponding component. Raw frequencies, normal modes and frequency-block ZPE remain unchanged. Non-unit values enter the canonical identity and result; omission and explicit one preserve the default identity. No calibration table, automatic choice or uncertainty estimate is provided.",
+      "code": {
+        "file": "crates/qemicore-opt/src/thermo.rs",
+        "literal": "frequency_scale: 1.0,"
+      }
+    },
+    {
+      "name": "zpe_scale",
+      "summary": "Independent user-supplied multiplier for thermochemical zero-point energy only.",
+      "default": "None",
+      "units": "dimensionless",
+      "allowed_range": "positive finite; unrepresentable positive-mode ZPE contributions or sums are refused",
+      "effect": "Absent inherits frequency_scale. An override applies to RAW positive modes, not already scaled ones: ZPE = sum_i (zpe_scale*w_i)/(2*WAVENUMBERS_PER_HARTREE). It changes the same additive ZPE contribution in U/H/G, never entropy, thermal occupations, soft-mode diagnostics, raw frequencies, IR or Raman. The workflow elides overrides equal to frequency_scale from identity/results; explicit one remains meaningful with a non-unit thermal scale. The optional O(M) pass allocates no additional array. This is a caller-chosen approximation, not a calibrated factor, anharmonic calculation or uncertainty estimate.",
+      "code": {
+        "file": "crates/qemicore-opt/src/thermo.rs",
+        "literal": "zpe_scale: None,"
+      }
+    },
+    {
+      "name": "thermal_scale",
+      "summary": "Independent frequency multiplier for thermal vibrational energy above ZPE.",
+      "default": "None",
+      "units": "dimensionless",
+      "allowed_range": "positive finite; unrepresentable scaled positive-mode quanta or corrections are refused",
+      "effect": "Absent inherits frequency_scale. An override scales RAW positive frequencies in the harmonic thermal-population formula, not the energy itself, and is not compounded with frequency_scale. Changes U/H/G, leaving ZPE, entropy, soft-mode diagnostics, translation, rotation and electronic terms unchanged. Equivalent overrides are omitted from workflow identity/results. No extra SCF, gradient or mode array is required. This caller-chosen empirical correction is not calibrated or guaranteed to share a partition function with independently scaled entropy.",
+      "code": {
+        "file": "crates/qemicore-opt/src/thermo.rs",
+        "literal": "thermal_scale: None,"
+      }
+    },
+    {
+      "name": "entropy_scale",
+      "summary": "Independent frequency multiplier for vibrational entropy and its soft-mode diagnostics.",
+      "default": "None",
+      "units": "dimensionless",
+      "allowed_range": "positive finite; unrepresentable scaled positive-mode quanta or corrections are refused",
+      "effect": "Absent inherits frequency_scale. An override scales RAW positive frequencies in harmonic entropy and quasi-RRHO damping/free-rotor entropy. The low-frequency list and harmonic warning use these same entropy frequencies. Changes S and G, leaving ZPE, U, H, translation, rotation and electronic terms unchanged. Equivalent overrides are omitted from workflow identity/results. Raw spectra are unaffected. No calibrated factor or thermodynamic derivative consistency is promised when energy and entropy are scaled differently.",
+      "code": {
+        "file": "crates/qemicore-opt/src/thermo.rs",
+        "literal": "entropy_scale: None,"
+      }
+    },
+    {
+      "name": "temperature",
+      "summary": "Temperature the correction is evaluated at, in Kelvin.",
+      "default": "298.15",
+      "units": "Kelvin",
+      "allowed_range": "any positive finite value; zero is refused because the translational entropy diverges there",
+      "effect": "Every term depends on it. It is inside a frequency job's identity because a free energy is a function of temperature, so two jobs differing here produce different numbers and must not share a run id.",
+      "code": {
+        "file": "crates/qemicore-common/src/units.rs",
+        "literal": "pub const STANDARD_TEMPERATURE_KELVIN: f64 = 298.15;"
+      }
+    },
+    {
+      "name": "pressure",
+      "summary": "Pressure the standard-state entropy is evaluated at, in Pascals. One bar.",
+      "default": "100_000.0",
+      "units": "Pascals",
+      "allowed_range": "any positive finite value",
+      "effect": "Enters the translational entropy through the volume per molecule, kT/P, and nothing else. One bar is the IUPAC standard state and what CODATA and NIST-JANAF tabulate against. SEVERAL QUANTUM CHEMISTRY PROGRAMS DEFAULT TO ONE ATMOSPHERE instead, and the difference is R ln(101325/100000) = 0.109 J/(mol K) in every entropy, or 0.0078 kcal/mol in a free energy at 298 K. Systematic, invisible, and present in every species - set 101325 to compare against such a program. This was found rather than reasoned: argon came out at 154.74 against a published 154.85 and the 0.11 gap is exactly this constant.",
+      "code": {
+        "file": "crates/qemicore-common/src/units.rs",
+        "literal": "pub const STANDARD_PRESSURE_PASCAL: f64 = 100_000.0;"
+      }
+    },
+    {
+      "name": "low_frequency_warning",
+      "summary": "Wavenumber below which a mode's harmonic entropy stops being trustworthy and a warning is emitted.",
+      "default": "100.0",
+      "units": "reciprocal centimetres",
+      "allowed_range": "compiled in; not exposed as a job setting",
+      "effect": "Changes nothing about the numbers, only whether the caller is told. It is the conventional cutoff and the one quasi-RRHO schemes damp around. Not a cliff: the harmonic entropy is already visibly too large somewhat above it and merely absurd well below, so it marks where a warning starts rather than where the approximation fails.",
+      "code": {
+        "file": "crates/qemicore-opt/src/thermo.rs",
+        "literal": "pub const LOW_FREQUENCY_WARNING: f64 = 100.0;"
+      }
+    },
+    {
+      "name": "entropy_model",
+      "summary": "How a soft mode's vibrational entropy is treated: harmonic, or Grimme's quasi-RRHO interpolation toward a free rotor.",
+      "default": "Harmonic",
+      "units": "dimensionless choice",
+      "allowed_range": "harmonic or quasi-rrho; anything else is refused by name",
+      "effect": "Harmonic is the defensible baseline and diverges as a mode's frequency goes to zero. Quasi-RRHO replaces that limit with a free rotor's, which is bounded: at 298 K the entropy of an infinitely soft mode is capped at 10.98 cal/(mol K) by the averaging moment. It is NOT the default, and the reason is this workspace's own rule rather than a judgement about which is better - the cutoff, the exponent and the averaging moment are values recalled from a paper rather than derived, and an unverifiable number does not go on a default path. The low-frequency warning names the setting when it fires, so the better model is one field away exactly when it is the one that matters. Note also that quasi-RRHO is not a correction applied only to soft modes: the damping weight is 0.9999 even at 1000 cm-1, so the two models differ in the fourth digit for every molecule, which is why the choice is part of a job's identity rather than a display option.",
+      "code": {
+        "file": "crates/qemicore-opt/src/thermo.rs",
+        "literal": "Self::Harmonic"
+      }
+    },
+    {
+      "name": "averaging_moment",
+      "summary": "Grimme's moment of inertia that caps the free rotor as a mode's frequency vanishes, in kg m squared.",
+      "default": "1e-44",
+      "units": "kilogram metres squared, converted to electron-mass Bohr squared internally",
+      "allowed_range": "compiled in; not exposed as a job setting",
+      "effect": "Without it the equivalent moment 1/(2 hbar omega) diverges as the frequency goes to zero and takes the free-rotor entropy with it - more slowly than the harmonic one, but still without bound. With it the entropy of an infinitely soft mode is a constant, 10.98 cal/(mol K) at 298 K, and a test pins that cap. Stated in SI because that is how it is published, and converted where the conversion is visible.",
+      "code": {
+        "file": "crates/qemicore-opt/src/thermo.rs",
+        "literal": "const AVERAGING_MOMENT_SI: f64 = 1e-44;"
+      }
+    },
+    {
+      "name": "enthalpy_model",
+      "summary": "How a soft mode's vibrational energy, and so U, H and G, is treated: harmonic, or Li et al.'s quasi-RRHO interpolation toward kT/2.",
+      "default": "Harmonic",
+      "units": "enum",
+      "allowed_range": "Harmonic, HeadGordon (Li et al. eq 4) or HeadGordonUndampedZpe (eq 14)",
+      "effect": "Harmonic is bit-identical to every result before the option existed. HeadGordon replaces each mode's energy (zero-point level plus thermal population) by w E_HO + (1 - w) kT/2; HeadGordonUndampedZpe keeps the zero-point level and interpolates only the thermal part. The weight w uses the thermal-population frequency. Entropy, the reported zero_point_energy, inertia and low-frequency diagnostics are unchanged; under HeadGordon the 0 K limit of thermal_energy is the damped zero-point energy, not zero_point_energy. Independent of entropy_model, so either interpolation can be used alone (GoodVibes --qh and Q-Chem's qRRHO pair both).",
+      "code": {
+        "file": "crates/qemicore-opt/src/thermo.rs",
+        "literal": "#[default]\n    Harmonic,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units throughout: energies in Hartree, entropy in Hartree per Kelvin, moments of inertia in electron-mass Bohr squared. Entropy in Hartree per Kelvin is unfamiliar to read and the report renderer converts it to cal/(mol K) for a human, through a constant this workspace already defines - so there is one definition of the conversion rather than a second set of numbers that could drift from the first. Temperature is in Kelvin and pressure in Pascals, both SI, because those are the units a caller states conditions in.",
+    "signs": "Every energy reported is a CORRECTION to be added to the electronic energy, not a total. That is why the fields are named thermal_energy, enthalpy and gibbs rather than U, H and G: adding a correction twice, or reporting one as a total, is the mistake the naming exists to prevent. The Gibbs correction is typically positive at room temperature for a molecule with real modes, because the zero-point energy exceeds the entropy term; it is negative for a monatomic gas, which has zero-point energy of zero and translational entropy of its own.",
+    "orbital_phase_and_ordering": "Not applicable - no orbital enters. Atom ordering is the input order, which matters only for the moments of inertia, and those are eigenvalues and so are order-independent.",
+    "normalization": "The partition functions are per molecule, not per mole, and the volume is kT/P per molecule. Converting to a molar quantity is one multiplication and belongs to whatever reports it.",
+    "frozen_core": "Not applicable. No mode is frozen out and no atom is held fixed. A hindered rotor treated as a vibration is the standard failure of this approximation and is not corrected for; the low-frequency warning is what flags it."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "No term reaches the section 14.1 budget, and the reason is that this module produces corrections to an energy it did not compute rather than an energy of its own - the budget describes an interval about a total, and a caller who has not yet added the correction has nothing for an interval to be about. The dominant error is also not one this module could bound: it is the harmonic approximation itself, whose frequencies are systematically about ten percent high at the Hartree-Fock level, plus the assumption that a hindered rotor is a harmonic vibration. Both belong to the surface the frequencies came from. What is reported instead is the entropy broken into its four terms and the list of modes below the low-frequency cutoff, which together say where a free energy came from and whether the soft-mode failure is present - a more useful statement than an interval whose width would be dominated by an approximation stated somewhere else.",
+    "estimation": "The four entropy components and the low-frequency list travel with the block. When a free energy is wrong it is almost always one component, and the total does not say which; the vibrational term is the one that misbehaves, so seeing it dominate is the signal that a soft mode has taken over."
+  },
+  "validity": {
+    "domain": [
+      "Ideal gases at ordinary temperatures and pressures. There is no condensed-phase correction, no solvation, and no non-ideality. Solution-phase translational, rotational and cavity entropy (Garza 2019) is a separate post-processing step (thermo::solvation), not part of this module.",
+      "Structures at a MINIMUM, or at a transition state where the single imaginary mode is excluded. Frequencies away from a stationary point are not frequencies of anything, and the frequency module warns about that before this one is reached.",
+      "Molecules whose vibrations are genuinely harmonic and whose lowest modes are well above kT. That is most rigid organics at room temperature and few floppy ones."
+    ],
+    "limitations": [
+      "Harmonic vibrational energies by default, with optional quasi-RRHO entropy and optional Li et al. quasi-RRHO energy. A user-supplied frequency_scale and independent zpe_scale, thermal_scale and entropy_scale overrides are supported, but no factor is selected automatically or calibrated by this engine. Factor suitability depends on method, basis and target quantity; uncertainty estimates are not supplied. Differently scaled energy and entropy are empirical corrections, not necessarily one partition function, and thermodynamic derivative consistency is not guaranteed. Raw frequencies and modes remain unchanged. A transcribed table of published factors with their spreads (thermo::scaling: NIST CCCBDB and Kesharwani, Brauer and Martin 2015) supplies factors and propagates their uncertainty on request; nothing is applied by default.",
+      "Quasi-RRHO is available but is not the default, so the harmonic entropy of a soft mode - which diverges as the frequency goes to zero - is what a caller gets unless they ask otherwise. The warning names the setting. The interpolation itself is empirical: three fitted constants, no bound on its error, and no calibration data in this engine to fit or check them against.",
+      "No hindered-rotor treatment. An internal rotation treated as a vibration is the commonest way this approximation goes wrong for a real molecule. thermo::rotor holds an explicit-mode hindered-rotor solver and automatic torsion detection and mode assignment (thermo::rotor::torsions); this module itself never replaces a mode.",
+      "The electronic partition function is the spin multiplicity, which assumes no thermally accessible excited states. True for most closed-shell organics and false for many transition-metal complexes, where it can be the dominant entropy error.",
+      "run_with_masses accepts explicit masses in u and recomputes the mass-preserving full molecular symmetry at the strict geometry tolerance. The supplied frequencies must use the same masses. The workflow enforces this via engine.thermo.masses_u, without changing the electronic calculation. Values in 1e-6..=1e6 u define a numerical domain, not isotope identification. Equal isotope labels must use exactly equal masses. No named-isotope table, natural-abundance mixture, nuclear-spin statistical weights or isotope-dependent electronic correction is supplied."
+    ],
+    "failure_modes": [
+      "A soft mode under the harmonic model. The vibrational entropy is dominated by it, the free energy follows, and nothing about the number looks unusual. The low_frequencies list and a THERMO_LOW_FREQUENCY warning are the signals, and the warning names the quasi-RRHO setting. Under quasi-RRHO the entropy is bounded instead, and the warning is not emitted because the model already addresses it.",
+      "A wrong rotational symmetry number. This shifts the entropy by k ln(sigma_wrong/sigma_right) with no other symptom anywhere - which is why the symmetry number comes from the full point group and not from the abelian subgroup an SCF uses, and why a test asserts the shift is exactly k ln 2 between C2v and Cs.",
+      "A structure that is not a stationary point. The frequencies are meaningless and so is everything here; the check lives in the frequency module and is loud.",
+      "A shape that disagrees with the moments of inertia. Refused as an Internal error rather than computed: the shape comes from the point group and the moments from the mass distribution, so a disagreement means one of the two is wrong and the rotational partition function would be the wrong one entirely."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N) over atoms for the masses and inertia, O(M) over modes for vibrational sums, plus one 3x3 eigendecomposition. Explicit masses additionally run native mass-preserving symmetry detection; no extra electronic or gradient evaluation is needed.",
+    "formal_memory": "O(N + M) for thermal arithmetic. Explicit-mass symmetry reserves O(N^3) candidate storage and separately O(D^2) frames for D accepted directions before allocating frames. Context cancellation, mass validation and overflow/memory refusal precede detection; cancellation is checked within the abelian search and again afterward. Returned arrays are caller-owned.",
+    "measured": [
+      "Argon at 298.15 K and one bar: S = 154.85 J/(mol K) against a published 154.85. A monatomic gas has no rotation and no vibration, so this is the translational path alone and it lands exactly.",
+      "CO2 with experimental frequencies and bond length: S = 213.74 J/(mol K) against a published 213.8. Exercises the linear rotor and a symmetry number of two with no method error folded in.",
+      "Water at its RHF/STO-3G minimum: S = 189.57 against a published 188.8. The 0.77 gap is the geometry, quantitatively: the RHF bond is 0.9894 Angstrom against an experimental 0.9578, moments go as r squared, and (3/2) R ln(r squared) is 0.81."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/src/thermo.rs: four independent_thermal tests check component-wise uniform-reference agreement for harmonic/quasi-RRHO at two temperatures, independent SI thermal populations/entropy, unchanged atomic limits, invalid and unrepresentable scales, memory refusal and cancellation. Three native frequency integrations check canonical identity/refusals, separate U/H/S/G changes with isotope IR/finite-field Raman preserved, additive JSON/reports and 1/2/4-thread repeatability; soft-mode warnings follow entropy scaling only. The standalone CLI carries all scale controls under an empty executable PATH.",
+      "crates/qemicore-opt/src/thermo.rs: independent_zpe_scale_changes_only_the_additive_energy_for_both_models checks SI h*c arithmetic, absence of compounded scaling and identical entropy/inertia/soft-mode diagnostics; fixed_zpe_scale_is_independent_of_thermal_scaling_and_temperature, independent_zpe_excludes_nonpositive_modes_and_leaves_atoms_unchanged, and independent_zpe_refuses_invalid_arithmetic_and_honors_context check independence, exclusion, atom limits, numerical refusal and cancellation/memory admission. Three native frequency integrations check canonical inheritance/overrides, plan identity, legacy JSON/reports, isotope IR/Raman preservation and 1/2/4-thread repeatability. The standalone CLI combines separate scales and both spectra under an empty executable PATH.",
+      "crates/qemicore-opt/src/thermo.rs: explicit_isotope_masses_reach_translation_rotation_and_symmetry pins exact default reduction, uniform-mass entropy shifts and the k ln 2 correction for unequal water hydrogen masses. qemicore-mol symmetry tests cover water/methane isotope labels, unchanged electronic symmetry and input/context refusals. Native frequency workflows and standalone CLI cover shared masses and repeatability.",
+      "crates/qemicore-opt/src/thermo.rs: frequency_scaling_matches_prescaled_inputs_for_both_entropy_models, scaled_oscillators_match_independent_thermal_arithmetic, scaling_an_atom_changes_no_thermochemical_number, and scaling_rejects_invalid_and_unrepresentable_inputs_and_honors_context.",
+      "tests/tests/frequencies.rs: scaling-only changes, unchanged raw modes/energies, default identities, legacy JSON, scaled soft-mode warnings and 1/2/4-thread bitwise repeatability. cli/qemicore-cli/tests/model_run.rs exercises scaling without external executables or data.",
+      "crates/qemicore-opt/src/thermo.rs: the_translational_entropy_matches_an_independent_si_calculation. The strongest check available and it needs no literature value - the test evaluates Sackur-Tetrode entirely in SI from mass, k, h, T and P, and the two routes share no constant, so an error in the Boltzmann constant, the mass conversion or the pressure conversion moves one and not the other.",
+      "crates/qemicore-opt/src/thermo.rs: argon_reproduces_its_standard_molar_entropy, which is the same path against a published number and is what caught the standard-state choice.",
+      "crates/qemicore-opt/src/thermo.rs: the_atomic_unit_of_pressure_is_the_published_one, pinning the derived conversion against 2.9421e13 Pa.",
+      "crates/qemicore-opt/src/thermo.rs: the_symmetry_number_shifts_the_entropy_by_k_ln_sigma. The test that says the symmetry number reaches the arithmetic - a total-entropy comparison against a reference would pass with it ignored entirely, because the discrepancy is smaller than the harmonic approximation's own error.",
+      "crates/qemicore-opt/src/thermo.rs: a_linear_molecule_rotates_about_two_axes, which also cross-checks the shape against the moments of inertia.",
+      "crates/qemicore-opt/src/thermo.rs: a_low_frequency_mode_is_reported and an_imaginary_mode_is_excluded.",
+      "crates/qemicore-opt/src/thermo.rs: a_mismatched_mode_count_is_refused, impossible_conditions_are_refused, the_multiplicity_enters_the_electronic_entropy.",
+      "tests/tests/frequencies.rs: the end-to-end checks through a real SCF, including that the conditions are inside the job's identity.",
+      "crates/qemicore-opt/src/thermo.rs: quasi_rrho_bounds_the_entropy_of_a_vanishing_mode. The whole point of the method, stated as the soft limit rather than as a fixed comparison - because 'quasi-RRHO lowers the entropy' is FALSE in general: near 200 cm-1 the free rotor's entropy slightly exceeds the harmonic one and the interpolation raises it.",
+      "crates/qemicore-opt/src/thermo.rs: quasi_rrho_barely_moves_a_stiff_molecule, which asserts both that the change is below 1e-4 relative AND that it is not zero - the damping weight is 0.9999 at 1000 cm-1, not one.",
+      "crates/qemicore-opt/src/thermo.rs: the_damping_is_a_half_at_the_cutoff and the_free_rotor_entropy_is_capped, which are the only places the fitted constants appear as arithmetic rather than as an effect.",
+      "crates/qemicore-opt/src/thermo.rs: head_gordon_enthalpy_matches_independent_si_arithmetic checks eq 4 and eq 14 against per-mode SI arithmetic with a frequency scale, an imaginary mode and unchanged entropy/ZPE/inertia; head_gordon_enthalpy_gives_half_kt_for_a_vanishing_mode checks the kT to kT/2 soft-mode limit, the eq 4/eq 14 difference and that a stiff molecule moves only in the far tail (relative enthalpy change below 1e-6)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. The natural comparison is a set of experimental standard entropies and free energies of formation, which would also expose how much of the residual is the harmonic approximation and how much is the geometry. That belongs with the calibration machinery."
+    },
+    "deviations": [
+      "Argon: exact against the published standard molar entropy. CO2: within 0.06 J/(mol K). Water: 0.77 high, entirely accounted for by the RHF/STO-3G geometry.",
+      "Against programs that default to one atmosphere rather than one bar, every entropy here is lower by 0.109 J/(mol K) and every free energy correction higher by 0.0078 kcal/mol at 298 K. Set the pressure to 101325 to reproduce them.",
+      "No comparison against ORCA, Gaussian or PySCF thermochemistry, and no comparison on a molecule with a hindered rotor - which is where the harmonic treatment is worst and where implementations differ most."
+    ]
+  },
+  "reference_deviations": [
+    "Hindered-rotor corrections remain absent. User-supplied thermochemical frequency scaling and independent ZPE, thermal-population and entropy frequency scales are supported; calibrated tables are not. Quasi-RRHO is available but opt-in, so comparisons must match entropy models and scaling conventions. Independent empirical energy/entropy scales need not obey thermodynamic derivative relations. The Li et al. energy interpolation (opt-in) follows the paper's adopted eq 4 by default and offers eq 14; programs differ on which they use, so comparisons must match the variant.",
+    "The standard state is one bar rather than one atmosphere, which differs from several widely used programs by 0.109 J/(mol K) in every entropy. The choice is documented at the constant and the pressure is a job setting.",
+    "Default masses are the tabulated most-abundant isotope rather than standard atomic weights. Explicit per-atom masses override this for frequency/thermochemistry jobs only; no mass is selected automatically and no physical isotope identity is certified."
+  ],
+  "claims": [
+    {
+      "field": "parameters.thermal_scale",
+      "statement": "Thermal populations use an independent frequency override on raw modes; entropy has its own override.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/thermo.rs",
+          "function": "evaluate_rotor",
+          "literal": "scaled_override(raw, scale, \"thermal_scale\")?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/thermo.rs",
+          "function": "evaluate_rotor",
+          "literal": "scaled_override(raw, scale, \"entropy_scale\")?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/thermo.rs",
+          "function": "evaluate_rotor",
+          "literal": "if entropy_wavenumber < LOW_FREQUENCY_WARNING"
+        }
+      ]
+    },
+    {
+      "field": "parameters.zpe_scale",
+      "statement": "An explicit ZPE override is applied to raw positive modes, independently of the thermal-frequency scale.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/thermo.rs",
+          "function": "evaluate_rotor",
+          "literal": "if let Some(scale) = conditions.zpe_scale"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/thermo.rs",
+          "function": "scaled_zpe",
+          "literal": "let contribution = 0.5 * ((w * scale) / WAVENUMBERS_PER_HARTREE);"
+        }
+      ]
+    },
+    {
+      "field": "parameters.frequency_scale",
+      "statement": "A user-supplied scale multiplies positive modes before thermochemical sums, without changing the source frequencies.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/thermo.rs",
+          "function": "scaled_real_modes",
+          "literal": "let scaled = w * scale;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/thermo.rs",
+          "function": "evaluate_rotor",
+          "literal": "scaled_real_modes(ctx, wavenumbers, conditions.frequency_scale)?"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "The energies reported are corrections to the electronic energy rather than totals, so the electronic energy never enters this module's arithmetic.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-opt/src/thermo.rs",
+          "literal": "electronic_energy"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/thermo.rs",
+          "function": "evaluate_rotor",
+          "literal": "let gibbs = enthalpy - t * entropy.total();"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A molecular shape that disagrees with the principal moments of inertia is refused rather than given the wrong rotational partition function.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/thermo.rs",
+          "function": "validate_shape",
+          "literal": "which say otherwise"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Imaginary modes are excluded from every vibrational sum, so a transition state's free energy is the conventional one.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/thermo.rs",
+          "function": "scaled_real_modes",
+          "literal": "if w > 0.0"
+        }
+      ]
+    },
+    {
+      "field": "theory.equation_source",
+      "statement": "The vibrational sums use exp_m1 rather than exp() - 1, so a soft mode does not lose its significant digits to cancellation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/thermo.rs",
+          "function": "evaluate_rotor",
+          "literal": "let denominator = x.exp_m1();"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A mode below the low-frequency cutoff produces a warning on the result naming quasi-RRHO, rather than a silently corrected number.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "function": "thermochemistry",
+          "literal": "Ok(thermo_block("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "function": "thermo_block",
+          "literal": "THERMO_LOW_FREQUENCY"
+        }
+      ]
+    },
+    {
+      "field": "parameters.pressure",
+      "statement": "The rotational symmetry number is taken from the point group detected at the strict tolerance, not from a looser one the near-symmetry advisory reports.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "function": "thermochemistry",
+          "literal": "let group = symmetry::detect_with_ctx(ctx, mol)?.group;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-mol/src/symmetry/detect.rs",
+          "function": "detect_with_ctx",
+          "literal": "detect_with_tolerance_ctx(ctx, mol, DEFAULT_TOLERANCE)"
+        }
+      ]
+    },
+    {
+      "field": "parameters.enthalpy_model",
+      "statement": "The Li et al. energy interpolation is accumulated only when selected and replaces the vibrational energy as a whole; eq 4 damps the zero-point level and eq 14 keeps it.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/thermo.rs",
+          "function": "evaluate_rotor",
+          "literal": "weight * (thermal_quantum / denominator) + (1.0 - weight) * 0.5 * kt"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/thermo.rs",
+          "function": "evaluate_rotor",
+          "literal": "EnthalpyModel::HeadGordon => (damped_zero_point, damped_thermal),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/thermo.rs",
+          "function": "evaluate_rotor",
+          "literal": "EnthalpyModel::HeadGordonUndampedZpe => (zero_point_energy, damped_thermal),"
+        }
+      ]
+    }
+  ]
+}

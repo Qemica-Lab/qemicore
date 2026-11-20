@@ -1,0 +1,149 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Linearised (Gauss-Newton / Laplace) Bayesian posterior over model parameters, with an evidence-fitted model discrepancy",
+    "aliases": [
+      "Laplace approximation",
+      "Gauss-Newton posterior",
+      "Bayesian nonlinear least squares",
+      "evidence framework",
+      "type-II maximum likelihood"
+    ],
+    "module_path": "qemicore_uq::posterior",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Observations y_i = f_i(theta) + e_i with e_i ~ N(0, sigma_i^2 + sigma_d^2), sigma_i the experimental uncertainty and sigma_d one model-discrepancy standard deviation for the whole set, and an independent Gaussian prior on the parameters. The caller supplies the predictions f(theta_k) and their Jacobian J at the current parameters. run() linearises f about theta_k and returns the Gaussian posterior of the linear model: covariance Sigma = (J^T V^-1 J + Sigma_0^-1)^-1 and the Gauss-Newton step to its mean, optionally shortened by Levenberg damping (which leaves the reported covariance unchanged). Iterated by the caller with re-evaluated predictions, the mean converges to the maximum a posteriori estimate and Sigma to the Laplace covariance there. sigma_d is fixed or chosen by maximising the evidence of the linearised model (a log-spaced bracket of 41 points refined by 60 golden-section steps; deterministic). Posterior::predict propagates the posterior to a new case with Jacobian row j: mean f + j(theta* - theta_k), parameter standard deviation sqrt(j Sigma j^T), and total standard deviation with sigma_d added in quadrature.",
+    "equations": [
+      {
+        "latex": "\\Sigma=(J^\\top V^{-1}J+\\Sigma_0^{-1})^{-1},\\qquad \\theta^*=\\theta_k+\\Sigma\\,[J^\\top V^{-1}(y-f(\\theta_k))-\\Sigma_0^{-1}(\\theta_k-\\mu_0)],\\qquad V=\\mathrm{diag}(\\sigma_i^2+\\sigma_d^2)",
+        "cites": "mackay1992"
+      },
+      {
+        "latex": "\\ln p(y\\mid\\sigma_d)=-\\tfrac12 r^\\top C^{-1}r-\\tfrac12\\ln\\det C-\\tfrac N2\\ln 2\\pi,\\quad r=y-f(\\theta_k)-J(\\mu_0-\\theta_k),\\quad C=J\\Sigma_0J^\\top+V",
+        "cites": "mackay1992"
+      },
+      {
+        "latex": "\\sigma_{pred}^2=j\\,\\Sigma\\,j^\\top+\\sigma_d^2",
+        "cites": "qemicore_posterior_derivation"
+      }
+    ],
+    "equation_source": "The Gaussian (Laplace) approximation of the posterior about its maximum with the Hessian of the misfit, and the choice of noise and regularisation constants by maximising the evidence, follow MacKay (1992), read as its bibliographic record and summaries of the evidence framework (the full text was not accessed). The linear-model evidence and the predictive variance are the standard Gaussian identities, written out in the module documentation; the split of the predictive standard deviation into a parameter part and a discrepancy part is this module's reporting choice."
+  },
+  "citations": [
+    {
+      "key": "mackay1992",
+      "reference": "D. J. C. MacKay, \"Bayesian interpolation\", Neural Computation 4, 415-447 (1992); doi:10.1162/neco.1992.4.3.415.",
+      "covers": "The Gaussian approximation of the posterior about its most probable parameters with the misfit Hessian, error bars from that Hessian, and the evidence framework that sets noise and regularisation constants by maximising the marginal likelihood; exact for linear models. Read as the bibliographic record and summaries; the full text was not accessed."
+    },
+    {
+      "key": "qemicore_posterior_derivation",
+      "reference": "Qemicore native derivation, module documentation of crates/qemicore-uq/src/posterior.rs, 2026-11-10.",
+      "covers": "The linearised predictive mean and variance of a new case, and the separation of the parameter and model-discrepancy parts of its standard deviation."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "GOLDEN_STEPS",
+      "summary": "Golden-section refinements of the evidence maximisation over the discrepancy.",
+      "default": "60",
+      "units": "iterations",
+      "allowed_range": "Fixed.",
+      "effect": "Each step shrinks the log-discrepancy bracket by 0.618; 60 steps take the bracket of two grid cells to below 1e-12 in log space.",
+      "code": {
+        "file": "crates/qemicore-uq/src/posterior.rs",
+        "literal": "pub const GOLDEN_STEPS: u32 = 60;"
+      }
+    },
+    {
+      "name": "BRACKET_POINTS",
+      "summary": "Log-spaced evaluations of the evidence that bracket its maximum before the golden-section search.",
+      "default": "41",
+      "units": "points",
+      "allowed_range": "Fixed.",
+      "effect": "A finer bracket guards against a second, narrower maximum; the evidence of a linear-Gaussian model in one noise parameter is unimodal in practice.",
+      "code": {
+        "file": "crates/qemicore-uq/src/posterior.rs",
+        "literal": "pub const BRACKET_POINTS: u32 = 41;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Parameters in whatever coordinates the caller chooses (for positive quantities, logarithms are advised so that a Gaussian posterior cannot reach a negative value); observations, uncertainties, the discrepancy and predictions in the observations' units.",
+    "signs": "Residuals are observed minus predicted.",
+    "orbital_phase_and_ordering": "No orbitals. Parameters in the caller's order; observations in input order.",
+    "normalization": "Correlations are covariances divided by the product of the two standard deviations.",
+    "frozen_core": "Not applicable: no electronic structure is evaluated here."
+  },
+  "error_term": {
+    "budget_terms": [
+      "parameter_posterior",
+      "model_discrepancy"
+    ],
+    "estimation": "parameter_posterior is sqrt(j Sigma j^T) of Posterior::predict: the first-order effect of the parameters' remaining uncertainty on one prediction. model_discrepancy is sigma_d, fitted by evidence to the scatter no parameter value removes. Both are Gaussian, first-order (linearised) and conditional on the model form and the representativeness of the training set; neither covers an extrapolation outside it."
+  },
+  "validity": {
+    "domain": [
+      "A model smooth enough near the posterior mean for its first-order expansion over about one posterior standard deviation; a few to tens of parameters and up to a few thousand observations (the evidence factors an N x N matrix)."
+    ],
+    "limitations": [
+      "Linearised: a strongly curved model, or a posterior that reaches a region where the model changes character, is misrepresented; the caller must iterate to convergence before reading the covariance.",
+      "One homoscedastic discrepancy for the whole set: error that depends on the chemistry (ions against neutrals) is averaged.",
+      "The prior is independent Gaussian; correlated prior knowledge must be expressed by a change of coordinates."
+    ],
+    "failure_modes": [
+      "Mismatched lengths, non-finite values, negative uncertainties, nonpositive prior widths, a negative damping or a bad discrepancy bracket return INVALID_INPUT; a covariance that is not positive definite returns NUMERIC; cancellation is honoured."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N p^2 + p^3) per step and O(N^3) per evidence evaluation (about 100 for an evidence search).",
+    "formal_memory": "O(N^2 + N p).",
+    "measured": {
+      "not_yet": "No timing is claimed; the solvation fit uses tens of observations and four parameters, for which the cost is negligible beside the model evaluations."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-uq/src/posterior.rs unit tests: a linear model reaches the closed-form posterior mean and covariance in one step from a distant start, with the predictive standard deviation equal to sqrt(j Sigma j^T); on 400 synthetic points the evidence recovers the injected scatter to 10 percent and any other fixed discrepancy has lower evidence; a parameter with a zero Jacobian column keeps its prior width and takes no step, damping shortens the step without changing the covariance, and malformed input is refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "The posterior is generic; its first application is the joint fit of the density-based solvation continuum to FreeSolv hydration free energies (crates/qemicore-uq/examples/sccs_joint_fit.rs), whose results are reported with that model, not here."
+    },
+    "deviations": {
+      "not_yet": "No coverage of the predictive intervals has been measured on held-out data."
+    }
+  },
+  "reference_deviations": [
+    "Production fitting codes for continuum solvation report point estimates of the parameters; a correlated posterior with a fitted discrepancy has no reference behaviour to deviate from."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The covariance is the inverse of the Gauss-Newton precision with the prior added.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-uq/src/posterior.rs",
+          "function": "run",
+          "literal": "value += 1.0 / (prior.sd[a] * prior.sd[a]);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The predictive total standard deviation adds the discrepancy in quadrature to the parameter part.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-uq/src/posterior.rs",
+          "function": "predict",
+          "literal": "total_sd: (variance + self.discrepancy * self.discrepancy).sqrt(),"
+        }
+      ]
+    }
+  ]
+}

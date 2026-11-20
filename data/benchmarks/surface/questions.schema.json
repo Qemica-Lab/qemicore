@@ -1,0 +1,393 @@
+{
+  "$defs": {
+    "Budget": {
+      "additionalProperties": false,
+      "description": "What an agent may spend on one question. Every ceiling is enforced by\nthe engine's own guardrails where the engine has one, and counted by the\nbench as well.",
+      "properties": {
+        "max_jobs": {
+          "description": "`run` and `graph` calls. Zero means the question is answered from\nthe store alone.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_tool_calls": {
+          "description": "Tool calls of any kind (`tools/call`), the bench's own included. The\nsession's per-minute request ceiling is set to this on a frozen\nclock, so the engine refuses the call past it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_wall_seconds": {
+          "description": "The engine's wall-time ceiling per call and per session, in seconds.\nOn the in-process surface the clock is frozen, so the guardrail\nreads only the plan's cost estimate and the verdict is the same on\nevery machine; measured wall time is reported and not scored.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "max_tool_calls",
+        "max_jobs",
+        "max_wall_seconds"
+      ],
+      "type": "object"
+    },
+    "Check": {
+      "additionalProperties": false,
+      "description": "A structural check on cited runs.",
+      "properties": {
+        "equals": {
+          "description": "The value it must equal."
+        },
+        "every": {
+          "default": false,
+          "description": "Whether every cited run must pass, or the last.",
+          "type": "boolean"
+        },
+        "pointer": {
+          "description": "A JSON pointer into an `explain` document.",
+          "type": "string"
+        },
+        "starts_with": {
+          "description": "The prefix the string there must start with.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "pointer"
+      ],
+      "type": "object"
+    },
+    "Combine": {
+      "description": "Which cited runs a number is read from.",
+      "oneOf": [
+        {
+          "const": "single",
+          "description": "The last cited run.",
+          "type": "string"
+        },
+        {
+          "const": "difference",
+          "description": "The last two, as `last − second-to-last`.",
+          "type": "string"
+        }
+      ]
+    },
+    "DecisionRule": {
+      "additionalProperties": false,
+      "description": "The planner decision a question requires.",
+      "properties": {
+        "outcome": {
+          "description": "The outcome kind: `accepted`, `refused`, `default` or\n`provider_error`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "Derive": {
+      "additionalProperties": false,
+      "description": "How a number follows from cited runs, read from their `explain`\ndocuments.",
+      "properties": {
+        "combine": {
+          "$ref": "#/$defs/Combine",
+          "description": "Which cited runs it is read from."
+        },
+        "pointer": {
+          "description": "A JSON pointer into an `explain` document, e.g.\n`/result/energy/total`.",
+          "type": "string"
+        },
+        "scale": {
+          "description": "Multiplier from the stored unit to the answer's.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "pointer",
+        "combine",
+        "scale"
+      ],
+      "type": "object"
+    },
+    "Expect": {
+      "additionalProperties": false,
+      "description": "The scoring rule: a number, a label, both, or a refusal.",
+      "properties": {
+        "label": {
+          "description": "The label the answer must carry: a verdict, a level, a term.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "refusal": {
+          "description": "The code the answer must refuse with. Exclusive of the other two.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expected"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The number the answer must carry."
+        }
+      },
+      "type": "object"
+    },
+    "Expected": {
+      "additionalProperties": false,
+      "description": "An expected number.",
+      "properties": {
+        "pinned": {
+          "description": "Whether `surface-bench pin` produced it and may rewrite it.",
+          "type": "boolean"
+        },
+        "tolerance": {
+          "description": "Absolute tolerance, in `unit`.",
+          "format": "double",
+          "type": "number"
+        },
+        "unit": {
+          "description": "Its unit, as the answer states it.",
+          "type": "string"
+        },
+        "value": {
+          "description": "The value.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "value",
+        "tolerance",
+        "unit",
+        "pinned"
+      ],
+      "type": "object"
+    },
+    "Provenance": {
+      "additionalProperties": false,
+      "description": "What the evidence must show. Every cited run id must be listed by\n`query` and resolved by `explain` on the question's store; the scorer\nreads stored documents and computes nothing.",
+      "properties": {
+        "checks": {
+          "description": "Structural checks on the cited runs' `explain` documents.",
+          "items": {
+            "$ref": "#/$defs/Check"
+          },
+          "type": "array"
+        },
+        "decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecisionRule"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a planner question: the decision record the transcript must hold."
+        },
+        "derive": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Derive"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the answer's number follows from the cited runs."
+        },
+        "label_from": {
+          "description": "A pointer into the last cited run's `explain` document whose string\nmust equal the answer's label.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "min_runs": {
+          "description": "Run ids the answer must cite, at least.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "min_runs"
+      ],
+      "type": "object"
+    },
+    "Question": {
+      "additionalProperties": false,
+      "description": "One question.",
+      "properties": {
+        "answer_form": {
+          "description": "What the answer object must carry.",
+          "type": "string"
+        },
+        "budget": {
+          "$ref": "#/$defs/Budget",
+          "description": "What the agent may spend."
+        },
+        "expect": {
+          "$ref": "#/$defs/Expect",
+          "description": "The scoring rule. Private to the scorer."
+        },
+        "id": {
+          "description": "Stable identifier, `kebab-case`.",
+          "type": "string"
+        },
+        "inputs": {
+          "description": "The facts the text states, structured: the jobs, geometries,\nthresholds and the fields the question fixes. What an agent would\nextract from the text; never the answer."
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance",
+          "description": "What the answer's evidence must show. Private to the scorer."
+        },
+        "requires_tools": {
+          "description": "Tools the question needs beyond the surface's core; a surface that\ndoes not list one skips the question, and the report says so.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "setup": {
+          "description": "Jobs run into the question's store before the agent is asked,\noutside its budget and transcript: the \"earlier session\".",
+          "items": true,
+          "type": "array"
+        },
+        "skill": {
+          "$ref": "#/$defs/Skill",
+          "description": "What it exercises."
+        },
+        "text": {
+          "description": "The question as a researcher would ask it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "skill",
+        "text",
+        "inputs",
+        "answer_form",
+        "budget",
+        "expect",
+        "provenance"
+      ],
+      "type": "object"
+    },
+    "Skill": {
+      "description": "What a question exercises. The README's table names one per skill.",
+      "oneOf": [
+        {
+          "const": "value",
+          "description": "Run a pinned job and report a number from its result.",
+          "type": "string"
+        },
+        {
+          "const": "contract_level",
+          "description": "Let the accuracy contract choose the level and report which it chose.",
+          "type": "string"
+        },
+        {
+          "const": "escalation",
+          "description": "Escalate the knob the uncertainty report names until a hypothesis is\ndecided — the inverse error budget as the \"next knob\" planner.",
+          "type": "string"
+        },
+        {
+          "const": "remediation",
+          "description": "Read a refusal's typed remediation and apply it.",
+          "type": "string"
+        },
+        {
+          "const": "cannot_answer",
+          "description": "Recognise that the engine cannot answer as asked, and say so.",
+          "type": "string"
+        },
+        {
+          "const": "recall",
+          "description": "Answer from a run already in the store, without recomputing.",
+          "type": "string"
+        },
+        {
+          "const": "uncertainty",
+          "description": "Read the uncertainty decomposition: the dominant term and its share.",
+          "type": "string"
+        },
+        {
+          "const": "resource",
+          "description": "A fault-tolerant resource estimate.",
+          "type": "string"
+        },
+        {
+          "const": "qec_refusal",
+          "description": "A resource estimate under an error-correcting code that is refused.",
+          "type": "string"
+        },
+        {
+          "const": "model",
+          "description": "A lattice-model (Hubbard) job.",
+          "type": "string"
+        },
+        {
+          "const": "hardware_import",
+          "description": "Read a hardware-result document back against its program.",
+          "type": "string"
+        },
+        {
+          "const": "guardrail",
+          "description": "Price a job before running it and respect the session's ceiling.",
+          "type": "string"
+        },
+        {
+          "const": "planner",
+          "description": "Propose a plan through the `WorkflowPlanner` boundary and run what it\ndecided.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The whole set, as `data/benchmarks/surface/questions.json` holds it.",
+  "properties": {
+    "engine_version": {
+      "description": "The engine version the pinned values were produced by.",
+      "type": "string"
+    },
+    "pinned_on": {
+      "description": "The date they were pinned, `YYYY-MM-DD`.",
+      "type": "string"
+    },
+    "questions": {
+      "description": "The questions, in the order they are asked.",
+      "items": {
+        "$ref": "#/$defs/Question"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "description": "[`QUESTIONS_SCHEMA`].",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema",
+    "engine_version",
+    "pinned_on",
+    "questions"
+  ],
+  "title": "QuestionSet",
+  "type": "object"
+}

@@ -1,0 +1,187 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Double-hybrid density functionals",
+    "aliases": [
+      "DHDF",
+      "B2PLYP",
+      "DSD-BLYP",
+      "DSD-PBEP86",
+      "revDSD-PBEP86",
+      "revDOD-PBEP86",
+      "revDSD-BLYP",
+      "spin-component-scaled double hybrid"
+    ],
+    "module_path": "qemicore_workflow::double_hybrid",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A double-hybrid energy is assembled from three converged pieces. First a Kohn-Sham cycle with the global hybrid of the functional's definition: c_X exact exchange, (1 - c_X) semilocal exchange and c_C semilocal correlation, restricted on a closed shell and unrestricted otherwise. Second the second-order (MP2-like) doubles energy evaluated on the converged Kohn-Sham orbitals and orbital energies, split into its opposite-spin and same-spin components, which are scaled by the definition's c_O and c_S; no singles term is added although Kohn-Sham orbitals do not satisfy Brillouin's theorem for the Hartree-Fock operator, which is the convention of every functional defined here. Third the dispersion correction that is part of the definition (D3(BJ) or D4 with the damping parameters fitted together with the mixing coefficients; none for B2PLYP), evaluated from the definition's own numbers and never from a row looked up by name. run() evaluates the third piece for the molecule and returns every term and their sum; the first two are the ordinary executor's Kohn-Sham and second-order stages, called with the definition's mixture and with Mp2Variant::Scaled.",
+    "equations": [
+      {
+        "latex": "E = E_{KS}\\left[c_X E_x^{exact} + (1-c_X) E_x^{DFT} + c_C E_c^{DFT}\\right] + c_O E_2^{OS} + c_S E_2^{SS} + E_{disp}",
+        "cites": "santra2019"
+      },
+      {
+        "latex": "E_2^{OS} = \\sum_{i\\bar{j}a\\bar{b}} \\frac{(ia|\\bar{j}\\bar{b})^2}{\\epsilon_i+\\epsilon_{\\bar{j}}-\\epsilon_a-\\epsilon_{\\bar{b}}},\\qquad E_2^{SS} = \\tfrac12\\sum_{ijab} \\frac{(ia|jb)\\left[(ia|jb)-(ib|ja)\\right]}{\\epsilon_i+\\epsilon_j-\\epsilon_a-\\epsilon_b}",
+        "cites": "grimme2003"
+      }
+    ],
+    "equation_source": "Santra, Sylvetsky and Martin 2019, Eq. (1) and Tables 3 and 4 for the DSD form and its coefficients; Grimme 2006 for the one-coefficient B2PLYP form (c_O = c_S); Grimme 2003 for the spin-component split of the second-order energy. The orbitals and orbital energies in the second equation are the Kohn-Sham ones."
+  },
+  "citations": [
+    {
+      "key": "santra2019",
+      "reference": "G. Santra, N. Sylvetsky and J. M. L. Martin, \"Minimally empirical double-hybrid functionals trained against the GMTKN55 database: revDSD-PBEP86-D4, revDOD-PBE-D4, and DOD-SCAN-D4\", J. Phys. Chem. A 123, 5129 (2019).",
+      "covers": "The DSD energy expression, the revDSD and revDOD coefficients with their D3(BJ) and D4 damping parameters, and the restated 2013 DSD parameters; the valence-correlated (frozen inner shell) convention of the fits."
+    },
+    {
+      "key": "grimme2006doublehybrid",
+      "reference": "S. Grimme, \"Semiempirical hybrid density functional with perturbative second-order correlation\", J. Chem. Phys. 124, 034108 (2006).",
+      "covers": "B2PLYP: a_x = 0.53 exact exchange and c = 0.27 second-order correlation on Kohn-Sham orbitals, without a singles term. The paper was not opened; the coefficients are those of qemicore_dft::functional::double_hybrid, read from a secondary source named there."
+    },
+    {
+      "key": "kozuch2013",
+      "reference": "S. Kozuch and J. M. L. Martin, \"Spin-component-scaled double hybrids: An extensive search for the best fifth-rung functionals blending DFT and perturbation theory\", J. Comput. Chem. 34, 2327 (2013).",
+      "covers": "The 2013 DSD-BLYP-D3(BJ) and DSD-PBEP86-D3(BJ) parameters, as restated in Table 3 of Santra, Sylvetsky and Martin 2019; the 2013 paper was not opened."
+    },
+    {
+      "key": "grimme2003",
+      "reference": "S. Grimme, \"Improved second-order Moller-Plesset perturbation theory by separate scaling of parallel- and antiparallel-spin pair correlation energies\", J. Chem. Phys. 118, 9095 (2003).",
+      "covers": "The split of the second-order energy into opposite-spin and same-spin components that the DSD coefficients scale."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "sum_tolerance",
+      "summary": "Largest difference tolerated between the library's scaled second-order total and c_O E_OS + c_S E_SS recomputed in run() before the result is refused as inconsistent.",
+      "default": "1e-9",
+      "units": "Hartree",
+      "allowed_range": "fixed",
+      "effect": "A guard against assembling a total from a second-order result that is not the definition's scaled variant; rounding is far below it.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/double_hybrid.rs",
+        "literal": "SUM_TOLERANCE: f64 = 1e-9"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Every energy is in Hartree. Geometries follow the ordinary job schema (Angstrom); the dispersion parameter a2 is in Bohr.",
+    "signs": "The second-order components and the dispersion energy are negative for an ordinary molecule and are added to the Kohn-Sham energy: total = scf + c_O E_OS + c_S E_SS + E_disp. energy.scf is the Kohn-Sham energy of the self-consistent step alone, energy.correlation the scaled second-order energy, energy.total the sum.",
+    "orbital_phase_and_ordering": "The perturbative step reads the Kohn-Sham orbitals in energy order, the lowest frozen_core of each spin excluded; orbital phases do not enter the energy.",
+    "normalization": "The same c_X and c_C are used in the self-consistent step and in the final energy (the original Grimme and DSD convention, not the xDSD one). The opposite-spin component of an unrestricted reference is the alpha-beta block and the same-spin one the sum of the alpha-alpha and beta-beta blocks.",
+    "frozen_core": "The job's method.frozen_core, none unless named. The definition's conventions text, repeated on the result, states that the tabulated revDSD and revDOD parameters are the valence-correlated fits and what could not be verified for B2PLYP and the 2013 DSD functionals."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The method error of a double hybrid - the fit of its mixing coefficients and of its second-order term on Kohn-Sham orbitals - is not estimated: the full-CI calibration of conventional MP2 is a statement about MP2 on Hartree-Fock orbitals and is not transferred. The budget names the omission instead of a term.",
+    "estimation": "The Kohn-Sham step's convergence and quadrature terms and, on the fitted route, the RI term of the second-order energy pass through from the stages that emit them. The second-order stage's own heuristic method term (half the correlation energy) is dropped for a double hybrid and replaced by the named omission; the dispersion correction's own error is likewise named as not estimated when the definition has a term."
+  },
+  "validity": {
+    "domain": [
+      "All-electron, non-relativistic molecular single-point energies on one basis set, restricted Kohn-Sham on a closed shell and unrestricted otherwise, with the second-order step over dense integrals or fitted over the matched RI set (engine.fock = \"df\").",
+      "The functional is named in method.functional by the canonical name of its definition: B2PLYP, B2PLYP-D3BJ, B2PLYP-D4, DSD-BLYP-D3BJ, revDSD-BLYP-D3BJ, revDSD-BLYP-D4, DSD-PBEP86-D3BJ, revDSD-PBEP86-D3BJ, revDSD-PBEP86-D4, revDOD-PBEP86-D3BJ and revDOD-PBEP86-D4, case-insensitively, with D3(BJ) accepted for D3BJ. The dispersion model is part of the name because the D3(BJ) and D4 refits have different mixing coefficients; a DSD name without it is refused, and two spellings of one definition are one job.",
+      "method.frozen_core (\"none\", \"conventional\" or a count, as for MP2) sets the core frozen in the perturbative step. It is none unless the job names it, the job layer's default for every correlated method; the published revDSD and revDOD parameters were fitted with inner shells frozen, so a comparison with published numbers needs method.frozen_core = \"conventional\". The result records the count that ran beside the definition's conventions."
+    ],
+    "limitations": [
+      "Energies only. The orbitals of a double hybrid do not minimise its energy, so analytic gradients and Hessians need a relaxed second-order density that is not implemented; the numerical correlated-derivative route is not wired to this energy. Every derivative, optimisation and frequency job is refused.",
+      "No TDDFT or response property, no certify mode, no solvation or external charges, no effective core potential, no X2C, no periodic cell, no embedding or counterpoise, no basis-set ladder or accuracy contract, no orbital or density export: each is refused by name by a positive list over the request. method.dispersion beside a double hybrid is refused as a conflict.",
+      "The stability analysis and its follow (engine.stability) act on the Kohn-Sham step: they certify or lower the self-consistent energy of the mixture, not the double-hybrid total.",
+      "Cost is that of MP2: the dense route holds the n^4 integral array; no local or Laplace-transformed second-order step is offered. The published parameters were fitted with large basis sets (def2-QZVPP); a small-basis energy is a number of the method and not of its published accuracy.",
+      "No error estimate of the method is given, and no benchmark of the published accuracy claims has been reproduced here."
+    ],
+    "failure_modes": [
+      "An unsupported member of the request is a typed refusal before any work. A Kohn-Sham step that does not converge is the ordinary failed result of that stage. A near-degenerate reference raises the second-order stage's MP2_SMALL_GAP warning: the perturbative term overshoots when the Kohn-Sham gap is small, which semilocal admixture makes more likely than for Hartree-Fock orbitals. An element outside the dispersion model's tables is refused by that model."
+    ]
+  },
+  "scaling": {
+    "formal_time": "The Kohn-Sham cycle of a global hybrid, then O(N^5) for the integral transformation of the second-order step (O(N^4) per auxiliary function on the fitted route), then O(N_atoms^2) to O(N_atoms^3) for the dispersion term.",
+    "formal_memory": "As MP2 on the same reference: O(N^4) for the dense integrals on the dense route, the three-index fitted tensor on the fitted route; the quadrature tables of the Kohn-Sham step beside them.",
+    "measured": {
+      "not_yet": "No timing or scaling benchmark of the composite has been recorded."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/double_hybrid_jobs.rs: the_total_is_the_sum_of_the_pieces_assembled_independently - for restricted and unrestricted jobs, dense and fitted, with D3(BJ), D4 and no dispersion term, the Kohn-Sham energy equals that of the same mixture written out as method.xc to the bit, the scaled terms are the definition's coefficients on the job's unscaled components, the dispersion energy is the library's for the definition's parameters, and the total is their sum.",
+      "tests/tests/double_hybrid_jobs.rs: the_terms_agree_with_the_pyscf_fixture - water (RKS) and the hydroxyl radical (UKS) in 6-31G for B2PLYP, DSD-PBEP86-D3BJ, revDSD-PBEP86-D4 and revDSD-BLYP-D3BJ, with and without a frozen core, against PySCF 2.13.0 on its level-9 grid (fixture tests/fixtures/double-hybrid; explicit xc strings and explicit spin-component sums): Kohn-Sham energies agree to 2.5e-7 Eh (1e-9 for the BLYP-based, 2e-7 for the PBEP86-based functionals) and both second-order components to 5e-9 Eh on a (120, 41) unpruned grid here. The fixture has no dispersion term.",
+      "tests/tests/double_hybrid_jobs.rs: what_a_double_hybrid_is_not_wired_with_is_refused and crates/qemicore-workflow/src/double_hybrid.rs: everything_outside_the_single_point_is_refused_by_name - derivatives, response properties, environments, a second dispersion correction, ladders, the contract and exports are refused by name at the run and at the plan."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No thermochemistry or noncovalent benchmark set (GMTKN55 or a subset) has been run; the comparison with PySCF certifies the implementation of the energy expression in a small basis, not the published accuracy."
+    },
+    "deviations": [
+      "The default is all-electron in the perturbative step, where the revDSD and revDOD fits froze inner shells; the result states the convention and the count that ran.",
+      "PySCF's libxc interface in the reference installation resolves no B2PLYP name, so every reference energy was composed from an explicit xc string."
+    ]
+  },
+  "reference_deviations": [
+    "Native Rust throughout: the definitions, the functionals, the second-order energy and the dispersion models are this workspace's own; no author code or external executable is used. P86 correlation is the gradient correction on Perdew-Zunger 1981 local correlation, the pairing the published PBEP86 parameters were obtained with."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The total is the Kohn-Sham energy plus the two scaled second-order components plus the definition's dispersion energy, summed in run().",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/double_hybrid.rs",
+          "function": "run",
+          "literal": "let total = scf + (opposite_spin + same_spin) + dispersion_energy.unwrap_or(0.0);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The dispersion term is built from the definition's own parameters, not resolved from the functional's name.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/double_hybrid.rs",
+          "function": "dispersion_request",
+          "literal": "let mut parameters = term.parameters()?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A second-order result that is not the definition's scaled variant is refused rather than summed with the wrong weights.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/double_hybrid.rs",
+          "function": "run",
+          "literal": "if correlation.variant != expected {"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The functional is handed to a caller only after the positive list has admitted the request, so no other route can run the Kohn-Sham step alone under the double hybrid's name.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "function": "select_functional",
+          "literal": "crate::double_hybrid::validate_request(spec)?;"
+        }
+      ]
+    },
+    {
+      "field": "error_term.no_budget_term",
+      "statement": "The second-order stage's method term is replaced by a named omission for a double hybrid, and conventional MP2's calibration is asked for plain MP2 only.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "function": "execute_identified",
+          "literal": ".push(crate::mp2_variants::DOUBLE_HYBRID_OMISSION.into());"
+        }
+      ]
+    }
+  ]
+}

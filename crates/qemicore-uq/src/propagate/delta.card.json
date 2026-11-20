@@ -1,0 +1,142 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "First-order (delta-method) interval propagation with a second-order remainder",
+    "aliases": [
+      "delta method",
+      "law of propagation of uncertainty",
+      "linearized propagation"
+    ],
+    "module_path": "qemicore_uq::propagate::delta",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "For a smooth relation that is not monotone in the error sources, the relation is linearized at the central values: the gradient is supplied or obtained by central differences, and the resulting linear combination is propagated exactly as the linear route does, shared sources included. The result is labelled first order. The neglected second-order term is reported beside it: as a rigorous bound when the caller supplies a bound on every second derivative over the worst-case box, otherwise as an estimate from second differences of the relation across that box.",
+    "equations": [
+      {
+        "latex": "\\delta f\\approx\\sum_i g_i\\,\\delta x_i,\\qquad g_i=\\left.\\partial f/\\partial x_i\\right|_{x}",
+        "cites": "gum_2008"
+      },
+      {
+        "latex": "|R|\\le\\tfrac12 M\\Big(\\sum_i d_i\\Big)^2\\ \\text{for}\\ |\\partial^2 f/\\partial x_i\\partial x_j|\\le M,\\qquad R_{\\mathrm{est}}=\\tfrac12\\sum_{ij}|H_{ij}|\\,d_i d_j",
+        "cites": "qemicore_propagation_derivation"
+      }
+    ],
+    "equation_source": "The first-order law is the GUM's. The remainder forms follow from Taylor's theorem with the Lagrange remainder and are written out in the module documentation."
+  },
+  "citations": [
+    {
+      "key": "gum_2008",
+      "reference": "Joint Committee for Guides in Metrology, Evaluation of measurement data - Guide to the expression of uncertainty in measurement, JCGM 100:2008 (GUM 1995 with minor corrections), BIPM, 2008.",
+      "covers": "First-order law of propagation of uncertainty for a function of several inputs, including correlated inputs (clause 5). Qemicore applies it to bounded signed deviations rather than standard uncertainties."
+    },
+    {
+      "key": "qemicore_propagation_derivation",
+      "reference": "Qemicore native derivation, module documentation of crates/qemicore-uq/src/propagate.rs and its submodules, 2026-10-13.",
+      "covers": "Signed per-identity source model, coherent combination of shared sources, composition through the schema Budget total, Euler-share dominant-term report and its inheritance through a monotone map."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "RELATIVE_STEP",
+      "summary": "Central-difference step for a gradient, relative to each input's scale.",
+      "default": "6.0e-6",
+      "units": "dimensionless",
+      "allowed_range": "Fixed; used only when no analytic gradient is supplied.",
+      "effect": "Truncation error of the differenced gradient scales with the square of the step and rounding error inversely with it.",
+      "code": {
+        "file": "crates/qemicore-uq/src/propagate/delta.rs",
+        "literal": "pub const RELATIVE_STEP: f64 = 6.0e-6;"
+      }
+    },
+    {
+      "name": "MAX_INPUTS",
+      "summary": "Largest number of inputs to a first-order relation.",
+      "default": "64",
+      "units": "integer",
+      "allowed_range": "1..=64 inputs.",
+      "effect": "The curvature estimate evaluates the relation about 2n^2 times; more inputs are refused.",
+      "code": {
+        "file": "crates/qemicore-uq/src/propagate/delta.rs",
+        "literal": "pub const MAX_INPUTS: usize = 64;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Inputs and their deviations are in the inputs' own units; the output, its interval and the remainder are in the unit the relation returns.",
+    "signs": "A source carries two signed deviations, at its upper and at its lower extreme; intervals are reported as non-negative minus and plus magnitudes about the value.",
+    "orbital_phase_and_ordering": "No orbitals. Sources keep order of first appearance; the dominant-term report is sorted by fraction, largest first, ties in declaration order.",
+    "normalization": "Side shares sum to one on each side of nonzero width; fractions sum to one whenever the interval has nonzero width and the budget is complete.",
+    "frozen_core": "Not applicable: no electronic structure is evaluated here."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Propagation creates no error term of its own: it carries the caller's typed terms to another quantity and reports which of them dominates.",
+    "estimation": "No term is estimated. The interval is a first-order estimate of the stated source model's reach; the remainder says how far the truth may lie beyond it and is never folded in."
+  },
+  "validity": {
+    "domain": [
+      "A relation finite and twice differentiable on the worst-case box of its inputs, with at most 64 inputs."
+    ],
+    "limitations": [
+      "The interval is an estimate, not an enclosure. A remainder comparable to the interval means it should not be trusted; nothing widens it automatically.",
+      "The estimated remainder samples curvature from the centre at the scale of the box and is not a bound.",
+      "The result cannot be chained into a further propagation."
+    ],
+    "failure_modes": [
+      "Empty input, a malformed gradient or curvature bound, a non-finite relation value at any evaluated point, the input ceiling and cancellation return errors."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n) relation evaluations for a differenced gradient and O(n^2) for the estimated remainder.",
+    "formal_memory": "O(n) per evaluation point.",
+    "measured": {
+      "not_yet": "No production timing is claimed; inputs are a handful of species and terms."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-uq/src/propagate/delta.rs unit tests: a quadratic whose gradient and second-order term are known exactly, the rigorous bound form, first-order cancellation of a shared relative error in a ratio, and refusals.",
+      "crates/qemicore-uq/tests/propagate_exact.rs: a first-order interval against the exact endpoint image of a monotone relation, differing by no more than the reported remainder."
+    ],
+    "benchmark_sets": {
+      "not_yet": "Propagation is arithmetic on supplied terms; no chemical benchmark set applies to it."
+    },
+    "deviations": {
+      "not_yet": "No measured coverage on real chemical error terms; coverage is tested on synthetic independent terms only."
+    }
+  },
+  "reference_deviations": [
+    "PySCF, ORCA and Gaussian report no propagated interval on a derived answer; there is no reference behaviour to deviate from."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The linearized combination is propagated by the same per-identity ledger as the linear route.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-uq/src/propagate/delta.rs",
+          "function": "run",
+          "literal": "ledger.add(*g, quantity)?"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The result is labelled first order.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-uq/src/propagate/delta.rs",
+          "function": "run",
+          "literal": "result.route = Route::FirstOrder;"
+        }
+      ]
+    }
+  ]
+}

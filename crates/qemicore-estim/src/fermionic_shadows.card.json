@@ -1,0 +1,262 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Fermionic classical shadows from random Majorana pairings",
+    "aliases": [
+      "fermionic shadows",
+      "matchgate shadows",
+      "fermionic Gaussian shadows",
+      "Majorana-pairing shadows",
+      "fermionic partial tomography"
+    ],
+    "module_path": "qemicore_estim::fermionic_shadows",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The 2n Majorana operators of n modes are gamma_2j = X_j Z_<j and gamma_2j+1 = Y_j Z_<j under Jordan-Wigner, and every Pauli string is, up to a phase, the product over one subset of them; the size of the subset is the string's Majorana degree. A snapshot draws a uniformly random permutation of the 2n indices by Fisher-Yates and pairs them off. The n operators i gamma_a gamma_b, one per pair, are commuting Pauli strings; they are diagonalised by the Clifford circuit of qemicore_estim::clifford and every qubit is read. A string of degree 2k is hit when its Majorana subset is a union of k of the pairs, with probability C(n,k)/C(2n,2k); it is then, up to a sign, a product of the measured operators, and its image under the circuit - obtained by conjugating the string through the circuit gate by gate - is a sign times a Z mask. Its snapshot estimate is the sign times C(2n,2k)/C(n,k) times the parity of the outcome on the mask, zero when not hit. Snapshots with the same pairing are simulated together. The mean with its standard error and the median of means are returned as for Pauli shadows. Strings of odd Majorana degree are refused: no pairing measures them.",
+    "equations": [
+      {
+        "latex": "\\gamma_{2j} = a_j + a_j^\\dagger = X_j Z_{j-1}\\cdots Z_0,\\qquad \\gamma_{2j+1} = -i(a_j - a_j^\\dagger) = Y_j Z_{j-1}\\cdots Z_0",
+        "cites": "zhao2021"
+      },
+      {
+        "latex": "P(\\text{hit}) = \\binom{n}{k}\\Big/\\binom{2n}{2k},\\qquad X_P = \\frac{\\binom{2n}{2k}}{\\binom{n}{k}}\\,[\\text{hit}]\\,(\\pm 1)\\,(-1)^{|b\\wedge m|}",
+        "cites": "zhao2021"
+      },
+      {
+        "latex": "\\mathbb{E}[X_P] = \\langle P\\rangle,\\qquad \\mathbb{E}[X_P^2] = \\binom{2n}{2k}\\Big/\\binom{n}{k}",
+        "cites": "zhao2021"
+      },
+      {
+        "latex": "\\mathrm{Var}(X_O) \\le \\Big(\\sum_k |c_k| \\sqrt{\\tbinom{2n}{2k_k}/\\tbinom{n}{k_k}}\\Big)^2",
+        "cites": "zhao2021"
+      }
+    ],
+    "equation_source": "The scheme is the cited paper's with the Clifford (Majorana-permutation) subgroup of the fermionic Gaussian unitaries. The hit probability, the unbiasedness and the second moment are derived in this module's documentation by a counting argument that does not depend on the paper: the preimage of a 2k-subset under a uniform permutation is a uniform 2k-subset of the slots, and C(n,k) of the C(2n,2k) subsets are unions of slot pairs. The unit tests verify the unbiasedness as an identity over all 105 pairings of eight Majorana operators. The last inequality is the triangle inequality in L2 and is this module's own. The paper's O(C(n,k) k^(3/2) log(n) / epsilon^2) statement is quoted as scaling only; no constant of the paper is asserted."
+  },
+  "citations": [
+    {
+      "key": "zhao2021",
+      "reference": "A. Zhao, N. C. Rubin and A. Miyake, \"Fermionic partial tomography via classical shadows\", Phys. Rev. Lett. 127, 110504 (2021).",
+      "covers": "Fermionic classical shadows from the Clifford subgroup of the fermionic Gaussian unitaries, and the scaling of order C(n,k) k^(3/2) log(n) / epsilon^2 for all k-body reduced density matrices of n modes. It does NOT cover the constants this module reports, nor the particle-number-conserving variant, which is not implemented."
+    },
+    {
+      "key": "huang2020",
+      "reference": "H.-Y. Huang, R. Kueng and J. Preskill, \"Predicting many properties of a quantum system from very few measurements\", Nature Physics 16, 1050 (2020).",
+      "covers": "Classical shadows, the random Pauli-basis (local Clifford) ensemble, the inverted measurement channel, the median-of-means estimator and the scaling O(log(L) max ||O||_shadow^2 / epsilon^2) of Theorem 1. It does NOT cover the constants this module reports: those are derived in stats.rs and the paper's are not asserted."
+    },
+    {
+      "key": "jerrum1986",
+      "reference": "M. R. Jerrum, L. G. Valiant and V. V. Vazirani, \"Random generation of combinatorial structures from a uniform distribution\", Theoret. Comput. Sci. 43, 169 (1986).",
+      "covers": "The median-of-means construction. The constants 4 and 8 used here are those of the Chebyshev-plus-Hoeffding argument written out in crates/qemicore-estim/src/stats.rs, not constants quoted from this paper."
+    },
+    {
+      "key": "boucheron2013",
+      "reference": "S. Boucheron, G. Lugosi and P. Massart, \"Concentration Inequalities: A Nonasymptotic Theory of Independence\", Oxford University Press, 2013.",
+      "covers": "Bernstein's inequality for bounded independent variables in the form restated in crates/qemicore-estim/src/stats.rs."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "median_of_means_batch_factor",
+      "summary": "The 4 in the batch size 4V/epsilon^2 of the median-of-means design.",
+      "default": "4.0",
+      "units": "dimensionless",
+      "allowed_range": "not adjustable",
+      "effect": "By Chebyshev it makes a batch mean miss by epsilon with probability at most one quarter. It is the constant of that argument, not of the cited paper.",
+      "code": {
+        "file": "crates/qemicore-estim/src/stats.rs",
+        "literal": "ceil_count(4.0 * variance / (epsilon * epsilon))?.max(1);"
+      }
+    },
+    {
+      "name": "median_of_means_batch_count",
+      "summary": "The 8 in the batch count 8 ln(L/delta).",
+      "default": "8.0",
+      "units": "dimensionless",
+      "allowed_range": "not adjustable",
+      "effect": "By Hoeffding on the indicators it makes half the batches miss with probability at most delta/L. It is the constant of that argument, not of the cited paper.",
+      "code": {
+        "file": "crates/qemicore-estim/src/stats.rs",
+        "literal": "ceil_count(8.0 * (estimates as f64 / failure_probability).ln())?.max(1);"
+      }
+    },
+    {
+      "name": "batches",
+      "summary": "Number of batches of the median-of-means estimate returned beside the empirical mean.",
+      "default": "1",
+      "units": "batches",
+      "allowed_range": "1 to the number of snapshots",
+      "effect": "With one batch the median of means is the mean. More batches trade variance - a factor approaching pi/2 - for sub-Gaussian tails.",
+      "code": {
+        "file": "crates/qemicore-estim/src/snapshot.rs",
+        "literal": "batches: 1,"
+      }
+    },
+    {
+      "name": "seed",
+      "summary": "Seed of the setting and outcome streams; absent, the seed of the execution context.",
+      "default": "None",
+      "units": "dimensionless",
+      "allowed_range": "any u64",
+      "effect": "Selects the snapshots. Settings are drawn from one stream and each distinct setting's outcomes from its own.",
+      "code": {
+        "file": "crates/qemicore-estim/src/snapshot.rs",
+        "literal": "seed: None,"
+      }
+    },
+    {
+      "name": "max_qubits",
+      "summary": "Largest register the estimators sample from.",
+      "default": "20",
+      "units": "qubits",
+      "allowed_range": "0 to 20",
+      "effect": "Every distinct setting holds a rotated copy of the state while it is sampled.",
+      "code": {
+        "file": "crates/qemicore-estim/src/measure.rs",
+        "literal": "pub const MAX_QUBITS: usize = 20;"
+      }
+    },
+    {
+      "name": "pairwise_terms",
+      "summary": "Most terms of one observable for which the variance bound is expanded pairwise with an exact diagonal.",
+      "default": "2048",
+      "units": "terms",
+      "allowed_range": "not adjustable",
+      "effect": "Above it the same bound is evaluated as a squared sum, which can exceed the expanded form by rounding only.",
+      "code": {
+        "file": "crates/qemicore-estim/src/fermionic_shadows.rs",
+        "literal": "pub const PAIRWISE_TERMS: usize = 2048;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Occupations, expectation values and probabilities are dimensionless. Energies are in whatever unit the supplied integrals are in, Hartree throughout this workspace. Shot counts are numbers of state preparations. One snapshot is one preparation of the state.",
+    "signs": "gamma_2j = a_j + a+_j and gamma_2j+1 = -i (a_j - a+_j). The Pauli string of a pair is the string part of gamma_a gamma_b, which equals i gamma_a gamma_b up to a sign; that sign and the sign of any product of pairs are not tracked by hand but obtained by conjugating the target string through the diagonalising circuit.",
+    "orbital_phase_and_ordering": "Spin orbital 2p is the alpha spin of spatial orbital p and 2p+1 its beta spin; spin orbital j is qubit j of the Jordan-Wigner register and qubit j is bit j of a basis-state index, least significant first - the conventions of qemicore_ops and qemicore_sim. No orbital phase is fixed here: the matrices are those of the state in whatever orbitals the register encodes. Majorana index m belongs to mode m/2; a pairing is stored as pairs (a, b) with a < b, sorted.",
+    "normalization": "The inverse hit probability C(2n,2k)/C(n,k) multiplies a hit; it is 1 for the identity and for the full parity string, n(2n-1)/n = 2n-1 for degree two and C(2n,4)/C(n,2) for degree four. Variances are unbiased single-snapshot sample variances.",
+    "frozen_core": "Not applicable as a choice made here. Frozen core is decided when the active-space Hamiltonian is built; this module sees a qubit register and treats every spin orbital of it alike. A frozen-core constant or frozen-core density is not added to anything it returns."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "As for the other estimators: each value carries a standard error in its own units and no typed budget term is emitted, because the statistical term kind and its composition are decided where a job is assembled.",
+    "estimation": "The empirical mean carries one standard deviation from the unbiased sample variance of the snapshot values. For single strings it is validated against the closed form C(2n,2k)/C(n,k) - <P>^2: measured over exact variance in [0.88, 1.12] at 40000 snapshots for every string of the H2 matrices, and RMS error over predicted in [0.75, 1.25] at 300, 3000 and 30000 snapshots."
+  },
+  "validity": {
+    "domain": [
+      "Parity-conserving fermionic observables - reduced density matrices, energies, force components - on a Jordan-Wigner register of at most 20 qubits.",
+      "Registers large enough that Jordan-Wigner strings are long: the cost of a two-particle element is O(n^2) here against up to 3^n for random Pauli bases."
+    ],
+    "limitations": [
+      "The variance scales with the number of MODES n, as C(2n,2k)/C(n,k), and not with the number of electrons. No electron-number-scaling scheme is implemented and none of their bounds is reported.",
+      "The paper's particle-number-conserving variant, which shortens the circuits at the cost of more repetitions, is not implemented.",
+      "Low-weight strings are cheaper under random Pauli bases: a pair occupation n_i n_k costs 29/16 there and about 9.6 here on six modes. The advantage is for the long strings and grows with n.",
+      "The variance bound of a combination is the L2 triangle inequality and is not tight. No exact single-snapshot variance of a combination is implemented, so there is no variance oracle for this ensemble.",
+      "The diagonalising circuit of a pairing is a general Clifford circuit of O(n^2) two-qubit gates, not the linear-depth matchgate circuit of the paper. On a simulator this changes nothing; as a circuit to run it is not the efficient one.",
+      "Jordan-Wigner only. Other fermion-to-qubit encodings are not supported."
+    ],
+    "failure_modes": [
+      "An observable containing a string of odd Majorana degree: Unsupported, naming the string.",
+      "Fewer than two snapshots, a bad batch count, a register mismatch or no observables: InvalidInput. More than 20 qubits or 65536 distinct strings: Unsupported.",
+      "A string never hit in a short run has estimate zero with zero standard error, as for Pauli shadows.",
+      "Memory over budget: MemoryExceeded; cancellation: Cancelled."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per distinct pairing: O(n^2) gates to build and O(n^2 2^n) to apply the circuit, O(T) subset tests and O(n^2) per hit string to conjugate. There are (2n-1)!! pairings, so beyond four or five qubits almost every snapshot is its own pairing: O(M (n^2 2^n + T)).",
+    "formal_memory": "48 bytes a snapshot for the table, and 24 * 2^n bytes per pairing sampled concurrently.",
+    "measured": {
+      "not_yet": "No timings have been taken in either profile. The test suite runs in the debug profile on four to eight qubits (sixteen for refusals and one one-body run) and says nothing about throughput."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-estim/src/fermionic_shadows.rs: the_snapshot_is_unbiased_over_all_pairings - averaged over all 105 pairings of eight Majorana operators with the exact outcome distribution in each, the estimate of each of the 127 even-degree Pauli strings of four qubits equals its expectation in a random complex state to 1e-12, and each string is hit by exactly 105 C(n,k)/C(2n,2k) pairings.",
+      "crates/qemicore-estim/src/fermionic_shadows.rs: majorana_subsets_invert_the_jordan_wigner_images, shadow_norms_are_the_binomial_ratio, drawn_pairings_are_uniform_perfect_matchings, parity_changing_strings_are_refused.",
+      "crates/qemicore-estim/tests/fermionic_shadows.rs: strings_and_matrix_elements_lie_within_their_error_bars - every string and every element of the H2 matrices from 40000 snapshots against exact values and the closed-form variance.",
+      "crates/qemicore-estim/tests/fermionic_shadows.rs: a_six_qubit_density_matrix_and_the_advantage_over_pauli_shadows and an_eight_qubit_density_matrix_lies_within_the_rigorous_bound - 141 and 442 elements within five times the rigorous bound, and the two estimators' bounds for a pair occupation and a four-index element computed by hand.",
+      "crates/qemicore-estim/tests/fermionic_shadows.rs: the_error_falls_as_the_inverse_square_root_of_the_snapshots, the_sample_complexity_account_is_the_stated_formulas, a_run_is_bitwise_identical_at_one_two_and_eight_threads_and_seeded, refusals_ceilings_cancellation_and_memory."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no external benchmark set for measurement estimators in this repository. Every reference is exact: expectation values and variances from the statevector, closed forms, and enumeration over the whole measurement ensemble."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external package (OpenFermion, Qiskit, PennyLane) has been run, by design: nothing external is available at build or test time. Agreement is established against qemicore_ops and closed forms only."
+    }
+  },
+  "reference_deviations": [
+    "The measurement circuit is a generic Clifford diagonalisation of the n pair operators, not the paper's matchgate circuit. The measured operators and the estimator are the same.",
+    "The reported sample counts are this crate's median-of-means and Bernstein bounds with the L2 triangle variance bound, not the paper's."
+  ],
+  "claims": [
+    {
+      "field": "conventions.normalization",
+      "statement": "The scale of a hit is C(2n,2k)/C(n,k).",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/fermionic_shadows.rs",
+          "function": "shadow_norm_squared",
+          "literal": "Ok(binomial(2 * n, degree) / binomial(n, degree / 2))"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "The sign of a hit string comes from conjugating it through the diagonalising circuit, not from a hand-kept phase convention.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/fermionic_shadows.rs",
+          "function": "setting",
+          "literal": "clifford::diagonal_image(&diagonalisation.circuit, *string)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/fermionic_shadows.rs",
+          "function": "setting",
+          "literal": "value: image.sign() * self.scales[at],"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A string of odd Majorana degree is refused before any snapshot is taken.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/fermionic_shadows.rs",
+          "function": "new",
+          "literal": "if !degree.is_multiple_of(2) {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The permutation is drawn by Fisher-Yates with unbiased integers.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/fermionic_shadows.rs",
+          "function": "draw",
+          "literal": "measure::uniform_below(rng, i as u64 + 1)"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The module documentation states that the number-conserving variant is not implemented.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-estim/src/fermionic_shadows.rs",
+          "literal": "shortens the circuits at the cost of more repetitions, is **not"
+        }
+      ]
+    }
+  ]
+}

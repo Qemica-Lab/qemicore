@@ -1,0 +1,186 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "ORCA input deck reader",
+    "aliases": [
+      "ORCA input",
+      "inp file",
+      "simple input line"
+    ],
+    "module_path": "qemicore_interop::chem::orca_input",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Strips comments (to the end of the line or to a second `#`), then reads the deck as a sequence of `!` keyword lines, `%` blocks and one `* xyz charge multiplicity ... *` geometry. Each keyword is placed by the recognition tables of qemicore_interop::chem as a method, an orbital basis, a task, a unit keyword or a spin restriction, or appended verbatim to `unmapped`. Blocks are captured, name and body, up to their first `end`, and listed in `unmapped`; %maxcore, %pal and %base are captured as resources. Coordinates are converted after the whole deck is read, because `! Bohrs` may follow the geometry.",
+    "equations": [
+      {
+        "latex": "r_{\\mathrm{bohr}} = r_{\\mathrm{\\AA}} / 0.529177210903",
+        "cites": "tiesinga2021"
+      }
+    ],
+    "equation_source": "The deck layout was compared on 2026-10-14 with chapter 4, 'General Structure of the Input File', of the ORCA 6.0 manual at faccts.de: the three input elements, the two comment forms, case-insensitivity, the keywords of Table 4.1 that are placed here, and the processing order of section 4.5. One thing changed as a result: of two orbital basis sets the later is now the deck's, as the manual says, where this reader used to refuse the deck."
+  },
+  "citations": [
+    {
+      "key": "neese2012",
+      "reference": "F. Neese, \"The ORCA program system\", WIREs Comput. Mol. Sci. 2, 73 (2012).",
+      "covers": "The program whose input format is read: simple keyword lines, percent blocks and the star geometry."
+    },
+    {
+      "key": "tiesinga2021",
+      "reference": "E. Tiesinga, P. J. Mohr, D. B. Newell and B. N. Taylor, \"CODATA recommended values of the fundamental physical constants: 2018\", Rev. Mod. Phys. 93, 025010 (2021).",
+      "covers": "The bohr radius used to convert angstrom coordinates."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "SINGLE_LINE_COMMANDS",
+      "summary": "The `%` commands that take the rest of their line and no `end`. Any other `%name` is a block and must be closed.",
+      "default": "[\"maxcore\", \"base\", \"moinp\", \"id\"]",
+      "units": "block names",
+      "allowed_range": "a compile-time list",
+      "effect": "A command missing from the list is read as a block and, having no `end`, swallows what follows until one is found or the deck is refused.",
+      "code": {
+        "file": "crates/qemicore-interop/src/chem/orca_input.rs",
+        "literal": "pub const SINGLE_LINE_COMMANDS: [&str; 4] = [\"maxcore\", \"base\", \"moinp\", \"id\"];"
+      }
+    },
+    {
+      "name": "MAX_SOURCE_BYTES",
+      "summary": "Largest source text the reader accepts. A file handed to the wrong reader is refused by size before it is refused line by line.",
+      "default": "64 * 1024 * 1024",
+      "units": "bytes",
+      "allowed_range": "a compile-time constant shared by every reader of the crate",
+      "effect": "Raising it admits larger inputs at a proportionally larger admitted memory footprint; it changes no result for an input under it.",
+      "code": {
+        "file": "crates/qemicore-interop/src/text.rs",
+        "literal": "pub const MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Coordinates are stored in bohr. Angstrom input is converted where it is read with the conversion of qemicore_common::units, 1 bohr = 0.529177210903 angstrom (CODATA 2018).",
+    "signs": "Charge is the total charge with its sign as written. No sign is changed.",
+    "orbital_phase_and_ordering": "Not applicable in the sense of the schema: this module holds no orbitals. Atoms are kept in deck order, which fixes basis-function order downstream. Angstrom unless a `!` line anywhere in the deck says Bohrs.",
+    "normalization": "Method and basis are the deck's spelling lower-cased, not translated. RHF, UHF and ROHF name Hartree-Fock and a spin restriction; RKS, UKS and ROKS name only the restriction. `program` distinguishes the same name in different programs: B3LYP is VWN5 based in ORCA and VWN-III based in Gaussian.",
+    "frozen_core": "Not read. A frozen-core keyword in a deck is not understood and is listed in `unmapped`."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Reading a deck or a log computes nothing. A deck reader's failure mode is a job that differs from the deck, which is what `unmapped` and the refusals exist to expose; a log reader reports numbers another program computed, with that program's error and none added.",
+    "estimation": "Nothing is estimated. Numbers are read with a correctly rounded parser; the only arithmetic is the angstrom-to-bohr conversion, one multiplication per coordinate."
+  },
+  "validity": {
+    "domain": [
+      "Single-job ORCA decks with a `* xyz` geometry of elements H-Rn.",
+      "Decks whose keywords and blocks this layer does not know: they read, with those keywords listed and those blocks captured."
+    ],
+    "limitations": [
+      "Validated on fixtures written by hand in the program's layout, and on five decks ORCA 6.1.1 ran on 2026-10-15, written for that run; no deck from a real project has been read.",
+      "Nothing inside a block is applied. A deck whose method lives in a block (%method, %casscf, %mdci) reads with that block captured and the method absent.",
+      "A block that nests another (`%basis` with `NewGTO ... end`) is refused, because the first `end` would be taken for its own.",
+      "*xyzfile, %coords, internal-coordinate geometries, point charges, dummy and ghost atoms, per-atom basis sets and fragments are refused.",
+      "Elements beyond Kr are refused, from the element table of qemicore_mol.",
+      "The single-line commands %maxcore, %moinp and %base are in the manual; %id was not found in the pages read and is kept as it was.",
+      "Two method keywords are refused: the manual says ORCA looks for keywords in a predefined order without giving it."
+    ],
+    "failure_modes": [
+      "A deck that cannot be read faithfully: QError::Unsupported naming the construct and its line.",
+      "A line that is no keyword line, block or geometry: QError::InvalidInput with its line.",
+      "A caller that ignores a non-empty `unmapped` runs a different calculation from the deck's. Auxiliary basis sets, RIJCOSX, dispersion and convergence keywords all land there."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n) in the length of the deck.",
+    "formal_memory": "O(length of the deck), since block bodies are kept verbatim; admitted at 8 bytes per source byte.",
+    "measured": {
+      "not_yet": "Never timed. The cost is one pass over the text, and nothing in a calculation waits on it; a measurement would be made if a multi-gigabyte input ever made it matter, which the source-size ceiling currently rules out."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-interop/tests/migration.rs: an_orca_deck_reads_into_a_neutral_job, a fixture deck against every field written by hand, including a comment closed by a second `#` inside a block.",
+      "crates/qemicore-interop/tests/migration.rs: orca_keywords_units_and_references_are_placed, including `! Bohrs` after the geometry and the single-line commands.",
+      "crates/qemicore-interop/tests/migration.rs: no_keyword_is_dropped_silently, 200 keyword lines of random non-keywords.",
+      "crates/qemicore-interop/tests/migration.rs: orca_decks_that_cannot_be_read_faithfully_are_refused, 26 decks each with the line and wording of its refusal.",
+      "crates/qemicore-interop/tests/migration.rs: the_three_decks_of_one_molecule_give_one_molecule, every_reader_honours_its_context and mutated_decks_and_logs_return_and_never_panic.",
+      "crates/qemicore-interop/tests/orca_files.rs: decks_orca_ran_translate_to_what_orca_printed_that_it_ran and manual_style_decks_translate_to_what_the_manual_says_they_mean, five decks against what ORCA 6.1.1 printed it ran (charge, multiplicity, electrons, atoms to 6e-7 bohr, basis, spin treatment, task) and six decks in the manual's style against the manual's meaning."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for a file format. The validation that would take its place is a corpus of files written by the other programs, and none is checked in: nothing here was run against a real third-party file."
+    },
+    "deviations": {
+      "not_yet": "Compared with ORCA 6.1.1 on five decks written for the purpose: every field read agreed with what ORCA printed it ran. No deck from a real project has been read."
+    }
+  },
+  "reference_deviations": [
+    "ORCA applies its blocks; this reader only captures them.",
+    "Of two orbital basis sets ORCA takes the later; so does this reader since 2026-10-14, listing the earlier as superseded. Two methods are still refused."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "A keyword that is not placed is appended to `unmapped` as written.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/orca_input.rs",
+          "function": "keyword",
+          "literal": "_ => self.unmapped.push(written.to_owned()),"
+        }
+      ]
+    },
+    {
+      "field": "conventions.units",
+      "statement": "`Bohrs` switches the geometry to bohr.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/orca_input.rs",
+          "function": "keyword",
+          "literal": "\"bohrs\" => self.bohr = true,"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "*xyzfile is refused, since no file is opened.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/orca_input.rs",
+          "function": "star",
+          "literal": "\"the geometry is in another file, which is not opened\","
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A nested block leaves an `end` that closes nothing, and the deck is refused there.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/orca_input.rs",
+          "function": "run",
+          "literal": "\"an `end` that closes no block\","
+        }
+      ]
+    },
+    {
+      "field": "reference_deviations",
+      "statement": "The later of two orbital basis sets replaces the earlier, which is listed.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/orca_input.rs",
+          "function": "keyword",
+          "literal": ".push(format!(\"orbital basis `{first}`, superseded by `{name}`\"));"
+        }
+      ]
+    }
+  ]
+}

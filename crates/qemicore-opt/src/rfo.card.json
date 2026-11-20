@@ -1,0 +1,281 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "RFO geometry optimization",
+    "aliases": [
+      "rational function optimization",
+      "RFO",
+      "geometry optimization",
+      "structure relaxation",
+      "quasi-Newton minimization"
+    ],
+    "module_path": "qemicore_opt::rfo",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Quasi-Newton minimization of the electronic energy with respect to Cartesian nuclear coordinates. Each cycle: project translations and rotations out of the gradient and the Hessian, solve the rational-function augmented eigenvalue problem for a step, backtrack that step along its own direction until the energy falls, then update the Hessian by BFGS from the step and the gradient change. The Hessian starts as the pairwise-stretch model of qemicore_opt::model and is refined from there; a caller with a better one supplies it through run_from. Coordinates are Cartesian throughout - there is no internal-coordinate generator, no Wilson B matrix and no back-transformation, which is a deliberate trade recorded in the crate documentation. A held bond, angle or dihedral (crate::constraints) enters the same way as a rigid-body mode: its Wilson row joins the projected subspace, so the step has no component along it and the convergence test does not see the force it holds against, and after every displacement the geometry is pulled back onto the constraint surface by Newton corrections before the energy is evaluated; the step the Hessian update learns from is the one actually taken.",
+    "equations": [
+      {
+        "latex": "\\begin{pmatrix} H & g \\\\ g^{T} & 0 \\end{pmatrix} \\begin{pmatrix} s \\\\ 1 \\end{pmatrix} = \\lambda \\begin{pmatrix} s \\\\ 1 \\end{pmatrix}",
+        "cites": "banerjee1985"
+      },
+      {
+        "latex": "\\Delta E(s) = \\frac{g^{T}s + \\tfrac{1}{2} s^{T} H s}{1 + s^{T}s}",
+        "cites": "banerjee1985"
+      },
+      {
+        "latex": "H \\leftarrow H + \\frac{y y^{T}}{y^{T}s} - \\frac{H s s^{T} H}{s^{T} H s}, \\quad y = g_{k+1} - g_{k}",
+        "cites": "fletcher1970"
+      },
+      {
+        "latex": "P = I - \\sum_{i} |t_i\\rangle\\langle t_i| - \\sum_{j} |r_j\\rangle\\langle r_j|, \\quad \\tilde{H} = P H P + \\kappa P + \\sigma (I - P)",
+        "cites": "banerjee1985"
+      }
+    ],
+    "equation_source": "The augmented eigenvalue problem is the standard rational-function form and the update is the standard BFGS one; both are written here from those standard forms rather than transcribed from the papers, which is why the citations below say what they cover rather than naming equation numbers. The rigid-body projector is elementary linear algebra and carries no citation of its own - the rotation generators are the infinitesimal ones, omega cross (R - R_centroid), and the basis is orthonormalized by Gram-Schmidt with a drop threshold so that the rank is discovered rather than assumed."
+  },
+  "citations": [
+    {
+      "key": "banerjee1985",
+      "reference": "A. Banerjee, N. Adams, J. Simons and R. Shepard, \"Search for stationary points on surfaces\", J. Phys. Chem. 89, 52 (1985).",
+      "covers": "The rational-function step and its augmented eigenvalue formulation, which is what makes the step downhill even when the Hessian is indefinite. Only the form is taken; no numerical parameter comes from this reference."
+    },
+    {
+      "key": "fletcher1970",
+      "reference": "R. Fletcher, \"A new approach to variable metric algorithms\", Comput. J. 13, 317 (1970).",
+      "covers": "The BFGS update applied to the Hessian directly rather than to its inverse, which is the form needed here because the RFO step solves an eigenproblem in H rather than multiplying by H inverse."
+    },
+    {
+      "key": "lindh1995",
+      "reference": "R. Lindh, A. Bernhardsson, G. Karlstrom and P.-A. Malmqvist, \"On the use of a Hessian model function in molecular geometry optimizations\", Chem. Phys. Lett. 241, 423 (1995).",
+      "covers": "The functional FORM of the model Hessian - pairwise force constants damped exponentially in the squared separation. The paper itself was not read: the three-row parameter values in qemicore_opt::model agree digit for digit with the table OpenMolcas keeps as Lindh's 'Original parameters' (src/slapaf_util/ddvdt.F90, read 2026-10-20), which is a second source, not the paper. The paper's table has no fourth row (Molpro's manual: parameterized up to the third row); K-Rn (rows 4-6) use the Na-Ar row as this crate's stated extrapolation. A model Hessian affects the number of cycles and never the minimum, so the evidence for those values is the measured step count rather than a citation."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_force",
+      "summary": "Largest projected Cartesian gradient component that counts as converged. One of four criteria, all of which must hold together.",
+      "default": "4.5e-4",
+      "units": "Hartree per Bohr",
+      "allowed_range": "any positive finite value; zero or negative is refused",
+      "effect": "Tightening it stops the optimizer closer to the stationary point at the cost of more cycles. It is inside the job's identity because it changes where the search stops, so two optimizations at different thresholds produce different coordinates and are different calculations rather than one calculation at different precision.",
+      "code": {
+        "file": "crates/qemicore-opt/src/rfo.rs",
+        "literal": "pub const MAX_FORCE: f64 = 4.5e-4;"
+      }
+    },
+    {
+      "name": "max_cycles",
+      "summary": "Cycle ceiling. Each cycle costs one gradient - one SCF on the analytic path, 6N + 1 on the finite-difference path.",
+      "default": "100",
+      "units": "count",
+      "allowed_range": "at least one; zero is refused",
+      "effect": "Raising it lets a slowly converging optimization finish; it does not change where the optimizer stops when it converges. Reaching the ceiling is a failure that carries the geometry reached, so raising it and restarting from that geometry is the remedy rather than restarting from the input.",
+      "code": {
+        "file": "crates/qemicore-opt/src/rfo.rs",
+        "literal": "pub const MAX_CYCLES: usize = 100;"
+      }
+    },
+    {
+      "name": "trust_radius",
+      "summary": "Initial ceiling on the length of a step, in Bohr. Grown when the quadratic model predicts well and halved when it does not.",
+      "default": "0.3",
+      "units": "Bohr",
+      "allowed_range": "any positive finite value, at most max_trust; the radius then floats between an internal floor of 1e-4 and max_trust",
+      "effect": "A larger radius takes bigger early steps and risks more rejected ones; a smaller radius is slower and steadier. It affects the path rather than the minimum, but not identically to a model Hessian: a radius small enough to bind at convergence would interact with the displacement criteria, which is why the internal floor sits below them.",
+      "code": {
+        "file": "crates/qemicore-opt/src/rfo.rs",
+        "literal": "pub const TRUST_RADIUS: f64 = 0.3;"
+      }
+    },
+    {
+      "name": "curvature_floor",
+      "summary": "Curvature added inside the non-rigid subspace, to give angular directions a stiffness the stretch-only model Hessian does not supply.",
+      "default": "0.05",
+      "units": "Hartree per Bohr squared",
+      "allowed_range": "compiled in; not exposed as a job setting",
+      "effect": "At zero, angular modes have no model curvature and the floppiest molecules take two to three times as many cycles - measured, and the table is in the source. Between 0.01 and 0.10 the cycle count is flat, so the value comes from a physical argument (a bend force constant over a bond length, in Cartesian units) rather than from fitting three molecules. It affects the path and never the minimum.",
+      "code": {
+        "file": "crates/qemicore-opt/src/rfo.rs",
+        "literal": "const CURVATURE_FLOOR: f64 = 0.05;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units throughout. Coordinates and displacements in Bohr, forces in Hartree per Bohr, Hessian entries in Hartree per Bohr squared. The Markdown report renders the optimized structure in Angstrom because that is what the input format takes and what a person reads; the JSON payload keeps Bohr.",
+    "signs": "The gradient is dE/dR, not the force, so it points uphill and a downhill step has a negative overlap with it. The rational-function step is taken from the LOWEST eigenvector of the augmented matrix, which is what makes it a minimization: taking a higher one would search for a saddle point, and the same machinery with that one change is how a transition-state search is built. energy_change on a cycle is negative for a step that went downhill, which is the normal case.",
+    "orbital_phase_and_ordering": "Not applicable - no orbital enters here. The optimizer sees an energy and a gradient and knows nothing about the wavefunction underneath. The one ordering that does matter is atom order: the gradient triples, the coordinate vector and the reported geometry are all in input order, and the flattened index of atom i axis a is 3i + a throughout.",
+    "normalization": "The rigid-body basis is orthonormalized by Gram-Schmidt, and a candidate whose norm falls below 1e-6 after orthogonalization is dropped rather than normalized - that is how a linear molecule is found to have five rigid-body modes rather than six. Eigenvectors of the augmented problem are scaled so their last component is one, which is what turns an eigenvector into a step.",
+    "frozen_core": "Not applicable to the nuclear optimizer. By default every atom can move; explicit bond, angle and dihedral constraints hold internal coordinates through projection and Newton enforcement. Electronic frozen-core choices belong to the supplied energy/gradient surface."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "One term, and it is one-sided. A converged optimization stops where the gradient is small rather than zero, so the energy it reports sits ABOVE the minimum it was converging on by roughly half g-transpose H-inverse g over the non-rigid subspace. That quadratic form is positive on a positive-definite Hessian, so the true value can only be lower - a symmetric interval would claim the energy might be higher than what was computed, which the arithmetic forbids. The term is therefore asymmetric with a zero upper deviation. ConfidenceBasis::Heuristic rather than Bound, for two reasons worth separating: the Hessian is a BFGS estimate refined from however many steps this particular run happened to take, and the surface it models is not quadratic. It is the right size, which is what a budget term is for, and not a bound on anything. The term is omitted entirely when the optimization did not converge, because the quadratic estimate assumes a converged point and reporting a number from it there would be the plausible-wrong-value failure in miniature. No term is emitted for the GEOMETRY itself: a structure is not an approximation to a known quantity the way a truncated correlation energy is - it is exact for the surface it was found on, and that surface's error belongs to the method and basis that defined it, which report it themselves. The four convergence measures on the block say how close to stationary the structure is, which is a statement about the search rather than about the chemistry."
+  },
+  "validity": {
+    "domain": [
+      "All five scalar X2C HF/KS job families connect their existing analytic gradients to native constrained Cartesian optimization, preserving point/Gaussian nuclei, fixed contractions/radii and reference controls. Exact-coordinate native trials, complete histories, independent final replay, full pre-SCF admission and native-before-lookup cache replay are required. Existing derivative-domain guards remain; no minimum, branch-continuity, stability or physical-accuracy certificate is implied.",
+      "Minima of a smooth energy surface, for any method whose energy and gradient this engine can produce - restricted, unrestricted and restricted-open Hartree-Fock, and density functionals through the finite-difference gradient path.",
+      "Molecules with at least two atoms. A single atom has no internal coordinate and converges trivially.",
+      "Structures near enough to a minimum that a quadratic model with a stretch-based Hessian is informative. Nothing here searches globally: the optimizer finds the minimum whose basin it starts in.",
+      "qemicore_workflow::model::Surface supplies an explicit bounded ECP-model closure with a co-moving custom basis and fixed-mesh native full gradient. Its adapter supports constrained optimization and cycle-limited restart, then independently reevaluates the final geometry for exact energy/gradient consistency. model_document and the separate model-run CLI expose embedded, hash-verified model-only JSON requests/results with resolved identities and restartable cycle-limit failures. The opt-in model::analytic::Surface and projector=analytic_angular document route reuse these same definition checks, optimizer and final-state verification with radial-only reports and a distinct numerical/cache identity. Reference defaults and existing identities are preserved. This does not register physical ECP jobs or validate a physical parameter/basis pair."
+    ],
+    "limitations": [
+      "Cartesian coordinates, not redundant internals. Internals converge in fewer cycles on floppy molecules - chains, rings, anything with soft torsions - because the energy is nearly separable in them. The trade is recorded in the crate documentation: internals need a coordinate generator, a B matrix and an iterative back-transformation, each of which can be silently wrong in a way that still converges smoothly to a slightly wrong structure.",
+      "Minima only. There is no transition-state search, no reaction path, no NEB and no IRC. The RFO machinery is most of what a P-RFO saddle search needs, but taking a different eigenvector is not the whole of it and this does not pretend otherwise.",
+      "Constraints support fixed bonds, angles and dihedrals through Cartesian projection and Newton enforcement, not arbitrary frozen Cartesian coordinates. Linear angles, dependent constraint rows and failed enforcement are refused.",
+      "The model Hessian carries stretches only, so bends and torsions start with no curvature and are given a floor instead. Lindh's full model adds angle and dihedral terms; those need the same B-matrix rows internal coordinates need.",
+      "No Hessian, no frequencies, no thermochemistry. A converged geometry is not checked to be a minimum rather than a saddle - the projected Hessian at convergence is a BFGS estimate, not a computed one, and treating it as a frequency source would report vibrations that are an artefact of the update history.",
+      "MP2, CCSD and CCSD(T) optimizations run on numerical gradients of the correlated total energy (central differences, 6N + 1 correlated energies per cycle; validated on MP2/cc-pVDZ water against PySCF's analytic-gradient minimum to 6e-6 bohr and 0.01 degree), so an optimization never returns an RHF structure under a correlated label."
+    ],
+    "failure_modes": [
+      "Reaching the cycle ceiling. The job fails with OPT_NO_CONV and the result still carries the geometry and the trajectory, so a caller can raise the ceiling and restart from where it got to rather than from the input.",
+      "Converging to the wrong stationary point. Nothing here searches globally, and a structure that started near a saddle or in the wrong conformer converges cleanly to it. There is no symptom: the gradient is small and the energy is stationary. This is the failure that most needs a Hessian at convergence, which is why its absence is listed as a limitation rather than a gap.",
+      "A trust radius that collapses. Repeated uphill steps halve the radius toward its floor, and an optimization that is stuck this way is not converged - the displacement criteria are what catch it, which is why all four are required and not just the forces.",
+      "A BFGS update skipped for want of curvature. When the step and the gradient change disagree about curvature the update is discarded rather than applied, which is recorded per cycle. A long run of skipped updates means the surface is rougher than the model, and the optimizer falls back on the model Hessian plus the trust region.",
+      "A non-finite coordinate. Caught at the point of displacement rather than left to the integrals, where it would return as a NaN energy or, worse, a finite one."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per cycle: one gradient, which is one SCF on the analytic path and 6N + 1 on the finite-difference path, plus O(N^3) for the projector, the conditioned Hessian and the augmented eigendecomposition on 3N + 1 dimensions. The gradient dominates for every real system - the linear algebra here is on a matrix of side 3N, while a single Fock build is O(nbf^4) with nbf far larger than 3N.",
+    "formal_memory": "O(N^2) for the Hessian and the projector, both 3N by 3N. Negligible beside the integral array the energy evaluation already holds.",
+    "measured": [
+      "Cycles to convergence, RHF/STO-3G, from distorted starting structures: water 5, methane 10, hydrogen peroxide 4. Water reaches r(OH) = 0.9894 A and 100.03 degrees, the published RHF/STO-3G values.",
+      "The model Hessian against a unit one, on the spring-network fixture: fewer cycles for the model. Asserted as an inequality rather than pinned to a count, because the count is what a change to the parameters is allowed to move.",
+      "The curvature floor at zero against 0.05: methane 14 cycles against 10, hydrogen peroxide 11 against 4. The full table across six floor values is in the source beside the constant."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/x2c_optimization_jobs.rs reconstructs native energy/gradients at every exact trial for all five X2C families, both nuclear models and dense/direct ERIs; checks ROHF conventions, constraints with nonzero raw forces, canonical controls, explicit exhaustion, memory admission, cancellation, native SCF failure and cache mutation/audit preservation. No new numerical method, imported source, dependency or external runtime is introduced.",
+      "tests/tests/geometry_optimization.rs: water_reaches_the_published_rhf_sto3g_structure, against Szabo and Ostlund's 0.9894 A and 100.0 degrees. A geometry is a stronger check than an energy here because it is a property of the derivative - an energy wrong by a constant is still minimized in the right place, while a wrong gradient is minimized somewhere else.",
+      "tests/tests/geometry_optimization.rs: perturbed_starts_converge_to_the_same_minimum, approaching from bonds too short and bonds too long so the two runs share no part of their path.",
+      "tests/tests/geometry_optimization.rs: a_translated_and_rotated_start_gives_the_same_structure, which also asserts the two runs take the SAME number of cycles - the sharp form of the invariance claim, and what a rigid-body leak in the step breaks first.",
+      "tests/tests/geometry_optimization.rs: the_two_equivalent_bonds_come_out_equal. Symmetry is imposed nowhere, so two equivalent bonds agreeing to 1e-8 is a statement about the gradient rather than about bookkeeping.",
+      "tests/tests/geometry_optimization.rs: the_reported_energy_belongs_to_the_reported_geometry, which re-runs a single point at the optimized coordinates through the public entry point and requires agreement to 1e-9.",
+      "tests/tests/geometry_optimization.rs: running_out_of_cycles_fails_but_keeps_the_geometry, and optimizer_settings_are_inside_an_optimizations_identity_and_no_other.",
+      "crates/qemicore-opt/src/rfo.rs: a_spring_network_converges_to_its_natural_lengths, on a surface whose minimum is written down in advance so the geometry can be asserted rather than a property of it. The per-bond tolerance is derived from the force threshold and the spring constant rather than picked, so a soft spring is allowed to be looser than a stiff one.",
+      "crates/qemicore-opt/src/rfo.rs: the_model_hessian_beats_a_unit_one, which is the only evidence the model parameters have and is labelled as such in both places.",
+      "crates/qemicore-opt/src/project.rs: a_linear_molecule_has_five, the case that says the rigid-body rank is discovered rather than assumed.",
+      "crates/qemicore-opt/src/model.rs: the_model_hessian_annihilates_translations_and_rotations, the property that would break first under a sign slip in the off-diagonal blocks and that needs no reference value.",
+      "crates/qemicore-opt/src/constraints.rs: the_bond_row_agrees_with_differencing, rows_carry_no_rigid_motion, enforcement_reaches_the_targets, the_dihedral_is_the_textbook_one; tests/tests/constrained_optimization.rs: a held O-H lands on 1.05 Angstrom while the other bond relaxes, an angle and a dihedral reach their targets to the enforcement tolerance, a frozen coordinate hashes as the value it held, and a saddle search refuses constraints.",
+      "crates/qemicore-workflow/src/model.rs: custom shell co-motion without renormalization, effective-charge optimization against an independent all-electron analytic-gradient minimum (1e-4 Bohr and 1e-9 Ha), nonlocal-model constraints with retained raw forces, cycle-limited restart, identity/domain/settings/constraint refusals, memory and mid-cycle cancellation, stale final-state rejection and bounded workspace accounting."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. A geometry benchmark set would compare optimized structures against experimental or high-level reference geometries; the natural sets are the ones to be vendored for thermochemistry, and that work has not started."
+    },
+    "deviations": [
+      "Against the published RHF/STO-3G water structure: r(OH) agrees to better than 2e-3 Angstrom and the angle to better than 0.5 degrees, which is the resolution of the reference as usually quoted rather than the resolution of the optimization.",
+      "No comparison against ORCA, Gaussian or PySCF geometries, and no comparison on a molecule with a soft torsion - which is exactly where Cartesian coordinates are expected to differ most in cycle count from an internal-coordinate optimizer."
+    ]
+  },
+  "reference_deviations": [
+    "Most production codes optimize in redundant internal coordinates and will converge in fewer cycles here, particularly for chains and rings. The converged structure is the same; the path and the cost are not.",
+    "This minimizer supports geometric constraints but does not itself perform transition-state searches or computed-Hessian verification. Those require the separate native saddle/Hessian drivers and suitable surface validation; the bounded model adapter does not invoke them.",
+    "The convergence criteria match the common four-criterion scheme in value and in requiring all four. Codes differ in whether a very tight force alone can declare convergence; this one has no such escape, so a structure on a very flat surface may take more cycles here than elsewhere."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/rfo.rs",
+          "function": "rfo_step",
+          "literal": "let (_, vectors) = eigh(ctx, &augmented)?;"
+        }
+      ],
+      "statement": "The step comes from an eigendecomposition of the augmented matrix rather than from inverting the Hessian, which is what lets an indefinite Hessian still produce a downhill step."
+    },
+    {
+      "field": "conventions.signs",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/rfo.rs",
+          "function": "run_from_constrained",
+          "literal": "modes.purge(&mut internal);"
+        }
+      ],
+      "statement": "Rigid-body motion is projected out of the gradient before it is used, so the convergence test measures only forces a step could reduce."
+    },
+    {
+      "field": "parameters.trust_radius",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/rfo.rs",
+          "function": "backtrack",
+          "literal": "rejected += 1;"
+        }
+      ],
+      "statement": "A step that raises the energy against a predicted fall is discarded and the trust radius halved, rather than accepted and corrected on the next cycle."
+    },
+    {
+      "field": "validity.failure_modes",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/rfo.rs",
+          "function": "displace",
+          "literal": "was displaced to a non-finite position"
+        }
+      ],
+      "statement": "A non-finite coordinate is refused at the point of displacement rather than passed to the integrals."
+    },
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "function": "single_point_energy",
+          "literal": "crate::numerical_derivatives::correlated(spec)"
+        }
+      ],
+      "statement": "An optimization of an MP2 (or CCSD, CCSD(T)) energy runs on a numerical gradient of the correlated total energy, 6N + 1 correlated energies per cycle, never on the Hartree-Fock reference's gradient."
+    },
+    {
+      "field": "validity.failure_modes",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "function": "execute_identified",
+          "literal": "QError::OptNoConvergence"
+        }
+      ],
+      "statement": "Reaching the cycle ceiling fails the job with its own error code rather than reporting the structure reached as an optimized one."
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The convergence residue is emitted as a one-sided term with zero upper deviation, so the interval never claims the true energy could be higher than the one computed.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "function": "geometry_residue",
+          "literal": "ErrorTerm::asymmetric(TermKind::Numeric, residue, 0.0, ConfidenceBasis::Heuristic)"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "A rigid-body candidate whose norm collapses under orthogonalization is dropped rather than normalized, which is how a linear molecule is found to have five modes rather than six.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/project.rs",
+          "function": "weighted",
+          "literal": "if norm > DROP {"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {"name": "Native rigid torsional scans and checked Fourier fitting", "aliases": ["callback-driven torsional surface sampling"], "module_path": "qemicore_opt::thermo::rotor::scan", "entry_points": ["run()"], "version_introduced": "0.1.0", "phase": 1},
+  "theory": {
+    "algorithm": "Rebuild each rigid-fragment geometry from a common reference using the native bridge-bond geometry API. Evaluate a caller's geometry-to-energy callback on an odd uniform training grid, an independent midpoint grid and fresh full-turn closure. Fit a bounded symmetry-constrained Fourier series by discrete orthogonality to energies relative to the sampled zero-displacement energy. Retain sampled local inertia, residuals and explicit observed-agreement or sampling-mismatch status. A strict consuming accessor refuses a rejected fit. No external engine, potential minimum or constant-inertia approximation is inferred.",
+    "equations": [{"latex": "A=N^{-1}\\sum_j(E_j-E_0),\\quad a_n=2N^{-1}\\sum_j(E_j-E_0)\\cos(n\\theta_j),\\quad b_n=2N^{-1}\\sum_j(E_j-E_0)\\sin(n\\theta_j)", "cites": "qemicore_rigid_scan"}],
+    "equation_source": "Independent discrete-orthogonality projection on a uniform periodic grid with fixed index-order summation; no third-party fitting implementation or exposition copied."
+  },
+  "citations": [
+    {"key": "qemicore_rigid_scan", "reference": "Qemicore native rigid torsional scan/fitting derivation, 2026-10-01, thermo/rotor/scan.rs.", "covers": "Original Apache-2.0 grid projection, callback orchestration, sampled evidence and funded resource contract. This is not a continuum-convergence certificate or blanket patent clearance."},
+    {"key": "rmg_scan_context", "reference": "RMG-Py torsional degrees of freedom, https://reactionmechanismgenerator.github.io/RMG-Py/reference/statmech/hinderedrotor.html ; MIT terms https://raw.githubusercontent.com/ReactionMechanismGenerator/RMG-Py/main/LICENSE.txt (reviewed 2026-10-01).", "covers": "Conceptual Fourier-potential/fitting context only; no upstream code, prose, data, fixture or dependency imported."}
+  ],
+  "parameters": [
+    {"name": "MAX_POINTS", "summary": "Maximum points on each uniform grid.", "default": "513", "units": "points per grid", "allowed_range": "Odd 5..=513, at least 2*harmonics+3; at most 64 harmonics.", "effect": "Bounds retained samples and callback count to 2*N+1, including closure; it does not bound unsampled surface error.", "code": {"file": "crates/qemicore-opt/src/thermo/rotor/scan.rs", "literal": "pub const MAX_POINTS: usize = 513;"}},
+    {"name": "OWNED_BYTES", "summary": "Owned records and simultaneous point geometry.", "default": "1 << 20", "units": "bytes", "allowed_range": "One MiB plus the larger of native geometry and explicit callback quotas.", "effect": "Whole peak is funded atomically; callback allocations use a separate capped funded child.", "code": {"file": "crates/qemicore-opt/src/thermo/rotor/scan.rs", "literal": "const OWNED_BYTES: u64 = 1 << 20;"}}
+  ],
+  "conventions": {
+    "units": "Typed energies and tolerance in Hartree; typed angles in radians; explicit masses in u; local inertia in electron-mass Bohr squared; callback quota in bytes.",
+    "signs": "Zero displacement defines the energy reference, not a presumed potential minimum. Angles follow the native first-to-second bridge-axis orientation.",
+    "orbital_phase_and_ordering": "Training samples are in increasing angle order, then midpoints, then closure. Each geometry is independently rebuilt from the original; no accumulated rotations or implicit electronic state tracking.",
+    "normalization": "Offset is the mean relative energy; allowed sine/cosine coefficients are twice their uniform sample averages. Nonmultiples of the supplied symmetry divisor are exactly zero and all residuals test the resulting constrained model.",
+    "frozen_core": "The callback owns the electronic method, core treatment, convergence and geometry-dependent rebuild. No electronic method or isotope model is selected by the scanner."
+  },
+  "error_term": {
+    "budget_terms": [], "no_budget_term": "Sampled fit residuals do not define an electronic or physical thermochemistry error budget.",
+    "estimation": "Report maximum training, held-out midpoint and closure discrepancies and sampled inertia span. Aliases on both grids, narrow unsampled features and callback rounding/error remain possible."
+  },
+  "validity": {
+    "domain": ["Native bridge-bond geometry domain, odd 5..=513 training points and equally many midpoints, 0..=64 harmonics with oversampling, explicit symmetry 1..=64, positive finite energy tolerance and positive callback quota."],
+    "limitations": ["Rigid scans only: no relaxation, adaptive sampling/refinement, automatic rotor/mode/symmetry perception, constant-inertia approximation, coupled-rotor operator, ordinary-job controls or physical validation.", "Observed agreement is finite-grid evidence only. Energy subtraction cannot recover variations already rounded out of absolute callback energies. Both sample grids can alias the same unmodeled harmonic."],
+    "failure_modes": ["Malformed geometry/controls, callback errors, nonfinite arithmetic, exhausted memory and cancellation return errors without partial output. A finite poor fit returns SamplingMismatch; into_accepted refuses it with TARGET_UNREACHABLE."]
+  },
+  "scaling": {
+    "formal_time": "2*N+1 native geometry/energy evaluations plus O(N*H) projection/residual work for N points and H harmonics.",
+    "formal_memory": "One owned MiB plus max(native geometry workspace, declared callback quota), funded atomically before samples. Callback descendants retain parent ownership if deliberately retained. No geometry array is retained per sample; outputs become caller-owned after return.",
+    "measured": {"not_yet": "No production timing or electronic-convergence cost model."}
+  },
+  "validation": {
+    "tests": ["crates/qemicore-opt/src/thermo/rotor/scan/tests.rs: Fourier recovery, reference/cutoff-refinement composition, held-out alias rejection and explicit double-grid alias/absolute-energy rounding limitations, symmetry/underfit/closure rejection, geometry rebuilding/inertia span, error/cancellation and funded memory guards, simultaneous 128-atom/513-point/64-harmonic boundary and worker identity. tests/tests/rotor_scan.rs: native RHF/STO-3G electronic-surface composition and independently rebuilt sampled/off-grid energies. All eight new plus 64 earlier native thermochemistry cases and the integration case pass on final-source binaries with empty PATH and normal stacks outside the checkout (73 total, 2026-10-01). The inertia fixture was corrected using an independent Schur-complement calculation without weakening its variation threshold. Strict native library/all-test and integration lint, warnings-denied documentation and method-card/reference checks pass. This does not establish continuum, relaxed-surface or physical rotor accuracy."],
+    "benchmark_sets": {"not_yet": "Original synthetic and approximate molecular geometries; no external reference dataset imported."},
+    "deviations": {"not_yet": "No physical barrier, thermochemistry or relaxed-surface accuracy claim."}
+  },
+  "reference_deviations": ["Original bounded uniform-grid native driver and independently sampled fit checks, not an upstream fitting routine, external quantum-chemistry scan or automatic minimum-reference convention."],
+  "claims": [{"field": "scaling.formal_memory", "statement": "The complete scan peak is funded before sample allocation.", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/thermo/rotor/scan.rs", "function": "run", "literal": "ctx.reserve_memory(workspace_bytes(settings)?)?"}]}]
+}

@@ -1,0 +1,90 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native explicit-Hall-frame lattice and site fitting",
+    "aliases": ["bounded metric and lifted-action projection"],
+    "module_path": "qemicore_pbc::hall::fit",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Require an explicit complete Hall reference in the input basis and origin. Establish unique same-element site permutations and exact integer image composition. Average R^T G R over the group, then realize this metric with the positive symmetric Cartesian strain F = sqrt(B^-1 Gbar B^-T), using the existing native eigensolver. Average the lifted affine action in its validated image branch to project fractional sites. Retain input unwrapped images and report actual coordinate changes. Revalidate every fitted rotation and unique site action, including composition and the image-gauge change at wrapped faces. Return a separate fitted crystal only after strain, displacement, resource, residual and final cancellation checks.",
+    "equations": [
+      {"latex": "\\bar G=|H|^{-1}\\sum_{g\\in H}R_g^T G R_g,\\quad F=(B^{-1}\\bar G B^{-T})^{1/2},\\quad B_{fit}=BF", "cites": "hall_crystal_reference"},
+      {"latex": "f'_j=f_j+|H|^{-1}\\sum_{g,\\,\\pi_g(i)=j}(R_g f_i+t_g-n_{gi}-f_j)", "cites": "hall_crystal_reference"}
+    ],
+    "equation_source": "Qemicore's direct finite-group averaging and positive-strain derivation, not imported upstream fitting code. The cited reviewed Hall data supplies exact operations only. Affine closure with integer lifts makes the averaged coordinate action a projection within that fixed branch; the invariant fitted metric makes the action isometric. The metric policy is not a minimum-strain optimization or a global closest-crystal search."
+  },
+  "citations": [
+    {
+      "key": "hall_crystal_reference",
+      "reference": "Spglib v2.7.0, commit 12355c77fb7c505a55f52cae36341d73b781a065, explicitly BSD-3-Clause reference tables src/spg_database.c and src/sitesym_database.c. https://github.com/spglib/spglib/tree/12355c77fb7c505a55f52cae36341d73b781a065/src",
+      "covers": "Exact reference operations only; existing manifests and retained BSD-3-Clause notices remain. Not a source of imported fitting code or a patent-clearance opinion."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "maximum_allowed_strain",
+      "summary": "Hard supported-domain ceiling; the caller must choose an explicit bound at or below it.",
+      "default": "0.25",
+      "units": "dimensionless absolute principal strain",
+      "allowed_range": "Caller bound finite in [0,0.25]. No Settings defaults: require positive finite initial/final Cartesian tolerances, final no larger than initial, finite nonnegative internal-displacement limit and whole-call work ceilings. Initial and final image tolerances must each satisfy tolerance times dual-vector norm less than 0.25.",
+      "effect": "Refuses excessive lattice strain instead of silently idealizing a distant crystal. Site correction and homogeneous strain have distinct bounds and diagnostics.",
+      "code": {"file": "crates/qemicore-pbc/src/hall/fit.rs", "literal": "pub const MAX_ALLOWED_STRAIN: f64 = 0.25;"}
+    },
+    {
+      "name": "metric_validation_relative",
+      "summary": "Fixed realized-metric guard, separate from the caller's Cartesian site tolerances.",
+      "default": "1e-10",
+      "units": "dimensionless relative metric residual",
+      "allowed_range": "Fixed at 1e-10; not a Settings default or adjustable noise tolerance. Normalize each realized-minus-averaged Gram entry by the square root of the product of the corresponding averaged diagonal entries.",
+      "effect": "Refuses a nonfinite or insufficiently reconstructed invariant metric. Final rotation validation independently applies the existing relative 1e-10 metric policy. Neither guard is relaxed to accommodate input noise.",
+      "code": {"file": "crates/qemicore-pbc/src/hall/fit/metric.rs", "literal": "if !error.is_finite() || error > 1e-10 {"}
+    }
+  ],
+  "conventions": {
+    "units": "Lattice components and site displacements in Bohr; dimensionless fractional corrections, principal strain and relative metric residual.",
+    "signs": "Lattice vectors are rows of B, fractional coordinates are columns. Positive symmetric Cartesian F preserves handedness and introduces no additional rigid Cartesian rotation. Output fractions equal input unwrapped fractions plus the measured correction.",
+    "orbital_phase_and_ordering": "No orbitals; original species and site order are preserved. Contributions are reduced in fixed reference order with the native shared reduction primitives.",
+    "normalization": "Uniform average over all affine operations, including centering copies. Explicit Hall frame and stable image branch, not detected maximal symmetry or a setting-invariant unique fit.",
+    "frozen_core": "No electronic, charge, spin or energy transformation. Returns separate geometry; ordinary calculations are not altered."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Standalone geometry transformation; no calculation energy or accuracy budget is modified.",
+    "estimation": "Measures initial/final operation residuals, principal strain, internal displacement and realized-metric residual. These are not outward-rounded certificates or a physical noise model."
+  },
+  "validity": {
+    "domain": ["Bulk H-Rn crystals already in an explicitly chosen embedded Hall basis and origin, with unique consistent nearby site/image assignments and admitted strain/displacement bounds."],
+    "limitations": [
+      "The initial fitter snapshot passes 69 distinct selected native tests: 52 library, four basis, seven all-type and six physical-crystal cases. These include all six fitting regressions and all 530 explicit reference settings. The repaired final 52-case library rerun and separate public fit-before-detection integration pass. The job-adapter cohort passes 321 distinct cases: 82 common-library, 183 workflow-library, 50 periodic-workflow and six standalone CLI tests. Repeated cases are not additional tests; test counts are scoped to their source snapshots, not independent physical validation.",
+      "No automatic noisy-setting/basis/origin discovery, nearest-image branch search, global minimum-strain crystal, magnetic/layer symmetry or electronic engine. Verified opt-in cell.symmetry.fit job/CLI dispatch provides separate diagnostic fitting before detection, never replacement of original Ewald geometry or charges. The supplied reference is a constraint, not necessarily the maximal detected group.",
+      "Ill-conditioned or unrepresentable input/output geometry is refused. Coordinate rounding is included in measured corrections and final revalidation; success is tolerance validation, not exact arithmetic or physical certification."
+    ],
+    "failure_modes": ["Refuses invalid controls/nonbulk cells, ambiguous or inconsistent maps, excessive strain/displacement, failed metric/site/image revalidation, work/memory exhaustion and cancellation, without partial output."]
+  },
+  "scaling": {
+    "formal_time": "Two admitted m*n^2 unique-map passes and two m^2*n exact lifted-action product passes, plus O(m*n) coordinate projection and fixed 3x3 metric algebra for at most 192 reference operations.",
+    "formal_memory": "128*n plus shared 4096-byte overhead retained for output and coordinate scratch; initial and final actions each reserve 32*(m*n+16*n) plus overhead. No variable-sized unadmitted arrays or global cache; the shared sub-1-MiB small-allocation policy applies.",
+    "measured": {"not_yet": "The initial 52-case library correctness suite passes in 62.89 seconds, with the four basis cases in 3.27 seconds, seven all-type cases in 127.65 seconds and six physical cases in 10.14 seconds. The repaired final-source 52-case repeat passes in 61.78 seconds; public fit-before-detection integration passes in 0.69 seconds. Job-adapter suites pass: common 82 cases in 0.01 seconds, workflow 183 in 108.49 seconds, periodic 50 in 66.52 seconds and standalone CLI six in 10.89 seconds. Runs use empty PATH outside the checkout; these are not production performance measurements."}
+  },
+  "validation": {
+    "tests": [
+      "Initial snapshot passes: independent analytic cubic metric/fixed site and two-site screw projection, unchanged input, exact and one-short whole-call work bounds.",
+      "Initial snapshot passes: noisy metrics and generic sites in all 530 known reference frames, from independent integer-orbit and explicit Gram/Cholesky fixtures using the same reviewed catalogue.",
+      "Initial and repaired final-library snapshots pass: invalid controls, excess strain/displacement, ambiguous sites, nonbulk input, handedness/Cartesian rotation/order/unwrapped-image invariants, 1/2/8-thread identity, final cancellation and large-output admission.",
+      "Public fit-before-detection integration passes. Six fitting workflow regressions pass: unchanged calculation/Ewald, fitted-source primitive/conventional/Hall lineage, strict request identity and additive results, 16 cache mutations, exact/one-short work and memory admission, final cancellation and 1/2/8-thread identity. The standalone fitting CLI case passes JSON/TOML planning, execution/reporting, audited cache and thread identity with its child environment cleared."
+    ],
+    "benchmark_sets": {"not_yet": "Catalogue-based consistency and analytic synthetic fixtures, not independent experimental validation or automatic noisy search."},
+    "deviations": ["Explicit-frame group-averaged metric and lifted affine projection are native policies, not Spglib's iterative search or length/angle idealization policy."]
+  },
+  "reference_deviations": ["Scoped methodology adoption review 2026-09-22: own algebra and existing native tensor routines, existing license-reviewed BSD-3-Clause Hall data with retained notices. No new upstream implementation, paper content, data, parameter set, dependency, runtime or script. Not public-domain status or patent clearance."],
+  "claims": [
+    {
+      "field": "validity.failure_modes",
+      "statement": "Final progress cancellation is checked before returning the fitted crystal.",
+      "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/hall/fit.rs", "function": "run", "literal": "child.check_cancelled()?;"}]
+    }
+  ]
+}

@@ -1,0 +1,169 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Wannier90 eigenvalue file (.eig) reader and writer",
+    "aliases": [
+      "seedname.eig",
+      "Wannier90 eigenvalues",
+      "eig file"
+    ],
+    "module_path": "qemicore_interop::materials::wannier90::eig",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "One pass over the lines, each `band k energy`. The file has no header, so the reader holds the lines to one order - band index fastest, k-point slowest, both from one, no gap and no repeat - and learns the two counts from it: the number of bands is where the first k-point stops and every later k-point must have as many. A line out of sequence is refused with the indices that were expected. The writer emits the same order.",
+    "equations": [
+      {
+        "latex": "\\hat H_{\\mathrm{KS}}\\, |\\psi_{n\\mathbf{k}}\\rangle = \\varepsilon_{n\\mathbf{k}}\\, |\\psi_{n\\mathbf{k}}\\rangle",
+        "cites": "w90guide_eig"
+      }
+    ],
+    "equation_source": "The guide, postproc.md section `seedname.eig` file, describes the content as the Kohn-Sham eigenvalues in eV at each point of the Monkhorst-Pack mesh; the equation only names the quantity and nothing is computed. The order of lines is NOT stated in that section's prose: it is taken from the section's example, which lists bands 1 to 4 of k-point 1, and enforced as the strict reading."
+  },
+  "citations": [
+    {
+      "key": "w90guide_eig",
+      "reference": "Wannier90 User Guide, Markdown sources in the repository wannier-developers/wannier90, branch develop, tree 86e487dfb580a66389eed1f3100568411b38bfdb: docs/docs/user_guide/wannier90/postproc.md, section `seedname.eig` file. Read 2026-10-14.",
+      "covers": "Every layout rule this module enforces; the module documentation quotes the sentences."
+    },
+    {
+      "key": "pizzi2020",
+      "reference": "G. Pizzi et al., \"Wannier90 as a community code: new features and applications\", J. Phys.: Condens. Matter 32, 165902 (2020).",
+      "covers": "The program whose file this is, in the version the guide read here documents. Verified against the citation the guide's introduction asks for."
+    },
+    {
+      "key": "mostofi2008",
+      "reference": "A. A. Mostofi, J. R. Yates, Y.-S. Lee, I. Souza, D. Vanderbilt and N. Marzari, \"wannier90: A tool for obtaining maximally-localised Wannier functions\", Comput. Phys. Commun. 178, 685 (2008).",
+      "covers": "The original description of the program and of its interface files. Volume and page verified against docs/refs.bib of the same repository; the paper itself was not open."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "BYTES_PER_SOURCE_BYTE",
+      "summary": "Bytes of record admitted against the memory budget per byte of source text, since this file has no header to size the record from.",
+      "default": "16",
+      "units": "bytes of record per byte of source",
+      "allowed_range": "a compile-time constant",
+      "effect": "Larger refuses more files under a tight budget; smaller would admit a file of one band per k-point, each a vector of its own, whose record the budget cannot hold.",
+      "code": {
+        "file": "crates/qemicore-interop/src/materials/wannier90/eig.rs",
+        "literal": "const BYTES_PER_SOURCE_BYTE: u64 = 16;"
+      }
+    },
+    {
+      "name": "MAX_SOURCE_BYTES",
+      "summary": "Largest source text the reader accepts. A file handed to the wrong reader is refused by size before it is refused line by line.",
+      "default": "64 * 1024 * 1024",
+      "units": "bytes",
+      "allowed_range": "a compile-time constant shared by every reader of the crate",
+      "effect": "Raising it admits larger files at a proportionally larger admitted memory footprint; it changes no result for an input under it. It is the ceiling on the size of the record this reader can return.",
+      "code": {
+        "file": "crates/qemicore-interop/src/text.rs",
+        "literal": "pub const MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Electronvolts, as the guide states for this file; the field is named energies_ev and nothing is converted.",
+    "signs": "Values keep their written sign, including a negative zero. No energy zero is applied or removed: whatever reference the producer used is the file's.",
+    "orbital_phase_and_ordering": "energies_ev[k][band], both counted from zero, k the position in the kpoints list of the master input and band the file's band index; bands are not sorted by energy.",
+    "normalization": "None; nothing is shifted, scaled or sorted.",
+    "frozen_core": "Bands a producer excluded (exclude_bands) are simply absent and the remaining ones renumbered by the producer; this module cannot tell."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A format conversion computes no energy. It is exact or it is refused, so it adds no interval to the error budget; what it could add is a wrong input, which is what the refusals and the bitwise round-trip tests are for.",
+    "estimation": "Nothing is estimated. Numbers are written in the shortest decimal form that reads back to the same bits and read with a correctly rounded parser, so the conversion itself contributes no rounding; the tests hold that on the bits and not to a tolerance."
+  },
+  "validity": {
+    "domain": [
+      "Eigenvalue files with the same number of bands at every k-point, bands listed in sequence within each k-point.",
+      "Band energies from this workspace written for Wannier90, in eV."
+    ],
+    "limitations": [
+      "The order band-fastest is required although the guide's prose does not state it; a file in another order is refused, not sorted.",
+      "The counts are inferred from the order, so a file truncated exactly at the end of a k-point reads as a complete file with fewer k-points; only a comparison with the master input shows it, which `consistent` in the parent module makes for the k-point count.",
+      "That the band count equals num_bands of the master input is not stated in the section read and is not checked anywhere in this module.",
+      "No file written by Wannier90 or an interface code was read in the tests: the fixtures were typed by hand from the user guide, so a quirk of a real writer that the guide does not describe is untested.",
+      "The guide fixes no number format. Any finite decimal with an E or a Fortran D exponent is read; the writer emits shortest round-trip decimals such as 1e-7 and 5e-324, not the fixed-width columns of the guide's examples. Whether every Fortran list-directed reader accepts those spellings was not checked against one."
+    ],
+    "failure_modes": [
+      "A missing or repeated line: QError::InvalidInput at the first line out of sequence, naming the indices expected.",
+      "A file that ends inside a k-point: refused at its last line.",
+      "A non-finite energy (nan, inf, an overflowing literal): refused at its line."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n) in the length of the text.",
+    "formal_memory": "8 bytes per eigenvalue plus one vector per k-point; admitted at 16 bytes per source byte before reading.",
+    "measured": {
+      "not_yet": "Never timed. The cost is one pass over the text, and nothing in a calculation waits on it; a measurement would be made if the source-size ceiling were raised to admit production files."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-interop/tests/wannier90.rs: eigenvalues_land_at_their_k_point_and_band, a hand-written file against values typed by hand at [k][band], with a Fortran D exponent and blank lines.",
+      "crates/qemicore-interop/tests/wannier90.rs: malformed_eigenvalue_files_are_refused_with_the_line, 24 files: wrong field counts, non-finite energies, repeated, missing and out-of-order indices, the other index order, ragged k-points, truncation.",
+      "crates/qemicore-interop/tests/wannier90.rs: eigenvalues_written_and_read_are_the_same_bits, 60 random records and one of awkward values (both zeros, 5e-324, 1/3, f64::MAX), the exact text of a small file, and the writer's refusals.",
+      "crates/qemicore-interop/tests/wannier90.rs: every_reader_stops_when_cancelled, every_reader_is_admitted_against_the_memory_budget and mutated_eigenvalue_files_return_and_never_panic (4000 fixed-seed mutations).",
+      "crates/qemicore-interop/src/materials/wannier90/eig.rs: the_band_count_is_where_the_first_k_point_stops and the_expected_line_is_named."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for a file format. The validation that would take its place is a corpus of files written by Wannier90 and its interfaces, and none is checked in: nothing here was run against a real third-party file."
+    },
+    "deviations": {
+      "not_yet": "No file written by Wannier90, pw2wannier90 or another interface has been read, and none written here has been given to Wannier90. The layout was taken from the user guide alone; the fixtures were typed by hand from it."
+    }
+  },
+  "reference_deviations": [
+    "The required line order is the one the guide's example shows; whether Wannier90 itself accepts another order was not looked up, so this reader may be stricter than the program."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "A line is taken only when its indices are the next band of the current k-point or the first band of the next.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/wannier90/eig.rs",
+          "function": "run",
+          "literal": "if room && found == (filled.saturating_add(1), here) {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/wannier90/eig.rs",
+          "function": "run",
+          "literal": "} else if full && found == (1, here.saturating_add(1)) {"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The reader is admitted at the stated factor before it reads a line.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/wannier90/eig.rs",
+          "function": "run",
+          "literal": "text::admit(ctx, FORMAT, text, BYTES_PER_SOURCE_BYTE)?;"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "Energies are written in the shortest form that reads back to the same bits.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/wannier90/eig.rs",
+          "function": "export",
+          "literal": "shortest(*energy)"
+        }
+      ]
+    }
+  ]
+}

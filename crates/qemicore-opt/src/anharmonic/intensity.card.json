@@ -1,0 +1,161 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Anharmonic infrared intensities from second-order transition moments",
+    "aliases": [
+      "anharmonic IR intensities",
+      "GVPT2 intensities",
+      "DVPT2 intensities",
+      "VPT2 transition moments",
+      "overtone and combination intensities"
+    ],
+    "module_path": "qemicore_opt::anharmonic::intensity",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The dipole surface mu(q) = sum mu_i q_i + 1/2 sum mu_ij q_i q_j + 1/6 sum mu_ijk q_i q_j q_k (dimensionless normal coordinates, e bohr) is ordered like the potential: first derivatives zeroth order, second first, third second, beside a harmonic zeroth-order Hamiltonian with cubic terms first order and quartic second. The ground state and every band's state are taken through second order in Rayleigh-Schroedinger perturbation theory as sparse vectors over harmonic-oscillator configurations, and M(0->n) = sum over a+b+c <= 2 of <psi_0^(a)|mu^(b)|psi_n^(c)> is collected exactly through second order (normalisation term included). Under the Flag treatment nothing is removed (plain VPT2); under Deperturbed every wavefunction term whose denominator joins two configurations differing by a treated Fermi or Darling-Dennison pattern is omitted (DVPT2); under Variational the deperturbed moments of a polyad's states are combined with the polyad eigenvector of qemicore_opt::anharmonic::resonance (GVPT2). The integrated absorption is I = 2 K nu |M|^2 with nu the band origin in Hartree and K the constant of the harmonic intensity K |dmu/dQ|^2, which it reproduces exactly in the harmonic limit (M = mu_i / sqrt 2, nu = omega_i, q = sqrt(omega) Q). Bands with up to max_quanta quanta are reported; a run flagged as continuum-solvated carries the third-derivative caveat.",
+    "equations": [
+      {
+        "latex": "M_{0\\to n}=\\sum_{a+b+c\\le 2}\\langle\\psi_0^{(a)}|\\mu^{(b)}|\\psi_n^{(c)}\\rangle,\\qquad M^{\\mathrm{GVPT2}}_{0\\to n}=\\sum_{s\\in P}c_s\\,M^{\\mathrm{DVPT2}}_{0\\to s}",
+        "cites": "yang2021"
+      },
+      {
+        "latex": "I_{0\\to n}=2K\\,\\tilde\\nu_{0\\to n}\\,|M_{0\\to n}|^2\\quad\\xrightarrow{\\text{harmonic}}\\quad K\\,\\omega_i|\\mu_i|^2=K\\,|\\partial\\mu/\\partial Q_i|^2",
+        "cites": "yang2021"
+      }
+    ],
+    "equation_source": "The perturb-then-diagonalise route for intensities (deperturbed second-order transition moments rotated by the polyad eigenvectors) is the one benchmarked by Yang, Mendolicchio, Barone and Bloino, whose Table 1 lists the resonant terms removed from the VPT2 moments. The moments here are not transcribed closed forms: they are the second-order Rayleigh-Schroedinger expansion evaluated as sums over states, derived for this module, and checked against the harmonic limit and the ladder algebra in the unit tests and against variational (selected VCI) moments on the same surfaces."
+  },
+  "citations": [
+    {
+      "key": "yang2021",
+      "reference": "Q. Yang, M. Mendolicchio, V. Barone, and J. Bloino, \"Accuracy and Reliability in the Simulation of Vibrational Spectra: A Comprehensive Benchmark of Energies and Intensities Issuing From Generalized Vibrational Perturbation Theory to Second Order (GVPT2)\", Front. Astron. Space Sci. 8, 665232 (2021), doi:10.3389/fspas.2021.665232.",
+      "covers": "GVPT2 intensities: removal of resonant terms from the transition moments and their variational recombination; the observation that plain VPT2 can be wrong forty-fold on a resonant band and GVPT2 fixes it."
+    },
+    {
+      "key": "yang2025",
+      "reference": "Q. Yang, V. Andrushchenko, J. Hudecova, J. Kapitan, J. Bloino, I. Bowker, and P. Bour, \"Black-Box Simulations of Anharmonic Vibrational Chiroptical Spectra: Problems with Property Third Derivatives and the Solvent\", J. Chem. Theory Comput. 21, 10489 (2025), doi:10.1021/acs.jctc.5c01132.",
+      "covers": "Continuum solvent models can corrupt dipole and polarisability third derivatives badly enough to change band signs in ROA and VCD; the source of the solvation caveat."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_quanta",
+      "summary": "Largest total quanta of a reported band.",
+      "default": "2",
+      "units": "quanta",
+      "allowed_range": "1..=3",
+      "effect": "1 reports fundamentals; 2 adds overtones and two-quanta combinations; 3 adds three-quanta bands, whose 1+1+1 electrical term needs three-mode dipole derivatives.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/intensity.rs",
+        "literal": "pub const DEFAULT_MAX_QUANTA: usize = 2;"
+      }
+    },
+    {
+      "name": "continuum_solvent",
+      "summary": "The dipoles came from a continuum-solvation model.",
+      "default": "false",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "Adds the third-derivative caveat to the result; no number changes.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/intensity.rs",
+        "literal": "continuum_solvent: false,"
+      }
+    },
+    {
+      "name": "MAX_BANDS",
+      "summary": "Largest number of bands computed.",
+      "default": "20_000",
+      "units": "bands",
+      "allowed_range": "fixed",
+      "effect": "A request with more bands is refused rather than run.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/intensity.rs",
+        "literal": "pub const MAX_BANDS: usize = 20_000;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Band origins in cm-1, transition moments in e bohr, intensities in km/mol.",
+    "signs": "Transition moments carry the phase of the normal modes and of the polyad eigenvectors; intensities do not.",
+    "orbital_phase_and_ordering": "Bands by total quanta, then in descending lexicographic order of quanta (fundamentals in mode order).",
+    "normalization": "Dipole derivatives along dimensionless normal coordinates with unrestricted sums; perturbed states in intermediate normalisation corrected to unit norm at second order.",
+    "frozen_core": "Not applicable to electrons. Coriolis coupling, the Watson pseudopotential and terms beyond quartic are omitted and listed on the result."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Vibrational levels and intensities are not the electronic total energy the budget describes.",
+    "estimation": "No error estimate on a single run; qemicore_opt::anharmonic::ensemble measures the intensity spread across resonance thresholds and variants."
+  },
+  "validity": {
+    "domain": [
+      "Asymmetric tops with distinct harmonic frequencies whose dipole surface comes from the same stencil (or the same level) as the force field."
+    ],
+    "limitations": [
+      "Dipole third derivatives with three distinct indices are zero unless the stencil had three-mode corners; they enter only 1+1+1 bands, and the result counts them.",
+      "Coriolis terms are omitted; degenerate modes are refused upstream.",
+      "Intensities from a continuum-solvation model are flagged, not corrected.",
+      "The dipole must be taken about one fixed origin at every point (origin-dependent for ions)."
+    ],
+    "failure_modes": [
+      "A dipole surface over another number of modes, or max_quanta outside 1..=3, is refused as invalid input.",
+      "A zeroth-order degeneracy that is not a treated resonance is refused as a numerical error naming the configurations.",
+      "A non-finite moment is refused as numerical."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per band: two perturbed states of O(T^2) configurations (T cubic and quartic monomials) and their contraction with the dipole operator; polyad members are cached.",
+    "formal_memory": "O(T^2) configurations per perturbed state.",
+    "measured": {
+      "not_yet": "Not timed separately; part of the water and formaldehyde integration tests."
+    }
+  },
+  "validation": {
+    "tests": [
+      "src/anharmonic/intensity.rs unit tests: with no anharmonicity every fundamental's intensity equals the double-harmonic K omega |mu|^2 to 1e-12 relative and overtones and combinations are dark; a pure mu_00 gives the overtone moment mu_00/(2 sqrt 2).",
+      "crates/qemicore-opt/tests/anharmonic_complete.rs, RHF/STO-3G water: the stencil's harmonic intensities equal vibrations::infrared (7.2376, 44.2871, 29.97 km/mol) to 1e-3 relative; GVPT2 fundamentals' intensities 7.18, 38.66, 28.89 km/mol against selected-VCI intensities 7.24, 39.07, 28.69 on the same surfaces.",
+      "crates/qemicore-opt/tests/anharmonic_complete.rs, RHF/STO-3G formaldehyde (ignored by default): GVPT2 intensities 6.43, 29.57, 4.63, 8.17, 0.618, 14.62 km/mol against selected VCI 6.43, 29.63, 4.58, 8.19, 0.680, 15.02; the Fermi-mixed CH stretches drop from harmonic 1.82 and 19.90 km/mol, which GVPT2 follows."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published anharmonic intensities have been reproduced; the published values are at levels the tests do not run."
+    },
+    "deviations": {
+      "not_yet": "No comparison against another program."
+    }
+  },
+  "reference_deviations": [
+    "Moments are evaluated as second-order sums over states rather than closed-form expressions; they contain the same terms to second order.",
+    "Coriolis contributions are omitted."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The GVPT2 moment is the polyad eigenvector applied to deperturbed moments.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/intensity.rs",
+          "function": "run",
+          "literal": "moment[a] += c * part[a];"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The intensity is 2 K nu |M|^2.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/intensity.rs",
+          "function": "run",
+          "literal": "let intensity = 2.0 * KM_MOL_PER_AU_IR * (level.energy / WAVENUMBERS_PER_HARTREE) * squared;"
+        }
+      ]
+    }
+  ]
+}

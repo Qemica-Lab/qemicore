@@ -1,0 +1,257 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Resonance-threshold ensemble for GVPT2 with automatic escalation to local selected VCI",
+    "aliases": [
+      "GVPT2 threshold sensitivity",
+      "resonance ensemble",
+      "band-level model-form uncertainty",
+      "automatic VPT2-to-VCI escalation"
+    ],
+    "module_path": "qemicore_opt::anharmonic::ensemble",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Post-processing of one quartic force field and optional dipole surface. The polyad stage of qemicore_opt::anharmonic::resonance is rerun on the product grid of Fermi two-level thresholds (default 0.1-10 cm-1), Darling-Dennison minimum couplings (1-50 cm-1, 1-1 and 2-2 alike) and Fermi coefficient thresholds (off, 0.1-0.5), plus plain VPT2, DVPT2, DCPT2 and HDCPT2; ill-posed members are counted and skipped. For every band (fundamentals, optionally overtones and two-quanta combinations) the reference GVPT2 value with the literature protocol, the smallest and largest member values, the intensity range when dipoles are given, and the leading weight in the reference polyad are reported. A band escalates when its frequency spread exceeds a tolerance, its relative intensity spread exceeds a tolerance (against a floor), or its leading weight is below a minimum. Its local modes are those excited in any state of its reference polyad plus the strongest couplers tau ranked by max_i |phi_ii tau|/omega_tau above a threshold, cut to a ceiling that always keeps the band's own excited modes; a selected VCI on the force field restricted to them, targeted at the band's configuration, gives the state of largest weight; the value is nu_VCI(local) + [nu_GVPT2(full) - nu_GVPT2(local)], the VCI's PT2 change of the excitation is the residual error, and the local VCI's transition moment gives the intensity.",
+    "equations": [
+      {
+        "latex": "s_b=\\max_{e\\in\\mathcal E}\\nu_b^{(e)}-\\min_{e\\in\\mathcal E}\\nu_b^{(e)},\\qquad \\mathcal E=\\{K_{12}\\}\\times\\{K_{11}=K_{22}\\}\\times\\{c_{12}\\}\\cup\\{\\mathrm{VPT2},\\mathrm{DVPT2},\\mathrm{DCPT2},\\mathrm{HDCPT2}\\}",
+        "cites": "yang2022"
+      },
+      {
+        "latex": "\\alpha_\\tau=\\max_{i\\in P}\\frac{|\\phi_{ii\\tau}|}{\\omega_\\tau},\\qquad \\nu_b=\\nu_b^{\\mathrm{VCI}}(\\mathrm{local})+\\big[\\nu_b^{\\mathrm{GVPT2}}(\\mathrm{full})-\\nu_b^{\\mathrm{GVPT2}}(\\mathrm{local})\\big]",
+        "cites": "barone2026"
+      },
+      {
+        "latex": "\\epsilon_b=\\big|\\Delta E^{(2)}_b-\\Delta E^{(2)}_0\\big|",
+        "cites": "tran2023"
+      }
+    ],
+    "equation_source": "The combination is new to this module: the threshold grid follows the tests and ranges Yang and Bloino discuss, the coupler screening parameter is Barone, Lazzari and Mendolicchio's auxiliary-mode criterion, and the residual error is Tran and Berkelbach's PT2 correction. The additive restoration of excluded modes was chosen here and is reported separately from the raw local VCI value."
+  },
+  "citations": [
+    {
+      "key": "yang2022",
+      "reference": "Q. Yang and J. Bloino, \"An Effective and Automated Processing of Resonances in Vibrational Perturbation Theory Applied to Spectroscopy\", J. Phys. Chem. A 126, 9276 (2022), doi:10.1021/acs.jpca.2c06460.",
+      "covers": "Resonance treatment as a critical pitfall, the tests whose thresholds the grid spans, and non-systematic error compensation at very low thresholds."
+    },
+    {
+      "key": "yang2021",
+      "reference": "Q. Yang, M. Mendolicchio, V. Barone, and J. Bloino, \"Accuracy and Reliability in the Simulation of Vibrational Spectra: A Comprehensive Benchmark of Energies and Intensities Issuing From Generalized Vibrational Perturbation Theory to Second Order (GVPT2)\", Front. Astron. Space Sci. 8, 665232 (2021), doi:10.3389/fspas.2021.665232.",
+      "covers": "The VPT2/DVPT2/GVPT2/HDCPT2 variants and their characteristic failures (plain VPT2 forty-fold intensity errors, HDCPT2 missing about 50 cm-1 on specific modes)."
+    },
+    {
+      "key": "barone2026",
+      "reference": "V. Barone, F. Lazzari, and M. Mendolicchio, \"Accurate and Affordable Vibrational Spectra of Large Molecules: Primary, Auxiliary, and Spectator Modes in a Perturb-then-Diagonalize Framework\", J. Chem. Theory Comput. 22, 2453 (2026), doi:10.1021/acs.jctc.5c02123.",
+      "covers": "The screening parameter |phi_ii tau/omega_tau| for auxiliary (coupler) modes and the reduced-dimensionality treatment of primary modes plus perturbers."
+    },
+    {
+      "key": "tran2023",
+      "reference": "H. K. Tran and T. C. Berkelbach, \"Vibrational heat-bath configuration interaction with semistochastic perturbation theory using harmonic oscillator or VSCF modals\", J. Chem. Phys. 159, 194101 (2023), doi:10.1063/5.0172702.",
+      "covers": "The selected VCI and its Epstein-Nesbet correction used as the escalated band's residual error."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "martin_grid",
+      "summary": "Fermi two-level thresholds.",
+      "default": "[0.1, 0.3, 1.0, 3.0, 10.0]",
+      "units": "cm-1",
+      "allowed_range": "non-empty, finite, non-negative",
+      "effect": "More values sample the threshold dependence more finely.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/ensemble.rs",
+        "literal": "pub const DEFAULT_MARTIN_GRID: [f64; 5] = [0.1, 0.3, 1.0, 3.0, 10.0];"
+      }
+    },
+    {
+      "name": "dd_grid",
+      "summary": "Darling-Dennison minimum couplings.",
+      "default": "[1.0, 3.0, 10.0, 30.0, 50.0]",
+      "units": "cm-1",
+      "allowed_range": "non-empty, finite, non-negative",
+      "effect": "More values sample the Darling-Dennison dependence more finely.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/ensemble.rs",
+        "literal": "pub const DEFAULT_DD_GRID: [f64; 5] = [1.0, 3.0, 10.0, 30.0, 50.0];"
+      }
+    },
+    {
+      "name": "coefficient_grid",
+      "summary": "Fermi coefficient thresholds (None = off).",
+      "default": "[None, Some(0.1), Some(0.3), Some(0.5)]",
+      "units": "dimensionless",
+      "allowed_range": "non-empty; values positive and finite",
+      "effect": "More values sample the coefficient-test dependence more finely.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/ensemble.rs",
+        "literal": "pub const DEFAULT_COEFFICIENT_GRID: [Option<f64>; 4] = [None, Some(0.1), Some(0.3), Some(0.5)];"
+      }
+    },
+    {
+      "name": "frequency_tolerance",
+      "summary": "Frequency spread above which a band escalates.",
+      "default": "5.0",
+      "units": "cm-1",
+      "allowed_range": "non-negative and finite",
+      "effect": "Lower values escalate more bands.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/ensemble.rs",
+        "literal": "pub const DEFAULT_FREQUENCY_TOLERANCE: f64 = 5.0;"
+      }
+    },
+    {
+      "name": "intensity_tolerance",
+      "summary": "Relative intensity spread above which a band escalates.",
+      "default": "0.5",
+      "units": "dimensionless",
+      "allowed_range": "non-negative and finite",
+      "effect": "Lower values escalate more bands.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/ensemble.rs",
+        "literal": "pub const DEFAULT_INTENSITY_TOLERANCE: f64 = 0.5;"
+      }
+    },
+    {
+      "name": "intensity_floor",
+      "summary": "Intensity below which relative spreads are measured against the floor.",
+      "default": "1.0",
+      "units": "km/mol",
+      "allowed_range": "non-negative and finite",
+      "effect": "Keeps dark bands from escalating on noise.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/ensemble.rs",
+        "literal": "pub const DEFAULT_INTENSITY_FLOOR: f64 = 1.0;"
+      }
+    },
+    {
+      "name": "min_weight",
+      "summary": "Leading polyad weight below which a band escalates.",
+      "default": "0.8",
+      "units": "dimensionless",
+      "allowed_range": "0 to 1",
+      "effect": "Higher values escalate more mixed bands.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/ensemble.rs",
+        "literal": "pub const DEFAULT_MIN_WEIGHT: f64 = 0.8;"
+      }
+    },
+    {
+      "name": "couplers",
+      "summary": "Largest number of coupler modes added to an escalated band.",
+      "default": "2",
+      "units": "modes",
+      "allowed_range": "non-negative",
+      "effect": "More couplers enlarge the local VCI.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/ensemble.rs",
+        "literal": "couplers: 2,"
+      }
+    },
+    {
+      "name": "min_coupling",
+      "summary": "Smallest screening parameter of an added coupler.",
+      "default": "0.02",
+      "units": "dimensionless",
+      "allowed_range": "non-negative",
+      "effect": "Lower values admit weaker couplers.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/ensemble.rs",
+        "literal": "min_coupling: 0.02,"
+      }
+    },
+    {
+      "name": "selection_threshold (escalation)",
+      "summary": "epsilon_1 of the local selected VCI.",
+      "default": "0.5",
+      "units": "cm-1",
+      "allowed_range": "as selected_vci",
+      "effect": "Smaller values converge the local VCI further.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/ensemble.rs",
+        "literal": "selection_threshold: 0.5,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Frequencies in cm-1, intensities in km/mol.",
+    "signs": "Spread is max minus min over the ensemble including the reference.",
+    "orbital_phase_and_ordering": "Bands by total quanta then descending lexicographic quanta; members in grid order then variants.",
+    "normalization": "As qemicore_opt::anharmonic::resonance.",
+    "frozen_core": "Not applicable to electrons. Coriolis coupling, the Watson pseudopotential and terms beyond quartic are omitted and listed on the result."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Vibrational levels and intensities are not the electronic total energy the budget describes.",
+    "estimation": "Per band: the spread across resonance choices (a model-form sensitivity, not a confidence interval) and, for escalated bands, the local selected VCI's PT2 change of the excitation (selection error only; the truncation to local modes is restored additively from GVPT2, not bounded)."
+  },
+  "validity": {
+    "domain": [
+      "Asymmetric tops whose resonance treatment is in doubt; band-by-band triage of a GVPT2 spectrum."
+    ],
+    "limitations": [
+      "The local VCI freezes the excluded modes at their reference; their contribution is restored additively from GVPT2.",
+      "The residual error does not include the force field's own error or the per-mode level truncation.",
+      "HDCPT2 and DCPT2 members contribute frequencies only.",
+      "Degenerate modes are refused."
+    ],
+    "failure_modes": [
+      "Empty or invalid grids and tolerances are refused as invalid input.",
+      "The reference GVPT2 must succeed; members that fail are counted, not fatal.",
+      "Errors of an escalated band's selected VCI propagate.",
+      "Cancellation is honoured."
+    ]
+  },
+  "scaling": {
+    "formal_time": "(grid size + 4) x the polyad stage (and intensities); each escalated band one selected VCI over at most max_modes modes.",
+    "formal_memory": "One member's levels at a time.",
+    "measured": {
+      "not_yet": "Not timed; seconds for water in debug."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/tests/anharmonic_complete.rs, RHF/STO-3G water: 104 members, spreads 0.54, 1.47, 0.32 cm-1 on the three fundamentals, leading weights 1, nothing escalated.",
+      "crates/qemicore-opt/tests/anharmonic_complete.rs, RHF/STO-3G formaldehyde (ignored by default; 8 s in release): bands 2, 4 and 5 escalate (spreads 6.3, 27.8, 36.1 cm-1; leading weights 1.00, 0.91, 0.76). Escalated values 1744.97, 3395.75, 3582.11 cm-1 lie 1.4, 3.1 and 4.0 cm-1 from the full-dimensional selected VCI (1743.53, 3398.82, 3578.11), against 1.7, 7.7 and 8.2 cm-1 for the reference GVPT2; the local VCIs report PT2 residuals below 0.002 cm-1, so the remaining difference is the truncation to local modes, which the residual does not cover."
+    ],
+    "benchmark_sets": {
+      "not_yet": "A new method; no published reference exists."
+    },
+    "deviations": {
+      "not_yet": "No other implementation exists to compare against."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "No reference implementation exists."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The excluded modes are restored additively from GVPT2.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/ensemble.rs",
+          "function": "escalate",
+          "literal": "record.value = excitation + (record.reference - local_gvpt2);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The residual error is the local VCI's PT2 change of the excitation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/ensemble.rs",
+          "function": "escalate",
+          "literal": "record.residual_error = Some((vci.states[state].corrected_excitation - excitation).abs());"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,215 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Pauli-frame sampler for noisy Clifford circuits",
+    "aliases": [
+      "Pauli frame simulation",
+      "frame simulator",
+      "detector error model",
+      "noisy stabilizer sampling"
+    ],
+    "module_path": "qemicore_sim::frame",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "A noisy circuit is a list of Clifford gates (h, s, sdg, sx, sxdg, the Paulis, cx, cz, swap), Z- and X-basis resets and measurements, and Pauli channels: an X or Z flip with probability p, and one- and two-qubit depolarizing channels applying each non-identity Pauli with probability p/3 or p/15. Detectors and observables are parities of measurement records declared by index. A shot is simulated as the noiseless circuit with a Pauli error (the frame) carried along: a Clifford conjugates the frame by the tableau's bit rule without the sign, a channel multiplies a random Pauli into it, and a Z-basis measurement's outcome is the noiseless one flipped by the frame's x bit (z bit for X). A detector fires when the parity of its records' flips is odd, so detection events never need the noiseless outcomes. 64 shots run at once, one per bit of a word. After a reset or measurement the frame component that commutes with the basis is randomized, so a declared parity the noiseless circuit does not fix becomes a fair coin; run() samples 128 noiseless shots first and refuses any detector or observable that ever fires. The noiseless reference record is computed once on the stabilizer tableau and raw measurements are that record flipped by the frame. error_model() propagates every elementary fault alone through the rest of the circuit (64 faults to a pass) and merges faults with the same detectors and observables by XOR-combining probabilities, which is the detector error model the union-find decoder is built from. A depolarizing channel is sampled as disjoint Paulis (p/3, p/15 each) but enters the error model as the composition of independent channels that equals it exactly: three of q = (1 - sqrt(1 - 4p/3))/2, or fifteen of q = (1 - (1 - 16p/15)^(1/8))/2, from the Pauli-group characters (every non-identity Pauli anticommutes with two of three, or eight of fifteen, components). Mechanisms are then independent events and the model is exact: any parity of detectors and observables is odd with probability (1 - prod(1 - 2p_m))/2 over the mechanisms flipping it. Channels above 3/4 (one qubit) or 15/16 (two qubits) have no such decomposition and are refused by error_model(). to_stim() writes the circuit op for op in Stim's text format, detectors and observables as rec[-k] offsets after the last op. Batch b draws from its own SplitMix64 stream seeded from the run seed and b, and batches are combined in order.",
+    "equations": [
+      {
+        "latex": "\\mathrm{CX}_{c\\to t}:\\ x_t \\leftarrow x_t \\oplus x_c,\\ z_c \\leftarrow z_c \\oplus z_t;\\qquad \\mathrm{H}:\\ x \\leftrightarrow z;\\qquad \\mathrm{S}:\\ z \\leftarrow z \\oplus x",
+        "cites": "aaronson2004"
+      },
+      {
+        "latex": "D_j = \\bigoplus_{r \\in R_j} f_r,\\qquad f_r = x_q\\ (\\text{Z-basis}),\\ z_q\\ (\\text{X-basis})",
+        "cites": "gidney2021"
+      },
+      {
+        "latex": "p_{A\\oplus B} = p_A(1-p_B) + p_B(1-p_A)",
+        "cites": "gidney2021"
+      },
+      {
+        "latex": "(1-2q_1)^2 = 1 - \\tfrac{4p}{3},\\qquad (1-2q_2)^8 = 1 - \\tfrac{16p}{15}",
+        "cites": "gidney2021"
+      }
+    ],
+    "equation_source": "The conjugation rules are the Aaronson-Gottesman tableau rules with the sign dropped. Frame propagation, the reading of a detection event as the parity of frame flips, randomizing the commuting component after resets and measurements, and the detector error model as fault classes merged by XOR-combined probability follow Stim (Gidney 2021). The exact decomposition of a depolarizing channel into independent Pauli channels is derived on this card's module from the multiplicativity of Pauli-group characters under composition; it is the decomposition Stim's error analysis needs for the same purpose, but no Stim code was read."
+  },
+  "citations": [
+    {
+      "key": "aaronson2004",
+      "reference": "S. Aaronson and D. Gottesman, \"Improved simulation of stabilizer circuits\", Phys. Rev. A 70, 052328 (2004).",
+      "covers": "The tableau with destabilizer rows, the update rules for H, the phase gate and CNOT, the rowsum phase function, and the measurement procedure with its deterministic and random cases. Also the count of n-qubit stabilizer states derived there, 2^n prod_{k=1..n}(2^k + 1), which a test reproduces. It does not cover measurement of an arbitrary Pauli string, which is the same procedure with the symplectic product in place of a single x bit, nor the rules for Sdg, Sx, Sxdg, X, Y and Z, which are derived on this card's module from the conjugation action."
+    },
+    {
+      "key": "gidney2021",
+      "reference": "C. Gidney, \"Stim: a fast stabilizer circuit simulator\", Quantum 5, 497 (2021), arXiv:2103.02202.",
+      "covers": "Pauli-frame sampling against a reference sample, detectors and observables as parities of measurement records, frame randomization after resets and measurements, the detector error model, and the circuit text format to_stim() writes. No Stim code or data is used; no comparison against Stim has been run."
+    },
+    {
+      "key": "steele2014",
+      "reference": "G. L. Steele Jr., D. Lea and C. H. Flood, \"Fast splittable pseudorandom number generators\", Proceedings of the 2014 ACM International Conference on Object Oriented Programming Systems Languages and Applications (OOPSLA '14), 2014.",
+      "covers": "The SplitMix64 generator the measurement stream is drawn from (crates/qemicore-sim/src/rng.rs). The implementation is checked against the reference stream for seed 1234567 in rng.rs. It does not cover the draw discipline - one draw per Measure and per Reset whether or not the outcome was random - which is this crate's own rule."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "batch",
+      "summary": "Shots simulated together, one per bit of a 64-bit word.",
+      "default": "64",
+      "units": "shots",
+      "allowed_range": "fixed",
+      "effect": "Sets the granularity of the per-batch random streams; a run of any shot count is rounded up to whole batches and the unused lanes are cleared.",
+      "code": {
+        "file": "crates/qemicore-sim/src/frame.rs",
+        "literal": "pub const BATCH: usize = 64;"
+      }
+    },
+    {
+      "name": "determinism_shots",
+      "summary": "Noiseless randomized shots sampled to check that every declared detector and observable is fixed by the circuit.",
+      "default": "128",
+      "units": "shots",
+      "allowed_range": "fixed",
+      "effect": "A non-deterministic parity escapes the check with probability 2^-128.",
+      "code": {
+        "file": "crates/qemicore-sim/src/frame.rs",
+        "literal": "const DETERMINISM_SHOTS: usize = 128;"
+      }
+    },
+    {
+      "name": "max_observables",
+      "summary": "Observables a circuit may declare, one bit of a u64 each.",
+      "default": "64",
+      "units": "observables",
+      "allowed_range": "0 to 64",
+      "effect": "A 65th observable is refused as Unsupported.",
+      "code": {
+        "file": "crates/qemicore-sim/src/frame.rs",
+        "literal": "pub const MAX_OBSERVABLES: usize = 64;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Dimensionless: bits, record indices and probabilities.",
+    "signs": "A frame is a Pauli error up to phase; signs are not tracked, because a detector reads only flips. A measurement record true is the eigenvalue -1, as in the tableau.",
+    "orbital_phase_and_ordering": "Not applicable in the molecular sense. Qubits are register indices; records are numbered in measurement order from 0.",
+    "normalization": "A fault class's probability is the probability that an odd number of its independent faults occur. Depolarizing channels enter as their exact decomposition into independent Pauli channels, so mechanisms are independent and the model's probabilities are exact.",
+    "frozen_core": "Not applicable: a sampler executes the circuit it is given and never sees orbitals."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The sampler produces detection events and observable flips, not an energy; there is no energy error to budget.",
+    "estimation": "Sampled quantities carry binomial sampling error that the caller states; the error model's probabilities are exact for channels within the decomposable range."
+  },
+  "validity": {
+    "domain": [
+      "Clifford circuits with Pauli channels on up to 4096 qubits, with detectors and observables that the noiseless circuit fixes: syndrome-extraction and memory experiments of stabilizer codes.",
+      "Building a graph-like detector error model for a matching-type decoder."
+    ],
+    "limitations": [
+      "Pauli noise only: no amplitude damping, coherent errors, leakage or non-Markovian noise; idle noise only where written as channels (qemicore_sim::memory writes it).",
+      "No classically controlled gates and no non-Clifford gates; cy is refused (write it with s and cx).",
+      "A depolarizing channel above 3/4 (one qubit) or 15/16 (two qubits) can be sampled but not put in an error model.",
+      "No run of Stim has been compared: to_stim() exports the circuit for that, but installing Stim was not permitted in this build. The error model is checked against hand-counted rates and against sampled single-detector and pair rates, and the sampler against the tableau and single faults."
+    ],
+    "failure_modes": [
+      "A declared detector or observable that the noiseless circuit does not fix is refused as InvalidInput before any shot is sampled.",
+      "A gate outside the supported set is refused as Unsupported when the circuit is built; a record index that does not exist yet, a repeated operand or a probability outside [0, 1] is refused as InvalidInput.",
+      "A sample set past the memory budget is refused as MemoryExceeded; cancellation is checked per batch."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(ops x shots / 64) word operations, plus 64 uniform draws per noise channel per batch; the error model is O(faults / 64 x ops).",
+    "formal_memory": "Two words per qubit per batch in flight, plus (records + detectors + observables) words per batch of stored samples.",
+    "measured": {
+      "not_yet": "No benchmark has been run. A d = 7, seven-round rotated surface-code memory, 10,000 shots, samples and decodes in about half a second in the test profile on a laptop, observed once and not recorded as a benchmark."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-sim/tests/memory.rs: the_frame_record_matches_the_tableau_on_a_deterministic_circuit, a repetition code with a certain X error whose sampled records equal a tableau run with an explicit X gate; a_random_parity_is_refused_as_a_detector; zero_noise_gives_no_detection_events_and_no_logical_errors; a_single_injected_error_is_corrected, every data qubit and Pauli of a d = 3 memory; sampling_is_deterministic_across_thread_counts, identical outcomes at 1 and 4 threads and a flip channel at p = 0.25 firing within five standard deviations of its expectation; the_circuit_level_graph_distance_is_the_code_distance, through error_model().",
+      "crates/qemicore-sim/tests/memory.rs: the_error_model_decomposes_depolarizing_channels_exactly (2p/3 and 8p/15 to 1e-15 at p up to 3/4, refusal past it); hand_counted_detector_rates_match_the_model_and_the_sampler; model_rates_match_sampled_rates_under_sd6_noise (every detector, every pair of a one-round d = 3 SD6 memory at p = 0.01, exact model against 20,000 seeded shots within five standard deviations); the_stim_text_is_the_circuit; export_memory_circuits_for_stim (ignored, writes circuits for a one-time Stim fixture)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set. The natural one, Stim's detector error model and PyMatching-decoded rates on the exported memory circuits, is prepared (export test and script) but not run: installing Stim was not permitted in this build."
+    },
+    "deviations": {
+      "not_yet": "No external comparison has been run, so no deviation from a reference simulator is known or claimed."
+    }
+  },
+  "reference_deviations": [
+    "Unlike Stim, noise is drawn per lane with one uniform draw per channel per shot rather than by geometric skipping, so the streams and the sampled shots differ from Stim's for any seed; only the distribution is the same.",
+    "The determinism check is statistical (128 randomized noiseless shots), not Stim's exact check against the tableau."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "A Z-basis measurement records the frame's x bit and randomizes its z bit.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/frame.rs",
+          "function": "step",
+          "literal": "flips[*record] = self.x[q];"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/frame.rs",
+          "function": "step",
+          "literal": "self.z[q] ^= randomizer(mode);"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A declared parity that fires in noiseless randomized shots is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/frame.rs",
+          "function": "check_deterministic",
+          "literal": "parity(&flips, &d.records) != 0"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/frame.rs",
+          "function": "run",
+          "literal": "check_deterministic(circuit)?;"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "Two-qubit depolarizing faults are fifteen independent components of the exact strength, merged by XOR-combined probability.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/frame.rs",
+          "function": "depolarize2_component",
+          "literal": "character.powf(0.125)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/frame.rs",
+          "function": "error_model",
+          "literal": "fault.probability * (1.0 - *entry)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Each batch draws from its own stream seeded by the run seed and the batch index.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/frame.rs",
+          "function": "run",
+          "literal": "SplitMix64::new(batch_seed(seed, batch as u64))"
+        }
+      ]
+    }
+  ]
+}

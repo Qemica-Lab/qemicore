@@ -1,0 +1,339 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Density-weighted Schwarz screening with an accumulated bound",
+    "aliases": [
+      "density screening",
+      "direct SCF prescreening",
+      "Häser-Ahlrichs estimates"
+    ],
+    "module_path": "qemicore_ints::screening",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "An integral-direct J and K build that tests every canonical shell quartet against density-weighted Schwarz estimates, separately for the Coulomb and the exchange contribution, and accumulates a rigorous bound on what it does not digest. The Schwarz factors are the direct handle's. Per pass the largest magnitude of every shell block of the densities (either orientation, any density) and the 1-norm of every ordered block per density are tabulated. A quartet is digested into J if its Schwarz product times the larger of its two Coulomb density blocks reaches the threshold, into K if the product times the largest of its four exchange blocks does, and its integrals are evaluated only if one of the two survives. For each part not digested, the Schwarz product times the 1-norm of the density block each distinct index image would have read is added to the bound of the shell pair that image writes. The task list, its order, the grouping and the fold are the direct build's, so with nothing skipped the matrices are that build's bit for bit. The surviving quartets are evaluated as the default direct build evaluates its own: the tasks of a group are bundled by bra family pair, each bundle's kept kets are evaluated family quartet by family quartet through the handle's shell-pair list with per-worker scratch, and every task digests its blocks in the canonical order of its kets, each quartet into the matrices it survived for. A block and the order it is digested in are the quartet-at-a-time loop's, so the matrices, the bounds and the counts are that loop's bit for bit. Selecting the screening on a Direct handle routes every contraction through it and records each build's bounds and counts in a shared ledger.",
+    "equations": [
+      {
+        "latex": "|(ab|cd)|\\le Q_{ij}Q_{kl},\\qquad Q_{ij}=\\sqrt{\\max_{a\\in i,b\\in j}|(ab|ab)|}",
+        "cites": "haser1989"
+      },
+      {
+        "latex": "J:\\;Q_{ij}Q_{kl}\\max(|D_{ij}|,|D_{kl}|)<\\tau,\\qquad K:\\;Q_{ij}Q_{kl}\\max(|D_{ik}|,|D_{il}|,|D_{jk}|,|D_{jl}|)<\\tau",
+        "cites": "haser1989"
+      },
+      {
+        "latex": "|\\Delta J_{ab}|\\le\\sum_{\\text{skipped}}Q_{ij}Q_{kl}\\,\\|D_{rs}\\|_1,\\qquad|\\Delta K_{ac}|\\le\\sum_{\\text{skipped}}Q_{ij}Q_{kl}\\,\\|D_{qs}\\|_1",
+        "cites": "haser1989"
+      }
+    ],
+    "equation_source": "The Schwarz inequality and the density-weighted estimates are the cited paper's, written for canonical quartets as screen_pair() tests them with block maxima taken over both orientations and all densities of the pass. The third line is this code's: the triangle inequality over the images the digestion applies, with the block 1-norm in place of the block maximum times the block size. The cited paper states estimates for skipping, not an accumulated bound."
+  },
+  "citations": [
+    {
+      "key": "haser1989",
+      "reference": "M. Häser and R. Ahlrichs, \"Improvements on the direct SCF method\", J. Comput. Chem. 10, 104 (1989).",
+      "covers": "Schwarz integral bounds weighted by the density blocks a quartet is contracted with, the Coulomb and exchange estimates used here, and difference-density Fock builds."
+    },
+    {
+      "key": "almlof1982",
+      "reference": "J. Almlöf, K. Faegri Jr. and K. Korsell, \"Principles for a direct SCF approach to LCAO-MO ab-initio calculations\", J. Comput. Chem. 3, 385 (1982).",
+      "covers": "The integral-direct Fock build with density-weighted prescreening that this screening is an instance of."
+    },
+    {
+      "key": "maurer2012",
+      "reference": "S. A. Maurer, D. S. Lambrecht, J. Kussmann and C. Ochsenfeld, \"Efficient distance-including integral screening in linear-scaling Møller-Plesset perturbation theory\", J. Chem. Phys. 136, 144107 (2012).",
+      "covers": "The distance-including QQR estimates, cited for what is deliberately not implemented: they are estimates rather than bounds."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "threshold",
+      "summary": "A quartet's Coulomb or exchange part is not digested when its density-weighted Schwarz estimate is below this.",
+      "default": "1e-10",
+      "units": "Hartree: the estimated largest contribution of one integral times one density element",
+      "allowed_range": "Finite and positive. There is no zero: the unscreened build is the direct handle's default path with a zero threshold.",
+      "effect": "Raising it skips more quartets and raises the accumulated bound, measured at 3 to 39 times the actual error in the cases tested. An SCF on difference densities cannot be converged below the noise the screening leaves, measured at roughly ten to a hundred times the threshold in the energy.",
+      "code": {
+        "file": "crates/qemicore-ints/src/screening.rs",
+        "literal": "pub const DEFAULT_THRESHOLD: f64 = 1e-10"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units; J, K and both bounds in Hartree for a dimensionless density.",
+    "signs": "J and K are plain positive contractions as the direct build returns them, with no exchange fraction and no minus sign. Bounds are non-negative magnitudes.",
+    "orbital_phase_and_ordering": "Basis-function order of the handle's basis. Nothing is assumed about a density's symmetry: the exchange of a general density reads each block in one orientation and the bound follows it. Bound matrices are constant over a shell pair.",
+    "normalization": "Densities are used as given.",
+    "frozen_core": "Not applicable: a contraction over all basis functions."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The bound is returned with every build and summed in the handle's ledger, as matrices and maxima rather than as an energy term: converting it to an energy needs the density and the J/K combination of the calling method (Contraction::trace_bound does it for a given matrix), and no SCF driver in this layer assembles a budget. Wiring the ledger into a job's budget is a job-layer change that has not been made.",
+    "estimation": "Not an estimate. Element by element the bound is at least the difference between the screened and the unscreened matrix, in exact arithmetic and given the computed Schwarz factors; it ignores the rounding of the evaluated quartets. A ledger's totals bound a matrix assembled by adding the recorded builds, as a difference-density chain adds them."
+  },
+  "validity": {
+    "domain": [
+      "Any basis the direct handle accepts and any finite real densities, symmetric or not, one or several per pass."
+    ],
+    "limitations": [
+      "Every canonical quartet is still visited to be tested and, when skipped, accounted: the loop is O(N_shells^4) cheap operations even when the integral work is far less. The handle's shell-pair list serves the kernel, not the test: there is no early exit over ordered shell pairs, because a quartet left unvisited is a term missing from the bound.",
+      "Members of one bra family pair share a kernel call only inside one group of the fold order. Members that differ in their first shell lie in different groups and are evaluated apart: on alanine dipeptide in cc-pVDZ the default build evaluates 148M primitive quartets where whole family pairs together would need 119M.",
+      "The bound is a triangle inequality over Schwarz products: it ignores cancellation between quartets and Schwarz's own looseness for distant pairs, and it grows with the number of skipped quartets.",
+      "Distance-dependent estimates of the QQR kind are not implemented, because they are not bounds. Nothing here reduces Coulomb work below the square of the number of significant shell pairs.",
+      "The handle's response contraction, which holds a reference's screening decisions fixed, is not routed through this screening.",
+      "A ledger sums over every build of a handle, including builds that never entered the final Fock matrix, so a bound propagated from its totals is conservative by that much."
+    ],
+    "failure_modes": [
+      "QError::InvalidInput for a threshold that is not finite and positive, for no densities and for a density with a non-finite entry; QError::Numeric for a density of the wrong shape, as the direct build reports it; QError::MemoryExceeded when the per-group accumulators exceed the budget; QError::Cancelled, checked on entry and per task."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N_shells^4) quartet tests, plus the integral work of the quartets that survive: O(P^2) for Coulomb and, for a density matrix of finite range, O(P) for exchange, with P the number of significant shell pairs.",
+    "formal_memory": "The direct build's: the handle's Schwarz bounds and shell-pair list (every family pair's surviving primitive pairs with their Hermite tables), one group of per-task accumulators and one workspace per thread, plus N_shells^2 doubles per density and matrix for the bounds. MdEngine::direct_execution_bytes quotes the handle and one default build from the basis alone; Direct::held_bytes and Direct::build_bytes report them for a handle, the workspaces at an upper bound. The build's own admission check covers the group of accumulators only.",
+    "measured": [
+      "Counts, not timings (crates/qemicore-ints/tests/screening_bound.rs). On hydrogen-molecule chains of 4 to 16 molecules in STO-3G at threshold 1e-8 with the core-Hamiltonian density, the canonical quartets grow as n^3.85, the quartets digested into J as n^2.22 and into K as n^1.64; at sixteen molecules 93.7% of quartets are never evaluated. On a water dimer in 6-31G at 1e-8, 17.4% are skipped.",
+      "Timings of one J and K build with the synthetic density of crates/qemicore-ints/examples/direct_timing.rs, optimized build, Apple M-series laptop with 14 cores, two other builds running on the machine (2026-11-16). Default direct build, alanine dipeptide in cc-pVDZ (200 functions, 96 shells, 10.3M of 10.8M canonical quartets kept): 71.7 s to 19.3 s on one thread and 8.1 s to 2.4 s on 14, bit-identical matrices; ethanol in cc-pVDZ (72 functions): 1.30 s to 0.35 s on one thread. Before the change the kernel was 91% of the one-thread build (64 s of 71); after it the kernel is 14.8 s and the digestion 5.6 s. The same molecule's whole packed stored array takes 12.6 s on one thread."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-ints/tests/screening_bound.rs: a_vanishing_threshold_reproduces_the_unscreened_build_bitwise holds J and K at the smallest positive threshold equal, bit for bit, to the default direct build with a zero threshold for symmetric, general and paired densities, and to the dense builders within 1e-10.",
+      "the_screened_matrices_are_within_the_reported_bound asserts the bound element by element at thresholds 1e-4 to 1e-10 on water, a water dimer and a water trimer with converged densities, on a six-molecule hydrogen chain, and on a density with no symmetry, and holds the energy contraction within trace_bound.",
+      "a_screened_scf_energy_is_within_the_propagated_bound runs Roothaan iterations on a difference-density chain with periodic rebuilds, and asserts that the carried G is within the summed bound and the screened energy within the propagated bound of the exact functional at the screened density.",
+      "the_evaluated_quartets_scale_below_the_quartet_count_on_a_chain fits and prints the exponents; a_handle_with_the_screening_selected_records_its_builds covers the Direct hook and the shared ledger; the_screened_build_does_not_depend_on_the_thread_count compares bits on 1, 2 and 8 threads; refusals covers the failure modes.",
+      "crates/qemicore-dft/tests/cosx_scf.rs: a_density_screened_direct_build_stays_within_its_ledger_under_the_driver runs the selected handle through Repulsion::Direct and the SCF layer's difference-density wrapper, alone and as the Coulomb half beside a seminumerical exchange.",
+      "crates/qemicore-ints/src/direct.rs: the_batched_build_is_the_quartet_at_a_time_build_bit_for_bit holds every builder of the default direct build — J and K of a symmetric density, J alone, a two-density pass, K of a general and of an antisymmetric density, the response contraction at a fixed density scale of either sign, a small difference density, and G through Repulsion — to the loop as it was until 2026-11-16 (one kernel call per quartet with scratch of its own, kept under cfg(test)), bit for bit, on 1, 2 and 8 threads, at thresholds 0, 1e-12 and 1e-6, on water in cc-pVDZ and 6-31G*, water with a distant H2 in cc-pVDZ and LiH in cc-pVTZ; the_batched_build_keeps_the_bits_of_an_attenuated_operator does the same for erf- and erfc-attenuated handles; a_run_of_tasks_keeps_each_tasks_bits holds task_partials over runs that cut family pairs apart to the old loop task by task; the_density_weighted_build_keeps_its_bits holds this screening's matrices, bounds and counts to the old loop at thresholds that skip nothing, some and most quartets on 1, 2 and 8 threads; the_quote_covers_the_handle_and_one_build holds the basis-only memory quote above the handle's own figures.",
+      "crates/qemicore-ints/src/direct.rs: the_sorted_walk_builds_the_canonical_walks_matrices_bit_for_bit compares the default build's sorted ket walk with the canonical walk bit for bit at thresholds 0 to 1e-1, for J, K, two-density passes and the response contraction; the_quartets_visited_grow_with_the_significant_ones_on_a_separated_chain holds each bra's kept kets to the quartet test over every canonical quartet on (H2)2..32 chains 9 Å apart and fits the visit exponents."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set is run. The cases are water clusters up to a trimer and hydrogen chains, sized for a debug-profile test suite."
+    },
+    "deviations": [
+      "Against the unscreened direct build the largest bound exceeds the largest actual error by a factor of 3 to 14 for J and K at thresholds 1e-4 to 1e-10 on the water dimer, the water trimer and the hydrogen chain. On a single water molecule in 6-31G nothing is skipped below 1e-4, and at 1e-4 the Coulomb bound is 39 times the error. A bound propagated from a handle's ledger over a whole SCF is far looser, 190 and 3250 times the observed energy difference in the two driver runs tested, because the ledger sums every build including the stability analysis's."
+    ]
+  },
+  "reference_deviations": {
+    "not_yet": "Not compared against the screening of another code. The per-quartet estimates are the standard ones; the accumulated bound and its ledger are specific to this code."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Coulomb and exchange are tested separately against their own density blocks, and the kernel is called only if one survives.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/screening.rs",
+          "function": "screen_pair",
+          "literal": "let coulomb = want.coulomb && q * big[k * ns + l].max(big[i * ns + j]) >= threshold;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/screening.rs",
+          "function": "screen_pair",
+          "literal": "let exchange = want.exchange"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/screening.rs",
+          "function": "screen_pair",
+          "literal": "kept.push((index, Want { coulomb, exchange }));"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "What a skipped part would have added is bounded by the Schwarz product times the 1-norm of the block each image reads, added to the shell pair that image writes.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/screening.rs",
+          "function": "screen_pair",
+          "literal": "partial.bounds[2 * d][p * ns + q_shell] += q * norms[r * ns + s];"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/screening.rs",
+          "function": "screen_pair",
+          "literal": "partial.bounds[2 * d + 1][p * ns + r] += q * norms[q_shell * ns + s];"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The task order is the direct build's, and the selected screening replaces the handle's default digestion.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/screening.rs",
+          "function": "digest",
+          "literal": "tasks.sort_by_key(|&(i, j)| std::cmp::Reverse((i + 1) * (i + 2) / 2 * sizes[i] * sizes[j]));"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/direct.rs",
+          "function": "bra_tasks",
+          "literal": "tasks.sort_by_key(|&(i, j)| std::cmp::Reverse((i + 1) * (i + 2) / 2 * sizes[i] * sizes[j]));"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/direct.rs",
+          "function": "digest_with_scale",
+          "literal": "let tasks = self.bra_tasks();"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/direct.rs",
+          "function": "digest",
+          "literal": "return recorded.digest(ctx, self, densities, want);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The surviving quartets of a group's tasks are evaluated in units of one bra family pair through the handle's shell-pair list, by the default build and by this screening alike, and each task digests its blocks in the order of its own kept list.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/direct.rs",
+          "function": "partials",
+          "literal": "let units = self.units(tasks);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/direct.rs",
+          "function": "digest_family",
+          "literal": "data.blocks_into("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/direct.rs",
+          "function": "digest_family",
+          "literal": "let (c, want) = kept[m][at];"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/screening.rs",
+          "function": "unit_partials",
+          "literal": "direct.digest_family(&bras, &lists[..unit.len()], densities, &mut matrices, work);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/direct.rs",
+          "function": "with_interaction",
+          "literal": "let pair_data = Arc::new(ShellPairs::new(ctx, basis)?);"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "A build's own admission check covers one group of task accumulators, as it did before the shell-pair list; the handle's data and the workers' scratch are reported by held_bytes and build_bytes and quoted from the basis by MdEngine::direct_execution_bytes.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/direct.rs",
+          "function": "digest_with_scale",
+          "literal": "let bytes = (GROUP.min(ns * (ns + 1) / 2) * per_task * size_of::<f64>()) as u64;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/direct.rs",
+          "function": "build_bytes",
+          "literal": ".saturating_add(self.scratch_bytes(densities))"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/direct.rs",
+          "function": "held_bytes",
+          "literal": "(tables as u64).saturating_add(self.pair_data.bytes())"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A threshold must be finite and positive.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/screening.rs",
+          "function": "validated",
+          "literal": "if self.threshold.is_finite() && self.threshold > 0.0 {"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The ledger sums each build's largest bound over all builds of the handle.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/screening.rs",
+          "function": "digest",
+          "literal": "ledger.total_coulomb_bound += coulomb;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The default direct build this is measured against screens with one global density maximum, including a bra-pair early exit that multiplies in the largest ket Schwarz factor the pair meets, so it skips exactly what the quartet test would.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/direct.rs",
+          "function": "kets",
+          "literal": "if bij * ket_max * dmax < threshold {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/direct.rs",
+          "function": "kets",
+          "literal": "if bij * self.bounds[k * ns + l] * dmax < threshold {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The default build's surviving bras walk their kets sorted by Schwarz factor and stop at the first that fails the quartet test, then digest the kept quartets in canonical order, so it visits a number of quartets that scales with the ones it keeps and builds the canonical walk's matrices bit for bit. This screening does not: its bound sums over every skipped quartet, so it visits all of them.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/direct.rs",
+          "function": "kets",
+          "literal": "if bij * qkl * dmax < threshold {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/direct.rs",
+          "function": "kets",
+          "literal": "kept.sort_unstable();"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/direct.rs",
+          "function": "ket_order",
+          "literal": "order.sort_by(|a, b| rank(b.0).total_cmp(&rank(a.0)).then(a.1.cmp(&b.1)));"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/screening.rs",
+          "function": "screen_pair",
+          "literal": "partial.counts.quartets += 1;"
+        }
+      ]
+    },
+    {
+      "field": "parameters.threshold",
+      "statement": "The difference-density chain this screening acts on is rebuilt in full every ten increments by the SCF layer.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/incremental.rs",
+          "literal": "pub const REBUILD_EVERY: usize = 10"
+        }
+      ]
+    }
+  ]
+}

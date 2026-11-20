@@ -1,0 +1,252 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Reduced density matrices of a qubit state",
+    "aliases": [
+      "1-RDM",
+      "2-RDM",
+      "one-particle density matrix",
+      "two-particle density matrix",
+      "RDM readout"
+    ],
+    "module_path": "qemicore_estim::rdm",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Each element of the one- and two-particle reduced density matrices is the expectation value of a product of Jordan-Wigner ladder operators. The product is expanded into Pauli strings by multiplying the ladder operators of qemicore_ops, and split into its Hermitian part, whose expectation is the real part of the element, and its anti-Hermitian part, the imaginary part. That list of weighted strings is what a quantum computer measures, and it is exposed (Operators::one_body, Operators::two_body, ObservableSet). The exact reference evaluates every distinct string once on the statevector and contracts. D[i,j] is evaluated for all i,j and Gamma[i,j,k,l] for all i<k, j<l independently; the remaining entries of Gamma follow from antisymmetry, an operator identity. Hermiticity is not imposed, so it is measured. Particle number, S_z and <S^2> are contracted from the matrices, the energy from the matrices and chemists'-notation integrals, and necessary N-representability conditions are evaluated: trace, Hermiticity, occupations between 0 and 1, antisymmetry, non-negative pair occupations and the partial-trace relation. ObservableSet lists one observable per independent component (using Hermiticity and antisymmetry) for the sampled estimators, including each spin-summed spatial two-particle element as a single observable, and assembles their estimates and standard errors back into full matrices.",
+    "equations": [
+      {
+        "latex": "a^\\dagger_j = \\tfrac12 (X_j - iY_j) Z_{j-1}\\cdots Z_0,\\qquad a_j = \\tfrac12 (X_j + iY_j) Z_{j-1}\\cdots Z_0",
+        "cites": "jordan1928"
+      },
+      {
+        "latex": "D_{ij} = \\langle a^\\dagger_j a_i\\rangle,\\qquad \\Gamma_{ijkl} = \\langle a^\\dagger_i a^\\dagger_k a_l a_j\\rangle",
+        "cites": "helgaker2000"
+      },
+      {
+        "latex": "E = \\sum_{pq} h_{pq} \\sum_\\sigma \\langle a^\\dagger_{p\\sigma} a_{q\\sigma}\\rangle + \\tfrac12 \\sum_{pqrs} (pq|rs) \\sum_{\\sigma\\tau} \\Gamma_{p\\sigma,q\\sigma,r\\tau,s\\tau}",
+        "cites": "helgaker2000"
+      },
+      {
+        "latex": "\\langle S^2\\rangle = N_\\beta - \\sum_{pq} \\Gamma_{p\\beta,q\\beta,q\\alpha,p\\alpha} + \\langle S_z\\rangle + \\tfrac14\\Big(N + \\sum_{ij} s_i s_j \\Gamma_{iijj}\\Big)",
+        "cites": "helgaker2000"
+      },
+      {
+        "latex": "\\sum_k \\Gamma_{ijkk} = (N-1)\\, D_{ji},\\qquad 0 \\le n_i \\le 1",
+        "cites": "coleman1963"
+      }
+    ],
+    "equation_source": "The ladder operators are qemicore_ops::jordan_wigner::ladder. The definitions of D and Gamma are this crate's choice of index order: D follows qemicore_corr::casci (D[p,q] = <a+_q a_p>) and Gamma is ordered to contract with the chemists'-notation integrals of qemicore_ops::jordan_wigner::hamiltonian. The S^2 expression is S-S+ + S_z + S_z^2 normal-ordered by hand in the module documentation, and checked against the operator built from ladder products. The partial-trace relation holds for a particle-number eigenstate, where sum_k a+_i a+_k a_k a_j = a+_i a_j (N-1)."
+  },
+  "citations": [
+    {
+      "key": "jordan1928",
+      "reference": "P. Jordan and E. Wigner, \"Ueber das Paulische Aequivalenzverbot\", Z. Phys. 47, 631 (1928).",
+      "covers": "The mapping of fermionic ladder operators to qubit operators with a parity string. The bit order and the interleaved spin layout are those of qemicore_ops, not of the paper."
+    },
+    {
+      "key": "helgaker2000",
+      "reference": "T. Helgaker, P. Jorgensen and J. Olsen, \"Molecular Electronic-Structure Theory\", Wiley, 2000.",
+      "covers": "One- and two-particle density matrices in second quantization, their symmetries, the energy as their contraction with the integrals, and the spin operators in terms of ladder operators. The index order of the two arrays here is this crate's and is stated on the card; it is not taken from the book."
+    },
+    {
+      "key": "coleman1963",
+      "reference": "A. J. Coleman, \"Structure of fermion density matrices\", Rev. Mod. Phys. 35, 668 (1963).",
+      "covers": "The N-representability problem and the occupation bounds 0 <= n <= 1 on the one-particle matrix. The conditions checked here are necessary ones only."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_spin_orbitals",
+      "summary": "The largest register whose reduced density matrices are built.",
+      "default": "16",
+      "units": "spin orbitals (qubits)",
+      "allowed_range": "an even number from 2 to 16",
+      "effect": "Two more spin orbitals multiply the dense two-particle matrix by about 1.7 at this size. At 16 the matrix is 65536 complex numbers and the decomposition about 36000 distinct strings.",
+      "code": {
+        "file": "crates/qemicore-estim/src/rdm.rs",
+        "literal": "pub const MAX_SPIN_ORBITALS: usize = 16;"
+      }
+    },
+    {
+      "name": "two_body",
+      "summary": "Whether run builds the two-particle matrix as well as the one-particle one.",
+      "default": "true",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "Without it the work is n^2 elements instead of about n^4/4, and <S^2> and the two-particle checks are absent.",
+      "code": {
+        "file": "crates/qemicore-estim/src/rdm.rs",
+        "literal": "Self { two_body: true }"
+      }
+    },
+    {
+      "name": "energy_imaginary_tolerance",
+      "summary": "Largest imaginary part of the energy contraction, relative to one plus its magnitude, accepted as rounding.",
+      "default": "1e-9",
+      "units": "relative",
+      "allowed_range": "not adjustable",
+      "effect": "Above it the integrals do not define a Hermitian operator on this state and the energy is refused instead of its real part being returned.",
+      "code": {
+        "file": "crates/qemicore-estim/src/rdm.rs",
+        "literal": "pub const ENERGY_IMAGINARY_TOLERANCE: f64 = 1e-9;"
+      }
+    },
+    {
+      "name": "readout_exact_tolerance",
+      "summary": "Largest imaginary or alpha-beta component an exact matrix may carry into the real, spin-blocked layout of readout.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "not adjustable",
+      "effect": "Above it an exact matrix is refused, never projected. An estimated matrix is not refused: the dropped magnitude is reported with its standard error.",
+      "code": {
+        "file": "crates/qemicore-estim/src/readout.rs",
+        "literal": "pub const EXACT_TOLERANCE: f64 = 1e-10;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Occupations, expectation values and probabilities are dimensionless. Energies are in whatever unit the supplied integrals are in, Hartree throughout this workspace. Shot counts are numbers of state preparations.",
+    "signs": "D[i,j] = <a+_j a_i>: the creation operator carries the SECOND index, as in qemicore_corr::casci, so <a+_p a_q> is D[q,p]. Gamma[i,j,k,l] = <a+_i a+_k a_l a_j>: (i,j) belong to one electron and (k,l) to the other, and Gamma is antisymmetric under i<->k and under j<->l. Complex conjugation: D[j,i] = conj D[i,j] and Gamma[j,i,l,k] = conj Gamma[i,j,k,l]. A fermionic sign is (-1) to the number of occupied spin orbitals of lower index.",
+    "orbital_phase_and_ordering": "Spin orbital 2p is the alpha spin of spatial orbital p and 2p+1 its beta spin; spin orbital j is qubit j of the Jordan-Wigner register and qubit j is bit j of a basis-state index, least significant first - the conventions of qemicore_ops and qemicore_sim. No orbital phase is fixed here: the matrices are those of the state in whatever orbitals the register encodes. Flat storage is row-major: D at i*n + j and Gamma at ((i*n + j)*n + k)*n + l. The spatial readout is alpha[p*m + q] = <a+_q,alpha a_p,alpha> per spin and the spin-summed two[((p*m + q)*m + r)*m + s] = sum over spins of <a+_p,sigma a+_r,tau a_s,tau a_q,sigma>.",
+    "normalization": "tr D = <N> and sum_ik Gamma[i,i,k,k] = <N(N-1)>: Gamma is NOT divided by two. The energy therefore carries the explicit factor one half. Expectation values are the bilinear form of the stored amplitudes; a state further than 1e-10 from unit norm cannot be constructed in qemicore_sim, and nothing is renormalised here.",
+    "frozen_core": "Not applicable as a choice made here. Frozen core is decided when the active-space Hamiltonian is built; this module sees a qubit register and treats every spin orbital of it alike. A frozen-core constant or frozen-core density is not added to anything it returns."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The exact matrices are exact to rounding and approximate nothing. The sampled estimators that consume the decomposition report a standard error per component; turning that into a Hartree budget term for a property is the consumer's contraction and is not done here.",
+    "estimation": "No error term is estimated by this module. Rounding is observed, not modelled: every element agrees with direct fermionic action to 1e-12 on eight qubits, and the Hermiticity residual it reports is that rounding."
+  },
+  "validity": {
+    "domain": [
+      "Any pure state of an even number of qubits up to 16, complex or real, with or without definite particle number or spin.",
+      "As the exact reference against which the sampled estimators of this crate are validated, and as the source of the Pauli decomposition they measure."
+    ],
+    "limitations": [
+      "Dense: the two-particle matrix is n^4 complex numbers and there is no sparse, symmetry-packed or cumulant form.",
+      "The N-representability conditions checked are necessary, not sufficient. The P, Q and G positivity conditions on the two-particle matrix are not evaluated.",
+      "Properties contracted from ESTIMATED matrices carry no error bar from this module, because the covariance between elements is not stored. An error bar for a property needs the property as one observable - number_observable, sz_observable, spin_squared_observable, or the Hamiltonian - which the estimators then treat correctly.",
+      "Pure states only. There is no density-matrix input and no three-particle matrix.",
+      "The real, spin-blocked readout cannot hold a complex or S_z-mixing state."
+    ],
+    "failure_modes": [
+      "An odd or empty register: refused as InvalidInput, since spin orbitals come in alpha/beta pairs.",
+      "More than 16 spin orbitals: refused as Unsupported before any work.",
+      "Integrals that do not define a Hermitian operator: the energy contraction has an imaginary part and is refused as InvalidInput.",
+      "An exact matrix with imaginary or alpha-beta components asked for in the classical layout: refused as Unsupported.",
+      "A state without definite particle number: computed correctly, with the number variance reported and the partial-trace condition listed among the violations.",
+      "Workspace over the memory budget: MemoryExceeded; cancellation: Cancelled."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n^4) elements, each a product of four two-term ladder operators, and O(n^4) distinct Pauli strings each costing O(2^n) on the statevector: O(n^4 2^n).",
+    "formal_memory": "16 n^4 bytes for the two-particle matrix, about 900 bytes per element for the decompositions while run works, and the caller's 16 * 2^n-byte state.",
+    "measured": {
+      "not_yet": "No timings have been taken in either profile. The test suite runs in the debug profile on four to eight qubits (sixteen for refusals and one one-body run) and says nothing about throughput."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-estim/tests/rdm_exact.rs: matrices_match_direct_fermionic_action_and_ops_ladders - every element of both matrices on random complex number-conserving states of 6 and 8 qubits against ladder operators applied to occupation bit strings with the sign counted directly, and against qemicore_ops ladder operators applied as Pauli sums, to 1e-12.",
+      "crates/qemicore-estim/tests/rdm_exact.rs: a_rotated_determinant_is_idempotent_and_obeys_wick - a Slater determinant of random complex orbitals: D = C C+, D^2 = D and Gamma from Wick's theorem; the_hartree_fock_determinant_has_unit_occupations.",
+      "crates/qemicore-estim/tests/rdm_exact.rs: the_h2_energy_from_the_matrices_is_the_eigenvalue - minimal-basis H2 full CI by exact diagonalisation of the Jordan-Wigner Hamiltonian: contracted energy equal to the eigenvalue and to the 2x2 closed form to 1e-12, natural occupations from the closed form, and the same energy from the spatial readout.",
+      "crates/qemicore-estim/tests/rdm_exact.rs: the_energy_contraction_agrees_with_the_hamiltonian_expectation - random integrals, random complex states; and the refusal of non-Hermitian integrals.",
+      "crates/qemicore-estim/tests/rdm_exact.rs: spin_properties_match_closed_forms_and_the_spin_operators - closed-shell, triplet and open-shell singlet and triplet pairs, and a random state against S^2 built from ladder products and applied to bit strings directly.",
+      "crates/qemicore-estim/tests/rdm_exact.rs: a_state_without_definite_particle_number_is_measured_and_flagged, the_observable_set_assembles_into_the_exact_matrices, refusals_ceiling_cancellation_and_memory, the_matrices_are_bitwise_identical_at_one_two_and_eight_threads."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no external benchmark set for measurement estimators in this repository. Every reference is exact: expectation values and variances from the statevector, closed forms, and enumeration over the whole measurement ensemble."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external package (OpenFermion, Qiskit, PennyLane) has been run, by design: nothing external is available at build or test time. Agreement is established against qemicore_ops and closed forms only."
+    }
+  },
+  "reference_deviations": [
+    "The two-particle matrix is <a+_i a+_k a_l a_j> at index [i,j,k,l], chemists' (Mulliken) ordering without a factor of one half. Many papers and packages index <a+_p a+_q a_r a_s> at [p,q,r,s] instead. Converting is a permutation of indices; mixing the two silently is a wrong energy. No external package was run to confirm which of them uses which.",
+    "The one-particle matrix is D[i,j] = <a+_j a_i>, creation on the SECOND index, following qemicore_corr::casci. The other common layout, <a+_i a_j> at [i,j], is its transpose: the two agree for a real symmetric matrix and differ by complex conjugation otherwise."
+  ],
+  "claims": [
+    {
+      "field": "conventions.signs",
+      "statement": "D[i,j] is the expectation of a+_j a_i: the creation operator carries the second index.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/rdm.rs",
+          "function": "one_body",
+          "literal": "self.create[j].mul(&self.destroy[i])"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "Gamma[i,j,k,l] is the expectation of a+_i a+_k a_l a_j.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/rdm.rs",
+          "function": "two_body",
+          "literal": ".mul(&self.create[k])"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/rdm.rs",
+          "function": "two_body",
+          "literal": ".mul(&self.destroy[j]);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Hermiticity of D is measured, not imposed: every D[i,j] is evaluated from its own decomposition.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/rdm.rs",
+          "function": "run",
+          "literal": "one.set(i, j, value(element)?);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Only antisymmetry is used to fill the exact two-particle matrix.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/rdm.rs",
+          "function": "run",
+          "literal": "two.set_antisymmetric([i, j, k, l], value(element)?);"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "An energy contraction with an imaginary part is refused instead of its real part being returned.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/rdm.rs",
+          "function": "energy",
+          "literal": "if total.im.abs() > ENERGY_IMAGINARY_TOLERANCE * (1.0 + total.re.abs()) {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "An exact matrix that does not fit the real, spin-blocked layout is refused; an estimated one is not.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/readout.rs",
+          "function": "spatial_one",
+          "literal": "if error.is_none() {"
+        }
+      ]
+    }
+  ]
+}

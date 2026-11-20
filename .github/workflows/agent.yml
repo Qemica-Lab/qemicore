@@ -1,0 +1,31 @@
+name: agent
+on: [push, pull_request]
+
+# The test of the agent surface: a policy with no model at all
+# completing a research loop — hypothesis → plan → run → escalate → stop —
+# through the served surface alone, plus the guardrails it is stopped by and
+# the documents it reads.
+#
+# `qemicore-cli` is built first because the stdio scenarios and the manual's
+# --check find the binary beside the test executables.
+# A newer push to the same ref supersedes the run in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p qemicore-cli
+      - run: cargo test -p qemicore-tests --test agent_conformance --test guardrails --test agent_surface --test serve
+      # The structured manual is a generated artifact held to the build.
+      - run: cargo run -q -p qemicore-cli -- manual --check doc/qemicore-manual.json
+      # The tool-surface benchmark: its tests, then the report a
+      # release publishes beside the accuracy numbers.
+      - run: cargo test -p surface-bench
+      - run: cargo run -q -p surface-bench -- run --agent baseline --out target/surface-bench

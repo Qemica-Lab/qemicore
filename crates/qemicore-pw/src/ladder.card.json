@@ -1,0 +1,133 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Measured cutoff and k-mesh convergence ladder",
+    "aliases": [
+      "convergence ladder",
+      "(cutoff, k-density) ladder"
+    ],
+    "module_path": "qemicore_pw::ladder",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A sequence of self-consistent runs on one structure, each at its own kinetic cutoff and regular k mesh and otherwise identical, reported as free-energy differences in meV per atom between consecutive rungs and of every rung from the last. Every rung after the first starts from the converged state of the rung before it: its density carried onto the new grid, and its wavefunctions where the mesh is unchanged. Nothing is extrapolated and no error is inferred beyond what was run. A rung that does not reach self-consistency is an error.",
+    "equations": [
+      {
+        "latex": "\\Delta_i=\\frac{F_i-F_{i-1}}{N_{atoms}},\\qquad \\Delta_i^{last}=\\frac{F_i-F_{last}}{N_{atoms}}",
+        "cites": "payne1992"
+      }
+    ],
+    "equation_source": "Convergence of a plane-wave total energy in the two systematically improvable parameters, the kinetic cutoff and the Brillouin-zone sampling, is described in Payne et al. (1992), section II; the regular meshes are Monkhorst and Pack (1976). The differences are plain arithmetic on the free energies returned by `qemicore_pw::scf`."
+  },
+  "citations": [
+    {
+      "key": "payne1992",
+      "reference": "M. C. Payne, M. P. Teter, D. C. Allan, T. A. Arias and J. D. Joannopoulos, \"Iterative minimization techniques for ab initio total-energy calculations: molecular dynamics and conjugate gradients\", Rev. Mod. Phys. 64, 1045 (1992).",
+      "covers": "Plane-wave total-energy formalism, FFT application of the local potential and the kinetic preconditioner."
+    },
+    {
+      "key": "monkhorst1976",
+      "reference": "H. J. Monkhorst and J. D. Pack, \"Special points for Brillouin-zone integrations\", Phys. Rev. B 13, 5188 (1976).",
+      "covers": "Regular reciprocal meshes for Brillouin-zone sums."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "minimum_rungs",
+      "summary": "Fewest rungs for which a ladder is produced.",
+      "default": "2",
+      "units": "rungs",
+      "allowed_range": "Fixed.",
+      "effect": "A single run has no difference to report and is refused.",
+      "code": {
+        "file": "crates/qemicore-pw/src/ladder.rs",
+        "literal": "if rungs.len() < 2 {"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Differences in meV per atom (1 Hartree = 27211.386245988 meV); rung energies in Hartree; cutoffs in Hartree.",
+    "signs": "A negative step means the later rung is lower in free energy.",
+    "orbital_phase_and_ordering": "Rungs are reported in the order supplied; no sorting by cutoff or mesh density is done.",
+    "normalization": "Per atom of the cell, counting every site.",
+    "frozen_core": "Not applicable in the molecular sense: core electrons are not frozen orbitals but are replaced by the norm-conserving pseudopotential, and only the valence electrons its header declares are treated. Where a file carries a nonlinear core correction, its model core density enters the exchange-correlation functional only."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The ladder is the measurement the accuracy contract will consume for its cutoff and k-point terms, but it does not itself type or emit them: that is job-layer work.",
+    "estimation": "The distance of the last rung from convergence is unknown and is not estimated. The caller reads convergence from the last step and decides whether to add rungs."
+  },
+  "validity": {
+    "domain": [
+      "Any structure and settings `qemicore_pw::scf` accepts; any sequence of at least two (cutoff, mesh) pairs."
+    ],
+    "limitations": [
+      "Extrapolation-free: it never reports an error bar on the final rung.",
+      "It does not choose rungs or stop on a target; a driver that climbs until the step is inside a tolerance belongs to the job layer.",
+      "A warm-started rung agrees with an independent cold run only to the self-consistency tolerances of the base settings, which is therefore the resolution of the reported differences (1e-8 Hartree by default, 3e-4 meV)."
+    ],
+    "failure_modes": [
+      "Fewer than two rungs or a rung that does not converge return INVALID_INPUT naming the rung.",
+      "Everything `qemicore_pw::scf::run` refuses, including a rung below the pseudopotential's low cutoff hint unless that is explicitly allowed."
+    ]
+  },
+  "scaling": {
+    "formal_time": "The sum of its self-consistent runs.",
+    "formal_memory": "That of its largest rung.",
+    "measured": [
+      "Debug, 2026-10-13: silicon at (3 Ha, 2x2x1), (3 Ha, 2x2x2), (4 Ha, 2x2x2) gives steps of -960 and -767 meV per atom in a few seconds.",
+      "Optimised build, 2026-10-13: silicon on a 4x4x4 Gamma-centred mesh at 10, 14, 18, 24 and 30 Ha lies 13.1, 2.66, 0.38, 0.089 and 0 meV per atom above the last rung (the source's low, normal and high hints are 14, 18 and 24 Ha); at 18 Ha the Gamma-centred 2x2x2, 3x3x3 and 4x4x4 meshes lie 1268, 298 and 82 meV per atom above 6x6x6, so k sampling, not the cutoff, is the slow coordinate for silicon with unshifted meshes."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-pw/tests/materials.rs: the first rung is bitwise an independent `scf::run`; the later rungs are warm-started, agree with independent cold runs to 1e-7 Hartree and take no more cycles (9 and 9 against 10 and 10); the reported steps and distances from the last rung equal the differences of the ladder's own rung energies times 27211.386245988 / N_atoms to 1e-9 meV.",
+      "crates/qemicore-pw/tests/materials.rs: a single rung and a rung that cannot converge are refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published convergence study is reproduced."
+    },
+    "deviations": {
+      "not_yet": "No comparison with another code's convergence curve is recorded."
+    }
+  },
+  "reference_deviations": [
+    "Convergence helpers in other packages often stop automatically on a tolerance or fit an extrapolation; this one only measures."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Each rung after the first is an ordinary self-consistent run started from the rung before it, with only the cutoff and mesh replaced.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/ladder.rs",
+          "function": "run",
+          "literal": "Some(earlier) => scf::run_from(ctx, crystal, functional, &settings, earlier)?,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/ladder.rs",
+          "function": "run",
+          "literal": "None => scf::run(ctx, crystal, functional, &settings)?,"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A rung that does not converge stops the ladder.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/ladder.rs",
+          "function": "run",
+          "literal": "if !ground.converged {"
+        }
+      ]
+    }
+  ]
+}

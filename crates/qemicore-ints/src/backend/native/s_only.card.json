@@ -1,0 +1,183 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "s-only closed-form integral engine",
+    "aliases": [
+      "SOnlyEngine",
+      "native-s",
+      "s-type Gaussian integrals"
+    ],
+    "module_path": "qemicore_ints::backend::native::s_only",
+    "entry_points": [
+      "SOnlyEngine"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 0
+  },
+  "theory": {
+    "algorithm": "Closed-form evaluation of overlap, kinetic, nuclear-attraction and two-electron integrals over s-type (l = 0) contracted Gaussians, by direct summation over primitive pairs and quartets. It is not a special case of the McMurchie-Davidson code path: the formulas are derived independently, by different algebra, and the engine is kept precisely so that the two can be cross-checked. Agreement between an independent closed form and the general recurrence is real evidence of correctness, where one implementation agreeing with itself is none.",
+    "equations": [
+      {
+        "latex": "p = a+b,\\quad \\mu = \\frac{ab}{p},\\quad P = \\frac{aA+bB}{p},\\quad K_{ab} = e^{-\\mu |A-B|^2}",
+        "cites": "boys1950"
+      },
+      {
+        "latex": "S = \\left(\\frac{\\pi}{p}\\right)^{3/2} K_{ab}",
+        "cites": "szabo1996"
+      },
+      {
+        "latex": "T = \\mu\\left(3 - 2\\mu|A-B|^2\\right) S",
+        "cites": "szabo1996"
+      },
+      {
+        "latex": "V = -Z\\,\\frac{2\\pi}{p}\\,K_{ab}\\,F_0\\!\\left(p\\,|P-C|^2\\right)",
+        "cites": "boys1950"
+      },
+      {
+        "latex": "(ab|cd) = \\frac{2\\pi^{5/2}}{pq\\sqrt{p+q}}\\,K_{ab}K_{cd}\\,F_0\\!\\left(\\alpha\\,|P-Q|^2\\right),\\qquad \\alpha = \\frac{pq}{p+q}",
+        "cites": "szabo1996"
+      }
+    ],
+    "equation_source": "The standard closed forms for s-type Gaussians, in the appendix form given by Szabo and Ostlund; the Boys function F_0 is the shared dependency with every other Coulomb integral in this crate. The formulas are written for unnormalized primitives, because the contraction coefficients already carry primitive and contracted normalization."
+  },
+  "citations": [
+    {
+      "key": "szabo1996",
+      "reference": "A. Szabo and N. S. Ostlund, \"Modern Quantum Chemistry: Introduction to Advanced Electronic Structure Theory\" (Dover, 1996).",
+      "covers": "The closed-form s-type overlap, kinetic and two-electron integrals implemented here, and the H2/STO-3G values used as golden references for the SCF built on them."
+    },
+    {
+      "key": "boys1950",
+      "reference": "S. F. Boys, \"Electronic wave functions. I. A general method of calculation for the stationary states of any molecular system\" (1950).",
+      "covers": "The Boys function F_0, which both the nuclear-attraction and two-electron formulas reduce to and which sets this engine's accuracy floor."
+    },
+    {
+      "key": "haser1989",
+      "reference": "M. Häser and R. Ahlrichs, \"Improvements on the direct SCF method\", J. Comput. Chem. 10, 104 (1989).",
+      "covers": "Schwarz screening by the Cauchy-Schwarz bound, computed here once per basis-function pair since each s shell holds exactly one function."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "angular momentum restriction",
+      "summary": "The engine accepts s shells only, and refuses anything else rather than approximating it.",
+      "default": "l != 0",
+      "units": "angular momentum quantum number l",
+      "allowed_range": "l = 0 exclusively; there is no setting that widens this",
+      "effect": "A basis containing a p shell is refused with UNSUPPORTED. Silently dropping or approximating higher shells would produce a plausible energy for a basis nobody asked for, which is the failure this whole codebase is shaped to avoid.",
+      "code": {
+        "file": "crates/qemicore-ints/src/backend/native/s_only.rs",
+        "literal": "if let Some(shell) = basis.shells.iter().find(|s| s.l != 0) {"
+      }
+    },
+    {
+      "name": "screening.threshold",
+      "summary": "Schwarz bound below which a quartet contributes nothing and is skipped. Supplied by the caller; the default is the one the SCF drivers pass.",
+      "default": "1e-12",
+      "units": "Hartree (bound on |(mn|ls)|)",
+      "allowed_range": "positive; must stay well below the SCF convergence threshold",
+      "effect": "Raising it drops more quartets and perturbs the energy. It is four orders below the default SCF convergence of 1e-8, so screening cannot be what stops an SCF converging.",
+      "code": {
+        "file": "crates/qemicore-ints/src/engine.rs",
+        "literal": "Self { threshold: 1e-12 }"
+      }
+    },
+    {
+      "name": "boys.ASYMPTOTIC_X",
+      "summary": "Boys argument above which the closed asymptotic form replaces the all-positive series.",
+      "default": "30.0",
+      "units": "dimensionless (the Boys argument)",
+      "allowed_range": "positive; 30 is where erf(sqrt(x)) - 1 falls below 1e-14",
+      "effect": "Lowering it introduces error where the series was still exact; raising it spends terms where the asymptote already is. Every nuclear-attraction and two-electron integral this engine produces passes through it.",
+      "code": {
+        "file": "crates/qemicore-ints/src/boys.rs",
+        "literal": "const ASYMPTOTIC_X: f64 = 30.0;"
+      }
+    },
+    {
+      "name": "memory check threshold",
+      "summary": "The nbf^4 ERI allocation is checked against the memory budget rather than reserved, because the array outlives this call.",
+      "default": "MemoryBudget::THRESHOLD",
+      "units": "bytes",
+      "allowed_range": "set by qemicore_common::ctx::MemoryBudget",
+      "effect": "Allocations below the threshold skip the check; above it, an over-budget request fails with MEM_EXCEEDED before the allocation rather than aborting after it. The matching reservation is held by the caller that owns the array.",
+      "code": {
+        "file": "crates/qemicore-ints/src/backend/native/s_only.rs",
+        "literal": "if bytes >= qemicore_common::ctx::MemoryBudget::THRESHOLD {"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units: exponents in inverse Bohr squared, centres in Bohr, integrals in Hartree (kinetic, nuclear attraction, two-electron) and dimensionless (overlap).",
+    "signs": "Nuclear attraction is negative (electrons are attracted to nuclei), kinetic energy is positive, overlap is positive and decays to zero with separation, and diagonal Coulomb integrals are positive. Each of these is asserted by a test rather than assumed.",
+    "orbital_phase_and_ordering": "Each s shell holds exactly one basis function, so shell index and function index coincide - a simplification this engine relies on and the general engine cannot. ERI storage is the same flat chemists'-notation array, indexed ((mu*n + nu)*n + lambda)*n + sigma.",
+    "normalization": "Nothing is normalized here. The contraction coefficients carry primitive and contracted normalization already (qemicore_basis::Shell::new); doing it twice yields integrals wrong by a smooth factor, which reads as a bad basis rather than as a bug.",
+    "frozen_core": "Not applicable: an integral engine produces all integrals over all functions and knows nothing about occupation."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "No ErrorTerm is emitted. The numerical error is the Boys function's (about 5e-16 relative) plus screening, both orders below the SCF convergence residue the drivers report, so a term here would be noise inside a bound that already covers it."
+  },
+  "validity": {
+    "domain": [
+      "Basis sets containing only s shells - in practice STO-3G on hydrogen and helium, and the reduced test systems built from them.",
+      "Its real domain is the test suite: it is the independent oracle against which the general engine is checked, and that is why it is kept rather than deleted.",
+      "Value integrals only, at Derivative::Value; no derivative evaluation through the IntegralEngine trait."
+    ],
+    "limitations": [
+      "CartesianMoment([a,b,c]) supports total degrees 0 through 12 via the independent Gaussian expectation recurrence m_n = mean*m_(n-1) + (n-1)*variance*m_(n-2), with variance = 1/(2(a+b)). It is an s-shell value integral; higher degree and derivatives are refused, and nonfinite generic moments return NUMERIC. The companion compact multipole property is available through the Rust API and opt-in task.multipoles jobs; molecular workflows use the MD engine.",
+      "FourthMoment uses the independent Gaussian raw fourth moment P^4 + 6 P^2 variance + 3 variance^2 along each repeated axis, with variance = 1/(2(a+b)); it is an s-shell value integral, not a fourth-moment derivative or a full multipole property by itself.",
+      "l = 0 only. Any real molecule with a heavy atom is out of scope; the general engine supersedes it and became the default the moment it landed.",
+      "The full nbf^4 array is stored, with the same size cap as the general engine.",
+      "Derivative::First is refused with UNSUPPORTED.",
+      "Schwarz bounds are computed for all n^2 function pairs rather than the canonical half, which is wasteful and irrelevant at the sizes this engine is used for."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED when the basis contains any shell with l != 0, or for a derivative order above Value. This is a refusal, not a degradation.",
+      "MEM_EXCEEDED for an over-budget nbf^4 array, and NUMERIC if n^4 overflows usize.",
+      "Double normalization, which would scale every integral by a smooth factor; the unit-overlap-diagonal test is what pins it.",
+      "Loss of accuracy in the Boys function for large arguments, which would appear as integrals that are right for compact systems and wrong for separated ones. The all-positive series exists to prevent exactly this."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N^4) function quartets before screening, each a sum over primitive quartets - so O(N^4 K^4) with K the contraction length. One-electron integrals are O(N^2 K^2).",
+    "formal_memory": "O(N^4) for the returned array (8 bytes per element), plus an O(N^2) Schwarz bound table.",
+    "measured": {
+      "not_yet": "Never measured, and deliberately so: this engine is an oracle for the general one, not a production path, and optimizing or profiling it would be effort spent on code whose only user is the test suite. The only timing harness in the tree (tests/tests/perf.rs) exercises the general engine."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/octupole.rs: fourth_moment_kernels_agree_translate_and_permute checks all 15 fourth-moment components against the general native Hermite engine at displaced centres and checks the fourth-order translation identity.",
+      "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs: agrees_with_the_s_only_engine - this engine's principal job. Two independent derivations agreeing is evidence in a way that one implementation agreeing with itself is not.",
+      "crates/qemicore-ints/src/backend/native/s_only.rs: overlap_off_diagonal_matches_the_literature and eri_matches_the_literature, against published STO-3G values.",
+      "crates/qemicore-ints/src/backend/native/s_only.rs: overlap_diagonal_is_unity, overlap_decays_to_zero_at_large_separation, kinetic_and_nuclear_have_the_expected_signs, eri_respects_the_eightfold_symmetry.",
+      "crates/qemicore-ints/src/backend/native/s_only.rs: p_shells_are_refused_rather_than_approximated and cancellation_is_observed, the negative controls.",
+      "tests/tests/golden.rs: the H2/STO-3G golden values, which are computed through this engine and agree with two independently published references to better than 1e-6 Ha."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None, and none is planned: a benchmark set for an s-only engine would exercise no chemistry. Its evidence is the literature values above and the agreement test with the general engine."
+    },
+    "deviations": {
+      "not_yet": "No live CI feed exists (tools/manual-gen is a scaffold). Statically: the literature comparisons pass within tolerances fixed by policy before the comparison, and the agreement test with the general engine passes at its own tolerance, but the achieved numbers are not recorded anywhere a reader can inspect."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "Not compared against libcint, PySCF or any other library; the libcint backend in this crate is still a stub. The published single integrals in the tests above are the only external reference points, and they cover H2/STO-3G rather than a systematic set."
+  },
+  "claims": [
+    {
+      "field": "validity.domain",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-ints/src/backend/native/s_only.rs",
+          "literal": "pub struct SOnlyEngine"
+        }
+      ],
+      "statement": "This engine is retained as an independent closed-form oracle for s functions, not as the production path."
+    }
+  ]
+}

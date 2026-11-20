@@ -1,0 +1,181 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Screened integral-direct SCF with a propagated energy bound",
+    "aliases": [
+      "density-screened direct RHF",
+      "density-screened direct UHF",
+      "direct SCF with a screening ledger"
+    ],
+    "module_path": "qemicore_scf::provider::screened",
+    "entry_points": [
+      "run_rhf()",
+      "run_uhf()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "An integral-direct handle with density-weighted Schwarz screening selected (qemicore_ints::screening, through Direct::with_density_screening) is handed to the supplied-interaction molecular drivers as a bare-exchange, responsive, native-kernel interaction. Every Fock build, difference-density build, Newton product and stability product through the handle is screened by the same rule and recorded in its ledger. After convergence the ledger's summed element bounds are turned into a bound on the reported two-electron energy against the unscreened energy functional at the converged density, returned with the ledger and pushed onto the state's budget as a numeric bound. An optional contribution makes the run Kohn-Sham, with the exchange bound scaled by the functional's fraction.",
+    "equations": [
+      {
+        "latex": "|E_2 - E_2^{\\mathrm{unscreened}}| \\le \\tfrac12 \\lVert P\\rVert_1 \\left(B_J + \\tfrac{a}{2} B_K\\right),\\qquad E_2 = \\tfrac12 \\operatorname{Tr} P\\,(J - \\tfrac{a}{2} K)",
+        "cites": "haser1989"
+      },
+      {
+        "latex": "|E_2 - E_2^{\\mathrm{unscreened}}| \\le \\tfrac12 \\left[ 2\\lVert P_\\alpha + P_\\beta\\rVert_1 B_J + a\\left(\\lVert P_\\alpha\\rVert_1 + \\lVert P_\\beta\\rVert_1\\right) B_K \\right]",
+        "cites": "haser1989"
+      }
+    ],
+    "equation_source": "Original to this module, from the screening ledger's definition: B_J and B_K are the ledger's totals, each the sum over every build through the handle of the largest neglected element of that build, so any matrix assembled from those builds by addition is within them element by element; the energy bound is the triangle inequality over the elements of the density, with the elementwise 1-norm of P. The cited paper supplies the density-weighted estimates and difference-density builds the ledger records, not this bound."
+  },
+  "citations": [
+    {
+      "key": "haser1989",
+      "reference": "M. Häser and R. Ahlrichs, \"Improvements on the direct SCF method\", J. Comput. Chem. 10, 104 (1989).",
+      "covers": "Schwarz integral bounds weighted by the density blocks a quartet is contracted with, the Coulomb and exchange estimates used here, and difference-density Fock builds."
+    },
+    {
+      "key": "almlof1982",
+      "reference": "J. Almlöf, K. Faegri Jr. and K. Korsell, \"Principles for a direct SCF approach to LCAO-MO ab-initio calculations\", J. Comput. Chem. 3, 385 (1982).",
+      "covers": "The integral-direct Fock build with density-weighted prescreening that this screening is an instance of."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "threshold",
+      "summary": "The density-weighted Schwarz estimate below which a quartet's Coulomb or exchange part is not digested.",
+      "default": "1e-10",
+      "units": "Hartree",
+      "allowed_range": "finite and positive",
+      "effect": "Raising it skips more quartets, raises the energy bound in proportion, and raises the floor under the SCF residual: at 1e-9 an open-shell 13-function case stalled at a residual of 3e-8 against a 1e-8 threshold and ended in SCF_NO_CONV. A threshold below every estimate reproduces the unscreened direct run bit for bit.",
+      "code": {
+        "file": "crates/qemicore-ints/src/screening.rs",
+        "literal": "pub const DEFAULT_THRESHOLD: f64 = 1e-10"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units; thresholds, bounds and energies in Hartree.",
+    "signs": "Bounds are magnitudes; the reported term is symmetric about the energy.",
+    "orbital_phase_and_ordering": "The native iteration's, unchanged.",
+    "normalization": "The density 1-norm is the sum of absolute elements of the covariant density matrix: spin-summed for a closed shell, per spin and total for an open shell.",
+    "frozen_core": "No frozen-core approximation is applied."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "Beside the convergence residue, one numeric term labelled a bound: the ledger-propagated bound on the reported energy against the unscreened energy functional at the converged density, in exact arithmetic and given the computed Schwarz factors. It does not bound the distance to a separately converged unscreened energy, which also carries the second-order effect of a different density and two convergence residues, and it does not cover rounding of the quartets that were evaluated."
+  },
+  "validity": {
+    "domain": [
+      "Closed-shell and unrestricted molecular SCF, Hartree-Fock or with a contribution, over the native Coulomb integrals evaluated direct.",
+      "Thresholds tight against the SCF convergence threshold; the default 1e-10 converged every closed-shell case tested at a 1e-8 residual."
+    ],
+    "limitations": [
+      "The bound is a triangle inequality over builds and elements: measured at 500 to 40 000 times the actual error on the systems tested, looser at tighter thresholds. It sums every build through the handle, including Newton and stability products that do not enter the final matrices.",
+      "The screening leaves noise in the Fock map that sets a floor under the reachable residual; a threshold too loose for the requested convergence ends in SCF_NO_CONV, not in a wrong energy.",
+      "No ROHF entry point and no attenuated operators: the recorded screening digests Coulomb quartets only."
+    ],
+    "failure_modes": [
+      "INVALID_INPUT for a threshold that is not finite and positive.",
+      "MEM_EXCEEDED when one paired build's accumulators do not fit, before the iteration starts; cancellation and everything the supplied-interaction drivers refuse propagate."
+    ]
+  },
+  "scaling": {
+    "formal_time": "The direct build's O(N^4) quartet loop per Fock build before screening, falling toward O(N^2) for the exchange of a localized density; O(N^3) matrix work per iteration.",
+    "formal_memory": "O(N^2): matrices and per-task accumulators, a group of tasks at a time. No integral is stored.",
+    "measured": {
+      "not_yet": "Quartet counts are returned in the ledger and printed by the tests for two water molecules six angstrom apart in STO-3G; no timing or scaling exponent has been measured."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-scf/tests/provider_screened.rs: closed-shell energies at thresholds 1e-10, 1e-9 and 1e-6 within the returned bound of the unscreened energy functional evaluated at the same density by four-index sums over the dense array, and within bound plus convergence of a separately converged dense run; the same for an unrestricted radical at full and three-quarter exchange and for a closed shell at a quarter of exchange; a vanishing threshold bitwise equal to the unscreened direct run through the same driver; 1/2/8-thread identity of energy and ledger; invalid thresholds, memory and cancellation refusals; an analytic gradient from the handed-out molecular reference within 1e-6 of the dense one."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. The test systems are small and chosen so that a debug build can afford the dense reference."
+    },
+    "deviations": {
+      "not_yet": "No automated deviation feed; measured errors and bounds are printed by the tests."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "No comparison with an external engine. Other codes screen direct SCF builds with similar estimates but do not report an accumulated bound, so there is no external number to compare this term with."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Both entry points run the supplied-interaction drivers on a handle with density screening selected, and report from its ledger.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/screened.rs",
+          "function": "new",
+          "literal": ".with_density_screening(screening)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/screened.rs",
+          "function": "run_rhf",
+          "literal": "super::run_rhf("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/screened.rs",
+          "function": "run_uhf",
+          "literal": "super::run_uhf("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/screened.rs",
+          "function": "report",
+          "literal": "direct.screening_ledger()"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The energy bound is formed from the ledger totals and the density 1-norm, and enters the budget as a bound.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/screened.rs",
+          "function": "run_rhf",
+          "literal": "0.5 * norm * (ledger.total_coulomb_bound + 0.5 * fraction * ledger.total_exchange_bound)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/screened.rs",
+          "function": "run_uhf",
+          "literal": "+ fraction * spins * ledger.total_exchange_bound"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/screened.rs",
+          "function": "term",
+          "literal": "basis: ConfidenceBasis::Bound,"
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "The handle is declared a native kernel with response and bare exchange.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/screened.rs",
+          "function": "interaction",
+          "literal": "native_kernel: true,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/screened.rs",
+          "function": "interaction",
+          "literal": "exchange: Exchange::Bare,"
+        }
+      ]
+    }
+  ]
+}

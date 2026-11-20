@@ -1,0 +1,234 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Coefficient splitting over overlapping measurement groups",
+    "aliases": [
+      "coefficient splitting",
+      "iterative coefficient splitting",
+      "ICS",
+      "overlapping groups",
+      "overlapped grouping measurement"
+    ],
+    "module_path": "qemicore_estim::coefficient_splitting",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "An observable O = sum_k c_k P_k is measured by groups of mutually compatible Pauli strings. The sorted-insertion partition of qemicore_estim::grouping is extended to overlapping groups: each group, in the order it was opened, admits every string of the groups opened before it that is compatible with all the members it has by then (strings of later groups cannot be admitted: sorted insertion placed each string in the first group that took it). The coefficient of a string held by several groups is divided among them, c_k = sum_g c_k^(g); the estimate, the sum over groups of the sample means of O_g = sum_k c_k^(g) P_k, is unbiased for every division. The shares and the fractions f_g of the shots are chosen to minimise N Var = sum_g sigma_g^2 / f_g with sigma_g^2 = sum_jk c_j^(g) c_k^(g) Cov(P_j, P_k) evaluated in a classically known proxy state. The two blocks are alternated: one sweep replaces the shares of each shared string by the exact minimiser with all other shares held, x_g = (mu f_g - b_g)/v_k with b_g = sum_{j != k} c_j^(g) Cov(P_k, P_j), v_k = Var(P_k) and mu = (c_k v_k + sum_g b_g)/sum_g f_g; then f_g is reset proportional to sigma_g, where the objective equals (sum_g sigma_g)^2. Each step minimises the objective over its block, so it never rises; a sweep that raised it by rounding is undone and ends the run. Covariances are not tabulated: in a group's measurement basis sum_j c_j Cov(P_k, P_j) is the covariance of the reading of P_k with the group's per-outcome value under the proxy's outcome distribution. The proxy covariance is mixed with that of the maximally mixed state, C = (1 - eta) C_proxy + eta 1, so that a proxy which hides a variance (a determinant gives every Z string variance zero) cannot starve a group. The cover is re-derived before return: every member mapped to its stored image by its group's circuit, every string in at least one group, the shares of each string summing to its coefficient.",
+    "equations": [
+      {
+        "latex": "c_k = \\sum_{g \\ni k} c_k^{(g)},\\qquad \\hat O = \\sum_g \\overline{O_g},\\qquad N\\,\\mathrm{Var}(\\hat O) = \\sum_g \\frac{\\sigma_g^2}{f_g},\\qquad \\sigma_g^2 = \\sum_{j,k\\in g} c_j^{(g)} c_k^{(g)}\\,\\mathrm{Cov}(P_j,P_k)",
+        "cites": "yen2023"
+      },
+      {
+        "latex": "f_g = \\frac{\\sigma_g}{\\sum_{g'} \\sigma_{g'}}\\ \\Rightarrow\\ N\\,\\mathrm{Var}(\\hat O) = \\Big(\\sum_g \\sigma_g\\Big)^2",
+        "cites": "yen2023"
+      },
+      {
+        "latex": "x_g = \\frac{\\mu f_g - b_g}{v_k},\\qquad \\mu = \\frac{c_k v_k + \\sum_{g\\ni k} b_g}{\\sum_{g\\ni k} f_g},\\qquad b_g = \\sum_{j\\in g,\\,j\\neq k} c_j^{(g)}\\,\\mathrm{Cov}(P_k,P_j)",
+        "cites": "yen2023"
+      }
+    ],
+    "equation_source": "The split estimator, its variance, the optimal allocation and the alternation of shares and allocation are those of Yen, Ganeshram and Izmaylov (read as arXiv:2201.01471v3, 2026-11-17: Eqs. 8, 9 and 14, the description of the greedy overlapping groups and Tables 1-4). The third equation is the stationary point of the Lagrangian of the same objective for one string's shares, derived in the module documentation; the paper solves the linear system of all shares at once between reallocations, and the block-coordinate sweep here reaches stationary points of the same objective. The regularisation by the maximally mixed state's covariance is this crate's own."
+  },
+  "citations": [
+    {
+      "key": "yen2023",
+      "reference": "T.-C. Yen, A. Ganeshram and A. F. Izmaylov, \"Deterministic improvements of quantum measurements with grouping of compatible operators, non-local transformations, and covariance estimates\", npj Quantum Information 9, 14 (2023). Read as arXiv:2201.01471v3.",
+      "covers": "Overlapping measurable groups built greedily from the sorted-insertion partition, the division of a coefficient among the groups that hold its string, and the alternating optimisation of the shares and of the shot allocation with covariances from a classical proxy wavefunction. Its Tables 1, 2 and 4 are the figures the tests reproduce for H2 and LiH."
+    },
+    {
+      "key": "crawford2021",
+      "reference": "O. Crawford, B. van Straaten, D. Wang, T. Parks, E. Campbell and S. Brierley, \"Efficient quantum measurement of Pauli operators in the presence of finite sampling error\", Quantum 5, 385 (2021).",
+      "covers": "The sorted-insertion partition the overlapping groups are grown from, through qemicore_estim::grouping."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "overlap",
+      "summary": "Whether the groups are extended with the compatible strings of earlier groups, or left as the partition.",
+      "default": "Earlier",
+      "units": "enumeration",
+      "allowed_range": "None or Earlier",
+      "effect": "None leaves nothing to split: the plan is the partition of pauli_estimation to the bit and only the allocation is optimised.",
+      "code": {
+        "file": "crates/qemicore-estim/src/coefficient_splitting.rs",
+        "literal": "    #[default]\n    Earlier,"
+      }
+    },
+    {
+      "name": "regularisation",
+      "summary": "eta: the weight of the maximally mixed state's covariance (the identity) beside the proxy's.",
+      "default": "0.01",
+      "units": "dimensionless",
+      "allowed_range": "0 to 1",
+      "effect": "Zero trusts the proxy entirely and refuses a group whose proxy variance is zero. A positive value keeps every group sampled and bounds the shares of nearly deterministic strings, at a cost when the proxy is good: on LiH with the exact state as proxy the true variance factor is 0.232 at zero and 0.275 at 0.01.",
+      "code": {
+        "file": "crates/qemicore-estim/src/coefficient_splitting.rs",
+        "literal": "regularisation: 0.01,"
+      }
+    },
+    {
+      "name": "max_sweeps",
+      "summary": "Most sweeps over the shared strings.",
+      "default": "1000",
+      "units": "sweeps",
+      "allowed_range": "1 upward",
+      "effect": "The objective falls quickly at first and slowly after: on LiH (fully commuting, exact proxy) from 0.882 to 0.260 in 9 sweeps, 0.239 in 200 and 0.232 in 2000.",
+      "code": {
+        "file": "crates/qemicore-estim/src/coefficient_splitting.rs",
+        "literal": "max_sweeps: 1000,"
+      }
+    },
+    {
+      "name": "tolerance",
+      "summary": "A sweep that changes the objective by less than this fraction of itself ends the optimisation.",
+      "default": "1e-7",
+      "units": "dimensionless",
+      "allowed_range": "0 upward",
+      "effect": "Looser stops earlier on the slow tail.",
+      "code": {
+        "file": "crates/qemicore-estim/src/coefficient_splitting.rs",
+        "literal": "tolerance: 1e-7,"
+      }
+    },
+    {
+      "name": "variance_floor",
+      "summary": "A string whose variance under the regularised proxy is at or below this is not re-split.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "The minimiser of a string's shares divides by its variance; below the floor the shares stay where they are.",
+      "code": {
+        "file": "crates/qemicore-estim/src/coefficient_splitting.rs",
+        "literal": "pub const VARIANCE_FLOOR: f64 = 1e-8;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Variance factors are in the square of the observable's unit, Hartree squared for an energy: N times the variance of the estimate at N shots.",
+    "signs": "A share may have either sign and need not lie between zero and the coefficient; shares of one string sum to its coefficient. Images and outcome signs are those of qemicore_estim::grouping.",
+    "orbital_phase_and_ordering": "No orbitals here. Groups keep the order of the partition; a group's own strings come first and the admitted ones after, in the order the earlier groups hold them.",
+    "normalization": "Fractions are positive and sum to one. The split plan has one observable; its parts hold the shares as the partition's parts hold coefficients.",
+    "frozen_core": "Not applicable: the observable is taken as given."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The split changes the variance of an estimate and not its expectation: the estimator stays unbiased for every choice of shares, and its statistical error is the standard error the estimator of pauli_estimation reports for the plan. No approximation is introduced, so no term is added to an error budget.",
+    "estimation": "The variance of a split plan in a given state is evaluated exactly by variance_factor (through pauli_estimation::exact_variances) or estimated from the shots by the estimator. The optimisation's own figures (partition_factor, split_factor) are in the regularised proxy and are not statements about the state measured."
+  },
+  "validity": {
+    "domain": [
+      "One observable on at most 20 qubits (a proxy statevector is rotated once a group), up to the string ceilings of qemicore_estim::grouping, qubit-wise or fully commuting groups.",
+      "A proxy that is any normalised statevector on the observable's register: the exact state, a truncated configuration-interaction state, or a determinant with a positive regularisation."
+    ],
+    "limitations": [
+      "The shares are optimal for the proxy. With a poor proxy the true variance can be above the partition's: on H2 with a Hartree-Fock proxy at regularisation 0.01 the split plan's true factor at the proxy's allocation is 0.32 against 0.136 for the partition at its optimal allocation (and 0.23 for the partition at the same proxy's allocation).",
+      "One observable only: the shares of a string are optimised for one set of coefficients, so a family of observables that share strings (a reduced density matrix) is not split.",
+      "Half-ranges grow when shares of opposite sign are used, so the Hoeffding count of pauli_estimation::sample_complexity for a split plan can exceed the partition's; the split is aimed at the variance.",
+      "Block-coordinate descent converges slowly on its tail; the default limits stop before the last few percent (see parameters.max_sweeps).",
+      "The fully commuting groups are larger after the extension and their Clifford circuits are rebuilt, with no attempt to keep them shallow.",
+      "A group can receive a very small fraction of the shots; the estimator refuses a budget that leaves any group with fewer than two."
+    ],
+    "failure_modes": [
+      "A regularisation outside [0, 1], zero sweeps, a negative or nonfinite tolerance, a proxy on another register or an observable with no string: InvalidInput with a field under coefficient_splitting.",
+      "At zero regularisation, a group whose variance in the proxy is zero: InvalidInput naming the group; it is refused, not starved.",
+      "The refusals of grouping and of the statevector simulator (more than 20 qubits: Unsupported), MemoryExceeded, Cancelled.",
+      "A cover that fails its proof - an image that the circuit does not reproduce, a string in no group, shares that do not sum to the coefficient to 1e-12 relative: Internal."
+    ]
+  },
+  "scaling": {
+    "formal_time": "One rotation of the proxy a group, O(G 2^n n^2) at worst; one sweep O(M S) for M memberships and S outcomes of positive proxy probability a group (at most 2^n); circuits and verification as in grouping, on the enlarged groups.",
+    "formal_memory": "One table of outcomes and of per-outcome values a group, 16 bytes an outcome, and a few words a membership; reserved against the budget.",
+    "measured": [
+      "Measured on 2026-11-17 (release, Apple-silicon laptop). Molecules in STO-3G at 1 Angstrom in Hartree-Fock orbitals, Jordan-Wigner; variance factors are (sum_g sigma_g)^2 or sum_g sigma_g^2/f_g with the exact ground state's variances, in Hartree squared.",
+      "H2, 4 qubits, 14 strings: 0.1364 for the partition and for the split plan, qubit-wise (5 groups) and fully commuting (2 groups). Published: 0.136 in every column (yen2023, Tables 1, 3, 4).",
+      "H4 linear, 8 qubits, 184 strings, fully commuting: 9 groups, 248 memberships; partition 1.015; split 0.7055 with the exact state as proxy at zero regularisation (479 sweeps) and 0.7065 at the proxy's allocation with a singles-and-doubles projection as proxy at 0.01. Qubit-wise: 69 groups, 876 memberships; 3.993 to 2.394 (exact proxy) and 2.426 (singles-and-doubles proxy, 0.01). With a Hartree-Fock proxy at 0.01: 1.111 fully commuting (worse than the partition's 1.015 at its optimal allocation, better than its 1.411 at the same proxy's allocation) and 2.652 qubit-wise.",
+      "LiH, 12 qubits, 630 strings, fully commuting: 42 groups and 2096 memberships, 1466 beyond the partition (published: 42 and 1466, yen2023 Table 2). Partition 0.8816 (published 0.882). Split with exact covariances at zero regularisation: 0.2320 after 2000 sweeps, not converged to 1e-7 (published 0.232). With the defaults (regularisation 0.01, 1000 sweeps, not converged to 1e-7), at the proxy's allocation: 0.2753 with the exact state or the singles-and-doubles projection as proxy (partition at the same allocation: 0.912); at regularisation 0.001 with the singles-and-doubles proxy 0.2407; with a Hartree-Fock proxy at 0.01, 0.4031 (partition 0.927).",
+      "LiH qubit-wise (165 groups, 6297 memberships; Jordan-Wigner, so not comparable with the published Bravyi-Kitaev 155 groups, 2.09 and 0.976): partition 0.9522 at its optimal allocation and 0.988 at the proxy's; split 0.4883 with the exact or singles-and-doubles proxy at 0.01, 0.4519 at 0.001, 0.5201 with a Hartree-Fock proxy at 0.01 (1000 sweeps each).",
+      "Time: LiH fully commuting, 2000 sweeps, 3.3 to 4.3 s on one thread; the nine LiH optimisations of the ignored test together 44 s; H4 under 0.1 s.",
+      "how: crates/qemicore-estim/tests/coefficient_splitting.rs: lithium_hydride_reproduces_the_published_variances (ignored by default) and the H2 and H4 tests; the sweep-count figures of parameters.max_sweeps and the H4 Hartree-Fock figures from one-off runs of the same calls."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-estim/tests/coefficient_splitting.rs: hydrogen_has_the_published_variance_and_nothing_to_gain - H2 at 1 Angstrom, 0.136 to 1e-3 for the partition and the split plan under both relations.",
+      "crates/qemicore-estim/tests/coefficient_splitting.rs: splitting_lowers_the_variance_of_a_hydrogen_chain - linear H4 with a proxy that is not the state measured: the true factor at the proxy's allocation below 0.72 (from 1.015) fully commuting and below 2.50 (from 3.993) qubit-wise; the run is repeatable to the bit.",
+      "crates/qemicore-estim/tests/coefficient_splitting.rs: a_split_plan_is_estimated_within_its_error_bar - twelve sampled runs through pauli_estimation::estimate: every pull below 4, the standard error within 6 percent of the exact prediction and below 0.86 of the partition's; the counted outcomes read back give the same sample; bitwise equal on 1 and 5 threads.",
+      "crates/qemicore-estim/tests/coefficient_splitting.rs: without_overlap_the_plan_is_the_partition - with no overlap the plan's estimates equal those of pauli_estimation::plan to the bit, for both relations.",
+      "crates/qemicore-estim/tests/coefficient_splitting.rs: what_cannot_be_split_is_refused - a determinant proxy at zero regularisation, a constant observable, a proxy on another register, options out of range, cancellation.",
+      "crates/qemicore-estim/tests/coefficient_splitting.rs: lithium_hydride_reproduces_the_published_variances (ignored) - 42 groups, 1466 further memberships, 0.882 and 0.232 to 1e-3."
+    ],
+    "benchmark_sets": [
+      "Tables 1, 2 and 4 of yen2023 for H2 and LiH in STO-3G at 1 Angstrom: reproduced to the digits printed for the fully commuting relation, which does not depend on the fermion-to-qubit mapping. The qubit-wise columns are for the Bravyi-Kitaev mapping and are not compared. H4 has no figure in that paper; Choi, Loaiza and Izmaylov (Quantum 7, 889 (2023), Table 1) quote 0.754 for iterative coefficient splitting on linear H4, optimised with configuration-interaction covariances, against 0.7055 to 0.7065 here."
+    ],
+    "deviations": [
+      "The published 0.232 for LiH is reached only with the exact state as proxy, no regularisation and 2000 sweeps; the defaults (0.01, 1000 sweeps) give 0.275.",
+      "The proxy called singles and doubles in the tests is the exact ground state projected on the reference determinant and its single and double excitations and renormalised, not a variational CISD state as in the paper's Tables 3 and 4."
+    ]
+  },
+  "reference_deviations": [
+    "The shares are optimised by block-coordinate sweeps, one string at a time, with a reallocation after every sweep; yen2023 solve the linear system for all shares between reallocations. Both descend the same objective.",
+    "The proxy covariance is regularised by the maximally mixed state's; the paper uses the proxy's covariance as it is.",
+    "A sweep that would raise the objective is undone and a string of proxy variance below 1e-8 is not re-split; neither safeguard is in the paper."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "A group admits the strings of earlier groups that are compatible with all the members it has by then.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/coefficient_splitting.rs",
+          "function": "extend",
+          "literal": "if admits(partition.commutation, &members, string) {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The last share of a string closes the sum on its coefficient, and the cover is verified before the plan is returned.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/coefficient_splitting.rs",
+          "function": "run",
+          "literal": "coefficients[k] - assigned"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/coefficient_splitting.rs",
+          "function": "run",
+          "literal": "verify(qubits, &groups, &work, &strings, &coefficients)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A sweep that raised the objective is undone and ends the sweeps.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/coefficient_splitting.rs",
+          "function": "run",
+          "literal": "if next_factor > factor {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A group of zero variance under the regularised proxy is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/coefficient_splitting.rs",
+          "function": "allocation",
+          "literal": "if let Some(g) = sigma.iter().position(|s| !(s.is_finite() && *s > 0.0)) {"
+        }
+      ]
+    }
+  ]
+}

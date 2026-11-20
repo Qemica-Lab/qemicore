@@ -1,0 +1,61 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Stationary contributed valence ECP gradients",
+    "aliases": ["model KS gradient"],
+    "module_path": "qemicore_scf::model::ks::gradient",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Solve the checked native restricted/unrestricted contributed SCF on one common finest ECP derivative mesh. Retain actual unshifted KS orbital energies for the Pulay multiplier; contract native kinetic, ECP, Coulomb, scaled same-spin exchange, ion and overlap derivatives, adding the same contribution object's fixed-density nuclear response exactly once. Validate full overlap rank, occupied frames, exact model/value-report identity and unscreened energy reconstruction before returning the full gradient.",
+    "equations": [
+      {"latex": "L=E_{ion}+\\operatorname{Tr}[P(T+V_{ECP})]+\\Gamma(a):ERI-\\operatorname{Tr}[WS]+E_c", "cites": "native_contributed_derivative"}
+    ],
+    "equation_source": "Original composition of existing native stationary hybrid/ECP contractions and the checked contribution contract. No new density functional, external implementation, SCF iteration derivative or numerical-difference algorithm is adopted."
+  },
+  "citations": [
+    {"key": "native_contributed_derivative", "reference": "Qemicore contributors, native hybrid model Lagrangian and stationary contributed ECP gradient decisions (2026-10-09).", "covers": "Original in-tree composition, caller obligations, Pulay and explicit contribution conventions; not a new physical functional or external source."}
+  ],
+  "parameters": [
+    {"name": "ks.model.scf.convergence", "summary": "Actual native stationarity threshold.", "default": "1e-11", "units": "atomic-unit matrix residual", "allowed_range": "1e-12 through 1e-10 inclusive", "effect": "Tightens stationarity without proving stability or an energy error bound.", "code": {"file": "crates/qemicore-scf/src/model/ks/gradient.rs", "literal": "ks.model.scf.convergence = 1e-11;"}},
+    {"name": "ks.model.scf.max_iterations", "summary": "Actual native SCF iteration cap.", "default": "256", "units": "iterations", "allowed_range": "1 through 256 inclusive", "effect": "Controls allowed work; no unconverged gradient is returned.", "code": {"file": "crates/qemicore-scf/src/model/ks/gradient.rs", "literal": "ks.model.scf.max_iterations = 256;"}},
+    {"name": "derivative_tolerance", "summary": "Independent net and raw radial derivative comparison tolerance.", "default": "1e-10", "units": "Ha/Bohr", "allowed_range": "1e-13 through 1e-6 inclusive", "effect": "Every component must pass on the common finest mesh; no error-bound certification is implied.", "code": {"file": "crates/qemicore-scf/src/model/ks/gradient.rs", "literal": "derivative_tolerance: 1e-10,"}},
+    {"name": "nuclear_workspace_bytes", "summary": "Isolated explicit nuclear-response callback quota.", "default": "1 << 20", "units": "bytes", "allowed_range": "finite checked u64 request with one-MiB floor", "effect": "Funds callback scratch and any escaped context; persistent inputs are additional.", "code": {"file": "crates/qemicore-scf/src/model/ks/gradient.rs", "literal": "nuclear_workspace_bytes: 1 << 20,"}}
+  ],
+  "conventions": {
+    "units": "Atomic units: energy in Ha, Cartesian gradients/forces in Ha/Bohr.",
+    "signs": "Gradient is dE/dR, force is its negative. Coulomb uses total density; only same-spin exchange is scaled. Contribution energy and explicit derivative enter once.",
+    "orbital_phase_and_ordering": "Actual checked KS spin frames and unshifted eigenvalues determine Pulay weights. Full rank and occupied-frame density reconstruction are required; no root locking or stability certificate.",
+    "normalization": "One-spin densities are passed to nuclear response even for restricted states. Ordinary SCF callbacks retain their established restricted spin-summed convention.",
+    "frozen_core": "Physical atom identities and complete ECP core removal are preserved. Ion repulsion uses effective charges. No reconstructed core density or nonlinear core correction is inferred."
+  },
+  "error_term": {
+    "budget_terms": ["numeric"],
+    "estimation": "Inherited KS stationarity is heuristic. Radial changes and 1e-8 Ha energy reconstruction are consistency diagnostics, not bounds on physical gradient accuracy, functional/grid error or ECP transferability."
+  },
+  "validity": {
+    "domain": ["Native extended-envelope 32-atom/shell/AO Cartesian/pure s/p/d domain, at most 12 primitives per shell and unchanged exponent/coefficient guards.", "Restricted or unrestricted valence occupations, including empty beta, on a smooth stationary full-rank branch and a fixed common finest radial mesh."],
+    "limitations": ["Supplied contribution API only. The same object must preserve actual functional/basis/grid identity and supply a correct explicit derivative; numeric guards cannot certify an arbitrary callback's mathematical consistency.", "No native molecular XC/grid constructor, public KS gradient job, density relaxation, Hessian, spin-orbit, core-density correction or physical-accuracy certificate is supplied by this API."],
+    "failure_modes": ["INVALID_INPUT for malformed controls/contribution data, UNSUPPORTED for overlap-projected references, NUMERIC for derivative overflow or failed energy reconstruction, and native radial/SCF failures propagate.", "MEM_EXCEEDED and CANCELLED return no partial vector. Non-escaped reservations refund on errors; escaped callback contexts retain their own parent charge."]
+  },
+  "scaling": {
+    "formal_time": "One native SCF plus 3N unscreened streamed integral contractions and radial derivative assemblies, plus one supplied nuclear-response evaluation.",
+    "formal_memory": "Eight MiB reports and eight MiB reference, both callback quotas (which may escape), and the larger native solve/radial derivative/contraction peak. No derivative four-index tensor.",
+    "measured": {"not_yet": "No production throughput or broad physical benchmark."}
+  },
+  "validation": {
+    "tests": ["crates/qemicore-scf/tests/model_ks_gradient.rs and model_ks_gradient/guards.rs: independent two-step reconverged nonlinear geometry-dependent energies at 2e-6 Ha/Bohr for restricted/open/empty-beta states and hybrid fractions, HF and closed-spin limits, actual common mesh/value reports, unshifted level-shift agreement, force signs, translation, worker bits, exact/short/occupied/ancestor budgets, independently retained escaped quotas, malformed response, energy mismatch, rank/control refusal and late cancellation."],
+    "benchmark_sets": {"not_yet": "Original synthetic stationary-functional identities, not a physical ECP DFT transferability benchmark."},
+    "deviations": {"not_yet": "No external-engine comparison."}
+  },
+  "reference_deviations": ["Original composition of existing Apache-2.0 native kernels with retained notices, no new methodology/code/data import or dependency; not universal patent clearance."],
+  "claims": [
+    {"field": "theory.algorithm", "statement": "A single native common-mesh solve is followed by explicit response on its actual spin densities.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/ks/gradient.rs", "function": "run", "literal": "native::gradient("},
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/ks/gradient.rs", "function": "contributed", "literal": ".nuclear_terms("},
+      {"kind": "present", "file": "crates/qemicore-scf/src/model/gradient/contraction.rs", "literal": "qemicore_ints::autodiff::hybrid_model_lagrangian("}
+    ]}
+  ]
+}

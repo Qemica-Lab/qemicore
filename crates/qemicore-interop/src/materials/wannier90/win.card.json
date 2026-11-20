@@ -1,0 +1,195 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Wannier90 master input (.win) reader and writer, system subset",
+    "aliases": [
+      "seedname.win",
+      "Wannier90 input file",
+      "win file"
+    ],
+    "module_path": "qemicore_interop::materials::wannier90::win",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "One pass over the lines. A comment (everything after ! or #) is removed and a line is classified as blank, a keyword with its value (keyword value, keyword = value, keyword : value), or a block delimiter (begin name, end name), all without regard to case. Eight keywords and blocks are parsed into typed fields: num_wann, num_bands, mp_grid, unit_cell_cart, atoms_frac or atoms_cart, kpoints, and projections, the last kept as verbatim text. Every other keyword and block is appended, with its line and its text as written, to an unread list the consumer must inspect. The writer emits the eight in a fixed order with units stated and refuses a record whose unread list is not empty.",
+    "equations": [
+      {
+        "latex": "\\mathbf{K} = K_1 \\mathbf{B}_1 + K_2 \\mathbf{B}_2 + K_3 \\mathbf{B}_3",
+        "cites": "w90guide_win"
+      },
+      {
+        "latex": "\\mathbf{B}_1 = \\frac{2\\pi}{\\Omega}\\, \\mathbf{A}_2 \\times \\mathbf{A}_3 \\quad \\text{and cyclic}",
+        "cites": "w90guide_win"
+      }
+    ],
+    "equation_source": "Both relations are quoted from the guide, the first from parameters.md section K-points and the second from files.md section Units; this module evaluates neither, it stores the K_i and the rows A_i as written. The syntax rules are from parameters.md, section `seedname.win` File, and the per-keyword rules from the sections named in the module documentation."
+  },
+  "citations": [
+    {
+      "key": "w90guide_win",
+      "reference": "Wannier90 User Guide, Markdown sources in the repository wannier-developers/wannier90, branch develop, tree 86e487dfb580a66389eed1f3100568411b38bfdb: docs/docs/user_guide/wannier90/parameters.md, section `seedname.win` File, System (num_wann, num_bands, Cell Lattice Vectors, Ionic Positions, mp_grid, K-points) and Projection; files.md, section Units. Read 2026-10-14.",
+      "covers": "Every layout rule this module enforces; the module documentation quotes the sentences."
+    },
+    {
+      "key": "pizzi2020",
+      "reference": "G. Pizzi et al., \"Wannier90 as a community code: new features and applications\", J. Phys.: Condens. Matter 32, 165902 (2020).",
+      "covers": "The program whose file this is, in the version the guide read here documents. Verified against the citation the guide's introduction asks for."
+    },
+    {
+      "key": "mostofi2008",
+      "reference": "A. A. Mostofi, J. R. Yates, Y.-S. Lee, I. Souza, D. Vanderbilt and N. Marzari, \"wannier90: A tool for obtaining maximally-localised Wannier functions\", Comput. Phys. Commun. 178, 685 (2008).",
+      "covers": "The original description of the program and of its interface files. Volume and page verified against docs/refs.bib of the same repository; the paper itself was not open."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "BYTES_PER_SOURCE_BYTE",
+      "summary": "Bytes of record admitted against the memory budget per byte of source text, since this file has no header to size the record from.",
+      "default": "48",
+      "units": "bytes of record per byte of source",
+      "allowed_range": "a compile-time constant",
+      "effect": "Larger refuses more files under a tight budget; smaller would admit a file of many four-byte unread keyword lines whose record the budget cannot hold.",
+      "code": {
+        "file": "crates/qemicore-interop/src/materials/wannier90/win.rs",
+        "literal": "const BYTES_PER_SOURCE_BYTE: u64 = 48;"
+      }
+    },
+    {
+      "name": "MAX_SOURCE_BYTES",
+      "summary": "Largest source text the reader accepts. A file handed to the wrong reader is refused by size before it is refused line by line.",
+      "default": "64 * 1024 * 1024",
+      "units": "bytes",
+      "allowed_range": "a compile-time constant shared by every reader of the crate",
+      "effect": "Raising it admits larger files at a proportionally larger admitted memory footprint; it changes no result for an input under it. It is the ceiling on the size of the record this reader can return.",
+      "code": {
+        "file": "crates/qemicore-interop/src/text.rs",
+        "literal": "pub const MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "As written and not converted. Lattice vectors and Cartesian positions carry the unit of their block, angstrom when the block states none and bohr when its first line says so, held in the record beside the numbers. Fractional positions are fractions of the lattice vectors and k-points fractions of the reciprocal lattice vectors.",
+    "signs": "Values keep their written sign, including a negative zero, which the writer emits so that a record written and read back is the same bits.",
+    "orbital_phase_and_ordering": "No orbitals are held. The position of a k-point in the kpoints block, counted from zero in the record, is the k-point index every other file of the set refers to; atoms and lattice vectors are in file order.",
+    "normalization": "None. No default is applied: num_bands is None when absent rather than set to num_wann, and nothing is scaled, wrapped into the cell or reordered.",
+    "frozen_core": "Not applicable to an input file. The keyword that removes bands, exclude_bands, is not read and appears in the unread list."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A format conversion computes no energy. It is exact or it is refused, so it adds no interval to the error budget; what it could add is a wrong input, which is what the refusals and the bitwise round-trip tests are for.",
+    "estimation": "Nothing is estimated. Numbers are written in the shortest decimal form that reads back to the same bits and read with a correctly rounded parser, so the conversion itself contributes no rounding; the tests hold that on the bits and not to a tolerance."
+  },
+  "validity": {
+    "domain": [
+      "Master inputs whose system part uses the eight keywords and blocks read here, in any of the spellings the guide allows.",
+      "Records built in this workspace and written as the system part of a .win for Wannier90 to read."
+    ],
+    "limitations": [
+      "Eight of some hundred and fifty keywords are read. All others, among them exclude_bands, spinors, gamma_only and the disentanglement windows, are returned verbatim in the unread list and change what the record means; a consumer must look at it.",
+      "The projections block is text. Its optional unit line and its site and orbital syntax are not interpreted.",
+      "Not checked, because the guide sections read do not state them: that kpoints has as many rows as mp_grid has points, and that num_bands is at least num_wann. unit_cell_cart is optional in the record because the guide gives it neither a default nor a requirement.",
+      "The writer refuses a record with unread entries, so a .win read here with other keywords cannot be written back by this module.",
+      "No file written by Wannier90 or an interface code was read in the tests: the fixtures were typed by hand from the user guide, so a quirk of a real writer that the guide does not describe is untested.",
+      "The guide fixes no number format. Any finite decimal with an E or a Fortran D exponent is read; the writer emits shortest round-trip decimals such as 1e-7 and 5e-324, not the fixed-width columns of the guide's examples. Whether every Fortran list-directed reader accepts those spellings was not checked against one."
+    ],
+    "failure_modes": [
+      "A keyword or block of the eight given twice: QError::InvalidInput at the second, since the guide does not say which holds.",
+      "A block still open at the end of the file, which is what truncation looks like: refused at the line of its begin.",
+      "A line of a projections block outside its block has the form `keyword : value` and is kept as an unread keyword rather than refused.",
+      "A source over the memory budget at 48 bytes a byte, or over the source ceiling: refused before the first line is read."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n) in the length of the text.",
+    "formal_memory": "O(n): admitted at 48 bytes per source byte before reading; verbatim blocks cost a byte per byte.",
+    "measured": {
+      "not_yet": "Never timed. The cost is one pass over the text, and nothing in a calculation waits on it; a measurement would be made if the source-size ceiling were raised to admit production files."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-interop/tests/wannier90.rs: the_master_input_gives_its_eight_keywords_and_keeps_the_rest, a hand-written input against every field typed by hand, with the two unread entries and their lines.",
+      "crates/qemicore-interop/tests/wannier90.rs: the_master_input_reads_in_every_spelling_the_guide_allows (the three ways to set a keyword, either case, comments, CRLF, any order, optional unit lines) and keywords_outside_the_subset_are_kept_verbatim_and_in_order.",
+      "crates/qemicore-interop/tests/wannier90.rs: malformed_master_inputs_are_refused_with_the_line, 52 inputs each with the line and phrase of its refusal.",
+      "crates/qemicore-interop/tests/wannier90.rs: a_master_input_written_and_read_is_the_same_record_on_the_bits (200 random records including both zeros, subnormals and f64::MAX) and the_master_input_writer_refuses_what_would_not_read_back.",
+      "crates/qemicore-interop/tests/wannier90.rs: every_reader_stops_when_cancelled, every_reader_is_admitted_against_the_memory_budget and mutated_master_inputs_return_and_never_panic (4000 fixed-seed mutations).",
+      "crates/qemicore-interop/src/materials/wannier90/win.rs: a_keyword_is_set_in_the_three_ways_of_the_guide, lines_are_classified_or_refused, delimiters_are_found_by_their_first_word_only."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for a file format. The validation that would take its place is a corpus of files written by Wannier90 and its interfaces, and none is checked in: nothing here was run against a real third-party file."
+    },
+    "deviations": {
+      "not_yet": "No file written by Wannier90, pw2wannier90 or another interface has been read, and none written here has been given to Wannier90. The layout was taken from the user guide alone; the fixtures were typed by hand from it."
+    }
+  },
+  "reference_deviations": [
+    "Stricter than the guide requires: a keyword of the subset given twice, a keyword without a value and a unit other than ang or bohr are refused, where what Wannier90 does with them was not looked up.",
+    "Narrower than Wannier90: the full keyword set is not parsed, only kept as text."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Comments start at ! or # and a keyword takes its value after white space, = or :.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/wannier90/win.rs",
+          "function": "code",
+          "literal": "raw.split(['!', '#']).next().unwrap_or(raw).trim()"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/wannier90/win.rs",
+          "function": "statement",
+          "literal": "rest.strip_prefix(['=', ':']).unwrap_or(rest).trim()"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A keyword outside the subset is appended to the unread list, and the writer refuses a record that has any.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/wannier90/win.rs",
+          "function": "keyword",
+          "literal": "self.unread.push(Unread {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/wannier90/win.rs",
+          "function": "validate",
+          "literal": "if let Some(first) = win.unread.first() {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "atoms_cart and atoms_frac together are refused where the second block opens.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/wannier90/win.rs",
+          "function": "admit_block",
+          "literal": "`atoms_cart` and `atoms_frac` may not both be given"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The reader is admitted at the stated factor before it reads a line.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/wannier90/win.rs",
+          "function": "run",
+          "literal": "text::admit(ctx, FORMAT, text, BYTES_PER_SOURCE_BYTE)?;"
+        }
+      ]
+    }
+  ]
+}

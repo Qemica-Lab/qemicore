@@ -1,0 +1,477 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Serial and parallel 15-to-1 magic-state factory scenarios",
+    "aliases": [
+      "Reed-Muller distillation",
+      "serial-15-to-1/1",
+      "Serial 15-to-1 magic-state factory scenario",
+      "parallel-independent-retry-barrier/1",
+      "cultivation-table/1"
+    ],
+    "module_path": "qemicore_resource::factory",
+    "entry_points": [
+      "fifteen_to_one()",
+      "estimate_parallel()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "The ideal 15-to-1 protocol is evaluated by a fixed-order dynamic program over sixteen four-bit syndromes and two logical parities. Check columns are the fifteen nonzero four-bit labels; logical error has odd parity conditional on zero syndrome. This sums nonnegative pattern probabilities instead of subtracting nearly equal powers at small input error. The companion estimate function recursively prepares independent batches using one reusable factory block, including rejected batches in expected work. All data, factory and reserved storage tiles are charged for the entire expected computation. A bounded search chooses the first feasible concatenation level and the smallest common distance the code scheme admits, which for the surface code is the smallest odd distance. It is a heuristic serial scheduling scenario, not an optimized or routed circuit. The separate explicit estimate_parallel API assigns four states per Toffoli in fixed round-robin order to 1–4 independent copies of the same recursive factory, waits at a four-state barrier, and then consumes them. Recursive means mu_l=(15mu_previous+11)/a_l and variances v_l=15v_previous/a_l+(1-a_l)*mu_l^2 include rejected attempts and noisy child durations. The expected barrier time is at least ceil(4/f)*mu and at most min(4mu,ceil(4/f)*mu+sqrt(4v)); one factory retains the exact serial mean and arithmetic order. The upper expected tile-cycle count drives a separate physical-failure search. These real-arithmetic moment inequalities are evaluated in ordinary f64, not outward-rounded, and are not runtime quantiles. Every scenario takes its code as a QecScheme and reads the code only through it: the logical error of a tile per code cycle, the qubits in a tile, the code cycles one logical step lasts, the distances a search may visit and the below-threshold test. The surface code is the default; under it every result is unchanged. A scheme without a logical gate set (the bivariate bicycle memories of qemicore_resource::qec::bivariate_bicycle) is refused by every scenario as Unsupported before any relation is read. Magic-state cultivation (Gidney, Shutty and Jones 2024) is a separate model, factory::cultivation, costed from the paper's printed comparison table because the paper gives no closed-form cost: for a device whose noise is one the table prints end to end (1e-3 or 5e-4), it chooses the smallest printed fault distance d1 whose N_T x epsilon meets the target, and reports the per-state error epsilon, the discard rate, the expected attempts 1/(1 - discard) per kept state and the modeled failure. It reports no physical qubits and no time, because the paper gives the expected qubit-rounds, footprint and rounds per attempt only as plots. FactoryModelId is the serializable selector (fifteen_to_one, the default, or cultivation) for a future resource.factory_model job field.",
+    "equations": [
+      {
+        "latex": "P_{j+1}(s,b)=(1-p)P_j(s,b)+pP_j(s\\oplus c_j,b\\oplus1)",
+        "cites": "litinski2019game"
+      },
+      {
+        "latex": "a=P_{15}(0,0)+P_{15}(0,1),\\quad p_{out}=P_{15}(0,1)/a",
+        "cites": "litinski2019game"
+      },
+      {
+        "latex": "t_l=(15t_{l-1}+11)/a_l,\\quad r_l=15r_{l-1}/a_l,\\quad t_0=0,\\ r_0=1",
+        "cites": "litinski2019game"
+      },
+      {
+        "latex": "N_T=4N_{Toffoli}",
+        "cites": "jones2013toffoli"
+      },
+      {
+        "latex": "p_L=A(p/p_{th})^{(d+1)/2},\\quad Q=2d^2N_{tiles}",
+        "cites": "litinski2019game"
+      },
+      {
+        "latex": "n_{\\mathrm{attempts}} = \\frac{N_T}{1 - r_{\\mathrm{discard}}},\\qquad P_{\\mathrm{fail}} = N_T\\,\\epsilon_{d_1}(p),\\qquad d_1 = \\min\\{d_1 : N_T\\epsilon_{d_1}(p) \\le p_{\\mathrm{fail}}\\}",
+        "cites": "gidney2024cultivation"
+      }
+    ],
+    "equation_source": "Litinski (2019), section 3.3, supplies the 11-tile/11-step protocol; its check matrix gives the syndrome recurrence. Equation (10) gives the per-tile per-code-cycle error law, and the following physical conversion includes measurement qubits. Jones (2013) supplies the four-T-state Toffoli construction and additional ancilla. The recursive serial retry schedule, storage reservation and whole-duration fault accounting are Qemicore modeling choices, not a transcription of Litinski's optimized concatenated layouts. The independent-retry barrier schedule, compound-geometric variance recurrence and expectation bounds are Qemicore modeling choices derived from independence, renewal moments, max(X_i) >= X_j, max(X_i) <= sum(X_i), and E[max centered(X_i)] <= sqrt(sum Var(X_i)). They are not a transcription of a published optimized multi-factory layout. The last equation is the surface-code implementation of the QecScheme passed to the scenario; the error law, tile size, step length and distance rule are the scheme's and are not written into the factory code. The protocol equations above it are fixed."
+  },
+  "citations": [
+    {
+      "key": "litinski2019game",
+      "reference": "D. Litinski, A Game of Surface Codes: Large-Scale Quantum Computing with Lattice Surgery, Quantum 3, 128 (2019), https://doi.org/10.22331/q-2019-03-05-128; https://arxiv.org/abs/1808.02892.",
+      "covers": "Protocol check structure, 11 tiles and 11 d-cycle steps, and Eq. (10)'s phenomenological logical error law. Does not validate this serial scheduler or its omitted routing."
+    },
+    {
+      "key": "jones2013toffoli",
+      "reference": "C. Jones, Low-overhead constructions for the fault-tolerant Toffoli gate, Physical Review A 87, 022328 (2013), https://doi.org/10.1103/PhysRevA.87.022328; https://arxiv.org/abs/1212.5069.",
+      "covers": "Four T states and an additional ancilla per measurement-assisted Toffoli, not the scenario's assumed consumption latency."
+    },
+    {
+      "key": "gidney2024cultivation",
+      "reference": "C. Gidney, N. Shutty and C. Jones, \"Magic state cultivation: growing T states as cheap as CNOT gates\", arXiv:2409.17595 (2024).",
+      "covers": "The four rows of this paper in its comparison table (Figure 2): noise strength, fault distance, ungrown and end-to-end logical error and discard rates, which factory::cultivation transcribes; the end-to-end figures quoted in its abstract, results and conclusion, which the tests compare against; the escape into a distance-15 matchable code and Assumption 1 (T error twice the simulated S error). Its plotted volumes and curves are not used."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "injection_error",
+      "summary": "Independent raw-state Z-error probability, separate from gate noise.",
+      "default": "1e-3",
+      "units": "probability",
+      "allowed_range": "finite in [0, 0.5]",
+      "effect": "Larger input error lowers acceptance and may require another concatenation level or make the search infeasible.",
+      "code": {
+        "file": "crates/qemicore-resource/src/factory.rs",
+        "literal": "injection_error: 1e-3"
+      }
+    },
+    {
+      "name": "target_failure",
+      "summary": "Total failure target within the stated phenomenological model.",
+      "default": "0.01",
+      "units": "probability",
+      "allowed_range": "finite in (0, 1)",
+      "effect": "A tighter target can increase distance or levels; it is not a hardware-certified accuracy requirement.",
+      "code": {
+        "file": "crates/qemicore-resource/src/factory.rs",
+        "literal": "target_failure: 0.01"
+      }
+    },
+    {
+      "name": "max_levels",
+      "summary": "Bound on the deterministic concatenation-level search.",
+      "default": "3",
+      "units": "levels",
+      "allowed_range": "integers 1 through 8",
+      "effect": "Increasing this ceiling permits stronger distillation at much greater serial preparation cost.",
+      "code": {
+        "file": "crates/qemicore-resource/src/factory.rs",
+        "literal": "max_levels: 3"
+      }
+    },
+    {
+      "name": "max_distance",
+      "summary": "Bound on the common code-distance search. The ceiling is itself a candidate, so it must be a distance the code scheme admits.",
+      "default": "255",
+      "units": "code distance",
+      "allowed_range": "a distance the scheme admits, at most 255; for the surface code, odd integers 3 through 255",
+      "effect": "Larger ceilings admit more expensive code distances; unsupported searches return unavailable rather than a fabricated machine.",
+      "code": {
+        "file": "crates/qemicore-resource/src/factory.rs",
+        "literal": "max_distance: 255"
+      }
+    },
+    {
+      "name": "toffoli_steps",
+      "summary": "Assumed serial consumption time after preparing four T states.",
+      "default": "1",
+      "units": "logical steps per Toffoli, each lasting the scheme's cycles per step (d code cycles for the surface code)",
+      "allowed_range": "positive u32",
+      "effect": "Increasing this scheduling assumption extends data waiting and may increase the selected distance; it is not a compiled T-depth.",
+      "code": {
+        "file": "crates/qemicore-resource/src/factory.rs",
+        "literal": "toffoli_steps: 1"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Dimensionless probabilities, integer tile/qubit/state counts, code cycles and seconds. Probabilities are not Hartree energy errors. Parallel expected-time bounds carry lower and upper values in logical steps, code cycles or seconds; preparation variance is in squared logical steps. A logical step lasts the scheme's cycles per step, d code cycles for the surface code.",
+    "signs": "All counts and probabilities are nonnegative; accepted logical errors are odd-parity zero-syndrome patterns.",
+    "orbital_phase_and_ordering": "No orbital convention applies. The input is a logical register size and a Toffoli count, not a molecular wavefunction.",
+    "normalization": "Output error is conditional on accepting the four X checks. Each tile costs the scheme's tile size, which for the surface code is 2d^2 physical qubits including measurement qubits. Code-cycle fault accounting includes all reserved idle tiles. The parallel model consumes exactly four states per Toffoli without padded outputs, reserves 15 intermediate tiles per non-leaf level per factory plus four ready-state tiles and one shared Toffoli ancilla, and charges all reserved tiles at the upper expected duration.",
+    "frozen_core": "Core folding belongs to the Hamiltonian layer and is already reflected in the logical count; it is not repeated here."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A logical failure probability needs a wrong-answer energy spread before it can enter a Hartree error budget; that spread is unknown.",
+    "estimation": "Reports N_T times ideal output error plus a heuristic tile-cycle fault estimate. This is not added to an energy budget: the wrong-answer energy spread is unknown. Noise-fit uncertainty, fault-conditioned postselection, correlated errors and floating-point enclosure are not certified."
+  },
+  "validity": {
+    "domain": [
+      "Paired ECP resource jobs attach fixed parallel, common-distance optimization and heterogeneous optimization independently after final logical SF/DF/THC allocation and joint selection. All five supported reference families retain their existing domain limits; restricted enclosed rows use their actual final workloads. Canonical plans include model controls, the combined logical/physical payload is admitted before SCF under 64 MiB, and full native replay authenticates bounded cache reuse. Energies, source operators, budgets, legacy serial scenarios and logical winners are unchanged. This adds no routing, pipeline, code-conversion or external runtime.",
+      "Separate factory::heterogeneous::optimization::select exhaustively evaluates all canonical unlabelled lane multisets and positive four-state assignments in explicit factory/level/lane-distance windows, crossed with data distances. A bounded generating-function count rejects oversized whole families before allocation; max_candidates is 1–4096. Complete parent-funded native evaluations retain failed-target and capped reports as well as above-threshold outcomes. Exact-qubit or upper-expectation objectives use the other cost and canonical order as tie-breakers, with a feasible Pareto frontier. This optimizes only the existing heuristic barrier; owned typed records and exact trusted-control replay are available separately; opt-in public job/cache integration is described separately.",
+      "factory::heterogeneous::optimization::record copies complete native decisions into additive common schemas under a separate retained memory owner. Failed-target costs, all lane profiles, exact integer controls/caps and canonical histories survive copying. Replay recomputes from trusted caller controls only and checks every field and floating-point bit; incompatible headers and oversized nested shapes are refused before native search. Copy/replay/compare cancellation never publishes partial records. Numerical consistency does not authenticate cache sources or certify physical validity.",
+      "Opt-in task.encoding.heterogeneous_optimization attaches complete native histories to each final resource encoding. Strict controls materialize model defaults and both lane/data windows before identity; complete families exceeding the native work or combined 64 MiB result envelope are refused. Ordinary/full/active and retained/automatic providers use final workloads without refitting; common-distance and heterogeneous optimizers can coexist. Planning funds both histories, wire copies and bounded cache decoding/audit. Fresh native recomputation precedes lookup; exact scientific-field comparison and final retained report binding guard reuse. This adds no physical conversion/routing/pipeline model or external runtime.",
+      "Separate factory::heterogeneous::estimate evaluates 1–4 explicit lanes with positive assignments summing to four states. Each lane has one odd distance and concatenation level; data and ready-state storage use their own distance. Canonical controls and complete per-lane retry, qubit and whole-duration fault reports remain parent-funded through drop. Expected barrier bounds use the maximum lane mean and min(total means, maximum mean plus square root of summed lane variances). A missed target retains the complete evaluated scenario; above-threshold noise has no fabricated resource counts. This is an explicit native scenario, not automatic heterogeneous optimization or job/cache integration.",
+      "Opt-in task.encoding.factory_optimization connects explicit factory/level/common-distance windows to each final native encoding workload, canonical noise/schedule controls, complete records, reports and bounded full-native cache replay. It preserves classical/logical results and legacy scenarios, never refits retained providers, and does not change the logical allocation winner. Retained report bindings cover finalized physical histories. This bounded workflow integration is verified.",
+      "Native factory::optimization::record copies immutable native decisions into typed complete histories with separately admitted lifetime ownership, and compares or replays every field against trusted workload/model controls. Exact float bits, integer caps, every available profile and unselected/limited row, frontier and winner are checked without serialized comparison buffers. Header and bounded-shape mismatches are refused before recomputation; numeric/admission/cancellation errors do not authorize cache acceptance. This is a native reporting/cache prerequisite, not authenticated inputs or workflow dispatch.",
+      "The separate native factory::optimization::select API exhaustively searches declared factory-count, level and odd common-distance windows within this same heuristic barrier family. It retains all feasible, failed and resource-limited candidates, chooses exact physical qubits or upper expected seconds with stable ties, and reports a canonical feasible Pareto frontier. Optional expectation caps are not deadlines. Whole-search admission retains history/profile/frontier ownership through drop; errors never publish a partial optimum. This is original optimization of existing Apache-2.0 project methods, not a new routed, pipelined or heterogeneous-distance layout and not a workflow control.",
+      "Independent Z errors at ideal protocol inputs; below-threshold devices with positive finite cycle time; explicit bounded level/distance search.",
+      "Parallel Rust API: factories is a required integer argument with no default, admitting 1–4 independent copies and fixed assignments [4], [2,2], [2,1,1] or [1,1,1,1] respectively. Each Toffoli waits at a four-state barrier; preparation and consumption do not overlap. More factories require a different pipelined schedule."
+    ],
+    "limitations": [
+      "The ordinary serial API and workflow retain one reusable block. The separate parallel API is a barrier schedule, not a pipeline or automatic factory-count optimizer. Opt-in task.encoding.parallel_factory job controls attach an additional estimate after SF/DF allocation and THC fitting, leaving serial costs and quantum energy budgets unchanged. This integration is implemented under verification.",
+      "Raw injection has zero extra footprint/latency; storage is reserved conservatively but no routing layout is built. Runtime expectations and their model bounds are not rejection-tail deadlines or confidence quantiles.",
+      "Decoder/feedforward latency, leakage, correlated noise, fault-conditioned rejection changes, and code conversion are omitted from the 15-to-1 scenarios. The separate heterogeneous native API allows lane/data distances but does not model transfer or code conversion: different distances do not establish that conversion is free or physically valid. Legacy serial/parallel and optimized job scenarios still use common distances. Ordinary f64 moment inequalities are not outward-rounded physical certificates.",
+      "The code is a parameter; the distillation protocol is not. Eleven tiles for eleven steps per 15-to-1 block, fifteen stored outputs per non-leaf level, four ready-state tiles and one ancilla per Toffoli are the surface-code layout of Litinski (2019) and the Toffoli of Jones (2013). Those tile counts and that layout are fixed in every scenario and are not abstracted by QecScheme. A code whose factory is not that block needs a different factory model beside this one; cultivation is one such model (factory::cultivation), and it is not combined with these scenarios: no scenario mixes cultivated and distilled states, routes a cultivated state to its consumer, or charges its footprint.",
+      "The only production schemes besides SurfaceCode are the bivariate bicycle memories, which every scenario refuses because they have no lattice-surgery gate set; the test-only scheme with invented relations still shows that no scenario holds a surface-code relation. A scheme chosen at run time reaches every scenario as a &dyn QecScheme or as the comparable qec::Scheme value. Typed optimization and heterogeneous-optimization records store a surface-code threshold and prefactor, so building, sizing, comparing or replaying one under another scheme returns Unsupported; parallel-factory controls and all job controls are surface-code only, and no job field selects a scheme or a factory model yet. The distance ceiling of 255 is a bound on the search and is the same for every scheme.",
+      "Cultivation is costed from a printed table only. Refused by name, because the paper gives them only as plots or not at all: the expected qubit-rounds per kept state (Figure 1 and the survival-and-growth figure), the physical qubits and rounds per attempt, consuming the state by gate teleportation (not simulated by the paper, which expects about twice the state's cost), and every noise strength or gap cutoff between the printed rows (no interpolation). At p = 1e-4 the table prints only ungrown figures, so that noise is refused end to end. The table's error rates carry the paper's Assumption 1 (a T state's error is twice the simulated S state's), which the paper says is checked at fault distance 3 only."
+    ],
+    "failure_modes": [
+      "Invalid probabilities, device parameters or limits are refused; overflow is a numeric error; cancellation is propagated. Valid infeasible searches return an unavailable record without numeric machine resources.",
+      "A scheme's parameters are refused by the scheme's own validation, and a distance ceiling or an explicit lane or data distance the scheme does not admit is refused with the scheme's rule in the message; an optimizer window endpoint the scheme does not admit is refused by the window check, whose message does not name the rule. A scheme that states no tile error at a distance is treated by the serial, parallel and common-distance searches as not meeting the target there, never as fault-free; an explicit heterogeneous machine at such a distance is refused, and with it the whole heterogeneous-optimizer family that contains it. A tile error that is not a finite nonnegative number, or a step that does not last a positive finite number of cycles, is a numeric error."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Legacy estimators: O(15*16*2*L + L*D) scalar work for at most eight levels and the scheme's admissible distances up to 255 (127 odd candidates for the surface code); independent of the number of Toffolis except arithmetic. Parallel moment and barrier work is O(L + L*D) for at most four factories, without constructing state/circuit arrays. Exhaustive optimization enumerates C=F*L*D candidates (at most 4064 for the surface code), copies up to L profiles per available row and performs O(C^2) bounded Pareto comparisons with cancellation checks.",
+    "formal_memory": "Legacy estimators use two fixed 16-by-2 probability arrays and at most eight level profiles, plus the result model string. Exhaustive optimization additionally owns O(C*L) complete candidate/profile histories and O(C) frontier indices under an explicit parent-funded lifetime reservation; no large tensor or circuit allocation.",
+    "measured": {
+      "not_yet": "No standalone timing claim is made; validation tests cover the bounded arithmetic rather than benchmarking a simulated quantum machine."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-resource/tests/published_tables.rs: litinski_exact_fifteen_to_one_output_error_is_reproduced, litinski_acceptances_and_the_225_to_1_error_are_reproduced and the_serial_factory_makes_litinskis_step_one_level_choice hold fifteen_to_one and the serial level search to the printed numbers of Litinski (2019a, 2019b).",
+      "crates/qemicore-resource/tests/qec_scheme_factory.rs passes thirteen cases. A fingerprint of 978 surface-code results (serial, parallel, common-distance optimized, heterogeneous and heterogeneous-optimized outcomes, record copies and refusal messages over two constant sets, three devices and three models), taken before the estimators took a scheme, is unchanged, and the surface-code model lines are compared with their earlier wording. A second, test-only scheme with a different error exponent, tile size, step length, distance rule and threshold is costed by hand: the serial and parallel searches select the even distance 6 with 2834 and 4033 qubits, the common-distance optimizer enumerates eight rows over distances 4 to 7 with frontier and both optima worked out on paper, a three-lane heterogeneous machine is costed tile by tile, and the heterogeneous optimizer's eighteen machines match a brute-force labelled enumeration. The scheme's smallest distance, 2, which the surface code does not have, is reached in every scenario: selected by the serial search over zero work and by the parallel search for a one-Toffoli workload (481 qubits), enumerated and chosen by the common-distance optimizer, costed as a data and a lane distance of an explicit heterogeneous machine, and spanned by a second eighteen-machine family compared with the same enumeration. Records of the second scheme are refused as unsupported, also against a record whose method or convention text already differs; a scheme stating no rate or a nonsensical one yields no counts in any scenario, and histories are identical at 1, 2 and 8 concurrent searches.",
+      "tests/tests/ecp_factory_jobs.rs independently replays physical reports on all five paired reference families, all scenario subsets and restricted selectors, final joint workloads, failed/capped outcomes, strict canonical controls, complete payload admission, exact/short/parent memory, staged cancellation, corrupted histories/controls with audit evidence preserved, and maximum common-distance histories above 4 MiB. No new numerical methodology or imported source is introduced.",
+      "crates/qemicore-resource/tests/heterogeneous_optimization.rs compares full histories with independent labelled Cartesian enumeration followed by permutation deduplication, reconstructs every native outcome and independently sorts union objectives/frontiers. Coverage includes both objectives, inclusive caps, the 4096-candidate boundary, complete over-limit refusal, zero work, threshold/target exhaustion, an observed common-distance optimum without assumed heterogeneous benefit, exact nested admission/transfer, later-stage cancellation, malformed/numeric failures and concurrent identity. No new numerical physics or external resource is introduced.",
+      "crates/qemicore-resource/tests/heterogeneous_record.rs verifies full native parity and trusted replay for every outcome, per-field corruption of controls/costs/lanes/profiles, canonical order, cap flags, signed-zero hash aliases and nonfinite corruption, separate short/occupied/transferred admission, staged cancellation, 4096-row histories, worker identity and integers beyond f64 precision. Common-schema tests cover additive nested JSON, exact float/integer round trips and required-field/tag refusals.",
+      "crates/qemicore-workflow/tests/heterogeneous_optimization.rs exercises strict JSON/TOML/canonical identity, native replay over ordinary/active/dense/direct/fitted and allocated SF/DF/THC jobs, retained and automatic providers without refitting, final report bindings, scenario coexistence, payload refusal, exact/short/occupied admission, cancellation, nested failed-cost and signed-zero cache corruption, unrequested histories and audit evidence. cli/qemicore-cli/tests/heterogeneous_optimization.rs checks empty-PATH JSON/TOML jobs/reports and verified cache replay at 1/2/8 workers. Common schemas check strict required windows/default limits. No new numerical methodology or licensed source artifact is imported.",
+      "crates/qemicore-resource/tests/heterogeneous_factory.rs checks hand-counted mixed-distance/level space and time, independent accepted-weight recurrence and per-lane idle-time fault accounting through the maximum level/distance, equal-distance legacy limits, exact negative-binomial survival-sum barrier expectations at unequal distances, canonical permutation/concurrent identity, zero/unavailable/missed-target outcomes, retained admission, staged cancellation and arithmetic/input refusals. This original Apache-2.0 implementation imports no external code, dataset or runtime and does not certify hardware or code-conversion costs.",
+      "crates/qemicore-workflow/tests/factory_optimization.rs and cli/qemicore-cli/tests/factory_optimization.rs exercise public strict/canonical JSON/TOML controls, native record parity over final ordinary/active/retained/automatic counts, legacy invariance, selected allocations, objective/cap exhaustion, full-native cache corruption/audits, bounded reads, exact/short/occupied admission, cancellation and standalone worker identity.",
+      "crates/qemicore-resource/tests/factory_optimization_record.rs covers complete owned copies, trusted-input replay and existing-selection comparison across all outcomes/objectives, field mutations, signed-zero hash aliases, unselected physical/profile data, integer counts above f64 precision, maximum windows, exact/short/occupied lifetime admission, transfer and staged cancellation. Common schema tests cover JSON/TOML, additive readers and required tagged costs.",
+      "crates/qemicore-resource/tests/factory_optimization.rs freezes legacy complete-report fingerprints before shared-kernel extraction and independently reconstructs every declared candidate from the accepted-weight enumerator, recurrence, tile counts and noise law. It covers later-level space optima, objective/cap trade-offs, complete limited and unavailable histories, frontier consistency, maximum/shifted windows, exact/short/occupied retained memory, staged cancellation, numeric refusals and worker-repeatable full histories.",
+      "Retained-interaction parallel factory adapter (2026-09-25, bounded cohort verified): tests/tests/interaction_jobs/factory_jobs.rs compares existing native scenarios against final SF/DF/THC counts for full/active spectral and THC references, including allocation, 1–4 factories, unavailable devices, open-shell frames, missing THC circuits, canonical identity, unchanged classical/serial/energy-budget reports, cache corruption/audit, memory admission and thread identity. All 23 integration, 31 focused unit, four standalone CLI and six legacy factory tests pass, together with strict lint, warnings-denied documentation, workspace and metadata checks. This predates the retained spectral diagnostic extension. It reuses the existing Apache-2.0 implementation without new methodology, material, dependency or external runtime; it does not validate optimized/routed physical hardware.",
+      "crates/qemicore-resource/tests/factory.rs exhaustively enumerates all 32768 input-error patterns, pins the accepted weight enumerator and the leading 35p^3 behavior, checks hand-counted noiseless scheduling, retries and minimal distance.",
+      "crates/qemicore-workflow/tests/factory.rs covers dense/direct/fitted and active resource jobs, report/JSON round trips, old-cache refresh and explicit unavailable reports. The standalone CLI regression uses an empty executable search path.",
+      "crates/qemicore-resource/tests/parallel_factory.rs passes all seven cases for hand-counted noiseless barriers, bitwise serial equivalence, independent negative-binomial CDF expectations, recursive variance, minimal upper-idle-time distance, refusals/zero work and concurrent reproducibility. The post-schema-move rerun and all nine serial-factory regressions pass with unchanged numerical tolerances.",
+      "All six crates/qemicore-workflow/tests/parallel_factory.rs cases pass, covering opt-in canonical controls, full/active dense/direct/fitted jobs, selected SF/DF/THC rows, exact native estimates, stale metadata and unavailable outcomes. cli/qemicore-cli/tests/parallel_factory.rs passes standalone JSON/TOML and cache-audited 1/2/8-thread scenarios with an empty executable PATH. The common schema suite passes strict-request and additive-result checks. This verifies the bounded scenario and its job integration, not optimized factory layouts, circuit routing or physical hardware accuracy.",
+      "crates/qemicore-resource/tests/cultivation_tables.rs: the_table_rows_are_the_printed_ones holds all four rows column by column; the_figures_quoted_in_the_text_follow_from_the_table reproduces 2e-9 at p = 1e-3 and 4e-11 at 5e-4, the 50x improvement, 100 and 10 attempts per kept state and the three orders of magnitude between d1 = 3 and 5, and pins that the text's 4 attempts for d1 = 3 is not the table's 5; the_smallest_sufficient_fault_distance_is_chosen; untabulated_points_and_plotted_quantities_are_refused_by_name.",
+      "crates/qemicore-resource/tests/run_time_scheme.rs: every scenario costs a &dyn QecScheme and a qec::Scheme value bit for bit as the concrete surface code (output texts identical), and refuses the gross code as Unsupported."
+    ],
+    "benchmark_sets": [
+      "Litinski, Quantum 3, 205 (2019), section 1: the exact ideal 15-to-1 output error at p = 1e-4, printed 3.501e-11, reproduced to four figures.",
+      "Litinski, Quantum 3, 128 (2019), sections 3.5, 4.1 and 4.2: 15-to-1 acceptance 99.9% at p = 1e-4 and 98.5% at p = 1e-3, the 225-to-1 output error 1.5e-21 at p = 1e-3, and the step-one decision that one level suffices for 1e8 T states at p = 1e-4 and not at p = 1e-3, made by the serial scenario's level search.",
+      "No published full-machine table: the serial, parallel, optimized and heterogeneous schedules are Qemicore models with their own tile counts, so their totals are not compared; the per-tile law they read is held to Litinski's Table 2 on the surface-code card.",
+      "Gidney, Shutty and Jones (2024), arXiv:2409.17595v1: the four rows of the comparison table (Figure 2) transcribed; the abstract's and conclusion's end-to-end error rates (2e-9 at 1e-3, 4e-11 at 5e-4, a 50x improvement) and the results section's 100 and 10 attempts per kept state reproduced from them; the results section's 4 attempts for d1 = 3 not reproduced (the table's 80% discard gives 5)."
+    ],
+    "deviations": [
+      "Qemicore's recursive serial schedule is intentionally explicit and is not Litinski's optimized parallel factory layout; physical totals must not be compared as if the schedules matched.",
+      "The parallel estimator reports expectation bounds rather than a point makespan or a deadline. Its barrier schedule excludes overlap/routing and has no claim of optimized factory throughput.",
+      "Cultivation's spacetime volume, the quantity the paper's headline comparison is made in, is not reproduced or reported: it is plotted only. The conclusion's '10x cost reduction' from halving the noise is therefore not compared; the attempts ratio (100 to 10) is, and is a different quantity."
+    ]
+  },
+  "reference_deviations": [
+    "No external estimator, Python framework or chemistry engine is used at runtime. No full-machine cross-estimator validation is claimed."
+  ],
+  "claims": [
+    {
+      "field": "validation.benchmark_sets",
+      "statement": "The ideal 15-to-1 probabilities reproduce Litinski's printed exact output error, acceptances and 225-to-1 error.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/tests/published_tables.rs",
+          "literal": "assert_eq!(format!(\"{:.3e}\", ideal.output_error), \"3.501e-11\");"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/tests/published_tables.rs",
+          "literal": "assert_eq!(format!(\"{:.1e}\", second.output_error), \"1.5e-21\");"
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "The parallel estimator requires an explicit factory count and refuses counts outside 1 through 4.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory/parallel.rs",
+          "function": "estimate",
+          "literal": "if !(1..=4).contains(&factories)"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "The output error is conditional on ideal check acceptance.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory.rs",
+          "function": "fifteen_to_one",
+          "literal": "output_error: state[0][1] / acceptance"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Whole-batch retries contribute to expected preparation work.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory.rs",
+          "function": "estimate",
+          "literal": "steps = (15.0 * steps + 11.0) / distilled.acceptance;"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The result's model identifies the scenario as heuristic rather than a hardware guarantee.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory.rs",
+          "function": "model",
+          "literal": "HEURISTIC physical scenario, not a compiled layout or hardware guarantee"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The public parallel entry point dispatches to the independent-retry barrier model.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory.rs",
+          "function": "estimate_parallel",
+          "literal": "parallel::estimate("
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Parallel preparation retains recursive time variance and caps the expected barrier upper bound by total serial work.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory/parallel.rs",
+          "function": "next_profile",
+          "literal": "variance_steps_per_output: variance"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory/parallel.rs",
+          "function": "next_profile",
+          "literal": "(lower + (4. * variance).sqrt()).min(4. * mean)"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "Parallel physical-fault accounting uses the expected-time upper bound for every reserved tile.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory/parallel.rs",
+          "function": "fit",
+          "literal": "let logical_failure = tiles as f64 * cycles.upper * per_cycle;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The serial search visits the scheme's admissible distances and reads the tile error, tile size and step length from the scheme.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory.rs",
+          "function": "fit_distance",
+          "literal": "for distance in distances(code, 0, settings.max_distance)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory.rs",
+          "function": "fit_distance",
+          "literal": "let cycles = all_steps * per_step;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory.rs",
+          "function": "fit_distance",
+          "literal": "code.tile_qubits(distance)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory.rs",
+          "function": "distances",
+          "literal": "code.admissible_distance(distance)"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "No factory module steps distances by two or compares the device against a threshold field of its own; both rules come from the scheme.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-resource/src/factory.rs",
+          "literal": "step_by(2)"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-resource/src/factory/parallel.rs",
+          "literal": "step_by(2)"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-resource/src/factory/optimization/search.rs",
+          "literal": "step_by(2)"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-resource/src/factory/heterogeneous/optimization/search.rs",
+          "literal": "step_by(2)"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-resource/src/factory.rs",
+          "literal": "code.threshold"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-resource/src/factory/parallel.rs",
+          "literal": "code.threshold"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-resource/src/factory/heterogeneous.rs",
+          "literal": "code.threshold"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory/heterogeneous.rs",
+          "function": "estimate",
+          "literal": "r.code.below_threshold(r.device)"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The 15-to-1 block's eleven tiles and fifteen stored outputs per non-leaf level are constants of the factory code, not of the scheme.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory.rs",
+          "function": "fit_distance",
+          "literal": "15 * u64::from(level - 1) + 4"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory/parallel.rs",
+          "function": "fit",
+          "literal": "let factory_tiles = 11 * u64::from(factories);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory/heterogeneous.rs",
+          "function": "lane_resources",
+          "literal": "let tiles = 11 + 15 * u64::from(lane.levels - 1);"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A distance ceiling the scheme does not admit, or one above the search bound, is refused.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/src/factory.rs",
+          "literal": "pub const MAX_DISTANCE: u32 = 255;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory.rs",
+          "function": "validate",
+          "literal": "|| !code.admissible_distance(s.max_distance)"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Cultivation is keyed by the printed noise strengths and refuses every other one, without interpolation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory/cultivation.rs",
+          "function": "estimate",
+          "literal": ".filter(|row| row.noise == p && row.end_to_end_error.is_some())"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory/cultivation.rs",
+          "function": "estimate",
+          "literal": "every other point is a plot"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The refused quantities are stated in every cultivation model line.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory/cultivation.rs",
+          "function": "model",
+          "literal": "REFUSED.join(\"; \")"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Expected attempts per kept state are the reciprocal of the acceptance.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory/cultivation.rs",
+          "function": "estimate",
+          "literal": "let attempts_per_state = 1.0 / (1.0 - discard);"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,316 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "G0W0 quasiparticle energies, closed-shell molecules (research track)",
+    "aliases": [
+      "G0W0",
+      "GW",
+      "one-shot GW",
+      "G0W0@HF",
+      "G0W0@PBE",
+      "quasiparticle energies",
+      "GW ionisation potential"
+    ],
+    "module_path": "qemicore_corr::gw",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "RESEARCH TRACK, not a deliverable. One-shot G0W0 on a converged closed-shell mean-field reference (Hartree-Fock or Kohn-Sham) in a Gaussian basis. Every quantity is built from a three-index factorisation of the Coulomb interaction, (pq|rs) = sum_P B^P_pq B^P_rs, either density fitting over an auxiliary basis (qemicore_ints::df, the RI formulation) or a pivoted Cholesky decomposition of the exact integrals (qemicore_ints::cholesky), transformed to all MOs and kept in core. The quasiparticle energy of orbital n solves E = eps_n + Re Sigma^c_nn(E) + Sigma^x_nn - v^mf_nn, linearised (one Newton step from eps_n, with Z) or iteratively (Newton to qp_tolerance). Sigma^x is the Fock exchange of the reference, either supplied from exact integrals or computed from the factorisation; v^mf is the caller's exchange-correlation potential diagonal (-K for Hartree-Fock). The correlation self-energy is i G0 W0^c with W0 screened by the direct RPA of the reference, by one of two frequency treatments: (exact) the direct-RPA Casida problem solved densely in its symmetric form D^1/2 (D + 4K) D^1/2 F = Omega^2 F, the transition densities w^s_nm = sqrt(2) sum_P B^P_nm T^P_s, and the closed-form pole sum; (analytic continuation) the self-energy on the imaginary axis at eps_F + i omega by Gauss-Legendre quadrature mapped to [0, inf), with (1 - Pi(i nu))^-1 by Cholesky in the auxiliary basis, continued to the real axis by a Thiele-form Pade approximant over a subset of the points chosen by PySCF's rule, evaluated as the standard continued fraction. Frozen core removes the lowest orbitals from the polarisability and the self-energy sum, not from the exchange. Fermi level midway between HOMO and LUMO.",
+    "equations": [
+      {
+        "latex": "E_n = \\varepsilon_n + \\mathrm{Re}\\,\\Sigma^c_{nn}(E_n) + \\Sigma^x_{nn} - v^{mf}_{nn},\\qquad \\Sigma^x_{nn} = -\\sum_i (ni|in)",
+        "cites": "hedin1965"
+      },
+      {
+        "latex": "\\Sigma^c_{nn}(\\omega) = \\sum_s \\Big[\\sum_i \\frac{|w^s_{ni}|^2}{\\omega - \\varepsilon_i + \\Omega_s} + \\sum_a \\frac{|w^s_{na}|^2}{\\omega - \\varepsilon_a - \\Omega_s}\\Big],\\quad w^s_{nm} = \\sqrt2\\sum_{ia}(nm|ia)(X+Y)^s_{ia}",
+        "cites": "vansetten2013"
+      },
+      {
+        "latex": "\\Pi_{PQ}(i\\nu) = -\\sum_{ia} B^P_{ia}B^Q_{ia}\\frac{4\\Delta_{ia}}{\\nu^2+\\Delta_{ia}^2},\\qquad \\Sigma^c_{nn}(z) = -\\frac1\\pi\\int_0^\\infty d\\nu\\sum_m \\big[B_{nm}((1-\\Pi)^{-1}-1)B_{nm}\\big]\\frac{z-\\varepsilon_m}{(z-\\varepsilon_m)^2+\\nu^2}",
+        "cites": "ren2012"
+      },
+      {
+        "latex": "C(z) = \\frac{a_0}{1 + \\frac{a_1(z-z_0)}{1 + \\frac{a_2(z-z_1)}{1+\\cdots}}},\\qquad g_i(z_k) = \\frac{g_{i-1}(z_{i-1}) - g_{i-1}(z_k)}{(z_k - z_{i-1})\\,g_{i-1}(z_k)},\\ a_i = g_i(z_i)",
+        "cites": "vidberg1977"
+      }
+    ],
+    "equation_source": "Implemented from PySCF 2.13.0's pyscf/gw/gw_exact.py (kernel, get_sigma_element, get_sigma_deriv_element: the pole form of the self-energy and its normalisation), pyscf/gw/gw_ac.py (get_rho_response, get_sigma: the imaginary-axis polarisability and self-energy; GWAC defaults) and pyscf/gw/utils/ac_grid.py (_get_scaled_legendre_roots, _get_ac_idx, thiele_ndarray), read and not copied. Their docstrings cite Ren et al. 2012 (eqs. 58 and 62) and Zhu and Chan 2021 (eqs. 24 and 27); the bibliographic records of every cited paper were checked against Crossref on 2026-10-18, and the papers themselves were not read. The symmetric direct-RPA eigenproblem and the X+Y normalisation are the standard Casida reduction, as qemicore_dft::tddft::casida uses."
+  },
+  "citations": [
+    {
+      "key": "hedin1965",
+      "reference": "L. Hedin, \"New Method for Calculating the One-Particle Green's Function with Application to the Electron-Gas Problem\", Phys. Rev. 139, A796 (1965), doi:10.1103/PhysRev.139.A796 (bibliographic record checked 2026-10-18; the paper was not read).",
+      "covers": "The GW approximation to the self-energy and the quasiparticle equation."
+    },
+    {
+      "key": "vansetten2013",
+      "reference": "M. J. van Setten, F. Weigend and F. Evers, \"The GW-Method for Quantum Chemistry Applications: Theory and Implementation\", J. Chem. Theory Comput. 9, 232 (2013), doi:10.1021/ct300648t (bibliographic record checked 2026-10-18; the paper was not read).",
+      "covers": "The fully analytic G0W0 self-energy from the RPA eigenproblem, as PySCF's gw_exact.py implements it."
+    },
+    {
+      "key": "ren2012",
+      "reference": "X. Ren, P. Rinke, V. Blum, J. Wieferink, A. Tkatchenko, A. Sanfilippo, K. Reuter and M. Scheffler, \"Resolution-of-identity approach to Hartree-Fock, hybrid density functionals, RPA, MP2 and GW with numeric atom-centered orbital basis functions\", New J. Phys. 14, 053020 (2012), doi:10.1088/1367-2630/14/5/053020 (bibliographic record checked 2026-10-18; the paper was not read).",
+      "covers": "The RI polarisability and the imaginary-axis self-energy (eqs. 58 and 62 as cited in PySCF's gw_ac.py)."
+    },
+    {
+      "key": "zhu2021",
+      "reference": "T. Zhu and G. K.-L. Chan, \"All-Electron Gaussian-Based G0W0 for Valence and Core Excitation Energies of Periodic Systems\", J. Chem. Theory Comput. 17, 727 (2021), doi:10.1021/acs.jctc.0c00704 (bibliographic record checked 2026-10-18; the paper was not read).",
+      "covers": "The Gaussian-basis analytic-continuation G0W0 that PySCF's gw_ac.py implements, and the periodic extension the design note points to."
+    },
+    {
+      "key": "vidberg1977",
+      "reference": "H. J. Vidberg and J. W. Serene, \"Solving the Eliashberg equations by means of N-point Pade approximants\", J. Low Temp. Phys. 29, 179 (1977), doi:10.1007/BF00655090 (bibliographic record checked 2026-10-18; the paper was not read).",
+      "covers": "The Thiele continued-fraction Pade approximant and its reciprocal-difference coefficients."
+    },
+    {
+      "key": "pyscfgw",
+      "reference": "PySCF 2.13.0, pyscf/gw/gw_exact.py, pyscf/gw/gw_ac.py and pyscf/gw/utils/ac_grid.py (Apache-2.0; read, not copied).",
+      "covers": "The equations as implemented, the analytic-continuation defaults (100 points, x0 = 0.5, cutoff 5, 18 Pade points, step ratio 2/3), the Pade point rule; the fixture of tests/gw.rs runs these modules."
+    },
+    {
+      "key": "hybertsen1987",
+      "reference": "M. S. Hybertsen and S. G. Louie, \"Ab initio static dielectric matrices from the density-functional approach. I. Formulation and application to semiconductors and insulators\", Phys. Rev. B 35, 5585 (1987).",
+      "covers": "The plane-wave dielectric matrix and its head and wings at q -> 0, named in the design note for the periodic G0W0."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "frequency",
+      "summary": "Frequency treatment of the correlation self-energy: Exact (RPA poles, O(N^6), at most EXACT_CEILING = 1200 occupied-virtual pairs) or AnalyticContinuation (imaginary axis and Pade, O(N^4)).",
+      "default": "frequency: Frequency::AnalyticContinuation(Continuation::default()),",
+      "units": "none",
+      "allowed_range": "Exact or AnalyticContinuation with valid Continuation settings.",
+      "effect": "Water/cc-pVDZ-RIFIT: the two agree to 2e-11 Ha at a Hartree-Fock start and to 7e-6 Ha (HOMO) at a PBE start, where the HOMO lies 0.19 Ha from the Fermi level.",
+      "code": {
+        "file": "crates/qemicore-corr/src/gw.rs",
+        "literal": "frequency: Frequency::AnalyticContinuation(Continuation::default()), // scalable path"
+      }
+    },
+    {
+      "name": "quadrature",
+      "summary": "Gauss-Legendre points of the imaginary-frequency integral.",
+      "default": "quadrature: 100,",
+      "units": "count",
+      "allowed_range": "Positive; more than pade_points below fit_cutoff.",
+      "effect": "PySCF's default; the agreement with PySCF in tests/gw.rs is at this value.",
+      "code": {
+        "file": "crates/qemicore-corr/src/gw.rs",
+        "literal": "quadrature: 100,       // PySCF 2.13 GWAC nw"
+      }
+    },
+    {
+      "name": "scale",
+      "summary": "x0 of the map nu = x0 (1 + t)/(1 - t) from Legendre nodes to imaginary frequencies.",
+      "default": "scale: 0.5,",
+      "units": "Hartree",
+      "allowed_range": "Finite and positive.",
+      "effect": "Moves the quadrature nodes and therefore the points the Pade approximant is fitted at.",
+      "code": {
+        "file": "crates/qemicore-corr/src/gw.rs",
+        "literal": "scale: 0.5,            // PySCF _get_scaled_legendre_roots x0"
+      }
+    },
+    {
+      "name": "fit_cutoff",
+      "summary": "Largest imaginary frequency among the points the Pade approximant may use.",
+      "default": "fit_cutoff: 5.0,",
+      "units": "Hartree",
+      "allowed_range": "Finite and positive.",
+      "effect": "Limits the continuation to the low-frequency data that determine the real-axis behaviour near the Fermi level.",
+      "code": {
+        "file": "crates/qemicore-corr/src/gw.rs",
+        "literal": "fit_cutoff: 5.0,       // PySCF GWAC ac_iw_cutoff"
+      }
+    },
+    {
+      "name": "pade_points",
+      "summary": "Points of the Thiele Pade approximant; the refit with two fewer sizes the Numeric budget term.",
+      "default": "pade_points: 18,",
+      "units": "count",
+      "allowed_range": "Even, at least 4, fewer than the evaluation points below fit_cutoff.",
+      "effect": "Water, iterative: the 18- and 16-point continuations differ by 1e-10 Ha (Hartree-Fock start) and 3e-6 Ha (PBE HOMO); linearised, 4e-11 Ha and 5e-8 Ha.",
+      "code": {
+        "file": "crates/qemicore-corr/src/gw.rs",
+        "literal": "pade_points: 18,       // PySCF GWAC ac_pade_npts"
+      }
+    },
+    {
+      "name": "step_ratio",
+      "summary": "Last over first index step of the Pade point selection.",
+      "default": "step_ratio: 2.0 / 3.0,",
+      "units": "dimensionless",
+      "allowed_range": "Finite and positive; a value that repeats an index is refused.",
+      "effect": "Below one, the points crowd toward high frequency less than a uniform selection.",
+      "code": {
+        "file": "crates/qemicore-corr/src/gw.rs",
+        "literal": "step_ratio: 2.0 / 3.0, // PySCF GWAC ac_pade_step_ratio"
+      }
+    },
+    {
+      "name": "orbitals",
+      "summary": "Orbitals that get a quasiparticle energy: Frontier (HOMO and LUMO), All above the frozen core, or Selected.",
+      "default": "orbitals: Orbitals::Frontier,",
+      "units": "none",
+      "allowed_range": "Indices above the frozen core and below the orbital count.",
+      "effect": "Cost is linear in the number of orbitals; the continuation is unreliable for core states.",
+      "code": {
+        "file": "crates/qemicore-corr/src/gw.rs",
+        "literal": "orbitals: Orbitals::Frontier,"
+      }
+    },
+    {
+      "name": "solution",
+      "summary": "Linearised or iterative quasiparticle equation.",
+      "default": "solution: Solution::Iterative,",
+      "units": "none",
+      "allowed_range": "Linearised or Iterative.",
+      "effect": "Water HOMO: 4e-5 Ha apart at a Hartree-Fock start, 3.4e-3 Ha at a PBE start.",
+      "code": {
+        "file": "crates/qemicore-corr/src/gw.rs",
+        "literal": "solution: Solution::Iterative,"
+      }
+    },
+    {
+      "name": "frozen_core",
+      "summary": "Lowest orbitals excluded from the polarisability and the self-energy sum (not from the exchange).",
+      "default": "frozen_core: None,",
+      "units": "count",
+      "allowed_range": "None or fewer than the occupied orbitals; a frozen orbital's quasiparticle is refused.",
+      "effect": "Water, one frozen orbital: HOMO moves by -1e-4 Ha at a Hartree-Fock start.",
+      "code": {
+        "file": "crates/qemicore-corr/src/gw.rs",
+        "literal": "frozen_core: None, // all-electron, as PySCF"
+      }
+    },
+    {
+      "name": "self_consistency",
+      "summary": "Only one-shot G0W0; evGW and qsGW are refused by name.",
+      "default": "self_consistency: SelfConsistency::OneShot,",
+      "units": "none",
+      "allowed_range": "OneShot.",
+      "effect": "Any other level is refused by name before any work is done.",
+      "code": {
+        "file": "crates/qemicore-corr/src/gw.rs",
+        "literal": "self_consistency: SelfConsistency::OneShot,"
+      }
+    },
+    {
+      "name": "qp_tolerance",
+      "summary": "Newton step at which the iterative quasiparticle equation stops.",
+      "default": "qp_tolerance: 1e-10,",
+      "units": "Hartree",
+      "allowed_range": "Finite and positive.",
+      "effect": "Added to the Numeric budget term of an iterative solution.",
+      "code": {
+        "file": "crates/qemicore-corr/src/gw.rs",
+        "literal": "qp_tolerance: 1e-10,"
+      }
+    },
+    {
+      "name": "qp_max_iterations",
+      "summary": "Newton steps allowed before the iterative solution is refused as not converged.",
+      "default": "qp_max_iterations: 100,",
+      "units": "count",
+      "allowed_range": "Positive.",
+      "effect": "Water valence states converge in a handful of steps.",
+      "code": {
+        "file": "crates/qemicore-corr/src/gw.rs",
+        "literal": "qp_max_iterations: 100,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units; energies in Hartree. The ionisation potential and electron affinity are -E_HOMO and -E_LUMO.",
+    "signs": "Sigma^c and its derivative are real parts on the real axis; Z = 1/(1 - dRe Sigma^c/domega). Sigma^x_nn = -sum_i (ni|in) is negative.",
+    "orbital_phase_and_ordering": "Zero-based MO indices in the order of the reference's coefficient columns, occupied block first; results are invariant to orbital phases.",
+    "normalization": "The interaction vectors carry the Coulomb metric (symmetric fit or Cholesky), so (pq|rs) = sum_P B^P_pq B^P_rs; RPA vectors satisfy (X+Y)^T (X-Y) = 1, and the sqrt(2) of the closed-shell spin sum is in w.",
+    "frozen_core": "Optional and off by default: frozen orbitals leave the polarisability and the self-energy sum but still exchange; their own quasiparticles are refused."
+  },
+  "error_term": {
+    "budget_terms": [
+      "Method",
+      "Numeric",
+      "Factorization"
+    ],
+    "estimation": "Per quasiparticle, all heuristic, none calibrated. Method: half the quasiparticle shift |E - eps| (starting-point dependence and missing vertex); on water the G0W0@HF and G0W0@PBE HOMOs differ by 36 mHa, covered at the PBE start (shift 0.19 Ha) and not at the Hartree-Fock start (shift 0.046 Ha). Numeric (analytic continuation only): the change of the quasiparticle energy E when the quasiparticle equation is solved again (linearised or iterated as the first) on the Pade approximant refitted with two fewer points, plus the quasiparticle tolerance; comparing the two approximants' self-energies at E instead would, for a linearised solution whose Sigma^c is taken at eps, add the self-energy slope times the shift (water/cc-pVDZ-RIFIT at a PBE start, linearised: 2.1e-2 Ha for the HOMO and 4.2e-3 Ha for the LUMO, against 5.4e-8 and 2.6e-10 Ha for the quasiparticle-energy difference). Factorization: RI_ERROR = 1e-4 Ha per level for a fitted interaction (the cc-pVDZ-RIFIT error on water is 1.4-3.7e-5 Ha), or 10 x the Cholesky threshold. Orbital-basis incompleteness is not budgeted."
+  },
+  "validity": {
+    "domain": [
+      "Closed-shell molecules with a converged canonical Hartree-Fock or Kohn-Sham reference and a positive HOMO-LUMO gap.",
+      "Valence quasiparticles with the analytic continuation; any orbital with the exact treatment.",
+      "Small molecules: the MO three-index tensor is held whole and the exact treatment diagonalises an ov x ov matrix."
+    ],
+    "limitations": [
+      "Research track: not wired into jobs or reports by this module.",
+      "One-shot G0W0 only: no evGW, qsGW or vertex corrections; diagonal self-energy only; no contour deformation, spectral function or Galitskii-Migdal energy.",
+      "The analytic continuation is an extrapolation and is unreliable for core states.",
+      "No periodic (plane-wave) G0W0; the module documentation lists what qemicore-pw would have to provide."
+    ],
+    "failure_modes": [
+      "QError::Unsupported for an open-shell reference, evGW/qsGW, and the exact treatment above 1200 occupied-virtual pairs; QError::InvalidInput for inconsistent reference arrays, a virtual level at or below an occupied one, a frozen core that leaves no occupied orbital, a frozen or out-of-range orbital, and invalid continuation settings; QError::Numeric for an iterative quasiparticle equation that does not converge (a nearby pole) or a Pade fit that divides by zero; memory and cancellation errors propagate."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Exact: O(o^2 v^2 N_aux) to form the RPA matrix and O((ov)^3) to diagonalise it, O(N_orb N_aux ov) per orbital for the residues. Analytic continuation: per imaginary frequency O(N_aux^2 ov + N_aux^3) and O(N_aux^2 N_orb) per orbital.",
+    "formal_memory": "8 N_aux N_orb^2 bytes for the MO tensor; 8 (ov)^2 bytes for the exact treatment.",
+    "measured": [
+      "Debug build, 2026-10-18, water/cc-pVDZ (24 functions, 84 RIFIT or 273 Cholesky vectors at 1e-10): each G0W0 run under a second; the PBE test including a fine-grid SCF 22 s."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/tests/gw.rs: hartree_fock_start_matches_pyscf_exact_and_continuation compares water/cc-pVDZ G0W0@HF HOMO and LUMO with PySCF 2.13 (fixtures/GW.md): exact treatment over a 1e-10 Cholesky decomposition against gw_exact, iterative and linearised, to 1e-8 (measured 2e-9), the lowest RPA excitation to 1e-7; analytic continuation over cc-pVDZ-RIFIT against gw_ac, iterative, linearised and with one frozen orbital, to 1e-8 (measured 2e-9).",
+      "pbe_start_matches_pyscf_to_the_reference_agreement: G0W0@PBE (fine grid against PySCF grid level 9, KS levels agree to 1.5e-7): exact iterative and linearised and analytic continuation to 2e-7 (measured 4-5e-8); the IP of 11.17 eV is in the 10-13 eV window; the HOMO's method term exceeds the measured HF/PBE starting-point spread.",
+      "continuation_agrees_with_the_exact_self_energy_on_the_same_fit: the two treatments over one fit within 1e-4 (measured 2e-11 HF, 7e-6 PBE); the fit error against the Cholesky interaction below RI_ERROR.",
+      "the_linearised_continuation_spread_is_a_quasiparticle_energy_difference: the linearised Numeric term equals, bitwise, the difference of the quasiparticle energies solved on the 18- and 16-point approximants rebuilt from the public parts, and it stays below 1e-8 Ha when the mean-field potential is shifted by 0.2 Ha, while the self-energy difference at E grows from 2.3e-3 to 7.8e-3 Ha (HOMO, Hartree-Fock start).",
+      "exchange_from_the_interaction_is_the_exact_exchange, every_orbital_with_the_exact_self_energy, refusals, the_continuation_does_not_depend_on_the_thread_count (bitwise, 1 and 3 threads)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set (GW100 or similar): a research result on water only."
+    },
+    "deviations": [
+      "Against PySCF: exact 1.5-2e-9 Ha (HF start), 3-5e-8 Ha (PBE start, the KS reference difference); analytic continuation 1.6-2e-9 Ha (HF start), 3-4e-8 Ha against PySCF's coefficients evaluated as the standard continued fraction (PBE start)."
+    ]
+  },
+  "reference_deviations": [
+    "PySCF's pade_thiele_ndarray applies the last continued-fraction level twice; this module evaluates the standard Thiele fraction, which interpolates every fitted point. At a Hartree-Fock start the two agree to 1e-11 Ha; at a PBE start the water HOMO differs by 1.42e-5 Ha (fixture field ac_iter_standard_thiele isolates it).",
+    "PySCF's gw_exact computes the RPA by Davidson and supports neither density fitting nor frozen core; here the RPA is diagonalised densely and both are available. The fixture hands PySCF a dense dRPA solution so the comparison does not depend on a Davidson tolerance.",
+    "PySCF's GWAC computes the exchange self-energy from exact integrals by default (vhf_df = False); this module takes it from the caller (Reference::exchange) or from the factorisation."
+  ],
+  "claims": [
+    {
+      "field": "validity.limitations",
+      "statement": "Open shells and self-consistency beyond G0W0 are refused by name.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/gw.rs",
+          "function": "check_scope",
+          "literal": "what: \"open-shell G0W0\".into(),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/gw.rs",
+          "function": "check_scope",
+          "literal": "SelfConsistency::Quasiparticle => \"quasiparticle-self-consistent GW (qsGW)\","
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The continued fraction is evaluated in its standard form, tail level applied once.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/gw/ac.rs",
+          "function": "evaluate",
+          "literal": "for k in (1..n - 1).rev() {"
+        }
+      ]
+    }
+  ]
+}

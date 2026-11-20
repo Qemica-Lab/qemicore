@@ -1,0 +1,218 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Formatted checkpoint (fchk) export, s and p shells",
+    "aliases": [
+      "fchk",
+      "formatted checkpoint file",
+      "Gaussian checkpoint export"
+    ],
+    "module_path": "qemicore_interop::fchk",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Writes a neutral wavefunction record as fixed-width text: two header lines, then named scalar and array entries in the Fortran layouts the format uses - atom and electron counts, atomic numbers, nuclear charges, coordinates, the basis as shell types, primitive counts, shell-to-atom map, exponents, contraction coefficients and shell centres, the total energy, and orbital energies and coefficients per spin. Everything is validated before the first byte is written: shapes, finiteness, electron counts, and that each value fits the format's two-digit exponent. Shells of angular momentum two or more are refused, because the function order and Cartesian normalisation the format fixes for them were not verified against this workspace's conventions. Shells run from s to f, Cartesian or pure; within a shell the functions are in the format's order, and two helpers carry a basis and orbitals of this workspace into it: shell_from_native divides each native coefficient by its primitive's norm, and function_map gives for each function of the file the native function it is and a sign, read for a pure function off the native Cartesian-to-pure matrix so that the monomial the function's name leads with has a positive coefficient.",
+    "equations": [
+      {
+        "latex": "\\psi_i(\\mathbf r) = \\sum_\\mu C_{\\mu i}\\,\\chi_\\mu(\\mathbf r), \\qquad \\texttt{MO coefficients}[\\,i\\,n + \\mu\\,] = C_{\\mu i}",
+        "cites": "szabo1996"
+      }
+    ],
+    "equation_source": "The orbital expansion is the textbook one; what the card adds is the storage order of the coefficient section, orbital by orbital. The file layout - the two header lines, the scalar and array layouts, the entry names, the shell-type codes 0=s, 1=p, -1=sp, 2=6d, -2=5d, 3=10f, -3=7f, and the order of the functions within a shell - was compared on 2026-10-14 with 'Interfacing to Gaussian 16' (gaussian.com/interfacing), section 'Structure of the Formatted Checkpoint File', and agrees with it. That section does not state how the individual Cartesian components or the pure functions are normalised; this writer takes each to be normalised to one."
+  },
+  "citations": [
+    {
+      "key": "szabo1996",
+      "reference": "A. Szabo and N. S. Ostlund, \"Modern Quantum Chemistry: Introduction to Advanced Electronic Structure Theory\" (Dover, 1996).",
+      "covers": "The expansion of molecular orbitals in basis functions, and the minimal-basis H2 orbitals the golden-file test writes."
+    },
+    {
+      "key": "frisch2016",
+      "reference": "M. J. Frisch et al., Gaussian 16 (Gaussian, Inc., Wallingford CT, 2016): the program whose input and output layouts are read; a program citation, not a paper.",
+      "covers": "The program whose formatted checkpoint layout is written. The format's description that was read is the program's online reference, 'Interfacing to Gaussian 16', section 'Structure of the Formatted Checkpoint File', on 2026-10-14."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_BASIS_FUNCTIONS",
+      "summary": "Most basis functions a file may hold; the MO coefficients are a dense n x n block of sixteen-byte fields.",
+      "default": "2048",
+      "units": "basis functions",
+      "allowed_range": "a compile-time constant",
+      "effect": "Doubling it quadruples the largest file, 64 MiB of text per spin block at the ceiling.",
+      "code": {
+        "file": "crates/qemicore-interop/src/fchk.rs",
+        "literal": "pub const MAX_BASIS_FUNCTIONS: usize = 2048;"
+      }
+    },
+    {
+      "name": "MIN_MAGNITUDE",
+      "summary": "Smallest non-zero magnitude written; below it Fortran's 1PE16.8 switches to a three-digit exponent without the E, which other readers do not parse.",
+      "default": "1e-99",
+      "units": "the unit of the value",
+      "allowed_range": "fixed by the format",
+      "effect": "Not adjustable: it is the format's two-digit exponent. A smaller value is refused, not rounded to zero.",
+      "code": {
+        "file": "crates/qemicore-interop/src/fchk.rs",
+        "literal": "pub const MIN_MAGNITUDE: f64 = 1e-99;"
+      }
+    },
+    {
+      "name": "MAX_MAGNITUDE",
+      "summary": "Largest magnitude written, for the same reason.",
+      "default": "9.99e99",
+      "units": "the unit of the value",
+      "allowed_range": "fixed by the format",
+      "effect": "Not adjustable; a larger value is refused.",
+      "code": {
+        "file": "crates/qemicore-interop/src/fchk.rs",
+        "literal": "pub const MAX_MAGNITUDE: f64 = 9.99e99;"
+      }
+    },
+    {
+      "name": "MAX_ANGULAR_MOMENTUM",
+      "summary": "Highest angular momentum of a shell. The format's description gives shell types and a function order through f, and nothing beyond.",
+      "default": "3",
+      "units": "angular momentum quantum number",
+      "allowed_range": "a compile-time constant",
+      "effect": "A shell above it is refused by name; raising it would need a function order the description does not give.",
+      "code": {
+        "file": "crates/qemicore-interop/src/fchk.rs",
+        "literal": "pub const MAX_ANGULAR_MOMENTUM: u32 = 3;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Bohr for coordinates and shell centres, hartree for energies, bohr^-2 for exponents: the format's units, taken from the caller as such and not converted.",
+    "signs": "Values are written with their sign as given. Atoms are counted from one in the shell-to-atom map and from zero in the input structure.",
+    "orbital_phase_and_ordering": "Shells in the caller's order. Within a shell, Gaussian's order: X, Y, Z; XX, YY, ZZ, XY, XZ, YZ; XXX, YYY, ZZZ, XYY, XXY, XXZ, XZZ, YZZ, YYZ, XYZ for Cartesian shells, and m = 0, +1, -1, +2, -2 (, +3, -3) for pure ones (3ZZ-RR, XZ, YZ, XX-YY, XY; ZZZ-ZRR, XZZ-XRR, YZZ-YRR, XXZ-YYZ, XYZ, XXX-XYY, XXY-YYY). This workspace orders Cartesian components by decreasing power of x then y, and pure ones by ascending m; function_map is the permutation between the two. A pure function of the file has a positive coefficient on the monomial its name leads with; the sign relative to the native function is read off qemicore_basis::ordering::cart_to_pure. MO coefficients are stored orbital by orbital.",
+    "normalization": "Contraction coefficients are those of normalised primitives, as the format's description says and as basis-set libraries tabulate them; shell_from_native obtains them from native coefficients by dividing out the primitive norm (2a/pi)^(3/4) sqrt((4a)^l/(2l-1)!!). Every basis function, each Cartesian component and each pure function, is taken to be normalised to one, which the description does not state and which was not verified against a file written by Gaussian.",
+    "frozen_core": "Not applicable. Nothing is frozen or correlated here; the module moves text into structures and back."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Writing a file computes nothing. The format itself rounds arrays to nine significant digits, which is a property of the interchange and is stated, not an error this module estimates.",
+    "estimation": "Nothing is estimated. A value the format cannot carry in a two-digit exponent is refused; everything else is rounded to the format's nine or sixteen digits by the standard library's correctly rounded formatting."
+  },
+  "validity": {
+    "domain": [
+      "Wavefunctions in basis sets of s and p shells only (minimal and split-valence sets without polarisation), restricted or unrestricted, going to a tool that reads fchk and builds the density from the orbitals.",
+      "A structure and an energy with no basis at all."
+    ],
+    "limitations": [
+      "Shells of g and above are refused: the format's description gives no shell type and no function order beyond f. Combined sp shells are not written.",
+      "The normalisation of d and f functions is an assumption the format's description does not settle: each function is taken as normalised to one. A reader that assumes Cartesian d functions share the norm of XX would read the XY, XZ and YZ coefficients as scaled by sqrt(3).",
+      "No total SCF density, no gradients, Hessians or multipoles, and no `Pure/Cartesian d shells` entries, whose values the description shows without defining.",
+      "Read by no fchk consumer: the tests check the columns against the description and rebuild the basis from the written text, not that a visualiser or unfchk accepts the file.",
+      "Not wired to any calculation: nothing in the workspace fills FchkData. shell_from_native and function_map are what a caller holding a BasisSet and orbital coefficients needs; calling them is the job layer's.",
+      "Molden and cube export live in qemicore_props and are not re-exported here."
+    ],
+    "failure_modes": [
+      "A shell with l >= 2: QError::Unsupported naming the shell.",
+      "Inconsistent shapes, a non-finite value, an impossible charge and multiplicity, a header field too long: QError::InvalidInput naming the field.",
+      "A coefficient of magnitude below 1e-99: refused, since the format would need a three-digit exponent; the caller zeroes it knowingly or not at all.",
+      "A caller that supplies coefficients over unnormalised functions gets a well-formed file describing a different wavefunction; nothing here can detect that."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n^2) in the number of basis functions, for the coefficient block.",
+    "formal_memory": "The output text, about 17 bytes per real; checked against the context's budget before writing.",
+    "measured": {
+      "not_yet": "Never timed. The cost is one pass over the text, and nothing in a calculation waits on it; a measurement would be made if a multi-gigabyte input ever made it matter, which the source-size ceiling currently rules out."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-interop/tests/fchk.rs: the_file_is_the_fixed_width_layout_line_for_line, an H2/STO-3G file compared line for line with expectations built from column positions (type letter in column 44, integers ending in column 61, reals in 16-character fields), a statement of the layout independent of the writer's format strings.",
+      "crates/qemicore-interop/tests/fchk.rs: a_larger_file_reads_back_with_every_count_and_value_in_place, an unrestricted seven-function file read back by a fixed-column reader written in the test: every count, the shell map, the shell centres, and every coefficient to nine digits in the orbital-by-orbital order.",
+      "crates/qemicore-interop/tests/fchk.rs: what_the_format_or_this_writer_cannot_hold_is_refused, 25 refusals each with the field it must name, including a d shell and out-of-range magnitudes.",
+      "crates/qemicore-interop/tests/fchk.rs: a_file_without_a_basis_holds_the_structure_and_the_energy and the_ceiling_and_the_context_are_honoured.",
+      "crates/qemicore-interop/src/fchk.rs: reals_are_written_as_fortran_writes_them, the two real formats on values worked by hand, including a rounding that carries into the exponent.",
+      "crates/qemicore-interop/tests/fchk.rs: the_function_order_of_each_shell_is_the_formats, the permutation of each shell type written out by hand from the two orders.",
+      "crates/qemicore-interop/tests/fchk.rs: a_native_shell_becomes_coefficients_of_normalised_primitives, a single primitive of each angular momentum gives coefficient one and the hydrogen STO-3G contraction comes back as tabulated.",
+      "crates/qemicore-interop/tests/fchk.rs: a_written_file_describes_the_native_basis_and_orthonormal_orbitals, six shells of every kind on three centres: the overlap matrix rebuilt from the text of the written file, with polynomials typed by hand in the format's order, equals the native overlap matrix carried through function_map to 1e-7, and the written orbitals are orthonormal in it. The two sides share only a one-dimensional Gaussian integral written in the test."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for a file format. The validation that would take its place is a corpus of files written by the other programs, and none is checked in: nothing here was run against a real third-party file."
+    },
+    "deviations": {
+      "not_yet": "No file written here has been opened by Gaussian's utilities, Multiwfn, cclib or any other fchk reader, and no file written by Gaussian was compared with."
+    }
+  },
+  "reference_deviations": [
+    "A real fchk carries many more entries than are written here; a reader that requires one of them will not accept this file.",
+    "Not validated against the program whose format this is: the layout and the function order were compared with the format's published description, and the normalisation of d and f functions with nothing.",
+    "Before 2026-10-14 this module stopped at p shells because the function order had not been verified. The description gives it, and the layout written from memory needed no change."
+  ],
+  "claims": [
+    {
+      "field": "validity.limitations",
+      "statement": "A shell above f is refused by name, and the functions of a shell are taken in the format's order through a map from the native one.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/fchk.rs",
+          "function": "check_shells",
+          "literal": "if shell.angular_momentum > MAX_ANGULAR_MOMENTUM {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/fchk.rs",
+          "function": "function_map",
+          "literal": "map.sign.push(weight.signum());"
+        }
+      ]
+    },
+    {
+      "field": "parameters.MIN_MAGNITUDE",
+      "statement": "A non-zero value outside the two-digit-exponent range is refused, not written.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/fchk.rs",
+          "function": "real",
+          "literal": "magnitude != 0.0 && !(MIN_MAGNITUDE..=MAX_MAGNITUDE).contains(&magnitude)"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "Atoms are counted from one in the shell-to-atom map.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/fchk.rs",
+          "function": "basis_section",
+          "literal": "shells.iter().map(|s| s.atom + 1).collect();"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The total SCF density is not among the entries written.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-interop/src/fchk.rs",
+          "literal": "\"Total SCF Density\""
+        }
+      ]
+    },
+    {
+      "field": "parameters.MAX_BASIS_FUNCTIONS",
+      "statement": "The basis-function ceiling is enforced before anything is written.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/fchk.rs",
+          "function": "check_shells",
+          "literal": "if functions > MAX_BASIS_FUNCTIONS {"
+        }
+      ]
+    }
+  ]
+}

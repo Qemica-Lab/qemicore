@@ -1,0 +1,160 @@
+{
+ "schema": "qemicore.method-card/1",
+ "identity": {
+  "name": "Exchangeability tests of a learned rung's query",
+  "aliases": [
+   "covariate-shift test",
+   "conformal p-value of a query",
+   "nearest held-out neighbour test"
+  ],
+  "module_path": "qemicore_uq::learned::exchange",
+  "entry_points": [
+   "run()"
+  ],
+  "version_introduced": "0.1.0",
+  "phase": 2
+ },
+ "theory": {
+  "algorithm": "The rung's interval covers configurations exchangeable with its held-out records. Two conformal p-values test that premise against covariate shift at every query and are reported with every decision. The first reads the existing envelope as a rank test: with v the share of prior variance the training set leaves unexplained, p = (1 + #{held-out v_i >= v_q})/(n + 1), and the envelope drops a query exactly when p <= m/(n + 1), m the number of held-out values at or above its threshold, a level at most one less the keep probability. It needs only what every rung file stores. The second uses the held-out descriptors, which a rung stores when trained with them: in the bag of the n held-out descriptors and the query each member is scored by its Euclidean distance to its nearest other member, a symmetric function of the bag, and p is the share of members, the query included, scoring at least the query's score. Adding the query can only shorten a held-out member's distance, so the scores are the stored within-set distances updated in O(n d). A p-value at most the level, one less the keep probability by default, drops the query through Decision::ruling with a not-exchangeable reason; a level no p-value of n + 1 members can reach is refused, and the condition that it can reach it is the condition the envelope's own order statistic exists. A stored reference is bound to its calibration: at each stored descriptor the fit must give that held-out sample's envelope statistic and deviation bit for bit.",
+  "equations": [
+   {
+    "latex": "p_{\\mathrm{env}}=\\frac{1+\\#\\{i: v_i\\ge v_q\\}}{n+1},\\qquad v_q\\le\\tau\\iff p_{\\mathrm{env}}>\\frac{\\#\\{i:v_i\\ge\\tau\\}}{n+1}",
+    "cites": "qemicore_learned_forces_derivation"
+   },
+   {
+    "latex": "\\alpha(z)=\\min_{z'\\in B\\setminus\\{z\\}}\\lVert z-z'\\rVert,\\quad p_{\\mathrm{nn}}=\\frac{\\#\\{z\\in B:\\alpha(z)\\ge\\alpha(q)\\}}{n+1},\\quad \\Pr\\{p\\le t\\}\\le t",
+    "cites": "vovk2005algorithmic"
+   }
+  ],
+  "equation_source": "Conformal p-values from a bag-symmetric nonconformity score and their validity under exchangeability are from Vovk, Gammerman and Shafer (2005) and the tutorial of Shafer and Vovk (2008), which uses nearest-neighbour scores as examples. The identity between the envelope and its rank test, the incremental update of the bag scores and the binding of the stored descriptors are this module's and are derived in its documentation."
+ },
+ "citations": [
+  {
+   "key": "vovk2005algorithmic",
+   "reference": "V. Vovk, A. Gammerman and G. Shafer, Algorithmic Learning in a Random World, Springer, New York (2005).",
+   "covers": "Full conformal prediction: p-values computed in the bag that contains the new example, and their validity under exchangeability."
+  },
+  {
+   "key": "shafer2008conformal",
+   "reference": "G. Shafer and V. Vovk, A Tutorial on Conformal Prediction, Journal of Machine Learning Research 9(12), 371-421 (2008), https://www.jmlr.org/papers/v9/shafer08a.html.",
+   "covers": "Conformal p-values from a nonconformity score symmetric in a bag of examples, their validity (Pr{p <= t} <= t) under exchangeability, and nearest-neighbour nonconformity measures."
+  },
+  {
+   "key": "qemicore_learned_forces_derivation",
+   "reference": "Qemicore native derivation, module documentation of crates/qemicore-uq/src/learned/forces.rs, exchange.rs and invariants.rs, 2026-10-15.",
+   "covers": "The nuclear gradient of a reported correction through the descriptor Jacobian, the force interval as a split-conformal radius on per-configuration gradient-error norms, the envelope read as a conformal rank test, the nearest-neighbour bag score and its incremental update, and the pair-power-mean descriptor with its Jacobian."
+  }
+ ],
+ "parameters": [
+  {
+   "name": "MAX_REFERENCE",
+   "summary": "Most held-out descriptors a reference holds.",
+   "default": "4096",
+   "units": "descriptors",
+   "allowed_range": "2 to 4096, and at least ceil(1/level) - 1.",
+   "effect": "Building a reference compares every pair; a larger held-out set is refused rather than subsampled.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/exchange.rs",
+    "literal": "pub const MAX_REFERENCE: usize = 4096;"
+   }
+  }
+ ],
+ "conventions": {
+  "units": "Distances in descriptor units; p-values and levels are probabilities.",
+  "signs": "Larger scores are less conforming; ties count against the query.",
+  "orbital_phase_and_ordering": "No orbitals. Stored descriptors follow the calibration's held-out order.",
+  "normalization": "None: the plain Euclidean distance of the features as supplied.",
+  "frozen_core": "Not applicable: no electrons enter, only descriptors."
+ },
+ "error_term": {
+  "budget_terms": [],
+  "no_budget_term": "A test outcome is not an error estimate; it decides whether the rung's interval is offered at all, and its p-values are recorded among the reasons of the term the interval contributes.",
+  "estimation": "None: a test outcome gates the interval and estimates no error."
+ },
+ "validity": {
+  "domain": [
+   "A rung with at least as many held-out records as the level needs (19 at 0.05) and at most 4096 stored held-out descriptors for the second test; any rung for the first."
+  ],
+  "limitations": [
+   "A pass is not a proof: a query that passes was not distinguished from the held-out records by these statistics. A shift in the correction at an unchanged descriptor, another engine build or another level of theory, is invisible to any test of the descriptor.",
+   "The two tests together wrongly drop an exchangeable query with probability at most twice the level by the union bound, so the probability that it passes and is covered is at least c - 2(1 - q).",
+   "Rungs written before the reference existed, among them the committed H2 fixture, report the first test only.",
+   "Decision::verdict does not apply the second test; a caller must act on Decision::ruling, and the workflow does not yet."
+  ],
+  "failure_modes": [
+   "A level outside (0, 1) or unreachable with n + 1 members, fewer than two descriptors, ragged or non-finite descriptors, a query of the wrong length, a stored reference that is not its calibration's: InvalidInput. Past MAX_REFERENCE descriptors or MAX_FEATURES features: Unsupported. Memory admission and cancellation through the context."
+  ]
+ },
+ "scaling": {
+  "formal_time": "O(n^2 d) to build a reference of n descriptors of length d; O(n d) per query.",
+  "formal_memory": "O(n d) stored descriptors and O(n) nearest distances.",
+  "measured": {
+   "not_yet": "No timing is claimed; the largest reference run holds 40 descriptors."
+  }
+ },
+ "validation": {
+  "tests": [
+   "crates/qemicore-uq/tests/learned_exchange.rs: the nearest-neighbour p-value super-uniform at every level k/20 over 4000 exchangeable bags of 19 (rejection rate 0.055 at 0.05, within four standard errors) and rejecting 100% of shifted queries; a hand-counted bag; the envelope's p-value counted independently from the stored statistics and equal to the reported one, the envelope drop equal to p <= m/(n+1) with m/(n+1) <= 1 - keep, over 400 queries; a rung calibrated on 2.2 to 3.0 Bohr whose envelope keeps 193 of 200 queries at 1.45 to 2.0, where its interval covers only 137, all 193 dropped as not exchangeable, while 193 of 200 queries inside 2.2 to 3.0 are used; a moved or truncated stored descriptor refused; refusals, the ceiling and cancellation.",
+   "crates/qemicore-uq/tests/learned_forces.rs and learned_engine.rs: the descriptor-space p-value reported on every decision of a rung trained with it."
+  ],
+  "benchmark_sets": {
+   "not_yet": "Not run on a published dataset shift benchmark."
+  },
+  "deviations": {
+   "not_yet": "Not compared with another conformal implementation."
+  }
+ },
+ "reference_deviations": [
+  "PySCF, ORCA and Gaussian ship no learned correction with an exchangeability test; there is no reference behaviour to deviate from. Original native Rust with no added dependency."
+ ],
+ "claims": [
+  {
+   "field": "theory.algorithm",
+   "statement": "The query counts itself in the nearest-neighbour p-value.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/exchange.rs",
+     "function": "test",
+     "literal": "let mut at_least = 1_usize;"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "A held-out member's score is updated by the query, never recomputed from scratch.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/exchange.rs",
+     "function": "test",
+     "literal": "if own.min(*to_query) >= closest {"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "A level no p-value can reach is refused.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/exchange.rs",
+     "function": "prepare",
+     "literal": "if ratio(1, n + 1) > level {"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "A stored reference must reproduce its calibration's statistics bit for bit.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/exchange.rs",
+     "function": "bind",
+     "literal": "if prediction.variance_fraction.to_bits() != sample.statistic.to_bits()"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,159 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Targets in the answer's units resolved to an energy tolerance",
+    "aliases": [
+      "inverse accuracy contract",
+      "answer-unit target",
+      "which term must shrink"
+    ],
+    "module_path": "qemicore_opt::answers::target",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A target string is parsed in the grammar of the accuracy contract's energy targets, extended with pKa units, volts and millivolts, and the form 'factor of N in k' or 'in K' with an optional temperature. Each relation of this layer maps its governing free-energy difference to its answer in closed form, so the target is inverted exactly to a tolerance in Hartree: k_B T ln f for a factor f on a rate or equilibrium constant, x k_B T ln 10 for x pKa units, n V electronvolts for V volts. The tolerance is compared with the half-width of a linearly propagated budget of that free energy. For an unmet target each source is given the reach it alone would have to shrink to with the others unchanged, found by bisection on the budget's own composition rule, or the half-width that would remain were it removed when that is still too wide; the uniform factor for all sources together is tolerance over achieved. An incomplete budget never meets a target. For a linear answer stated against a reference, a potential against an electrode or a pKa against a reference acid, the assess entry compares the target with the answer on the free-energy scale and in its orientation, so the reference's literature range (the absolute SHE potential's 4.28 to 4.44 V) counts in the verdict and is named as the dominant source when it is.",
+    "equations": [
+      {
+        "latex": "\\delta(\\Delta G)=k_BT\\ln f\\ \\ (k,\\ K),\\qquad \\delta(\\Delta G)=x\\,k_BT\\ln 10\\ \\ (\\mathrm{p}K_a),\\qquad \\delta(\\Delta G)=n\\,e\\,\\delta E\\ \\ (E^\\circ)",
+        "cites": "qemicore_answers_derivation_target"
+      }
+    ],
+    "equation_source": "Direct inversion of the relations defined in the sibling modules, as the accuracy contract requires; written out in the module documentation."
+  },
+  "citations": [
+    {
+      "key": "qemicore_answers_derivation_target",
+      "reference": "Qemicore native derivation, module documentation of crates/qemicore-opt/src/answers/target.rs, 2026-10-14.",
+      "covers": "Exact inversion of the rate, equilibrium, pKa and potential relations, the target grammar, and the per-source shrink requirement on the budget's own composition rule."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "SHRINK_BISECTIONS",
+      "summary": "Bisections locating the factor a single source must shrink by.",
+      "default": "200",
+      "units": "integer",
+      "allowed_range": "Fixed; the loop stops earlier once the bracket cannot be halved in double precision.",
+      "effect": "Resolves the required reach to the last representable bit under any composition rule.",
+      "code": {
+        "file": "crates/qemicore-opt/src/answers/target.rs",
+        "literal": "const SHRINK_BISECTIONS: usize = 200;"
+      }
+    },
+    {
+      "name": "CONDITION_TOLERANCE",
+      "summary": "Relative agreement required between a temperature named in a target and the relation's.",
+      "default": "1e-9",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "'k(298 K)' against a rate computed at 298.15 K is refused rather than assumed to mean the same rate.",
+      "code": {
+        "file": "crates/qemicore-opt/src/answers.rs",
+        "literal": "pub const CONDITION_TOLERANCE: f64 = 1e-9;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Tolerances and budgets in Hartree. Target strings accept kcal/mol, kJ/mol, eV, mHa, Ha, pKa units, V, mV and dimensionless factors; temperatures in Kelvin.",
+    "signs": "Every target is two-sided; a leading plus-or-minus sign is accepted and ignored. A factor target must exceed one.",
+    "orbital_phase_and_ordering": "No orbitals. Species and error sources keep the order they were supplied in; the dominant-term report is sorted by fraction, largest first.",
+    "normalization": "A target is met when the larger side of the budget's interval does not exceed the tolerance.",
+    "frozen_core": "Not applicable: no electronic structure is evaluated; energies arrive as plain data."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Assessment creates no error term: it compares a tolerance with a budget assembled elsewhere and names the source to improve.",
+    "estimation": "The verdict carries the budget's weakest confidence basis; a target met on a heuristic budget is a heuristic verdict."
+  },
+  "validity": {
+    "domain": [
+      "A parsed target, a relation with a positive temperature or electron count, and a linear-route budget of the governing free-energy difference in Hartree (or the energy equivalent of a linear answer)."
+    ],
+    "limitations": [
+      "A temperature named in the target must equal the relation's; the common shorthand 298 K for 298.15 K is refused, not interpreted.",
+      "Percent targets, targets on Arrhenius parameters, on populations or on spectra are not parsed.",
+      "The per-source requirement holds every other source fixed; it does not allocate effort across sources by cost, which is the contract's job.",
+      "For a rate, the tolerance is on whatever governing energy the caller passes: the free-energy barrier with the transmission coefficient held fixed, or the effective barrier of qemicore_opt::answers::transmission with it carried.",
+      "run compares exactly the budget it is handed; only assess adds a linear answer's reference terms, so a caller that passes a potential's free energy to run still leaves the electrode out."
+    ],
+    "failure_modes": [
+      "An unreadable number or unit, a non-positive tolerance, a factor not above one, a target not in the relation's units, a temperature mismatch, a budget that is not a linearly propagated energy and cancellation return errors; an incomplete budget is reported as not met rather than as an error."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(sources^2 x 200) composition evaluations for an unmet target.",
+    "formal_memory": "O(sources).",
+    "measured": {
+      "not_yet": "No production timing is claimed; every call is arithmetic on a handful of records."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/tests/answers_target.rs: each target against its tolerance in kcal/mol from SI constants; the resolved tolerance carried forward through the exponential landing on the target factor; the per-source requirement against closed forms under the linear, quadrature and worst-case rules; a transition-state-theory rate that misses 'factor of 2', the named term and required size, and the rebuilt rate meeting it; linear answers assessed with their reference's uncertainty; a one-electron potential against the named SHE whose free energy alone meets a 50 mV target and whose assessed budget does not, the electrode named dominant and its required reach equal to 50 mV less the method term by hand; incomplete budgets; refusals naming the accepted forms.",
+      "crates/qemicore-opt/src/answers/target.rs unit tests: the accuracy contract's energy grammar mirrored case for case, answer-unit forms, and refusals."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No experimental or computed chemical benchmark set is run through this relation; the inputs of the end-to-end tests are synthetic and labelled so."
+    },
+    "deviations": {
+      "not_yet": "Not yet called by the accuracy contract; the job-level wiring is outside this crate."
+    }
+  },
+  "reference_deviations": [
+    "No reference program accepts an accuracy target in the units of a rate, an equilibrium constant, a pKa or a potential."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The per-source requirement is found on the schema Budget total, the budget's own composition rule.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/answers/target.rs",
+          "function": "run",
+          "literal": ".total();"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A budget that is not a linearly propagated energy is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/answers/target.rs",
+          "function": "run",
+          "literal": "budget.route != Route::Linear"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A temperature named in the target is compared with the relation's and refused beyond half a kelvin from it.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/answers/target.rs",
+          "function": "resolve",
+          "literal": "(t - actual).abs() > TEMPERATURE_MATCH_KELVIN"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A linear answer's budget for a target is the answer itself, scaled to the free-energy scale and oriented as the free energy.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/answers/target.rs",
+          "function": "answer_budget",
+          "literal": "let scale = orientation(relation) * energy_per_unit(relation)?;"
+        }
+      ]
+    }
+  ]
+}

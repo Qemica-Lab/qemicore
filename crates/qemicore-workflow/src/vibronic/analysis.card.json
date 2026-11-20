@@ -1,0 +1,208 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Vibronic band from two stored harmonic analyses",
+    "aliases": [
+      "Duschinsky workflow step",
+      "Franck-Condon progression of a photoelectron band",
+      "vibronic step of a workflow graph"
+    ],
+    "module_path": "qemicore_workflow::vibronic::analysis",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The two frequency steps of the vibronic workflow have run as ordinary jobs. Their stored wavenumbers, normal modes (unit Cartesian directions and reduced masses in u) and masses are read back into the library's harmonic types, and qemicore_opt::anharmonic::duschinsky::run is called on the two frequency jobs' structures: it superposes the final minimum on the initial one by the mass-weighted Eckart rotation, forms J = L'^T L and K = L'^T M^(1/2) (R - R'), and computes the Huang-Rhys factors, both reorganisation energies and the Franck-Condon factors from the initial vibrationless level up to a ceiling on total quanta. This module adds the 0-0 energy from the two jobs' electronic and zero-point energies, the absolute position of each line, and an optional Gaussian envelope that is presentation and labelled so. A relation the library refuses for its orthogonality defect is measured again with no ceiling so the refusal can state the defect.",
+    "equations": [
+      {
+        "latex": "Q' = J Q + K,\\qquad J = L'^{\\mathsf T} L,\\qquad K = L'^{\\mathsf T} M^{1/2} (R - R')",
+        "cites": "duschinsky1937"
+      },
+      {
+        "latex": "S_i = \\tfrac12 d_i^2,\\qquad d_i = \\sqrt{\\omega'_i}\\,K_i,\\qquad \\lambda' = \\sum_i \\omega'_i S_i",
+        "cites": "huang1950"
+      },
+      {
+        "latex": "E_{00} = \\big(E'_{\\mathrm{el}} - E_{\\mathrm{el}}\\big) + \\big(\\mathrm{ZPE}' - \\mathrm{ZPE}\\big),\\qquad E_{v'} = E_{00} + \\sum_i v'_i\\,\\omega'_i",
+        "cites": "qemicore_vibronic_workflow"
+      },
+      {
+        "latex": "I(x) = \\sum_{v'} |\\langle v'|0\\rangle|^2\\,\\frac{1}{\\sigma\\sqrt{2\\pi}}\\,e^{-(x - x_{v'})^2/2\\sigma^2},\\qquad \\sigma = \\frac{\\mathrm{FWHM}}{\\sqrt{8\\ln 2}}",
+        "cites": "qemicore_vibronic_workflow"
+      }
+    ],
+    "equation_source": "The relation and the factors are the library's (qemicore_opt::anharmonic::duschinsky, which has its own card and derivation); the 0-0 energy, the line positions and the envelope are bookkeeping of this module, documented in crates/qemicore-workflow/src/vibronic.rs and vibronic/analysis.rs."
+  },
+  "citations": [
+    {
+      "key": "duschinsky1937",
+      "reference": "F. Duschinsky, \"Zur Deutung der Elektronenspektren mehratomiger Molekuele. I. Ueber das Franck-Condon-Prinzip\", Acta Physicochim. URSS 7, 551 (1937).",
+      "covers": "The linear relation between the normal coordinates of two electronic states, with its rotation and displacement, which the library computes and this step reports."
+    },
+    {
+      "key": "huang1950",
+      "reference": "K. Huang and A. Rhys, \"Theory of light absorption and non-radiative transitions in F-centres\", Proc. R. Soc. London A 204, 406 (1950).",
+      "covers": "The factor S = d^2/2 that measures the displacement of a mode between two electronic states in units of its zero-point extent."
+    },
+    {
+      "key": "sharp1964",
+      "reference": "T. E. Sharp and H. M. Rosenstock, \"Franck-Condon Factors for Polyatomic Molecules\", J. Chem. Phys. 41, 3453 (1964).",
+      "covers": "Multidimensional Franck-Condon overlaps of displaced, distorted and rotated oscillators, computed by the library this step calls."
+    },
+    {
+      "key": "qemicore_vibronic_workflow",
+      "reference": "Qemicore native derivation, module documentation of crates/qemicore-workflow/src/vibronic.rs and crates/qemicore-workflow/src/vibronic/analysis.rs, 2026-10-14.",
+      "covers": "The 0-0 energy from two stored jobs, the line positions, the envelope convention and the refusals of the vibronic workflow."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "CAPTURE_FLOOR",
+      "summary": "Fraction of the Franck-Condon sum rule the listed levels must hold before the progression is reported as cut short.",
+      "default": "0.99",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Below it the report carries VIBRONIC_BAND_UNCAPTURED with the fraction held; nothing is renormalised.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/vibronic/analysis.rs",
+        "literal": "pub const CAPTURE_FLOOR: f64 = 0.99;"
+      }
+    },
+    {
+      "name": "DEFECT_NOTICE",
+      "summary": "Orthogonality defect of J above which the approximation of treating it as orthogonal is named in a warning.",
+      "default": "1e-3",
+      "units": "dimensionless",
+      "allowed_range": "fixed; the refusal ceiling is the request's max_orthogonality_defect",
+      "effect": "Between it and the ceiling the report carries VIBRONIC_DUSCHINSKY_NOT_ORTHOGONAL with the defect.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/vibronic/analysis.rs",
+        "literal": "pub const DEFECT_NOTICE: f64 = 1e-3;"
+      }
+    },
+    {
+      "name": "MAX_ENVELOPE_POINTS",
+      "summary": "Most grid points of a broadened envelope.",
+      "default": "8192",
+      "units": "points",
+      "allowed_range": "fixed",
+      "effect": "A band too wide for the default sampling is sampled more coarsely, and the step it used is reported.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/vibronic/analysis.rs",
+        "literal": "pub const MAX_ENVELOPE_POINTS: usize = 8192;"
+      }
+    },
+    {
+      "name": "POINTS_PER_WIDTH",
+      "summary": "Envelope grid points per full width at half maximum.",
+      "default": "8.0",
+      "units": "points per FWHM",
+      "allowed_range": "fixed",
+      "effect": "Sets the envelope's grid step to FWHM/8 unless the point ceiling forces a coarser one.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/vibronic/analysis.rs",
+        "literal": "pub const POINTS_PER_WIDTH: f64 = 8.0;"
+      }
+    },
+    {
+      "name": "ENVELOPE_MARGIN",
+      "summary": "How far the envelope's grid runs past the first and the last line.",
+      "default": "4.0",
+      "units": "FWHM",
+      "allowed_range": "fixed",
+      "effect": "A Gaussian has fallen below 1e-19 of its peak four widths out, so the grid holds every line's whole envelope.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/vibronic/analysis.rs",
+        "literal": "pub const ENVELOPE_MARGIN: f64 = 4.0;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies of the 0-0 line in Hartree, eV and cm^-1; reorganisation energies, offsets and widths in cm^-1; line positions in eV; K in sqrt(m_e) bohr; d and S dimensionless.",
+    "signs": "The 0-0 energy is E(final) - E(initial): positive for an ionisation. The sign of each amplitude follows the modes' phase convention and is not reported; the factors are its square.",
+    "orbital_phase_and_ordering": "Not applicable to orbitals. Modes are in ascending wavenumber in each state, as the frequency steps store them; J has final-state rows and initial-state columns. Atoms are matched by index and must be in one order.",
+    "normalization": "Nothing is renormalised: the factors are the library's and their sum over the listed levels is reported as the fraction of the band held. The envelope is a sum of unit-area Gaussians times the factors.",
+    "frozen_core": "Not applicable: the inputs are two harmonic analyses."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The step computes a band shape and an energy difference of two stored jobs; it attaches no error term of its own.",
+    "estimation": "No error is estimated. The harmonic profile's approximations are listed on every result (hot bands, Herzberg-Teller, the electronic factor, anharmonicity, axis switching beyond zeroth order, rotational structure), the truncation is measured by the captured fraction, and the orthogonality defect is reported."
+  },
+  "validity": {
+    "domain": [
+      "Two ground states of one molecule at different charge or multiplicity, minimised and analysed harmonically at one level by ordinary optimize and frequencies jobs, at most 64 modes and 100000 final levels."
+    ],
+    "limitations": [
+      "No excited state: the engine has no excited-state gradient, so only ground states of different charge or multiplicity can be the two states.",
+      "The initial state is vibrationless (0 K) and every line carries the same electronic factor.",
+      "Both surfaces are harmonic about their own minimum; the 0-0 energy is adiabatic with harmonic zero-point energies.",
+      "J is used as if orthogonal; axis switching beyond zeroth order is reported through the defect, not corrected."
+    ],
+    "failure_modes": [
+      "Refused by name: an imaginary mode at either minimum, a change of mode count between the states, a frequency result without modes, two analyses with different masses, a J further from orthogonal than the request allows (with the defect measured and reported), and whatever the library refuses; cancellation passes through."
+    ]
+  },
+  "scaling": {
+    "formal_time": "That of the library: O(N^3) in the 3N Cartesian coordinates for J and K, and O(levels x modes) for the recursion; the envelope is O(points x levels).",
+    "formal_memory": "The library admits its own workspace against the context; the report holds one line per final level.",
+    "measured": {
+      "not_yet": "No timing is claimed; the tests run diatomics and a triatomic in the debug profile in well under a second for this step."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/vibronic_jobs.rs: the step equals qemicore_opt::anharmonic::duschinsky::run called directly on the stored modes, bit for bit; the same state twice gives a unit J, zero displacement, a 0-0 factor of one and zero reorganisation energy; H2 to H2+ at HF/STO-3G follows the closed-form one-mode factors of a displaced, frequency-changed oscillator computed independently in the test from the two stored wavenumbers and bond lengths.",
+      "Refusals: per-state structures with atoms in another order, a mode-count change, an imaginary mode at a minimum, an orthogonality ceiling below the measured defect with the defect reported."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published vibronic band has been reproduced; the H2 photoelectron progression is quoted beside the minimal-basis result as a labelled comparison, not a benchmark."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external package has been run."
+    }
+  },
+  "reference_deviations": [
+    "Packages that compute vibronic profiles commonly broaden by default and report the envelope; here the sticks are the result and the envelope is optional and labelled as presentation."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The relation is the library's, called on the two stored analyses with the masses they used.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/vibronic/analysis.rs",
+          "function": "run",
+          "literal": "Some(&first.masses_u),"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "An imaginary mode at either minimum is refused.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-workflow/src/vibronic/analysis.rs",
+          "literal": "if imaginary > 0 {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A refusal for the orthogonality defect measures the defect again with no ceiling.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/vibronic/analysis.rs",
+          "function": "run",
+          "literal": "max_orthogonality_defect: f64::MAX,"
+        }
+      ]
+    }
+  ]
+}

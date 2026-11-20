@@ -1,0 +1,143 @@
+{
+ "schema": "qemicore.method-card/1",
+ "identity": {
+  "name": "Forces of a learned rung and their held-out interval",
+  "aliases": [
+   "learned force",
+   "nuclear gradient of a Delta-correction",
+   "force interval of a learned rung"
+  ],
+  "module_path": "qemicore_uq::learned::forces",
+  "entry_points": [
+   "run()"
+  ],
+  "version_introduced": "0.1.0",
+  "phase": 2
+ },
+ "theory": {
+  "algorithm": "The rung's correction is a function of the descriptor, so its nuclear gradient is the chain rule through the caller's descriptor Jacobian: each Cartesian component is the dot product of one Jacobian row with the descriptor-space gradient of the reported correction. That gradient is the posterior mean's, a sum over observations of the regression weight times the query-gradient of the kernel against each observation (a value or a derivative observation), and under the normalised conformity score it subtracts the bias times the gradient of the predictive deviation, which follows from the gradient of the unexplained variance fraction and is taken as zero where that fraction is clamped. It is therefore the exact derivative of the number the rung reports. The energy interval bounds values, not slopes, and is not transferred: run() measures a separate interval when every held-out record carries gradients at both levels and its Jacobian. For each held-out configuration the score is the Euclidean norm over its coordinates of predicted minus reference gradient of the correction, one score per configuration because the configuration is the unit of exchangeability, and the radius at coverage c is the ceil(c(n+1))-th smallest score from the crate's split-conformal estimator with its bias pinned to zero by a single zero observation. The samples, radius and estimator record are stored in the rung file and replayed on load. Without held-out gradients the gradient is still returned with an uncalibrated interval that says why.",
+  "equations": [
+   {
+    "latex": "\\frac{\\partial\\hat\\Delta}{\\partial R_c}=\\sum_k J_{ck}\\Big(\\sum_j w_j\\,\\nabla_x k(x,s_j)-b\\,\\nabla_x\\sigma(x)\\Big)_k",
+    "cites": "qemicore_learned_forces_derivation"
+   },
+   {
+    "latex": "\\hat r=e_{(\\lceil c(n+1)\\rceil)},\\quad e_i=\\lVert \\nabla_R\\hat\\Delta(x_i)-\\nabla_R\\Delta_i\\rVert_2,\\qquad \\Pr\\{e_{n+1}\\le\\hat r\\}\\ge c",
+    "cites": "angelopoulos2022split"
+   }
+  ],
+  "equation_source": "The chain rule and the kernel's query-gradient blocks are written in the module documentation of forces.rs and kernel.rs; the radius is split-conformal calibration with the finite-sample rank as presented by Angelopoulos and Bates (2022), section 1.1, applied to a per-configuration norm. b is the calibration bias and sigma the predictive deviation, present only under the normalised score."
+ },
+ "citations": [
+  {
+   "key": "angelopoulos2022split",
+   "reference": "A. N. Angelopoulos and S. Bates, A Gentle Introduction to Conformal Prediction and Distribution-Free Uncertainty Quantification, arXiv:2107.07511v6 (2022), section 1.1 and appendix D, https://arxiv.org/html/2107.07511v6.",
+   "covers": "Held-out score calibration with the finite-sample quantile rank, which the force radius applies to per-configuration gradient-error norms; not evidence that any record set is exchangeable."
+  },
+  {
+   "key": "qemicore_learned_forces_derivation",
+   "reference": "Qemicore native derivation, module documentation of crates/qemicore-uq/src/learned/forces.rs, exchange.rs and invariants.rs, 2026-10-15.",
+   "covers": "The nuclear gradient of a reported correction through the descriptor Jacobian, the force interval as a split-conformal radius on per-configuration gradient-error norms, the envelope read as a conformal rank test, the nearest-neighbour bag score and its incremental update, and the pair-power-mean descriptor with its Jacobian."
+  }
+ ],
+ "parameters": [
+  {
+   "name": "MAX_COORDINATES",
+   "summary": "Most coordinates (Jacobian rows) a force query or held-out record may have.",
+   "default": "3 * MAX_FEATURES",
+   "units": "coordinates",
+   "allowed_range": "1 to 1536.",
+   "effect": "Bounds the per-query work; a larger Jacobian is refused.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/forces.rs",
+    "literal": "pub const MAX_COORDINATES: usize = 3 * MAX_FEATURES;"
+   }
+  }
+ ],
+ "conventions": {
+  "units": "Gradients in Hartree per Bohr for Cartesian coordinates (the coordinates' own units otherwise); the radius in the same unit. The estimator, which has no force unit, records the score as dimensionless, which keeps it out of any energy budget.",
+  "signs": "Gradients are derivatives of the energy correction E_high - E_low, not forces; a force is minus the gradient.",
+  "orbital_phase_and_ordering": "No orbitals. Gradient components follow the Jacobian's rows: atoms in input order, x, y, z within an atom.",
+  "normalization": "None: gradients are reported as computed, unscaled.",
+  "frozen_core": "Not applicable here: both levels are the caller's and must treat the core alike."
+ },
+ "error_term": {
+  "budget_terms": [],
+  "no_budget_term": "A force interval is not an energy error and enters no energy budget; it is reported beside the gradient.",
+  "estimation": "Split-conformal radius on held-out gradient-error norms, marginal over configurations exchangeable with the held-out records; absent, the reason is reported."
+ },
+ "validity": {
+  "domain": [
+   "A fitted rung and a Jacobian of its descriptor at the query, at most 1536 rows; for the interval, gradients at both levels and Jacobians on every held-out record, enough of them for the coverage."
+  ],
+  "limitations": [
+   "The interval is marginal over exchangeable configurations, as the energy interval is; it is a ball on the whole gradient error, not a per-component or per-atom statement beyond the bound each component inherits.",
+   "A gradient is offered only where the energy rung is used: out of the envelope, at an unseen element or when the exchangeability test rejects, no learned gradient is returned and the deterministic level supplies its own.",
+   "The Jacobian must be the descriptor's at the query geometry; nothing here can check that it is.",
+   "Nothing in the workflow requests a force from a rung yet: gradient, optimisation and frequency jobs beside a rung are still refused there."
+  ],
+  "failure_modes": [
+   "A Jacobian whose length is not a multiple of the descriptor length, or with a non-finite entry: InvalidInput; past MAX_COORDINATES: Unsupported. Held-out gradients that are not the calibration's records in order, a reference of the wrong length, or a held-out set too small for the coverage: InvalidInput. A stored radius or record that does not replay: InvalidInput."
+  ]
+ },
+ "scaling": {
+  "formal_time": "O(N d) kernel work and one O(N^2) triangular solve pair per gradient, N observations and d features, plus O(m d) for m Jacobian rows; run() does that once per held-out record.",
+  "formal_memory": "O(N + d + m) per gradient.",
+  "measured": {
+   "not_yet": "No timing is claimed; the largest query run has three atoms."
+  }
+ },
+ "validation": {
+  "tests": [
+   "crates/qemicore-uq/tests/learned_forces.rs: the analytic gradient against Richardson-extrapolated central differences of the reported correction to 1e-8 Hartree per Bohr for both conformity scores, on a water-like model chemistry with a closed-form correction; zero net force and torque, rotation with the molecule and exchange of like atoms' rows; the committed H2 fixture against finite differences to 1e-8 and against the closed-form chain rule through 0.5 +/- 1/r, with an uncalibrated interval; force-ball coverage 0.893 over 300 fresh configurations of 60 independent rungs at nominal 0.90; refusals and replay.",
+   "crates/qemicore-uq/tests/learned_engine.rs: on water at RHF/STO-3G to MP2/STO-3G, the learned force against central differences of the engine's own correction along both stretches and the bend, within a tenth of its size, and four fresh Cartesian force errors inside the calibrated radius."
+  ],
+  "benchmark_sets": {
+   "not_yet": "No published force benchmark has been described with it."
+  },
+  "deviations": {
+   "not_yet": "Not compared with another implementation of Gaussian-process forces."
+  }
+ },
+ "reference_deviations": [
+  "PySCF, ORCA and Gaussian ship no learned correction with a calibrated force interval; there is no reference behaviour to deviate from. Original native Rust with no added dependency."
+ ],
+ "claims": [
+  {
+   "field": "theory.algorithm",
+   "statement": "The force score of a configuration is the Euclidean norm of its gradient error.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/forces.rs",
+     "function": "run",
+     "literal": "error: sum.sqrt(),"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "The force estimator's bias is pinned to zero by one zero observation.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/forces.rs",
+     "function": "measure",
+     "literal": "id: ORIGIN,"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "Under the normalised score the bias times the deviation's gradient is subtracted.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/forces.rs",
+     "function": "gradient",
+     "literal": ".map(|(m, s)| m - calibration.bias * s)"
+    }
+   ]
+  }
+ ]
+}

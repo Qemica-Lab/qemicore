@@ -1,0 +1,63 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Garza solvation entropy",
+    "aliases": ["solvation entropy", "solution-phase entropy", "Garza S_eps", "Garza S_eps_alpha", "cavity entropy", "translational entropy in solution"],
+    "module_path": "qemicore_opt::thermo::solvation",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "Post-processing of a gas-phase RRHO thermochemistry into a solution-phase entropy (Garza 2019). Solute and solvent molecular volumes V_M, V_S are union van der Waals volumes from the vendored Bondi-type radii, integrated column by column with exact chord unions along z. The free volume per solvent molecule is V_free = M_S/(N_A rho) - V_S; the cavity v_c = (V_M^(1/3) + V_free^(1/3))^3; the hopping probability x = max(V_free^(2/3) - V_M^(2/3), 0)/(V_free^(2/3) + V_S^(2/3)), the neighbouring cavities N_x = 4 (4 pi/3)^(2/3) r_c^2/(V_free^(2/3) + V_S^(2/3)) and the accessible cavities N_c = 1 + N_x (1/(1-x) - 1). Translation keeps the Sackur-Tetrode form with kT/P replaced by N_c v_c. Rotation keeps the gas rigid rotor and adds the translational entropy lost by confining the centroid to a sphere smaller by the unweighted radius of gyration, 3k ln(r'/r_c) with r' = max(r_c - r_g, r_free). The cavity-formation entropy is scaled-particle theory with the reduced density y = (3/4pi)(eps_r - 1)/(eps_r + 2) and R = (V_M/V_S)^(1/3): S_eps takes -G_c/T, S_eps_alpha adds the thermal-expansion term alpha k T y df/dy. The standard-state change k ln(c_gas/c_sol) moves the 1 bar gas to the solution concentration (1 M by default, rho/M for a pure liquid). The enthalpy is the gas-phase correction; the corrected Gibbs correction is H - T S_solution.",
+    "equations": [
+      {"latex": "v_c = \\left(V_M^{1/3} + V_{\\mathrm{free}}^{1/3}\\right)^3,\\quad V_{\\mathrm{free}} = \\frac{M_S}{N_A\\rho} - V_S,\\quad \\Delta S_t = k\\ln\\frac{N_c v_c P}{kT}", "cites": "garza2019"},
+      {"latex": "\\Delta S_r = 3k\\ln\\frac{\\max(r_c - r_g, r_{\\mathrm{free}})}{r_c},\\quad r_g^2 = \\frac{1}{N}\\sum_k (\\mathbf r_k - \\bar{\\mathbf r})^2", "cites": "garza2019"},
+      {"latex": "\\frac{G_c}{kT} = -\\ln(1-y) + \\frac{3y}{1-y}R + \\left[\\frac{3y}{1-y} + \\frac{9}{2}\\left(\\frac{y}{1-y}\\right)^2\\right]R^2,\\quad S_c^{\\varepsilon\\alpha} = -\\frac{G_c}{T} + \\alpha k T y \\frac{\\partial f}{\\partial y}", "cites": "garza2019"},
+      {"latex": "\\Delta S_{\\mathrm{conc}} = k\\ln\\frac{c_{\\mathrm{gas}}}{c_{\\mathrm{sol}}},\\quad c_{\\mathrm{gas}} = \\frac{P}{kT}", "cites": "garza2019"}
+    ],
+    "equation_source": "Read 2026-11-09 from arXiv:1901.11128v1 (eqs 2-12, 25-33) and its ancillary supporting information (Table 1 solvent constants). Two printed rules are ambiguous in the extracted text and are resolved as stated in the module documentation: the radius floor uses r_free = (3 V_free/4pi)^(1/3), the expression the paper's appendix defines, and the reduced density carries the 3/(4pi) factor exactly as eq 28 prints it, with which the published water and noble-gas entropies are reproduced to 0.1 cal/(mol K). The sign of S_c follows S = -dG/dT. Union van der Waals volumes use the workspace's Bondi table, as the paper uses van der Waals radii (its ref. 29)."
+  },
+  "citations": [
+    {"key": "garza2019", "reference": "A. J. Garza, \"Solvation Entropy Made Simple\", J. Chem. Theory Comput. 15, 3204 (2019), doi:10.1021/acs.jctc.9b00214; arXiv:1901.11128.", "covers": "The cavity, hopping, translational, rotational-confinement, scaled-particle cavity and concentration terms as implemented, and the solvent constants of its Supporting Information Table 1 vendored in SOLVENTS."},
+    {"key": "bondi1964", "reference": "A. Bondi, \"van der Waals Volumes and Radii\", J. Phys. Chem. 68, 441 (1964).", "covers": "The van der Waals radii of the molecular volumes, as vendored in qemicore_mol::radii."}
+  ],
+  "parameters": [
+    {"name": "cavity", "summary": "Cavity-formation entropy model.", "default": "PermittivityExpansion", "units": "enum", "allowed_range": "Permittivity (S_eps) or PermittivityExpansion (S_eps_alpha)", "effect": "S_eps_alpha adds the thermal-expansion term and has the lowest mean absolute error of the paper's three models (2.2 cal/(mol K) against 2.3 for S_eps); with a solvent whose expansion coefficient is zero the two agree.", "code": {"file": "crates/qemicore-opt/src/thermo/solvation.rs", "literal": "#[default]\n    PermittivityExpansion,"}},
+    {"name": "concentration", "summary": "Solution-state concentration of the solute.", "default": "Self::Molar(1.0)", "units": "mol/L, or the pure liquid", "allowed_range": "Molar(c > 0) or PureLiquid", "effect": "Sets the standard-state term k ln(c_gas/c_sol): -6.4 cal/(mol K) at 1 M and 298.15 K from 1 bar. PureLiquid uses rho/M of the solvent, for a substance dissolved in itself.", "code": {"file": "crates/qemicore-opt/src/thermo/solvation.rs", "literal": "Self::Molar(1.0)"}},
+    {"name": "grid_spacing_bohr", "summary": "Column spacing of the van der Waals volume quadrature.", "default": "0.05", "units": "bohr", "allowed_range": "positive, at most 2^24 columns", "effect": "Water's union volume changes by less than 0.1% against 0.02 bohr; the entropy depends on volumes only through cube roots and logarithms.", "code": {"file": "crates/qemicore-opt/src/thermo/solvation.rs", "literal": "pub const GRID_SPACING_BOHR: f64 = 0.05;"}}
+  ],
+  "conventions": {
+    "units": "Entropies in Hartree per Kelvin per molecule, volumes in bohr^3, lengths in bohr; solvent density in g/mL, molar mass in g/mol, expansion in 1/K (the table stores 10^-3/K as printed), concentration in mol/L.",
+    "signs": "Every term is an entropy change added to the gas-phase entropy; for a solute all four are normally negative (helium, which can hop between cavities, has a positive translational term). gibbs is a correction to the electronic energy like thermo's, and excludes the continuum electrostatic solvation free energy.",
+    "orbital_phase_and_ordering": "Not applicable; no orbitals enter. Atom order does not matter.",
+    "normalization": "Per molecule. The radius of gyration is unweighted, about the geometric centre, as the paper's eq 10.",
+    "frozen_core": "Not applicable: no electronic structure is evaluated here."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The model's accuracy is the paper's benchmark (mean absolute errors 2.2-2.4 cal/(mol K) over 110 solvation entropies), not something this module can estimate per molecule; it emits no budget term and a caller may quote that figure as a heuristic term. The reproduction of the paper's own numbers here is to 0.1 cal/(mol K).",
+    "estimation": "Each term is reported separately (translational, rotational, cavity, concentration) with the volumes, accessible cavities and radii they came from, and confined_rotation flags the regime where the paper would also hinder the rotor."
+  },
+  "validity": {
+    "domain": ["Neutral solutes in the 32 tabulated solvents (or any solvent whose density, permittivity, expansion and molecular geometry are supplied) at ordinary temperatures; molecules whose cavity exceeds their radius of gyration."],
+    "limitations": ["The acentric-factor cavity model S_omega is not implemented (it needs surface areas, minimum bounding boxes and the solvent's own radius of gyration); the table keeps the acentric factors.", "When r_c - r_g falls below the free-volume radius the paper's appendix revises the rotational partition function by an educated guess; this module keeps the free rotor and reports confined_rotation.", "No complexation or ion treatment: the paper warns the model may fail for ions or species that coordinate the solvent.", "Molar masses come from the geometry's most-abundant-isotope masses, like the gas-phase thermochemistry; for chloroform this is 1.2% below the standard molar mass."],
+    "failure_modes": ["A solvent volume larger than the volume per molecule of the liquid, a permittivity below one, a non-positive concentration, an element without a van der Waals radius, or a composition that differs from the tabulated formula is refused."]
+  },
+  "scaling": {
+    "formal_time": "O(N_atoms x columns) for the volume quadrature (columns ~ (extent/spacing)^2), plus O(1) arithmetic.",
+    "formal_memory": "O(N_atoms).",
+    "measured": ["Water in water, 298.15 K, 1 bar to the pure liquid: Delta S_eps -32.41 and Delta S_eps_alpha -31.95 cal/(mol K) against the paper's -32.4 and -31.9 (its Table 1).", "Liquid noble gases at their boiling points: Ne -17.25 (paper -17.3), Ar -19.77 (-19.8) and Xe -20.86 (-20.8) cal/(mol K) with S_eps; Ar -19.55 (-19.6) with S_eps_alpha.", "Water union van der Waals volume 19.3 A^3 at the default spacing."]
+  },
+  "validation": {
+    "tests": ["thermo::solvation tests: water_in_water_reproduces_the_published_solvation_entropy, liquid_noble_gases_reproduce_the_published_entropies, helium_hops_between_cavities, one_molar_standard_state_matches_the_paper (-6.4 cal/(mol K)), a_single_sphere_has_the_analytic_volume and malformed_inputs_are_refused."],
+    "benchmark_sets": {"not_yet": "The paper's 110-entry benchmark was not rerun; only its pure-liquid rows that need no solvent geometry beyond the solute were reproduced."},
+    "deviations": {"not_yet": "Neon with S_eps_alpha: this implementation gives -17.03 against the paper's -17.3 (the paper's S_eps and S_eps_alpha for neon are equal although its tabulated expansion coefficient is not zero); the test pins S_eps only for neon."}
+  },
+  "reference_deviations": ["S_omega is absent; S_eps and S_eps_alpha are implemented. The rotational partition function is not hindered for rc < rg. Molecular geometries are the caller's, not GFN-xTB as in the paper."],
+  "claims": [
+    {"field": "theory.algorithm", "statement": "The translational term replaces the ideal-gas volume kT/P by the accessible cavity volume.", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/thermo/solvation.rs", "function": "run", "literal": "let translational = k * (accessible * cavity_volume / gas_volume).ln();"}]},
+    {"field": "theory.algorithm", "statement": "The rotational confinement uses the larger of r_c - r_g and the free-volume radius.", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/thermo/solvation.rs", "function": "run", "literal": ".max(free_radius)"}]},
+    {"field": "parameters.cavity", "statement": "The expansion variant adds alpha k T y df/dy to -G_c/T.", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/thermo/solvation.rs", "function": "run", "literal": "Cavity::PermittivityExpansion => -k * f + solvent.expansion_per_k * k * t * y * df,"}]}
+  ]
+}

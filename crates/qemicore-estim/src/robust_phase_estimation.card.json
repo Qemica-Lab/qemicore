@@ -1,0 +1,222 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Robust phase estimation",
+    "aliases": [
+      "RPE",
+      "iterative phase estimation",
+      "Kitaev-style single-ancilla phase estimation",
+      "multi-generation phase estimation"
+    ],
+    "module_path": "qemicore_estim::robust_phase_estimation",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A single-ancilla, Fourier-transform-free phase estimation for a prepared eigenstate or a state with weight above 2/(2 + sqrt 3) on one level. Generation j = 0..K-1 runs Hadamard tests of U^(2^j), U = exp(-i(H - c) tau), tau = pi/(2 radius), and reads the angle of the measured complex signal, which approximates 2^j x modulo 2 pi for the phase x = (E - c) tau of the dominant level. Generation 0 fixes x; each later generation picks, among the candidates (angle + 2 pi m)/2^j, the one nearest the previous estimate. If every measured angle is within pi/3 of the true one the estimate after generation j is within pi/(3 2^j) of x. The angle error is bounded by arcsin((1 - p + sqrt 2 t)/p) for dominant weight p >= eta and shot noise below t on each quadrature, which is pi/3 at t = (eta (1 + sqrt 3 / 2) - 1)/sqrt 2; M = ceil(2 ln(4K/delta)/t^2) shots per quadrature per generation make all 2K quadratures hold with probability 1 - delta by Hoeffding and a union bound. K is the smallest number of generations whose bound pi/(3 2^(K-1) tau) is at most the precision asked for.",
+    "equations": [
+      {
+        "latex": "\\hat x_j = \\frac{\\vartheta_j + 2\\pi m_j}{2^j},\\qquad m_j = \\mathrm{round}\\!\\Big(\\frac{2^j \\hat x_{j-1} - \\vartheta_j}{2\\pi}\\Big)",
+        "cites": "kimmel2015"
+      },
+      {
+        "latex": "|\\vartheta_j - 2^j x|_{\\circ} < \\tfrac{\\pi}{3}\\ \\forall j \\;\\Rightarrow\\; |\\hat x_j - x| < \\frac{\\pi}{3\\cdot 2^j}",
+        "cites": "kimmel2015"
+      },
+      {
+        "latex": "t = \\frac{\\eta(1 + \\sqrt3/2) - 1}{\\sqrt2},\\qquad M = \\Big\\lceil \\frac{2\\ln(4K/\\delta)}{t^2} \\Big\\rceil",
+        "cites": "hoeffding1963"
+      }
+    ],
+    "equation_source": "The multi-generation refinement with powers of two is that of Kimmel, Low and Yoder (and of Kitaev's iterative estimation before it). The pi/3 induction, the angle bound in terms of the overlap, the tolerance t and the uniform shot count are derived in the documentation of this module; they are not the paper's statements."
+  },
+  "citations": [
+    {
+      "key": "kimmel2015",
+      "reference": "S. Kimmel, G. H. Low and T. J. Yoder, \"Robust calibration of a universal single-qubit gate set via robust phase estimation\", Phys. Rev. A 92, 062315 (2015).",
+      "covers": "Robust phase estimation: angle estimates at doubling powers, each refining the last, tolerant of bounded additive errors. The paper's shot schedule and constants are not reproduced; see reference_deviations."
+    },
+    {
+      "key": "kitaev1995",
+      "reference": "A. Yu. Kitaev, \"Quantum measurements and the Abelian stabilizer problem\", arXiv:quant-ph/9511026 (1995).",
+      "covers": "Phase estimation by repeated single-ancilla measurements of controlled powers, without a Fourier transform."
+    },
+    {
+      "key": "hoeffding1963",
+      "reference": "W. Hoeffding, \"Probability inequalities for sums of bounded random variables\", J. Am. Stat. Assoc. 58, 13 (1963).",
+      "covers": "The tail bound for the mean of +/-1 shots behind the shot count."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "min_overlap",
+      "summary": "The overlap bound must exceed 2/(2 + sqrt 3): below it the other levels can turn the measured angle by more than pi/3.",
+      "default": "0.535_898_384_862_245_4",
+      "units": "probability",
+      "allowed_range": "fixed",
+      "effect": "A design with an overlap bound at or below it is refused; the method is not attempted there.",
+      "code": {
+        "file": "crates/qemicore-estim/src/robust_phase_estimation.rs",
+        "literal": "pub const MIN_OVERLAP: f64 = 0.535_898_384_862_245_4;"
+      }
+    },
+    {
+      "name": "tolerance",
+      "summary": "Deviation t allowed on each measured quadrature.",
+      "default": "(eta * (1.0 + 0.75f64.sqrt()) - 1.0) / std::f64::consts::SQRT_2",
+      "units": "dimensionless",
+      "allowed_range": "0 (at the overlap floor) to 0.612 (for an eigenstate)",
+      "effect": "The shot count is proportional to 1/t^2 and diverges at the overlap floor.",
+      "code": {
+        "file": "crates/qemicore-estim/src/robust_phase_estimation.rs",
+        "literal": "let tolerance = (eta * (1.0 + 0.75f64.sqrt()) - 1.0) / std::f64::consts::SQRT_2;"
+      }
+    },
+    {
+      "name": "failure_probability",
+      "summary": "Probability with which the stated precision may fail in sampled mode.",
+      "default": "0.01",
+      "units": "probability",
+      "allowed_range": "strictly between 0 and 1",
+      "effect": "Enters the shot count logarithmically, together with the number of generations.",
+      "code": {
+        "file": "crates/qemicore-estim/src/robust_phase_estimation.rs",
+        "literal": "failure_probability: 0.01,"
+      }
+    },
+    {
+      "name": "tau",
+      "summary": "Evolution time of one application: the phase of every level then lies in [-pi/2, pi/2].",
+      "default": "std::f64::consts::FRAC_PI_2 / radius",
+      "units": "inverse energy",
+      "allowed_range": "fixed by the coefficient one-norm",
+      "effect": "The deepest circuit has evolution time 2^(K-1) tau, which is pi/3 divided by the delivered precision whatever tau is.",
+      "code": {
+        "file": "crates/qemicore-estim/src/robust_phase_estimation.rs",
+        "literal": "let tau = std::f64::consts::FRAC_PI_2 / radius;"
+      }
+    },
+    {
+      "name": "sampling",
+      "summary": "Analytic signal, the Hoeffding shot count, or a fixed count per quadrature per generation.",
+      "default": "Sampling::Guaranteed",
+      "units": "enumeration",
+      "allowed_range": "Analytic, Guaranteed, or Fixed(n) with n >= 1",
+      "effect": "A fixed count below the Hoeffding count returns a result labelled Heuristic with no error stated.",
+      "code": {
+        "file": "crates/qemicore-estim/src/robust_phase_estimation.rs",
+        "literal": "sampling: Sampling::Guaranteed,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies are in the unit of the Hamiltonian's coefficients, Hartree throughout this workspace, and evolution times in its inverse. Depth is a count of controlled applications of the base unitary in one circuit. Repetitions are shots: one preparation of the state, one circuit, one readout of the ancilla (or of every qubit for a Pauli measurement). Total evolution time is evolution time summed over shots.",
+    "signs": "The measured signal of generation j approximates p exp(-i 2^j x), so the angle used is minus its argument. The engine's circuit carries the identity term; its measured pair is rotated by exp(+i c 2^j tau) classically.",
+    "orbital_phase_and_ordering": "Qubit j is bit j of a basis-state index, least significant first, and spin orbital j is qubit j under the Jordan-Wigner mapping of qemicore_ops, spin orbital 2p being the alpha spin of spatial orbital p. The system occupies the lowest qubits of every simulated register; the ancilla and the registers of the unitary follow. No orbital phase is fixed here: the state is whatever vector the caller supplies.",
+    "normalization": "The delivered precision pi/(3 2^(K-1) tau) is at most the one asked for and more than half of it; it, not the request, is the stated error.",
+    "frozen_core": "Not applicable. The module works on a qubit Hamiltonian and a state vector and never sees orbitals; a frozen core, if any, was applied when the Hamiltonian was built. The field is present because the card schema requires it of every method."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The result carries its own error statement (a half-width with a failure probability, or a first-order standard-deviation bound), its assurance label and the product-formula term as separate fields of solver::Solution, but does not emit a typed budget term: how a statistical term composes with the algorithmic terms of a quantum energy is decided where the job is assembled, which this crate does not own.",
+    "estimation": "With exact evolution and analytic or guaranteed sampling the result is a Bound: |E - E_dominant| < pi/(3 2^(K-1) tau) with probability at least 1 - failure_probability, conditional on the dominant level having weight at least eta. With a product formula it is an Estimate of the formula's eigenphase and the measured product-formula term is reported separately. With fewer shots than the Hoeffding count it is Heuristic and no error is stated."
+  },
+  "validity": {
+    "domain": [
+      "A prepared eigenstate, or a state with weight above 0.536 on one level, of a Hermitian Pauli sum that is not a multiple of the identity.",
+      "Exact evolution up to 10 qubits; product formulas within the register ceiling of the Hadamard test."
+    ],
+    "limitations": [
+      "Not a low-overlap method: below the overlap floor it is refused. That regime belongs to statistical phase estimation and the Krylov method of this crate.",
+      "It finds the level that dominates the state, which is the ground level only if the state is dominated by it.",
+      "The shot count is the same in every generation; the schedule of Kimmel, Low and Yoder that reaches exact Heisenberg scaling of the variance is not implemented, and a ln K factor is paid.",
+      "The overlap bound is an assumption the method cannot check."
+    ],
+    "failure_modes": [
+      "An overlap bound not in (0.536, 1], a non-positive precision, a failure probability outside (0, 1), a Hamiltonian that is a multiple of the identity, a fixed shot count of zero: InvalidInput.",
+      "A precision that needs a circuit of more than 2^20 applications, the exact evolution without a spectrum: Unsupported.",
+      "A measured signal that is exactly zero: Numeric. Cancellation: Cancelled."
+    ]
+  },
+  "scaling": {
+    "formal_time": "K = O(log(1/(epsilon tau))) generations; deepest circuit 2^(K-1) tau = O(1/epsilon); total evolution time 2 M tau (2^K - 1) = O(log(K/delta)/epsilon).",
+    "formal_memory": "The register copies of the Hadamard-test engine; nothing else of size.",
+    "measured": {
+      "not_yet": "No timings have been taken in either profile. The test suite runs in the debug profile on one to six system qubits (fifteen for one thread-identity run and for refusals) and says nothing about throughput."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-estim/tests/robust_phase_estimation.rs: the_exact_signal_refines_within_the_bound_at_every_generation - the estimate after every generation within that generation's bound at three precisions, on an eigenstate of H2 and an 80 percent state of the Ising ring, with T_max times precision equal to pi/3.",
+      "crates/qemicore-estim/tests/robust_phase_estimation.rs: the_sampled_estimator_meets_its_guarantee - five seeds at the Hoeffding shot count, the shot count against the documented formula, and the total evolution time.",
+      "crates/qemicore-estim/tests/robust_phase_estimation.rs: it_finds_the_dominant_level_and_refuses_low_overlap - a state dominated by the first excited level returns that level; overlap bounds at or below the floor are refused.",
+      "crates/qemicore-estim/tests/robust_phase_estimation.rs: a_product_formula_adds_its_own_labelled_term - the estimate within the precision plus the measured product-formula bound.",
+      "crates/qemicore-estim/tests/robust_phase_estimation.rs: refusals_ceilings_and_cancellation - every refusal above.",
+      "crates/qemicore-estim/src/robust_phase_estimation.rs: the_overlap_floor_is_where_the_tolerance_vanishes - the tolerance formula at the floor, at one, and in between."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no external benchmark set for early-fault-tolerant energy estimators in this repository. Every reference is exact and native: dense diagonalisation and exact evolution through qemicore_ops and qemicore_tensor, the closed-form ground energy of the transverse-field Ising ring, and the closed-form levels of minimal-basis H2."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external package has been run, by design: nothing external is available at build or test time. Agreement is established against qemicore_ops, qemicore_qir and closed forms only."
+    }
+  },
+  "reference_deviations": [
+    "Uniform shots per generation with a union bound and an explicit failure probability, in place of the generation-dependent schedule of Kimmel, Low and Yoder that bounds the variance.",
+    "The tolerance to errors is derived here in terms of the overlap with the dominant eigenstate; the paper states its tolerance for additive errors in the outcome probabilities, and that statement is not asserted.",
+    "Applied to Hamiltonian evolution with the energy read from the phase; the paper's setting is the calibration of single-qubit gate rotation angles."
+  ],
+  "claims": [
+    {
+      "field": "theory.equations",
+      "statement": "The candidate chosen in each later generation is the one nearest the previous estimate.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/robust_phase_estimation.rs",
+          "function": "run",
+          "literal": "let branch = ((scale * estimate - angle) / two_pi).round();"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "An overlap bound at or below the floor is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/robust_phase_estimation.rs",
+          "function": "design",
+          "literal": "if eta.is_nan() || eta <= MIN_OVERLAP || eta > 1.0 {"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The shot count is two logarithms of 4K over the failure probability, over the squared tolerance.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/robust_phase_estimation.rs",
+          "function": "design",
+          "literal": "ceil_count(2.0 * (4.0 * f64::from(generations) / failure).ln() / (tolerance * tolerance))?;"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "The angle is minus the argument of the measured signal.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/robust_phase_estimation.rs",
+          "function": "run",
+          "literal": "let angle = -measured.im.atan2(measured.re);"
+        }
+      ]
+    }
+  ]
+}

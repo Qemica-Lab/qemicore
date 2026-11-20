@@ -1,0 +1,244 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Projector-plus-regression force constants",
+    "aliases": [
+      "random-displacement force constants",
+      "symmetry-adapted force-constant fitting",
+      "cluster-orbit force constants",
+      "third- and fourth-order force constants",
+      "symfc-style projector fit",
+      "hiPhive-style regression"
+    ],
+    "module_path": "qemicore_opt::phonons::regression",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "For each order requested (one to four) the clusters of the supercell are enumerated as sorted tuples of atoms, home-anchored seeds pairwise within an optional cutoff closed under the group of every supplied space-group operation combined with every supercell translation. For each orbit of clusters the stabiliser maps (with the permutation of positions each induces) and the exchanges of positions holding the same atom are averaged into an orthogonal projector on the 3^n tensor components; its eigenvectors of eigenvalue one are the symmetry parameters of the orbit, and every other cluster of the orbit takes its tensor by the element that reached it. The acoustic sum rule over the last atom gives linear equations in the symmetry parameters, one per sorted (n-1)-tuple containing a home-cell atom and per index; the free parameters span the null space of those equations, found as eigenvectors of A^T A below a relative tolerance. The forces of each configuration are linear in the free parameters through the derivative of the Taylor expansion cluster by cluster, with the weight 1/prod m_k! of repeated atoms; the normal equations are accumulated configuration by configuration, scaled to unit diagonal, an optional ridge added, and solved by eigendecomposition, dropping directions below a rank tolerance. Data that leave free parameters undetermined are refused unless a ridge is given. The fit is repeated without the sum rule to report its defect and the size of the correction, as the finite-displacement scheme reports them. Designs: the systematic plus-and-minus single-atom displacements of the finite-displacement scheme, or every atom displaced by a fixed length in a random direction, optionally followed by the negated configuration. The second order is returned as the module's ForceConstants, so every downstream step applies unchanged; orders three and four are returned as home-anchored entries with the nearest-image table for Fourier sums.",
+    "equations": [
+      {
+        "latex": "\\Phi(\\sigma_h(a_1),\\dots,\\sigma_h(a_n))_{\\beta_1\\dots\\beta_n} = \\sum_{\\alpha} R_{\\beta_1\\alpha_1}\\cdots R_{\\beta_n\\alpha_n}\\,\\Phi(a_1,\\dots,a_n)_{\\alpha_1\\dots\\alpha_n}",
+        "cites": "born1954"
+      },
+      {
+        "latex": "P_o = \\frac{1}{|S_o|\\,|E_o|}\\sum_{\\pi\\in E_o}\\sum_{h\\in S_o} \\Pi_\\pi M_h,\\qquad T_c = M_{h(c)} B_o x_o,\\quad x = Z y",
+        "cites": "seko2024"
+      },
+      {
+        "latex": "F_{b\\beta} = -\\sum_n \\sum_{c\\ni b} \\frac{1}{\\prod_k m_k!}\\sum_{i:c_i=b}\\sum_{\\alpha}\\delta_{\\alpha_i\\beta}\\,T_c[\\alpha]\\prod_{j\\neq i} u_{c_j\\alpha_j}",
+        "cites": "eriksson2019"
+      },
+      {
+        "latex": "\\sum_{a_n}\\Phi_{\\alpha_1\\dots\\alpha_n}(a_1,\\dots,a_{n-1},a_n) = 0",
+        "cites": "born1954"
+      }
+    ],
+    "equation_source": "The transformation law and the sum rule are the textbook ones. The cluster-orbit parameterisation follows Eriksson, Fransson and Erhart; the projector built from the averaged representation and its unit-eigenvalue eigenvectors follows Seko and Togo, applied here per cluster orbit rather than to the whole force-constant vector. The force expression is the derivative of the Taylor expansion written for sorted clusters in this module. No code or data of hiphive or symfc is used."
+  },
+  "citations": [
+    {
+      "key": "born1954",
+      "reference": "M. Born and K. Huang, Dynamical Theory of Crystal Lattices (Oxford University Press, Oxford, 1954).",
+      "covers": "The transformation law of force constants under a space-group operation and the translational sum rule that the projection imposes."
+    },
+    {
+      "key": "eriksson2019",
+      "reference": "F. Eriksson, E. Fransson and P. Erhart, \"The hiphive package for the extraction of high-order force constants by machine learning\", Adv. Theory Simul. 2, 1800184 (2019).",
+      "covers": "Force constants of arbitrary order parameterised by symmetry-reduced cluster orbits and fitted by linear regression to semi-random displacement data. The compressive-sensing and machine-learning regressors of the package are not reproduced; plain least squares with an optional ridge is."
+    },
+    {
+      "key": "seko2024",
+      "reference": "A. Seko and A. Togo, \"Projector-based efficient estimation of force constants\", Phys. Rev. B 110, 214302 (2024).",
+      "covers": "The construction of a complete orthonormal basis of allowed force constants as eigenvectors of projection matrices, and their estimation from displacement-force data. The paper's compression of the basis and its sparse algorithms are not reproduced."
+    },
+    {
+      "key": "togo2015",
+      "reference": "A. Togo and I. Tanaka, \"First principles phonon calculations in materials science\", Scr. Mater. 108, 1 (2015).",
+      "covers": "The finite-displacement supercell approach whose systematic design the fit reproduces, and the random-displacement practice it generalises."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "RANK_TOLERANCE",
+      "summary": "Eigenvalue of the Jacobi-scaled normal matrix, relative to its largest, below which a direction is undetermined.",
+      "default": "1e-12",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Directions below it are dropped; with no ridge any dropped direction refuses the fit as under-determined.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/regression.rs",
+        "literal": "pub const RANK_TOLERANCE: f64 = 1e-12;"
+      }
+    },
+    {
+      "name": "ridge",
+      "summary": "Ridge term added to the diagonal of the scaled normal matrix.",
+      "default": "0.0",
+      "units": "dimensionless (fraction of each parameter's curvature)",
+      "allowed_range": "0 to any finite value",
+      "effect": "Zero is plain least squares and refuses under-determined data; a positive value accepts them and biases the undetermined directions towards zero.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/regression.rs",
+        "literal": "            ridge: 0.0,"
+      }
+    },
+    {
+      "name": "correct_acoustic_sum",
+      "summary": "Whether the sum rule is part of the projection of every order.",
+      "default": "true",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "False leaves the parameters free of the rule, for models whose atoms are tied to their sites.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/regression.rs",
+        "literal": "            correct_acoustic_sum: true,"
+      }
+    },
+    {
+      "name": "INVARIANT_EIGENVALUE",
+      "summary": "Eigenvalue of the averaged representation above which a tensor direction is invariant.",
+      "default": "0.5",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "The averaged representation is an orthogonal projector with eigenvalues zero and one to round-off; the threshold separates them.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/projector.rs",
+        "literal": "pub const INVARIANT_EIGENVALUE: f64 = 0.5;"
+      }
+    },
+    {
+      "name": "NULL_TOLERANCE",
+      "summary": "Eigenvalue of A^T A, relative to its largest, below which a symmetry-parameter direction obeys the sum rule.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "A looser value would keep directions that violate the rule slightly; the sum-rule residual of the result is reported.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/projector.rs",
+        "literal": "pub const NULL_TOLERANCE: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "MAX_FREE_PARAMETERS",
+      "summary": "Largest number of free parameters over all orders.",
+      "default": "8_000",
+      "units": "count",
+      "allowed_range": "fixed",
+      "effect": "Bounds the dense normal matrix and its eigendecomposition; supply the space group or cutoffs to stay below it.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/regression.rs",
+        "literal": "pub const MAX_FREE_PARAMETERS: usize = 8_000;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Bohr, Hartree per Bohr for forces, Hartree per Bohr^n for order-n force constants, unified atomic mass units for masses.",
+    "signs": "Forces are minus the energy's derivative. Order one is Phi_alpha(a) = -F_alpha(a) at the undisplaced structure.",
+    "orbital_phase_and_ordering": "No orbital enters. Supercell atoms are ordered cell by cell, home cell first, as the finite-displacement scheme orders them; clusters are sorted tuples; order-n entries list every ordering with a home-cell atom first; tensor components are indexed first position slowest.",
+    "normalization": "Every force component of every configuration has weight one in the least squares; the parameters are scaled to unit diagonal of the normal matrix before the eigendecomposition.",
+    "frozen_core": "Not applicable: no electrons are treated here."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The fit reorganises how force constants are extracted from forces and adds no approximation term of its own to the budget; its statistical quality is reported (rank, condition, force residual, the ordinary-least-squares standard error of the second-order force constants) and the displacement amplitude enters the budget as the numeric rung measured by convergence::compare_amplitudes.",
+    "estimation": "The standard error of each second-order force constant of an orbit representative is sigma^2 c^T N^-1 c with sigma^2 the residual variance over the degrees of freedom left, assuming uncorrelated force residuals; the largest is reported. The truncation of the Taylor expansion at the highest fitted order shows in the residual and is not estimated separately."
+  },
+  "validity": {
+    "domain": [
+      "Crystals and supercells the finite-displacement scheme accepts, with any space group or subgroup supplied as cell-driver operations that leave the supercell lattice invariant.",
+      "Displacement data of any origin, measured from the sites of the crystal: systematic, random, molecular dynamics or stochastic sampling."
+    ],
+    "limitations": [
+      "Rotational invariance is not imposed by the projector; for second order it is the separate invariance projection.",
+      "Plain least squares with an optional ridge only: no LASSO or compressive sensing, so higher orders need enough configurations or cutoffs to be determined.",
+      "The normal matrix is dense in the symmetry parameters of all orders, which bounds the problem size (MAX_FREE_PARAMETERS); no sparse or iterative solver is used.",
+      "Cluster cutoffs are pairwise nearest-image distances; a cutoff beyond the supercell's inscribed radius folds images as the supercell itself does."
+    ],
+    "failure_modes": [
+      "Under-determined data are refused with the counts per order unless a ridge is given.",
+      "Orders outside one to four, repeated orders, non-finite data and wrong lengths are invalid input; operations the cell driver refuses are refused before any engine call.",
+      "The workspace is admitted against the memory budget before accumulation; cancellation is checked per configuration."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Projector: one pass over the group per orbit with 3^n by 3^n maps, and an eigendecomposition of A^T A in the symmetry parameters. Fit: per configuration, the sparse design rows over all clusters and their outer products; one eigendecomposition in the free parameters, and one more in the symmetry parameters for the sum-rule diagnostics.",
+    "formal_memory": "Per cluster its 3^n by m_o map; the dense normal matrices in symmetry and free parameters; reserved before accumulation.",
+    "measured": [
+      "Three-atom triclinic many-body crystal, 2 by 2 by 2 supercell, identity only: 300 pair clusters, 360 symmetry and 336 free second-order parameters, 18 configurations.",
+      "Simple cubic polynomial crystal, 3 by 3 by 3 supercell, cube group, nearest-neighbour cutoff: 2, 2 and 6 free parameters for orders two, three and four from 8 random configurations."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/tests/phonons_regression.rs: the systematic design with no space group equals force_constants::compute on the anharmonic many-body crystal to 7e-16 of the largest force constant (1.7e-1), with the same acoustic-sum defect (9.656e-6) and correction (8.05e-7); fitting order one as well leaves the second order unchanged, recovers the force at the unrelaxed structure to 1e-3 and lowers the relative residual from 1.0 to 2.9e-4.",
+      "crates/qemicore-opt/tests/phonons_regression.rs: four random plus-and-minus pairs of 0.08 Bohr recover the closed-form force constants of orders two, three and four of an exact quartic polynomial crystal to 1e-11, 1e-9 and 1e-8, with a relative force residual of 8e-15 and sum-rule residuals below 1e-9.",
+      "crates/qemicore-opt/tests/phonons_regression.rs: one displaced atom without symmetry is refused as under-determined, accepted with a ridge, and determines the second order completely with the cube group.",
+      "crates/qemicore-opt/tests/phonons_regression.rs: the displacement-amplitude rung of convergence::compare_amplitudes is a numeric term and follows the O(h^2) truncation of the central difference (ratio 5.00 for 0.01 to 0.04 against 0.01 to 0.02 Bohr)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No electronic-structure engine has been run through the fit; the validation is the equality with the finite-displacement scheme and closed-form polynomial models."
+    },
+    "deviations": {
+      "not_yet": "No comparison with force constants of hiphive, symfc, ALAMODE or phono3py has been made."
+    }
+  },
+  "reference_deviations": [
+    "The projector is built per cluster orbit and the sum rule as a separate null-space step, where symfc builds projectors on the whole force-constant vector with compression.",
+    "Plain least squares (optional ridge) only, where hiphive and ALAMODE also offer LASSO and compressive sensing.",
+    "Order one can be fitted with the others to absorb the force of an unrelaxed structure."
+  ],
+  "claims": [
+    {
+      "field": "validity.failure_modes",
+      "statement": "Under-determined data are refused without a ridge.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/regression.rs",
+          "literal": "if solved.rank < free && settings.ridge == 0.0 {",
+          "function": "fit"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The second order is assembled into the finite-displacement scheme's ForceConstants.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/regression.rs",
+          "literal": "force_constants::assemble(",
+          "function": "fit"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The sum-rule null space comes from the eigenvectors of A^T A.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/projector.rs",
+          "literal": "let (values, vectors) = eigh(ctx, &normal)?;",
+          "function": "sum_rule_null_space"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The workspace is reserved before accumulation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/regression.rs",
+          "literal": "let _workspace = Reservation::new(ctx, workspace_bytes(atoms, symmetry, free))?;",
+          "function": "fit"
+        }
+      ]
+    }
+  ]
+}

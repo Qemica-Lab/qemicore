@@ -1,0 +1,176 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Finite-difference nuclear forces of the Gaussian Bloch route",
+    "aliases": [
+      "periodic Gaussian forces",
+      "numerical forces of periodic HF and DFT",
+      "finite-displacement forces with Richardson extrapolation"
+    ],
+    "module_path": "qemicore_gbloch::forces",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Every Cartesian coordinate of every atom of the reference cell is moved by +-h and, with Richardson extrapolation, by +-2h; at each displaced structure the whole calculation of the chosen method (restricted or unrestricted Hartree-Fock or Kohn-Sham, from the core start or from site moments) is rebuilt from scratch - lattice sums, fit, grid and self-consistent cycle - with every orbital and auxiliary shell of the moved atom moved with it, which moves the atom with all its periodic images. The force is minus the central difference of the converged energy per cell (the free energy E - sigma S with smearing, which is the functional the smeared cycle minimises), extrapolated as (4 D(h) - D(2h))/3 when asked, with |D(h) - D(2h)|/3 reported as the error estimate of each component. The net force, zero for the exact energy by translational invariance, is reported as a measure of the noise. No analytic force exists here: the derivatives of the fitted three-centre integrals, the Coulomb metric, the lattice sums, the Ewald energy and the grid weights are not implemented.",
+    "equations": [
+      {
+        "latex": "D(h)=-\\frac{E(R+h)-E(R-h)}{2h},\\qquad F=\\frac{4D(h)-D(2h)}{3}+O(h^4),\\qquad \\epsilon=\\frac{|D(h)-D(2h)|}{3}",
+        "cites": "richardson1911"
+      },
+      {
+        "latex": "F_A=-\\frac{\\partial}{\\partial R_A}\\big(E-\\sigma S\\big)\\quad\\text{with smearing}",
+        "cites": "mermin1965"
+      }
+    ],
+    "equation_source": "Central differences and Richardson's deferred approach to the limit; the free energy as the variational functional of the smeared cycle is Mermin's finite-temperature principle, as in the restricted and unrestricted cards."
+  },
+  "citations": [
+    {
+      "key": "richardson1911",
+      "reference": "L. F. Richardson, \"The approximate arithmetical solution by finite differences of physical problems involving differential equations, with an application to the stresses in a masonry dam\", Phil. Trans. R. Soc. Lond. A 210, 307 (1911).",
+      "covers": "Extrapolation of a finite-difference result from two step sizes to remove its leading error term."
+    },
+    {
+      "key": "mermin1965",
+      "reference": "N. D. Mermin, \"Thermal Properties of the Inhomogeneous Electron Gas\", Phys. Rev. 137, A1441 (1965).",
+      "covers": "The finite-temperature variational principle: the grand potential, and at fixed electron count the free energy E - sigma S, is minimised by Fermi-Dirac occupations of the eigenstates of the one-particle Hamiltonian; the basis of the smeared cycle and of the test dF/dsigma = -S."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "step",
+      "summary": "Displacement h of each Cartesian coordinate.",
+      "default": "5e-3",
+      "units": "Bohr",
+      "allowed_range": "1e-4 to 5e-2",
+      "effect": "The central difference errs by O(h^2) (6e-6 Hartree per Bohr for H2 at the default), the extrapolation by O(h^4); a truncation threshold crossed between stencil points adds noise of order threshold/h.",
+      "code": {
+        "file": "crates/qemicore-gbloch/src/forces.rs",
+        "literal": "pub const DEFAULT_STEP: f64 = 5e-3;"
+      }
+    },
+    {
+      "name": "convergence ceiling",
+      "summary": "Loosest SCF convergence (largest orbital-gradient element) the driver accepts for every stencil point.",
+      "default": "1e-8",
+      "units": "Hartree",
+      "allowed_range": "1e-12 to 1e-8",
+      "effect": "A looser Settings::convergence is refused rather than tightened; the energy error is quadratic in it.",
+      "code": {
+        "file": "crates/qemicore-gbloch/src/forces.rs",
+        "literal": "pub const MAX_CONVERGENCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "atom ceiling",
+      "summary": "Most atoms per cell the driver differentiates.",
+      "default": "32",
+      "units": "count",
+      "allowed_range": "1 to 32",
+      "effect": "Each atom costs six (central) or twelve (Richardson) complete calculations; above the ceiling the request is refused.",
+      "code": {
+        "file": "crates/qemicore-gbloch/src/forces.rs",
+        "literal": "pub const MAX_ATOMS: usize = 32;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree per Bohr; Cartesian components in the atom order of the cell; the energy differentiated is per unit cell.",
+    "signs": "F = -dE/dR: a positive component pushes the atom (and all its images) towards larger coordinates.",
+    "orbital_phase_and_ordering": "Not applicable: only converged energies are used.",
+    "normalization": "The energy per cell of the method chosen, or its free energy with smearing; the net force is the plain sum over the atoms of the cell.",
+    "frozen_core": "Not applicable: no correlation treatment."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "No job reaches this module: no JobSpec dispatches to it. ForcesResult carries the Richardson estimate per component and the net force for a job layer to turn into a budget.",
+    "estimation": "With Richardson extrapolation |D(h) - D(2h)|/3 per component, the estimated error of the central difference, which bounds that of the extrapolated value while the expansion in h holds; measured on H2 against a central difference at h = 1e-3 it covers the central-difference error. The noise from truncation thresholds is not estimated per component; the net force measures it (1e-10 Hartree per Bohr at the default thresholds on the tested cells, 1e-5 at thresholds of 1e-6)."
+  },
+  "validity": {
+    "domain": [
+      "Every method of the route: restricted and unrestricted Hartree-Fock and Kohn-Sham with LDA, GGA and global hybrids, fixed or smeared occupations, from the core start or from site moments; any uniform Gamma-centred mesh the cycles accept.",
+      "Up to 32 atoms per cell; tested on cells of two and three atoms."
+    ],
+    "limitations": [
+      "Not analytic: 6 N_atoms (central) or 12 N_atoms (Richardson) complete calculations plus the reference, each rebuilt from scratch with no warm start.",
+      "No stress: the strain derivative of the lattice sums and of the Ewald energy is not implemented, and a finite-difference stress through cell strain is not offered.",
+      "The noise of the truncation thresholds of Settings divides by 2h; the driver refuses a change of the number of directions projected out of S(k) between stencil points, but not a lattice-sum term that crosses its threshold, whose effect only the net force shows.",
+      "A broken-symmetry or free-moment state that changes its moment between stencil points is refused; one that changes its site pattern at the same moment is not detected.",
+      "Reached from a job only as task.prop = \"gradient\" on a GTO-HF or GTO-DFT cell job (qemicore-workflow periodic::gaussian, cell.gaussian.forces for the stencil), which requires cell.gaussian.convergence stated at or below MAX_CONVERGENCE; a GTO-MP2 gradient, an optimisation and a two-mesh extrapolation of forces are refused there."
+    ],
+    "failure_modes": [
+      "A stencil point that does not converge fails the whole run with ScfNoConvergence.",
+      "With thresholds looser than the defaults the forces are noisy at the 1e-5 Hartree per Bohr level and the net force says so."
+    ]
+  },
+  "scaling": {
+    "formal_time": "(6 or 12) N_atoms + 1 complete calculations of the method chosen.",
+    "formal_memory": "That of one calculation of the method: one state is held at a time.",
+    "measured": [
+      "Unoptimised debug build: the six tests of tests/forces.rs run in about eleven seconds on eight threads; a three-atom triclinic cell of 9 to 11 Bohr costs 0.16 seconds per stencil point in Hartree-Fock at the zone centre, a 5 Bohr cell 2.3 seconds."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-gbloch/tests/forces.rs: H2 + He in a triclinic cell without point symmetry (Hartree-Fock, STO-3G, Gamma): forces up to 0.116 Hartree per Bohr sum to 1.1e-10 (1e-8 asserted).",
+      "crates/qemicore-gbloch/tests/forces.rs: H2 and He on sites of mmm symmetry of an orthorhombic cell with PBE on a coarse grid: every force on He and every transverse force below 3e-11 (1e-9 asserted), the two hydrogen forces opposite to 1e-12.",
+      "crates/qemicore-gbloch/tests/forces.rs: H2 at 1.4 Bohr in cubic cells of 12 and 16 Bohr against the analytic RHF gradient of qemicore_scf: 1.6e-3 and 6.4e-4 Hartree per Bohr apart, less than the change between the cells; after the density-fit difference of the molecular code (-4.0e-6) and the derivative of the image law E(L) = E_mol - (2 pi/3)(Omega_alpha + Omega_beta)/L^3 with d Omega/dR from the molecular orbitals, 7.3e-5 and 8.4e-6 (2e-5 asserted at 16 Bohr, and a remainder falling faster than L^-3).",
+      "crates/qemicore-gbloch/tests/forces.rs: broken-symmetry H2 at 3 Bohr against the analytic UHF gradient of the molecular broken-symmetry state (<S^2> = 0.774): after fit (3.0e-5) and law, -4.3e-5 and -1.2e-5 Hartree per Bohr at 12 and 16 Bohr.",
+      "crates/qemicore-gbloch/tests/forces.rs: Richardson at h = 5e-3 equals a central difference at h = 1e-3 to 2.6e-7 where the central difference at 5e-3 is 6.2e-6 off and its estimate 6.4e-6; a smeared state differentiates the free energy and on a wide-gap molecule equals fixed occupations to 1e-9.",
+      "crates/qemicore-gbloch/tests/forces.rs: refusals of a step out of range or not finite, a convergence looser than 1e-8, bad site moments, 33 atoms, cancellation and a memory budget below the fit."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published periodic force has been reproduced; the references are translational invariance, site symmetry and the analytic molecular gradients of qemicore_scf in the limit of a large cell."
+    },
+    "deviations": [
+      "Measured, H2 RHF at 1.4 Bohr: periodic force -0.02688 and -0.02782 Hartree per Bohr at 12 and 16 Bohr against the analytic molecular -0.02845."
+    ]
+  },
+  "reference_deviations": [
+    "No comparison with another periodic Gaussian code."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The extrapolated force and its estimate are formed from the two central differences.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-gbloch/src/forces.rs",
+          "literal": "forces[atom][axis] = (4.0 * near - far) / 3.0;"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-gbloch/src/forces.rs",
+          "literal": "estimate[atom][axis] = (near - far).abs() / 3.0;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The shells of the moved atom move with it.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-gbloch/src/forces.rs",
+          "literal": "shell.center = position;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "With smearing the free energy is differentiated.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-gbloch/src/forces.rs",
+          "literal": "Some(s) => (s.energy_free, Differentiated::FreeEnergy),"
+        }
+      ]
+    }
+  ]
+}

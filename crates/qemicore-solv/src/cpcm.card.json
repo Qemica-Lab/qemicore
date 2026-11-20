@@ -1,0 +1,355 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Conductor-like continuum solvation (C-PCM / COSMO)",
+    "aliases": [
+      "C-PCM",
+      "CPCM",
+      "COSMO",
+      "conductor-like polarizable continuum model",
+      "implicit solvation"
+    ],
+    "module_path": "qemicore_solv::cpcm",
+    "entry_points": [
+      "Cpcm",
+      "run()"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The solvent is a continuum outside the smooth cavity of qemicore_solv::cavity. The surface charges that a perfect conductor would carry are found from the total solute potential at the surface elements by one dense Cholesky solve, then scaled by f(eps): (eps-1)/eps for C-PCM or (eps-1)/(eps+1/2) for COSMO. The reaction-field energy is half the interaction of those charges with the solute potential. The term is a FockContribution: its energy is added to the SCF energy and its Fock matrix, the surface charges contracted with the potential integrals, to the Fock operator, for restricted and unrestricted densities alike. The surface matrix is factorised and the potential integrals at every surface element are evaluated once per geometry; an SCF iteration costs two triangular solves and two contractions. A classical entry point solves the same equations for point charges, with no quantum mechanics, and is what the closed-form validation runs through. Cpcm::gradient is the analytic derivative of the reaction-field energy at fixed density, q.dV + (1/2f) q.dS.q, with the potential integrals' basis-centre and site derivatives from qemicore_ints::site_potential, the nuclei's motion, and the cavity's own motion: every element moves rigidly with its sphere and its switching function depends on every other sphere's centre. Iterative surface solver (opt-in, run_with_solver / ReactionField::with_solver with krylov::Solver): conjugate gradients with a Jacobi preconditioner on the matrix-free surface matrix S (pairs evaluated on the fly, rows in parallel, each row a serial sum, so any thread count gives the same bits); stopping at a true relative residual tau (default 1e-10), refused without convergence; the energy error (f/2)|x.r| <= (f/2)|x||r| is reported (SolveStats::energy_error). Solver::Automatic is the dense path, bit for bit, up to 4096 elements and iterative above, up to 200000.",
+    "equations": [
+      {
+        "latex": "\\mathbf S\\,\\mathbf q = -f(\\varepsilon)\\,\\mathbf V, \\qquad f_{\\text{C-PCM}} = \\frac{\\varepsilon-1}{\\varepsilon}",
+        "cites": "barone1998"
+      },
+      {
+        "latex": "f_{\\text{COSMO}} = \\frac{\\varepsilon-1}{\\varepsilon+\\tfrac12}",
+        "cites": "klamt1993"
+      },
+      {
+        "latex": "S_{kl} = \\frac{\\operatorname{erf}(\\zeta_{kl} r_{kl})}{r_{kl}}, \\quad \\zeta_{kl} = \\frac{\\zeta_k\\zeta_l}{\\sqrt{\\zeta_k^2+\\zeta_l^2}}, \\qquad S_{kk} = \\frac{\\zeta_k\\sqrt{2/\\pi}}{F_k}",
+        "cites": "lange2010"
+      },
+      {
+        "latex": "V_k = \\sum_A \\frac{Z_A}{|\\mathbf r_k-\\mathbf R_A|} - \\sum_{\\mu\\nu} P_{\\mu\\nu}\\,\\langle\\mu|\\tfrac{1}{|\\mathbf r-\\mathbf r_k|}|\\nu\\rangle",
+        "cites": "barone1998"
+      },
+      {
+        "latex": "E_{\\mathrm{rf}} = \\tfrac12\\sum_k q_k V_k, \\qquad F_{\\mu\\nu} = \\frac{\\partial E_{\\mathrm{rf}}}{\\partial P_{\\mu\\nu}} = -\\sum_k q_k\\,\\langle\\mu|\\tfrac{1}{|\\mathbf r-\\mathbf r_k|}|\\nu\\rangle",
+        "cites": "klamt1993"
+      },
+      {
+        "latex": "\\frac{dE_{\\mathrm{rf}}}{d\\mathbf R} = \\sum_k q_k \\frac{\\partial V_k}{\\partial \\mathbf R} + \\frac{1}{2f(\\varepsilon)} \\sum_{kl} q_k q_l \\frac{\\partial S_{kl}}{\\partial \\mathbf R}",
+        "cites": "barone1998"
+      }
+    ],
+    "equation_source": "The conductor boundary condition, the scaling functions and the half-interaction energy are Klamt and Schuurmann (1993) and Barone and Cossi (1998). The surface matrix for Gaussian surface charges, with the diagonal divided by the switching function, is the switching/Gaussian form of York and Karplus (1999) and Lange and Herbert (2010). The Fock term is the derivative of the energy written out in the module documentation; the tests verify it by finite differences. The gradient expression follows from q = -f S^-1 V by differentiating S^-1; it is written out in the documentation of Cpcm::gradient and checked against finite differences of the solvated SCF energy, not against a published table."
+  },
+  "citations": [
+    {
+      "key": "klamt1993",
+      "reference": "A. Klamt and G. Schuurmann, \"COSMO: a new approach to dielectric screening in solvents with explicit expressions for the screening energy and its gradient\", J. Chem. Soc., Perkin Trans. 2, 799 (1993).",
+      "covers": "The conductor-like screening idea, the scaling function (eps-1)/(eps+1/2), the half-interaction form of the screening energy, and the conventional 1.2 scaling of van der Waals radii."
+    },
+    {
+      "key": "barone1998",
+      "reference": "V. Barone and M. Cossi, \"Quantum Calculation of Molecular Energies and Energy Gradients in Solution by a Conductor Solvent Model\", J. Phys. Chem. A 102, 1995 (1998).",
+      "covers": "C-PCM: the conductor-like model inside the polarizable-continuum framework with the scaling function (eps-1)/eps, and the reaction-field term in the Fock operator."
+    },
+    {
+      "key": "york1999",
+      "reference": "D. M. York and M. Karplus, \"A Smooth Solvation Potential Based on the Conductor-Like Screening Model\", J. Phys. Chem. A 103, 11060 (1999).",
+      "covers": "Gaussian-blurred surface charges whose width scales with the square root of the element area, the self-interaction zeta*sqrt(2/pi) and the erf pair interaction, and attenuating a surface element continuously instead of deleting it. Their dimensionless width was fitted per Lebedev rule to the Born energy; the constant used here is derived differently and is NOT a value from this paper."
+    },
+    {
+      "key": "lange2010",
+      "reference": "A. W. Lange and J. M. Herbert, \"A smooth, nonsingular, and faithful discretization scheme for polarizable continuum models: The switching/Gaussian approach\", J. Chem. Phys. 133, 244111 (2010).",
+      "covers": "The switching/Gaussian form implemented: an elementary switching function built from error functions of the element's own Gaussian exponent, the element area w*rho^2*F, and the division of the diagonal of S by F. The formulas are written out in the module documentation from memory of this scheme and are validated by this crate's own tests, not by comparison with the paper's tables."
+    },
+    {
+      "key": "born1920",
+      "reference": "M. Born, \"Volumen und Hydratationswarme der Ionen\", Z. Phys. 1, 45 (1920).",
+      "covers": "The closed form -(1-1/eps) q^2/(2a) for a charge at the centre of a spherical cavity, the first validation reference of the classical path."
+    },
+    {
+      "key": "onsager1936",
+      "reference": "L. Onsager, \"Electric Moments of Molecules in Liquids\", J. Am. Chem. Soc. 58, 1486 (1936).",
+      "covers": "The reaction field of a point dipole in a spherical cavity, 2(eps-1)/(2 eps+1) * mu/a^3, against which the dipole tests are written and for which the COSMO scaling function is exact."
+    },
+    {
+      "key": "marenich2009",
+      "reference": "A. V. Marenich, C. J. Cramer and D. G. Truhlar, \"Universal Solvation Model Based on Solute Electron Density and on a Continuum Model of the Solvent Defined by the Bulk Dielectric Constant and Atomic Surface Tensions\", J. Phys. Chem. B 113, 6378 (2009).",
+      "covers": "SMD, which is not a screening function and lives in qemicore_solv::smd (with its own card); cited here only because model_from_name refuses the name and points there, and because smd reuses this solver through on_cavity when C-PCM electrostatics is chosen."
+    },
+    {
+      "key": "hestenes1952",
+      "reference": "M. R. Hestenes and E. Stiefel, \"Methods of conjugate gradients for solving linear systems\", J. Res. Natl. Bur. Stand. 49, 409 (1952).",
+      "covers": "Conjugate gradients, the Krylov method used for the symmetric positive-definite surface Coulomb matrix."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "epsilon (required; admissible range)",
+      "summary": "The static dielectric constant of the solvent. It has NO default: Settings has no Default implementation and no solvent table is vendored, because tabulated values differ between programs in the third figure. What the code defines is the admissible range, quoted here.",
+      "default": "epsilon >= 1.0",
+      "units": "dimensionless",
+      "allowed_range": "finite and at least 1; exactly 1 is vacuum and reproduces the gas phase bitwise; smaller and non-finite values are refused",
+      "effect": "Raising it moves the scale factor f toward 1 and the solvation energy toward the conductor limit; above about 20 the energy changes by a few percent in all.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cpcm.rs",
+        "literal": "if !(epsilon.is_finite() && epsilon >= 1.0) {"
+      }
+    },
+    {
+      "name": "screening",
+      "summary": "Which scaling function relates the conductor charges to a dielectric: C-PCM or COSMO. Settings::new selects C-PCM; model_from_name maps the names cpcm, c-pcm and cosmo.",
+      "default": "Screening::Cpcm",
+      "units": "enumeration",
+      "allowed_range": "Cpcm or Cosmo",
+      "effect": "COSMO's factor is smaller by eps/(eps+1/2), so it stabilises slightly less (0.7 percent for water in water). C-PCM's factor is exact for a monopole in a sphere, COSMO's for a dipole.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cpcm.rs",
+        "literal": "screening: Screening::Cpcm,"
+      }
+    },
+    {
+      "name": "C-PCM scale function",
+      "summary": "The factor applied to the conductor charges for C-PCM, as written in the code.",
+      "default": "(epsilon - 1.0) / epsilon",
+      "units": "dimensionless",
+      "allowed_range": "0 at eps = 1, tending to 1",
+      "effect": "It multiplies every surface charge and therefore the reaction-field energy at fixed density.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cpcm.rs",
+        "literal": "Self::Cpcm => (epsilon - 1.0) / epsilon,"
+      }
+    },
+    {
+      "name": "COSMO scale function",
+      "summary": "The factor applied to the conductor charges for COSMO, as written in the code.",
+      "default": "(epsilon - 1.0) / (epsilon + 0.5)",
+      "units": "dimensionless",
+      "allowed_range": "0 at eps = 1, tending to 1",
+      "effect": "It multiplies every surface charge and therefore the reaction-field energy at fixed density.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cpcm.rs",
+        "literal": "Self::Cosmo => (epsilon - 1.0) / (epsilon + 0.5),"
+      }
+    },
+    {
+      "name": "solver tolerance",
+      "summary": "Relative residual at which the iterative surface solve stops (krylov::KrylovSettings::tolerance); only with an iterative solver.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "[1e-14, 1e-4]",
+      "effect": "Energy error first order in it, bounded by (f/2)|x||r| and reported; 1e-10 gives dense agreement to 1e-13 relative on the tested cavities.",
+      "code": {
+        "file": "crates/qemicore-solv/src/krylov.rs",
+        "literal": "pub const DEFAULT_TOLERANCE: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "solver max_iterations",
+      "summary": "Iterations allowed per iterative solve before it is refused (NUMERIC).",
+      "default": "2000",
+      "units": "iterations",
+      "allowed_range": "at least 1",
+      "effect": "A cap, not an accuracy knob: CG converged in 29-54 iterations on the tested cavities (up to 4238 elements).",
+      "code": {
+        "file": "crates/qemicore-solv/src/krylov.rs",
+        "literal": "pub const DEFAULT_MAX_ITERATIONS: usize = 2000;"
+      }
+    },
+    {
+      "name": "iterative element ceiling",
+      "summary": "The most surface elements an iterative solve accepts; the dense ceiling stays 4096.",
+      "default": "200_000",
+      "units": "surface elements",
+      "allowed_range": "a constant",
+      "effect": "Bounds the O(K^2) matrix-free product per iteration; memory is (restart + 6) K values plus the potential table.",
+      "code": {
+        "file": "crates/qemicore-solv/src/krylov.rs",
+        "literal": "pub const MAX_ELEMENTS: usize = 200_000;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree, Bohr and elementary charges. Surface charges are in elementary charges, potentials in Hartree per elementary charge. The reported energy is a free energy of the continuum's polarisation.",
+    "signs": "The density counts electrons, which carry charge -1: the solute potential is the nuclear potential minus the density-contracted integral, and the Fock term is minus the surface charges contracted with the integrals. A positive solute induces negative surface charge. The reaction-field energy is non-positive.",
+    "orbital_phase_and_ordering": "The contribution reads only the total density matrix, in the basis-function order of the BasisSet it was built with, so it is independent of orbital phase and ordering. Surface elements keep the cavity's order.",
+    "normalization": "A restricted density is the spin-summed one; an unrestricted pair is summed before use, and the same Fock matrix is returned for both spins. The Fock term is the derivative of the energy with every density-matrix element treated as independent, the convention of qemicore_scf.",
+    "frozen_core": "Not applicable: the model acts on the total SCF density. A correlated method on top would see the reaction field only through the orbitals unless it treats the term itself."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "No ErrorTerm is emitted. The model error of a continuum solvent (no specific solvation, no non-electrostatic terms, an empirical cavity) has no bound this code can state, and the discretisation error, though characterised by tests, is not converted into an interval on the SCF energy.",
+    "estimation": "The discretisation error is measured against closed forms and stated on this card: relative error of the Born energy 1.4e-4 at the default 162 points per sphere and 3.5e-5 at 642, falling as N^-0.97; off-centre charge, dipole and three-charge clusters within 2e-3 at 162 points and 4e-4 at 642. For molecules the rotational variation of the energy (8e-6 Hartree for water at 42 points per sphere) is the visible part of the same error. Neither is attached to a result as a budget term."
+  },
+  "validity": {
+    "domain": [
+      "Closed- and open-shell SCF (RHF, UHF, and Kohn-Sham through qemicore_solv::sum) single-point energies of molecules of H through Kr in a homogeneous isotropic solvent described by one dielectric constant.",
+      "Classical point-charge solutes in an arbitrary union of spheres, through classical().",
+      "Polar solvents, where the conductor-like scaling is a good approximation to the dielectric boundary problem."
+    ],
+    "limitations": [
+      "Electrostatics only. There is no cavitation, dispersion or repulsion term, so the number is not a solvation free energy comparable with experiment; every result carries NonElectrostatic::Excluded.",
+      "No outlying-charge correction. The electron density outside the cavity makes the surface charge deviate from -f times the solute charge (1e-3 e for F- in 6-31G, 7e-3 e for NH4+ in STO-3G); both numbers are reported.",
+      "Analytic nuclear gradients are the explicit derivative at fixed density (Cpcm::gradient), combined with the Hartree-Fock gradient for RHF and UHF by qemicore_solv::gradient::run and with a caller-supplied exchange-correlation derivative for RKS and UKS by gradient::run_kohn_sham. There is no second derivative, and no job-level Kohn-Sham gradient yet.",
+      "The conductor-like scaling is exact for a dielectric only for one multipole in a sphere (monopole for C-PCM, dipole for COSMO); for low dielectric constants the model is poorer and IEF-PCM is the appropriate tool; it exists in this crate only as SMD's solver (qemicore_solv::ief), not as a model_from_name choice.",
+      "No named solvents: the dielectric constant must be supplied. model_from_name refuses smd and points to qemicore_solv::smd::run.",
+      "Dense solver by default: at most 4096 surface elements. The opt-in iterative solver (run_with_solver) lifts that to 200000 with O(K) solver memory, at O(K^2) per CG iteration (measured in release: C12H26 at 4238 elements, two solves in 1.1 s at tau = 1e-10, 45 iterations). The potential integrals are stored for every element either way, K * n(n+1)/2 numbers, evaluated by one engine call per element, which is the cost that limits system size in practice.",
+      "The SCF drivers skip stability analysis when any contribution is present, and their second-order step uses a Hessian without the reaction-field response; convergence of difficult cases in solvent is therefore less protected than in the gas phase.",
+      "Combined with point-charge embedding through a sum, the external charges do not polarise the continuum: that combination is not a model of QM/MM in solvent."
+    ],
+    "failure_modes": [
+      "A dielectric constant below 1 or non-finite: INVALID_INPUT before any work.",
+      "SMD requested through model_from_name: UNSUPPORTED, naming qemicore_solv::smd::run as its entry point.",
+      "A surface matrix that is not positive definite: NUMERIC from the Cholesky factorisation, naming the pivot. Not observed; it would indicate coincident elements or a corrupted cavity.",
+      "Tables that do not fit the memory budget: MEM_EXCEEDED before the cavity matrix is factorised or an integral is evaluated."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Once per geometry: O(K^3/3) for the Cholesky factorisation and K one-electron integral sweeps of O(n_shell^2) each for the potential table. Per SCF iteration: O(K^2) for the two triangular solves and O(K n^2) for the two contractions. K is the number of surface elements, n the number of basis functions. Gradient: one batched derivative sweep of the potential integrals over the K elements, O(K n_shell^2), and an O(K^2 + K N) pass over element pairs and switching functions.",
+    "formal_memory": "8 K^2 bytes for the factor and 8 K n(n+1)/2 bytes for the potential table, both reserved against the memory budget for the life of the contribution.",
+    "measured": {
+      "not_yet": "No release-profile timing has been recorded. In the debug test profile, water in 6-31G with 210 elements is prepared and converged in under a second; nothing larger than 706 elements with 13 basis functions has been run."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-solv/tests/classical.rs: the_born_ion_converges_at_first_order_in_the_point_count asserts monotone convergence to Born's closed form over six levels, the order 0.97, and 3.5e-5 at 642 points, for both scalings.",
+      "crates/qemicore-solv/tests/classical.rs: off_centre_charges_and_dipoles_match_the_image_solution compares an off-centre charge, a finite dipole and a three-charge cluster with the method of images, and the point dipole with Onsager's conductor limit.",
+      "crates/qemicore-solv/tests/classical.rs: the_conductor_limit_is_the_image_solution_and_cosmo_is_exact_for_a_dipole runs eps = 1e12 against the bare image energy and COSMO against Onsager's dielectric formula written out.",
+      "crates/qemicore-solv/tests/classical.rs: the_surface_charge_obeys_gausss_law; the_surface_matrix_is_symmetric_and_positive_definite (bitwise symmetry, eigenvalues from an independent eigensolver, residual of the solve); vacuum_induces_nothing.",
+      "crates/qemicore-solv/tests/quantum.rs: the_fock_term_is_the_derivative_of_the_energy checks energy-Fock consistency by central differences along density perturbations, restricted and each spin of an unrestricted density, for both scalings.",
+      "crates/qemicore-solv/tests/quantum.rs: unit_dielectric_constant_reproduces_the_gas_phase_bitwise; water_is_stabilised_and_polarised_by_the_continuum; ions_are_solvated_within_a_bracket_of_the_born_estimate; unrestricted_scf_agrees_with_restricted_and_handles_a_radical.",
+      "crates/qemicore-solv/tests/quantum.rs: the_solvated_energy_is_invariant_to_rigid_motion_to_the_stated_tolerance; the_contribution_is_bitwise_identical_at_one_two_and_eight_threads; unsupported_inputs_are_refused_by_name; memory_is_admitted_before_work_and_cancellation_is_honoured.",
+      "crates/qemicore-solv/tests/classical.rs: the_solver_is_bitwise_identical_at_one_two_and_eight_threads; oversized_cavities_bad_solutes_memory_and_cancellation_are_refused.",
+      "crates/qemicore-solv/tests/gradient.rs: rhf_water_in_cpcm_matches_finite_differences, uhf_water_cation_in_cosmo_matches_finite_differences and rhf_hydrogen_and_uhf_hydrogen_cation_match_finite_differences compare gradient::run with central differences (h = 1e-3 Bohr) of the converged solvated energy, cavity rebuilt at every displacement, to 1e-6 Hartree/Bohr; measured 1.8e-7 to 2.4e-7, the size of the difference formula's h^2 error.",
+      "crates/qemicore-solv/tests/gradient.rs: the_environment_gradient_is_translationally_invariant (sum over atoms below 1e-11 relative, at an arbitrary density); unit_dielectric_constant_gives_the_gas_phase_gradient_bitwise; the_continuum_gradient_is_bitwise_identical_at_one_two_and_eight_threads; a_cancelled_gradient_stops.",
+      "crates/qemicore-solv/tests/solv_grad.rs: iterative_solves_reproduce_the_dense_ones_below_the_ceiling (C-PCM relative 7.7e-14 at 392 elements, 29 CG iterations), iterative_cpcm_runs_above_the_dense_ceiling (5124 elements), the_automatic_solver_below_the_ceiling_changes_no_bit; crates/qemicore-solv/src/krylov.rs unit tests (matrix-free products against the dense matrices, GMRES through restarts, settings)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. No experimental or cross-code solvation free energies are in the suite: the model has no non-electrostatic terms, so experimental values are not a reference for it, and no other program's C-PCM energies were available offline."
+    },
+    "deviations": [
+      "Measured, not compared with another code: water RHF/6-31G, C-PCM, eps 78.39, radii 1.2 x Bondi, 92 points per sphere (210 elements): electrostatic solvation energy -0.013256 Hartree (-8.32 kcal/mol), dipole 1.035 to 1.133 a.u. F- RHF/6-31G: -0.147808 Hartree, 0.998 of the Born estimate for its sphere. NH4+ RHF/STO-3G at 42 points per sphere: -0.123566 Hartree."
+    ]
+  },
+  "reference_deviations": [
+    "No comparison against Q-Chem, ORCA, Gaussian or PySCF has been made. Energies will differ from each of them for known reasons: the surface quadrature (icosahedral rule, not Lebedev), the Gaussian width (derived, not fitted per rule), default radii and scaling (1.2 x Bondi here; UFF x 1.1 in Gaussian's default, for instance), and the absence of any outlying-charge correction.",
+    "The solute potential at a surface element is evaluated at the element's position, treating the surface Gaussian as a point for the solute-surface interaction, as is usual for this discretisation; the surface-surface interaction uses the Gaussians."
+  ],
+  "claims": [
+    {
+      "field": "theory.equations",
+      "statement": "The diagonal of the surface matrix is the Gaussian self-interaction divided by the switching function.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/cpcm.rs",
+          "function": "coulomb_matrix",
+          "literal": "row[i] = exponents[i] * (2.0 / std::f64::consts::PI).sqrt() / switches[i];"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "The Fock term is minus the surface charges contracted with the potential integrals.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/cpcm.rs",
+          "function": "evaluate",
+          "literal": "let weights: Vec<f64> = charges.iter().map(|q| -q).collect();"
+        }
+      ]
+    },
+    {
+      "field": "parameters[0].allowed_range",
+      "statement": "At a dielectric constant of exactly 1 the contribution returns no Fock term, so the SCF arithmetic is the gas-phase one.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/cpcm.rs",
+          "function": "evaluate",
+          "literal": "if self.field.scale == 0.0 {"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "SMD is refused by name here, because it is not a screening function; its own entry point is qemicore_solv::smd::run.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/cpcm.rs",
+          "function": "model_from_name",
+          "literal": "\"smd\" => Err(QError::Unsupported {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Both tables are quoted against the memory budget before either is built.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/cpcm.rs",
+          "function": "assemble",
+          "literal": "ctx.memory().check(surface.saturating_add(table))?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The surface term of the gradient carries the factor 1/(2f), and the diagonal's switching function is differentiated with respect to every other sphere.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/cpcm.rs",
+          "function": "surface_gradient",
+          "literal": "let half_inverse = 0.5 / self.field.scale;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/cpcm.rs",
+          "function": "surface_gradient",
+          "literal": "for (sphere, vector) in cavity.switch_gradient(k) {"
+        }
+      ]
+    },
+    {
+      "field": "parameters[0].allowed_range",
+      "statement": "At a dielectric constant of exactly 1 the gradient is returned as zeros before any integral is evaluated.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/cpcm.rs",
+          "function": "gradient",
+          "literal": "if self.field.scale == 0.0 {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The iterative path solves S x = V by preconditioned conjugate gradients and reports the first-order energy error bound.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/cpcm.rs",
+          "function": "solve",
+          "literal": "krylov::conjugate_gradient(&ctx, &apply, inverse_diagonal, potential, *settings)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/cpcm.rs",
+          "function": "solve",
+          "literal": "energy_error: 0.5 * self.scale * size * residual,"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,175 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Closed-shell NMR shielding tensors (GIAO and common gauge origin, RHF and RKS)",
+    "aliases": [
+      "GIAO-RHF shielding",
+      "GIAO-KS shielding",
+      "London-orbital NMR shielding",
+      "CPHF magnetic response",
+      "common-origin shielding"
+    ],
+    "module_path": "qemicore_props::nmr",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "The shielding sigma_kl = d^2E/dB_k dm_l of each requested nucleus is the diamagnetic expectation value (1/2) sum D Delta_kl plus the paramagnetic contraction 2 sum D^{B_k} P_l, scaled by alpha^2 10^6 to ppm. D^{B_k} = 2 C U^k C_occ^T is built from the imaginary first-order orbital coefficients U^k, which solve the coupled-perturbed equations of a purely imaginary perturbation (orbital Hessian A - B): the occupied block is fixed by the metric, U_ij = -(1/2) S^B_ij, and the virtual block solves (e_a - e_i) U_ai + V(U)_ai = -(F^B_ai - e_i S^B_ai), with V(U) = C^T [-(1/2) c K(D^1)] C_occ the exchange response of the antisymmetric density D^1 = 2 C U C_occ^T - transpose and c the exact-exchange fraction. One preconditioned conjugate-gradient solve per field direction (preconditioner the orbital-energy differences) on that symmetric positive-definite system; uncoupled mode drops V. With London orbitals F^B = h^B + J^B - (1/2) c K^B from qemicore_ints::magnetic::london_core_hamiltonian and london_fock, S^B = london_overlap, and the London diamagnetic operator; with a common origin F^B = -(1/2) L_O, S^B = 0 and the common-origin diamagnetic operator. An imaginary density has no Coulomb response and no LDA/GGA exchange-correlation kernel, so pure-functional Kohn-Sham shieldings are uncoupled and hybrids are coupled through their exact exchange only. With London orbitals a Kohn-Sham reference (run_kohn_sham, given the functional on the grid it was converged with) adds V^B, the London field derivative of its exchange-correlation matrix: the closed-shell first-order density and density gradient vanish, so only the London phases of the orbital products move, and V^B_k = (1/2) eps_kab (A_mu - A_nu)_a M^b_mu,nu with M^b the first-moment XC matrix sum_p w_p { r_b [v_rho chi chi + v . grad(chi chi)] + v_b chi chi }, v = 2 v_sigma grad rho (qemicore_dft::xc::XcIntegrator::london_potential, the same two-pass point-ordered quadrature as the energy). nmr::run without the functional refuses GIAO Kohn-Sham by name.",
+    "equations": [
+      {
+        "latex": "\\sigma_{kl}=\\alpha^2 10^6\\left[\\tfrac12\\sum_{\\mu\\nu}D_{\\mu\\nu}\\Delta^N_{kl,\\mu\\nu}+2\\sum_{\\mu\\nu}D^{B_k}_{\\nu\\mu}P^N_{l,\\mu\\nu}\\right],\\qquad D^{B_k}=2\\,C U^k C_{occ}^{T}",
+        "cites": "sun2018"
+      },
+      {
+        "latex": "U_{ij}=-\\tfrac12 S^B_{ij},\\qquad (\\varepsilon_a-\\varepsilon_i)U_{ai}+V(U)_{ai}=-(F^B_{ai}-\\varepsilon_i S^B_{ai}),\\qquad F^B=h^B+J^B-\\tfrac12 c K^B",
+        "cites": "sun2018"
+      },
+      {
+        "latex": "V^{B}_{k,\\mu\\nu}=\\tfrac12\\,\\varepsilon_{kab}(A_\\mu-A_\\nu)_a M^{b}_{\\mu\\nu},\\qquad M^{b}_{\\mu\\nu}=\\sum_p w_p\\Big\\{r_b\\big[v_\\rho\\chi_\\mu\\chi_\\nu+\\mathbf{v}\\cdot\\nabla(\\chi_\\mu\\chi_\\nu)\\big]+\\mathrm{v}_b\\chi_\\mu\\chi_\\nu\\Big\\},\\qquad F^B\\mathrel{+}=V^B",
+        "cites": "sun2018"
+      }
+    ],
+    "equation_source": "The working equations, the fixed occupied block, the factors of two and the sign conventions are those of PySCF's properties extension, pyscf/prop/nmr/rhf.py and rks.py (github.com/pyscf/properties, commit 4eee5a43), read for this module, together with pyscf/scf/cphf.py solve_withs1; the London XC matrix follows rks.py get_vxc_giao (GTOval_ig and GTOval_ipig on the grid), recast here as first-moment XC matrices, and the uncoupled pure-functional response follows its solve_mo1 (coupled only when is_hybrid_xc). The integrals are this engine's own (qemicore_ints::magnetic). The GIAO literature (London; Ditchfield; Wolinski, Hinton and Pulay; Cheeseman et al. for DFT) was not read for this card and is not cited."
+  },
+  "citations": [
+    {
+      "key": "sun2018",
+      "reference": "Q. Sun et al., \"PySCF: the Python-based simulations of chemistry framework\", WIREs Comput. Mol. Sci. 8, e1340 (2018).",
+      "covers": "The package whose properties extension (pyscf.prop.nmr rhf and rks) and cphf.solve_withs1 were read for the working equations, and which generated the reference fixture."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "TOLERANCE",
+      "summary": "Relative residual at which each field direction's conjugate-gradient solve is converged.",
+      "default": "1e-9",
+      "units": "dimensionless (residual norm over right-hand-side norm)",
+      "allowed_range": "Any positive value; Settings::tolerance overrides it.",
+      "effect": "The paramagnetic shielding error scales roughly with it; the budget's numeric term is the final residual times the largest paramagnetic element.",
+      "code": {
+        "file": "crates/qemicore-props/src/nmr.rs",
+        "literal": "pub const TOLERANCE: f64 = 1e-9;"
+      }
+    },
+    {
+      "name": "MAX_ITERATIONS",
+      "summary": "Conjugate-gradient iterations allowed per field direction before the solve is refused.",
+      "default": "200",
+      "units": "iterations",
+      "allowed_range": "Any count; Settings::max_iterations overrides it.",
+      "effect": "A solve that has not reached the tolerance in this many iterations is a QError::Numeric, never a silently unconverged tensor.",
+      "code": {
+        "file": "crates/qemicore-props/src/nmr.rs",
+        "literal": "pub const MAX_ITERATIONS: usize = 200;"
+      }
+    },
+    {
+      "name": "Settings::gauge",
+      "summary": "London orbitals (GIAO) or one common gauge origin.",
+      "default": "Gauge::London",
+      "units": "Bohr for a common origin",
+      "allowed_range": "London, or any finite common origin.",
+      "effect": "London results are origin independent; common-origin results move with the origin in any finite basis.",
+      "code": {
+        "file": "crates/qemicore-props/src/nmr.rs",
+        "literal": "gauge: Gauge::London,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Shieldings in ppm (alpha^2 10^6 times the atomic-unit second derivative), alpha = 1/SPEED_OF_LIGHT_AU; positions and origins in Bohr.",
+    "signs": "sigma_kl with the field index k as the row and the nuclear-moment index l as the column, as PySCF orders it. Isotropic shielding tr/3; anisotropy s3 - (s1 + s2)/2 over the ascending principal values of the symmetric part; the antisymmetric part is reported as its largest element, not dropped.",
+    "orbital_phase_and_ordering": "Coefficients n_basis x n_mo with the occupied columns first and every virtual energy above every occupied one (checked); AO order of the integral engine. The response is invariant to orbital phases.",
+    "normalization": "Closed shell: D = 2 C_occ C_occ^T; D^{B_k} carries the same factor of two.",
+    "frozen_core": "No frozen core: every occupied orbital responds."
+  },
+  "error_term": {
+    "budget_terms": [
+      "Numeric"
+    ],
+    "estimation": "The Numeric term is a heuristic scale, the final relative residual times the largest paramagnetic element, emitted only for a coupled solve; it is not a bound. The PropertyBudget (unit ppm) also names basis-set incompleteness, electron correlation, relativistic effects, rovibrational averaging and environment, and for a common origin its gauge-origin dependence, as omissions, so it has no total."
+  },
+  "validity": {
+    "domain": [
+      "Closed-shell RHF references with any two-electron representation for a common origin, and dense or integral-direct (not fitted) integrals with London orbitals.",
+      "Closed-shell Kohn-Sham with an LDA or GGA functional and a global exact-exchange fraction, with London orbitals (run_kohn_sham, the functional on its own grid) or a common origin."
+    ],
+    "limitations": [
+      "GIAO Kohn-Sham needs the functional on its grid: nmr::run refuses it by name and run_kohn_sham computes it. The shieldings carry the integration grid's error (measured on water/6-31G PBE: 0.06 ppm coarse to medium, 1e-3 ppm medium to fine, 4e-6 ppm fine to a 120-shell degree-59 unpruned grid); the budget names it as an omission.",
+      "No meta-GGA, range-separated or nonlocal-correlation functionals (the London XC matrix refuses them by name), no open shells, no density-fitted London integrals, no relativistic or solvent corrections, no spin-spin couplings, no chemical shifts (a reference compound is the caller's).",
+      "The London two-electron term is evaluated integral-direct over every ordered shell quartet without screening or permutational symmetry: tiny and small molecules only."
+    ],
+    "failure_modes": [
+      "QError::InvalidInput for an inconsistent reference (shapes, energies, gaps), an atom out of range or repeated, a non-positive tolerance, an exact-exchange fraction outside [0, 1] or (run_kohn_sham) not the functional's, a Hartree-Fock reference given to run_kohn_sham, or a grid built on another basis; QError::Unsupported for GIAO Kohn-Sham through run, a meta-GGA or range-separated functional, or fitted integrals; QError::Numeric when the response meets non-positive curvature (an unstable reference) or does not converge; integral errors and QError::Cancelled pass through."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n_shell^4 K^4) once for the London Fock derivative (every ordered quartet), then per CG iteration one exchange build of an antisymmetric density per field direction; for GIAO Kohn-Sham one grid pass O(n_points N^2) for the three first-moment XC matrices; and O(n_nuclei n_shell^2 K^2) for the per-nucleus one-electron operators.",
+    "formal_memory": "A few dozen N x N matrices plus the two-electron representation the reference already holds; nothing four-index is added.",
+    "measured": {
+      "not_yet": "Not timed in the performance harness; the four RHF fixture cases with three gauge/coupling variants each, SCF included, run in about two seconds in a debug build, and each Kohn-Sham fixture molecule (three functionals, three variants, coarse grid) in two to six seconds."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-props/tests/spectroscopy.rs: water_sto3g, water_631g, hydrogen_fluoride_631g and methane_sto3g shieldings_match_pyscf compare every atom's full tensor, GIAO coupled and uncoupled and common-origin coupled, with pyscf.prop.nmr (fixtures/SPECTRO.md; coupled values are PySCF's own equations solved densely, because its Krylov stop leaves up to 1.2e-5 a.u. on 6-31G): largest deviation 4.5e-9 a.u. of sigma/alpha^2 (2.4e-7 ppm), tolerance 1e-7.",
+      "giao_shieldings_do_not_move_with_the_molecule_and_common_origin_ones_do: translating water/6-31G by (1.7, -2.3, 0.9) Bohr changes the GIAO tensors by less than 1e-8 of the largest element and the common-origin ones by more than 1 ppm.",
+      "kohn_sham_bookkeeping: c = 1 reproduces the Hartree-Fock response exactly, c = 0 the uncoupled one, and GIAO Kohn-Sham through run (no functional) is refused; nmr_refusals covers the input contracts and a stalled solve.",
+      "crates/qemicore-props/tests/nmr_kohn_sham.rs: water_sto3g, water_631g, hydrogen_fluoride_631g and methane_sto3g kohn_sham_shieldings_match_pyscf compare SVWN, PBE and PBE0 tensors of every atom, GIAO coupled and uncoupled and common-origin coupled, with pyscf.prop.nmr.rks run on qemicore's own coarse grid with libxc's slater,vwn5, pbe,pbe and pbe0 (fixtures/GIAOKS.md, regenerated 2026-10-26; hybrid coupled values solved densely): within 5.7e-9 a.u. of sigma/alpha^2 (3e-7 ppm), tolerance 1e-7, and SCF energies within 2.7e-12 Eh, tolerance 1e-8, for every functional.",
+      "giao_kohn_sham_shieldings_do_not_move_with_the_molecule: translating water/6-31G PBE0 by (1.7, -2.3, 0.9) Bohr moves the GIAO tensors by 2e-10 ppm (tolerance 1e-8); kohn_sham_shieldings_are_the_same_bits_on_any_number_of_threads (1 vs 3); kohn_sham_bookkeeping_and_refusals and a_meta_gga_is_refused_by_name cover the contracts.",
+      "crates/qemicore-dft/src/xc/london.rs tests: with a potential of one the London XC matrix is the analytic London overlap to the grid's accuracy (8e-8 relative on the fine grid, both the LDA and the gradient path); translating the molecule moves it by (1/2)(A - B) x t times the ordinary XC matrix (to 1e-9); bitwise thread independence; named refusals."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set has been run; the cases are four small molecules in STO-3G and 6-31G, sized for a debug test suite."
+    },
+    "deviations": [
+      "Against PySCF 2.13 + pyscf.prop: at most 4.5e-9 a.u. (sigma/alpha^2) against the densely solved PySCF equations; against PySCF's own Krylov kernel up to 1.2e-5 a.u. on HF/6-31G, which is PySCF's under-converged solve, not a difference of definitions.",
+      "GIAO and common-origin Kohn-Sham against PySCF 2.13 + pyscf.prop.nmr.rks on the identical grid, with libxc's SVWN, PBE and PBE0 (PBE correlation on LDA_C_PW_MOD in both codes): at most 5.7e-9 a.u. (sigma/alpha^2; HF/6-31G SVWN), 4.3e-9 for PBE and PBE0, and 2.7e-12 Eh in the SCF energy."
+    ]
+  },
+  "reference_deviations": [
+    "PySCF's lib.krylov stopping rule leaves the coupled 6-31G shieldings a few parts in 10^7 short of convergence; the fixture solves PySCF's equations densely instead (fixtures/SPECTRO.md). PySCF's CODATA 2014 alpha differs from qemicore's 2018 value by parts in 10^10, divided out of the fixture.",
+    "The Kohn-Sham fixture uses libxc's own PBE and PBE0 through PySCF since its 2026-10-26 regeneration (fixtures/GIAOKS.md); before it, a PBE written in the generator with the 1992 paper's PW92 constants, which qemicore used until then. PySCF's lib.krylov leaves the HF/6-31G PBE0 GIAO solve 1.1e-4 a.u. short; the hybrid coupled references are PySCF's equations solved densely."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The occupied block of the response is fixed by the London overlap, U_ij = -(1/2) S^B_ij.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/nmr.rs",
+          "function": "shieldings",
+          "literal": "fixed.set(j, i, -0.5 * s_mo.get(j, i));"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Non-positive curvature of the imaginary orbital Hessian is refused rather than iterated through.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/nmr.rs",
+          "function": "conjugate_gradient",
+          "literal": "if curvature.is_nan() || curvature <= 0.0 {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A Kohn-Sham reference with London orbitals adds the London derivative of its exchange-correlation matrix to F^B, built from one spin's density.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/nmr.rs",
+          "function": "shieldings",
+          "literal": "let vxc = xc.london_potential(ctx, basis, &scaled(&density, 0.5))?;"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native crystallographic point-group classification",
+    "aliases": ["geometric crystal class", "rotational quotient"],
+    "module_path": "qemicore_pbc::point_group",
+    "entry_points": ["classify()", "from_detection()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Validate a supplied affine group against the native crystal metric, sites and closure rules, or consume an already completed native detection. Factor out translations by counting each distinct integer rotation once. Match exact determinant/trace operation multiplicities to the 32 geometric crystallographic point-group classes. This supplies the class of that group, not proof that it is the crystal's maximal group.",
+    "equations": [
+      {"latex": "W^{T}GW=G,\\qquad\\det W=\\pm1", "cites": "rigault_metric_symmetry"},
+      {"latex": "\\operatorname{tr} W=\\det W\\,(1+2\\cos\\theta)", "cites": "rigault_metric_symmetry"}
+    ],
+    "equation_source": "Rigault's IUCr teaching pamphlet derives the metric condition, determinant sign and lattice-invariant trace restrictions. Theta is the rotation angle of the proper rotation (det W) W. The class-count matcher is native integer bookkeeping derived from cyclic, dihedral and cubic groups; it is not an imported space-group database. Independent tests generate all 32 groups and recover operation types from matrix powers rather than the production trace calculation."
+  },
+  "citations": [
+    {"key": "rigault_metric_symmetry", "reference": "G. Rigault, Metric tensor and symmetry operations in crystallography, IUCr Teaching Pamphlets. https://www.iucr.org/what-we-do/education/pamphlets/metric-tensor-and-symmetry-operations-in-crystallography", "covers": "Metric-preserving integer operations, determinant/trace restrictions and derivation of the crystallographic point groups; not a numerical tolerance or space-group classification algorithm."},
+    {"key": "iucr_point_group_visualization", "reference": "IUCr, Teaching crystallographic and magnetic point group symmetry using three-dimensional rendered visualizations, Table 1, nonmagnetic column. https://www.iucr.org/what-we-do/education/pamphlets/teaching-crystallographic-and-magnetic-point-group-symmetry-using", "covers": "Hermann-Mauguin names of the 32 geometric crystallographic classes, excluding the magnetic extensions."}
+  ],
+  "parameters": [
+    {"name": "max_operations", "summary": "Hard limit on the supplied complete affine group, including duplicate entries.", "default": "384", "units": "affine operations", "allowed_range": "Zero through 384 entries; an empty list means the identity subgroup, not automatic detection.", "effect": "Refuses oversized groups before validation allocations and bounds the native closure work. This inherits the existing symmetry validator's domain.", "code": {"file": "crates/qemicore-pbc/src/point_group.rs", "literal": "if operations.len() > 384"}}
+  ],
+  "conventions": {
+    "units": "Rotation matrices and fractional translations are dimensionless. Explicit site tolerance is a typed Length in Bohr internally. Classification introduces no new floating-point tolerance; supplied-group validation retains the existing symmetry metric/site/closure conventions.",
+    "signs": "Determinant +1 is a proper rotation; -1 is a rotoinversion. ASCII minus denotes an overbar in Hermann-Mauguin symbols. Operation-count order is [1, 2, 3, 4, 6, -1, m, -3, -4, -6].",
+    "orbital_phase_and_ordering": "No electronic orbitals are used. Direct fractional coordinates transform as f' = W f + t. Distinct rotations are counted once regardless of supplied ordering, equivalent origin shifts or repeated centering translations.",
+    "normalization": "Point-group order is the number of distinct rotation matrices, not the number of affine operations. The crystal system describes the point-group class, not its lattice metric or centering. Oriented variants share the conventional class label; no standard setting is constructed.",
+    "frozen_core": "No Hamiltonian, electrons or core approximation participates in geometric point-group classification. Handedness preservation is a group property, not a molecular chirality certificate."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Classification does not change a Hamiltonian, numerical energy or accuracy budget.",
+    "estimation": "Integer determinants, traces and counts are exact within the existing validated matrix-entry bounds. Acceptance of the input operations still depends on native geometric validation and its explicit site tolerance; no geometric uncertainty or physical-accuracy certificate is supplied."
+  },
+  "validity": {
+    "domain": ["Complete finite affine groups accepted by the native three-dimensional crystal validator, or immutable completed native input-cell detections. All 32 geometric point-group classes are represented."],
+    "limitations": ["A supplied group may be a proper subgroup. Native detections retain their input-cell limitation: a nonprimitive cell can hide operations that do not preserve its translation lattice.", "No space-group number, Hall symbol, primitive or standardized cell, Wyckoff label, oriented setting, magnetic symmetry or electronic periodic engine is provided by this classifier.", "The public Rust API's corrected native suite, all-target strict lint, warnings-denied documentation and offline workspace compilation pass. Optional cell.symmetry job integration passes its 291-case common/workflow/periodic/standalone-CLI cohort and final scoped lint, documentation and offline workspace gates: diagnostics name the analyzed input or separately reduced primitive basis, never changing Ewald charges or calculation geometry."],
+    "failure_modes": ["Malformed matrices, non-site-preserving operations, missing identity, nonclosure, excessive group size, unresolved tolerance, memory exhaustion and cancellation return typed errors without a partial classification. Unrecognized integer signatures are refused."]
+  },
+  "scaling": {
+    "formal_time": "O(m^2) for quotient counting over m affine operations plus a fixed 32-class comparison. Supplied-group validation additionally has O(m^3) closure matching and up to O(m n^3) site-bijection work for n atoms; existing-detection classification skips that validation.",
+    "formal_memory": "Constant extra classification storage. Supplied-group validation admits O(m + n^2) work arrays; the caller owns crystal, operations, detection and serialized output. Temporary reservations are released on return.",
+    "measured": {"not_yet": "No calibrated timing or production crystallographic coverage benchmark is claimed."}
+  },
+  "validation": {
+    "tests": ["All seven corrected native regressions pass outside the checkout with empty PATH and private scratch: all 32 independently closed generator families and operation-order counts; a focused 3m mirror-versus-rotoinversion regression; sheared/left-handed bases and duplicate/order invariance; detected FCC/diamond/binary motifs with origin shifts; explicit subgroups; invalid input, admission and cancellation; and serialized equality at one, two and eight threads. The initial six-test execution passed three cases and failed the three all-class families because the 3m table placed its mirrors in the rotoinversion slot. The table repair and added regression pass in the fresh seven-test execution without tolerance changes."],
+    "benchmark_sets": {"not_yet": "No external symmetry-engine comparison or published structure-database coverage campaign has been run. The native known-group and independently generated mathematical references pass; this does not establish broad structure-database coverage."},
+    "deviations": ["Classification intentionally names the rotational quotient of the accepted group rather than inferring a maximal space group or promoting an incomplete group."]
+  },
+  "reference_deviations": ["Uses native integer arithmetic and existing native crystal validation without spglib, downloaded databases or another runtime service. No external engine's setting conventions or API compatibility is claimed."],
+  "claims": [
+    {"field": "conventions.normalization", "statement": "Affine operations with the same rotation contribute only once to the point-group signature.", "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/point_group.rs", "function": "classify_validated", "literal": "previous.rotation == operation.rotation"}]},
+    {"field": "validity.failure_modes", "statement": "Supplied operations are validated against the crystal before their quotient is classified.", "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/point_group.rs", "function": "classify", "literal": "symmetry::validate_group(ctx, crystal, operations, tolerance)?"}]},
+    {"field": "scaling.formal_memory", "statement": "Supplied-group storage is admitted before native validation allocations.", "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/point_group.rs", "function": "classify", "literal": "admit(ctx, operations.len().max(1), 512)?"}]}
+  ]
+}

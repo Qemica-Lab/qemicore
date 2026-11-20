@@ -1,0 +1,420 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Quantum defect embedding with bare or constrained-RPA screened interactions",
+    "aliases": [
+      "QDET",
+      "defect active-space embedding",
+      "cRPA active-space Hamiltonian"
+    ],
+    "module_path": "qemicore_embed::qdet",
+    "entry_points": [
+      "run()",
+      "run_with()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Input: a closed-shell canonical Hartree-Fock determinant of a cluster or supercell holding a defect, its Hamiltonian as dense arrays, and atom positions. The Fock matrix is rebuilt in the reference's orbitals; off-diagonal elements above CANONICAL_TOLERANCE or a broken aufbau order mean the reference is not that determinant (a Kohn-Sham one, say) and it is refused. Each orbital's weight inside a sphere around the defect is its Löwdin population on the atoms within the radius; orbitals at or above the threshold are active. The bare effective Hamiltonian is the frozen-core active-space Hamiltonian of qemicore_corr::active. For a screened one the two-electron integrals are transformed to the reference's orbitals and W = v - L^T M^-1 L is formed over the occupied-to-virtual transitions that are not internal to the active space (constrained RPA) or over all of them (RPA), with M = diag(gap)/4 + (ia|jb) factorised by Cholesky; the one-body term is the Fock matrix minus the Hartree-Fock mean field of W on the active occupied orbitals, which is the double counting. Each effective Hamiltonian is handed to a qemicore_wannier::solver::Solver in the S_z = 0 sector of the active electrons — by run the classical default, exact diagonalisation (qemicore_wannier::active_ed), which diagonalises the sector densely through qemicore_corr::sci; by run_with any solver, whose identity and stated error terms each Solved records — and the lowest states are returned with <S^2>, a multiplicity where it is an eigenvalue, and vertical excitation energies. The chosen Hamiltonian is exported as the QuantumRegion of the molecular pipeline. run_with_options takes the same input with Options, whose default is run_with to the bit. With double_counting = ExactG0W0 and the constrained interaction, the one-body term of the screened Hamiltonian is instead F - V_xc - W rho^A + Delta Sigma_xc (qemicore_embed::qdet_dc): V_xc is minus the exchange operator of the Hartree-Fock reference, the Hartree term is that of the screened interaction on the active occupied orbitals, and Delta Sigma_xc is the G0W0 self-energy with intermediate orbitals outside the active space only: bare exchange with the frozen occupied orbitals, and a correlation part from the direct-RPA excitations of all occupied-to-virtual transitions of the reference, solved once as a symmetric eigenproblem, summed in closed form over its poles and averaged at the G0W0 quasiparticle energies of the two orbitals. Each quasiparticle energy is the heaviest solution of the orbital's quasiparticle equation, found by bisection between neighbouring poles outwards from its first-order estimate. The parts, the quasiparticles and their weights are returned on the Solved. With spin_flips = k the sectors S_z = 1, ..., k (k more alpha and k fewer beta electrons than pairs) of every effective Hamiltonian are solved by the same solver step, asking for as many states as the sector holds at most; their states come back with <S^2>, a multiplicity and the excitation energy from the lowest S_z = 0 state. No spin operator is applied: the sector's particle numbers restrict it to S >= k.",
+    "equations": [
+      {
+        "latex": "w_a=\\sum_{\\mu\\in\\text{sphere}}\\left|(S^{1/2}C)_{\\mu a}\\right|^2",
+        "cites": "lowdin1950"
+      },
+      {
+        "latex": "H_{eff}=\\sum_{pq}t_{pq}a^\\dagger_{p\\sigma}a_{q\\sigma}+\\tfrac12\\sum_{pqrs}W_{pqrs}a^\\dagger_{p\\sigma}a^\\dagger_{r\\tau}a_{s\\tau}a_{q\\sigma},\\qquad t_{pq}=F_{pq}-\\sum_{k\\in occ\\cap A}\\left[2W_{pqkk}-W_{pkqk}\\right]",
+        "cites": "ma2021"
+      },
+      {
+        "latex": "W_{pqrs}=(pq|rs)-\\sum_{tt'\\in R}(pq|t)\\left[M^{-1}\\right]_{tt'}(t'|rs),\\qquad M_{tt'}=\\delta_{tt'}\\frac{\\varepsilon_a-\\varepsilon_i}{4}+(ia|jb)",
+        "cites": "aryasetiawan2004"
+      },
+      {
+        "latex": "W=v+vP_rW,\\qquad P_r=P-P_{A},\\qquad P_t(\\omega=0)=-\\frac{4}{\\varepsilon_a-\\varepsilon_i}",
+        "cites": "aryasetiawan2004"
+      },
+      {
+        "latex": "t^{eff}=H-V_{xc}-W^R(\\omega=0)\\rho^A+\\Delta\\Sigma_{xc},\\qquad \\Delta\\Sigma_{xc}=iG^R_0W_0",
+        "cites": "sheng2022"
+      },
+      {
+        "latex": "[\\Delta\\Sigma_c]_{pq}(\\omega)=\\sum_s\\sum_{n\\in E}\\frac{w^s_{pn}w^s_{qn}}{\\omega-\\varepsilon_n\\pm\\Omega_s},\\qquad w^s_{pn}=\\sqrt2\\sum_{ia}(pn|ia)(X+Y)^s_{ia}",
+        "cites": "vansetten2013"
+      },
+      {
+        "latex": "[\\Delta\\Sigma_c]_{pq}=\\tfrac12\\left[\\Delta\\Sigma_{c,pq}(E_p)+\\Delta\\Sigma_{c,pq}(E_q)\\right],\\qquad E_p=\\varepsilon_p+\\Sigma_{x,pp}+\\Sigma_{c,pp}(E_p)-V_{xc,pp}",
+        "cites": "sheng2022"
+      }
+    ],
+    "equation_source": "The effective Hamiltonian and the constrained polarisation follow the cited papers; the closed form for the static screened interaction over dense integrals is derived here from W = v + v P W with the transition-space polarisation of a closed-shell determinant, and is established by a second solution of that equation by elimination in the tests. The double counting is the Hartree-Fock mean field of the effective interaction on the active density, fixed by the property that the reference is the mean field of the effective Hamiltonian; it is the static, Hartree-Fock-level form of the exact double counting. No external code is transcribed. The exact double counting is Eqs. 24-29 of Sheng et al., read from the arXiv version (2203.05493): t_dc = V_xc + W^R(0) rho^A - i G^R W_0 with G^R the reference's Green's function over the orbitals outside the active space, made static by averaging the self-energy at the two quasiparticle energies. Its frequency convolution is not done by the paper's contour deformation but in closed form over the RPA excitations of the reference's own orbitals, the spectral form of the fully analytic G0W0; that form is checked against qemicore_corr::gw::exact for the same integrals."
+  },
+  "citations": [
+    {
+      "key": "ma2021",
+      "reference": "H. Ma, N. Sheng, M. Govoni and G. Galli, Quantum Embedding Theory for Strongly Correlated States in Materials, Journal of Chemical Theory and Computation 17, 2116-2125 (2021).",
+      "covers": "Quantum defect embedding: an active space of defect-localised orbitals, an effective Hamiltonian with interactions screened by the environment, and a double-counting correction to its one-body term."
+    },
+    {
+      "key": "sheng2022",
+      "reference": "N. Sheng, C. Vorwerk, M. Govoni and G. Galli, Green's Function Formulation of Quantum Defect Embedding Theory, Journal of Chemical Theory and Computation 18 (2022).",
+      "covers": "The exact double counting at the G0W0 level (their Eqs. 24-26) and its static form at the quasiparticle energies (Eq. 29), implemented as the opt-in ExactG0W0 choice; the Hartree-Fock mean field used by default is its static mean-field form."
+    },
+    {
+      "key": "aryasetiawan2004",
+      "reference": "F. Aryasetiawan, M. Imada, A. Georges, G. Kotliar, S. Biermann and A. I. Lichtenstein, \"Frequency-dependent local interactions and low-energy effective models from electronic structure calculations\", Phys. Rev. B 70, 195104 (2004).",
+      "covers": "The constrained random-phase approximation: screening the interaction of a target space by every polarisation except the target's own."
+    },
+    {
+      "key": "lowdin1950",
+      "reference": "P.-O. Lowdin, \"On the non-orthogonality problem connected with the use of atomic wave functions in the theory of molecules and crystals\", J. Chem. Phys. 18, 365 (1950).",
+      "covers": "Symmetric orthogonalisation and the populations defined in the orthogonalised basis, used as the localisation measure."
+    },
+    {
+      "key": "vansetten2013",
+      "reference": "M. J. van Setten, F. Weigend and F. Evers, \"The GW-Method for Quantum Chemistry Applications: Theory and Implementation\", J. Chem. Theory Comput. 9, 232 (2013), doi:10.1021/ct300648t (bibliographic record checked 2026-10-18; the paper was not read).",
+      "covers": "The fully analytic G0W0 self-energy from the RPA eigenproblem, in the form of qemicore_corr::gw::exact, here with off-diagonal elements and the intermediate orbitals restricted to the environment."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "CANONICAL_TOLERANCE",
+      "summary": "Largest off-diagonal element of the Fock matrix in the reference's orbitals that still counts as a canonical Hartree-Fock determinant of the supplied Hamiltonian.",
+      "default": "1e-6",
+      "units": "Hartree",
+      "allowed_range": "fixed implementation constant",
+      "effect": "A reference beyond it is refused: its orbital energies would not define the screening, nor its Fock matrix the double counting.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet.rs",
+        "literal": "pub const CANONICAL_TOLERANCE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "SPIN_TOLERANCE",
+      "summary": "Largest distance of <S^2> from S(S + 1) at which a state is given a multiplicity.",
+      "default": "1e-6",
+      "units": "dimensionless",
+      "allowed_range": "fixed implementation constant",
+      "effect": "A state beyond it — degenerate states of different spin mixed by the eigensolver — is returned with <S^2> and no label.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet.rs",
+        "literal": "pub const SPIN_TOLERANCE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "MAX_BASIS_FUNCTIONS",
+      "summary": "Most basis functions; the transformed integrals are a dense fourth-rank array.",
+      "default": "64",
+      "units": "basis functions",
+      "allowed_range": "fixed implementation constant",
+      "effect": "A larger reference is refused by name.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet.rs",
+        "literal": "pub const MAX_BASIS_FUNCTIONS: usize = 64;"
+      }
+    },
+    {
+      "name": "MAX_TRANSITIONS",
+      "summary": "Most occupied-to-virtual transitions that may screen; the screening matrix is dense in them.",
+      "default": "2048",
+      "units": "transitions",
+      "allowed_range": "fixed implementation constant",
+      "effect": "A larger screening space is refused by name; the bare interaction remains available.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet.rs",
+        "literal": "pub const MAX_TRANSITIONS: usize = 2048;"
+      }
+    },
+    {
+      "name": "double_counting",
+      "summary": "Which double counting the screened effective Hamiltonian's one-body term subtracts: the Hartree-Fock form or the exact one at the G0W0 level.",
+      "default": "HartreeFock",
+      "units": "choice",
+      "allowed_range": "HartreeFock or ExactG0W0; ExactG0W0 only with the constrained-RPA interaction",
+      "effect": "ExactG0W0 replaces the one-body term of the screened Hamiltonian; the interaction and the bare Hamiltonian are unchanged. The default reproduces the entry points without options bit for bit.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet_dc.rs",
+        "literal": "#[default]\n    HartreeFock,"
+      }
+    },
+    {
+      "name": "QP_WEIGHT",
+      "summary": "Weight Z of a solution of an active orbital's G0W0 quasiparticle equation above which the search for the heaviest solution stops.",
+      "default": "0.5",
+      "units": "dimensionless",
+      "allowed_range": "fixed implementation constant",
+      "effect": "The weights of all solutions sum to one, so a solution above one half is the heaviest; without one the heaviest of the intervals searched is taken and its weight reported.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet_dc.rs",
+        "literal": "pub const QP_WEIGHT: f64 = 0.5;"
+      }
+    },
+    {
+      "name": "QP_MAX_INTERVALS",
+      "summary": "Most pole-free intervals searched for the quasiparticle of one orbital, outwards from its first-order estimate.",
+      "default": "4096",
+      "units": "intervals",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Bounds the search when no solution holds more than half the weight.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet_dc.rs",
+        "literal": "pub const QP_MAX_INTERVALS: usize = 4096;"
+      }
+    },
+    {
+      "name": "RESIDUE_FLOOR",
+      "summary": "Smallest residue at which a pole of the self-energy bounds a search interval and counts for the reported pole distance.",
+      "default": "1e-14",
+      "units": "Hartree^2",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Poles an orbital does not couple to by symmetry are not treated as walls.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet_dc.rs",
+        "literal": "pub const RESIDUE_FLOOR: f64 = 1e-14;"
+      }
+    },
+    {
+      "name": "QP_TOLERANCE",
+      "summary": "Relative width of the bracket at which the bisection for a quasiparticle energy stops.",
+      "default": "1e-13",
+      "units": "dimensionless",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Quasiparticle energies are converged to rounding; at most QP_MAX_BISECTIONS (400) halvings are made.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet_dc.rs",
+        "literal": "pub const QP_TOLERANCE: f64 = 1e-13;"
+      }
+    },
+    {
+      "name": "spin_flips",
+      "summary": "Sectors of nonzero spin projection solved beside S_z = 0 for every effective Hamiltonian: with k, the sectors S_z = 1, ..., k.",
+      "default": "0",
+      "units": "sectors",
+      "allowed_range": "0 to the smaller of the number of active electron pairs and of empty active orbitals",
+      "effect": "Each sector S_z = k holds only states of spin S >= k (triplets and higher for k = 1) and is returned with <S^2>, multiplicities and excitation energies measured from the lowest S_z = 0 state. The S_z = 0 results do not change.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet.rs",
+        "literal": "spin_flips: 0, // the S_z = 0 sector alone"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units; positions and the sphere in whatever unit the caller's positions are in, consistently.",
+    "signs": "Chemists' notation. The effective Hamiltonian has the form of qemicore_corr::active::ActiveHamiltonian. The static polarisation of a transition is negative, so screening lowers every diagonal element.",
+    "orbital_phase_and_ordering": "Active orbitals keep the reference's order, occupied first; states are ascending in energy within the S_z = 0 sector. Orbital signs do not enter any reported quantity.",
+    "normalization": "Weights are Löwdin populations and add up to one over the whole basis for every orbital. States are normalised eigenvectors.",
+    "frozen_core": "Occupied orbitals outside the active space are frozen and enter the bare one-body term and core energy through qemicore_corr::active; for a screened interaction they enter through the Fock matrix, and the core energy is set to zero because only energy differences mean anything."
+  },
+  "error_term": {
+    "budget_terms": [
+      "active_space",
+      "embedding"
+    ],
+    "estimation": "Every result carries the largest weight inside the sphere of an orbital left out of the active space (measured), the size of the screening on the diagonal elements when screening was applied (measured), and two terms without a number: the screening model (static, RPA, Hartree-Fock orbital energies) and the supercell size. size_term turns two cells into a measured change of the lowest excitation energy, labelled as not a bound. With the exact double counting four terms are added: the largest element of its difference from the Hartree-Fock one-body term (measured), the smallest distance of a quasiparticle energy from an environment pole with weight on that orbital (measured), the smallest quasiparticle weight Z (measured), and a term without a number for the low-level model (G0W0, retardation neglected, the reference's orbitals only)."
+  },
+  "validity": {
+    "domain": [
+      "Closed-shell canonical Hartree-Fock references over at most 64 basis functions given with dense integrals, a gapped spectrum between screening pairs, and active spaces within the exact solver's ceiling of 4096 determinants in the S_z = 0 sector."
+    ],
+    "limitations": [
+      "Exercised only on hydrogen-chain models of a defect (a row of H2 molecules with one stretched, STO-3G, six and ten atoms). No real defect and no comparison with a published defect excitation energy has been run; plane-wave supercells with Kohn-Sham references are the separate pipeline qemicore_embed::qdet_pw, which shares this module's screening closed form.",
+      "Hartree-Fock references only: a Kohn-Sham reference, which is what the method's literature uses, needs the exchange-correlation double counting and is refused.",
+      "The screening is evaluated in the orbital basis over dense integrals (qdet_pw evaluates the same closed form over plane-wave pair densities), not through qemicore_wannier::crpa; it shares that module's construction (total polarisation minus the target's) and its static and RPA limits, but none of its code.",
+      "Static screening: no frequency dependence. For a screened interaction only excitation energies are meaningful.",
+      "The exact double counting is validated by identities, not by a defect: its self-energy against qemicore_corr::gw::exact on model integrals, the pole form of W_0 at zero frequency against the static RPA interaction, and the full-space limit against full CI. On the six-atom chain it moves the singlet-triplet gap from 0.2233 Ha (Hartree-Fock form) to 0.2353 Ha, away from the whole chain's full CI (0.1931 Ha; bare 0.2164 Ha): in a minimal basis the G0W0 correlation self-energy of the environment opens the active gap, and nothing here shows the exact form to be the better one for a Hartree-Fock reference. It is refused for the bare and the full-RPA interaction.",
+      "No charged defects, no finite-size correction, no open-shell references. States are found in the S_z = 0 sector and, on request, in the sectors S_z = 1, ..., k of the same closed-shell reference's active space: a defect whose ground state is a triplet is reached only from a closed-shell determinant of its cell, not from its own spin-polarised one."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED for an open-shell reference, a reference that is not canonical Hartree-Fock for the supplied Hamiltonian, more than 64 basis functions, an active space above the determinant ceiling, more than 2048 screening transitions, a screening transition without a gap, and the exact double counting with any interaction but the constrained RPA. INVALID_INPUT for an inconsistent reference, positions that do not match the atoms, a sphere or threshold out of range, no state requested, a selection that leaves no active orbital (with the largest weight found), and more spin flips than the active space has electron pairs or empty orbitals. NUMERIC for a basis too close to linear dependence and a screening matrix that is not positive definite. MEM_EXCEEDED on admission; CANCELLED propagates."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(nbf^5) for the integral transformation, O(T^3) for the Cholesky factorisation over T screening transitions and O(m^2 T^2) for the screened elements among m active orbitals, plus a dense diagonalisation of the active sector. The exact double counting adds a dense symmetric eigenproblem over all T_all transitions, O(T_all^3), O(T_all^2 m nbf) for the transition amplitudes and O(m^2 nbf T_all) per self-energy evaluation.",
+    "formal_memory": "Three nbf^4 arrays, sixteen nbf^2 matrices and two T^2 matrices, admitted before any work. The exact double counting admits three T_all^2 arrays and T_all m nbf amplitudes on top.",
+    "measured": {
+      "not_yet": "No performance benchmark is claimed. The test suite's three tests, on six- and ten-atom chains, take about seven seconds in an unoptimised build, most of it the Hartree-Fock references."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-embed/tests/qdet.rs: the stretched molecule's bonding and antibonding orbitals selected by weight (0.88 and 0.84 against at most 0.15 for the rest); the bare region's mean-field energy equal to the reference's Hartree-Fock energy; the triplet equal to the lowest state of the (2, 0) sector; with every orbital active the molecule's full CI and a constrained interaction equal to the bare one to the bit; the screened interaction against the Dyson equation solved by elimination for cRPA and RPA to 1e-10; the order RPA <= cRPA < bare on diagonal elements and strict on the exchange element; the Fock matrix of the effective Hamiltonian equal to the reference's orbital energies; a ten-atom chain as the larger cell for the measured size term; refusals of non-canonical and open-shell references and empty selections; memory admission, cancellation and bitwise identity on 1, 2 and 8 threads.",
+      "crates/qemicore-embed/tests/solver_seam.rs: run_with through a counting solver equal to run to the bit for the bare and the screened Hamiltonian, one solve each, with the solver's identity and residual term recorded.",
+      "crates/qemicore-embed/tests/qdet_exact.rs: run_with_options with default options equal to run to the bit; with every orbital active and the exact double counting an empty environment (zero exchange and correlation parts), a one-body term equal to the frozen-core one to 1e-9 and the molecule's full CI to 1e-8; with the two defect orbitals active the same interaction, a symmetric one-body term assembled from the reported parts, minus V_xc plus the environment exchange equal to the active orbital's bare exchange element of the frozen-core Hamiltonian, Sigma_x = V_xc for the Hartree-Fock reference, quasiparticle weights above 0.9, the four added error terms, and the singlet-triplet gap printed beside the whole chain's full CI; refusal for the bare and RPA interactions; bitwise identity on 1, 2 and 8 threads.",
+      "crates/qemicore-embed/src/qdet_dc.rs (unit tests on model integrals from factor vectors): RPA energies, the diagonal self-energy and its derivative at five energies, and the quasiparticle root against qemicore_corr::gw::exact to 1e-10; the pole form of W_0 at zero frequency against the Cholesky closed form of screen to 1e-11; the full-space limit H - V_xc - V_H with a vanishing difference from the Hartree-Fock form, and the split of the self-energy into active and environment parts.",
+      "crates/qemicore-embed/tests/qdet_exact.rs (spin sectors): with one flip on the two-orbital defect space the S_z = 0 states, <S^2> and one-body term unchanged to the bit for the bare and the screened Hamiltonian, and the (2, 0) sector holding one state, a triplet with <S^2> = 2 to 1e-10 at the energy of the S_z = 0 triplet to 1e-10; a second flip refused as INVALID_INPUT; with every orbital active, six states per sector and the exact double counting, the lowest state of (4, 2) and of (5, 1) equal to qemicore_corr::casci in that sector to 1e-9, every state with <S^2> >= S_z(S_z + 1) and a multiplicity above 2 S_z, excitation energies measured from the S_z = 0 ground state, every triplet among the lowest S_z = 0 states found in the S_z = 1 sector to 1e-8, and a quintet as the lowest (5, 1) state."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No defect benchmark is reproduced: with pseudopotentials limited to hydrogen through argon and no Kohn-Sham double counting, no published QDET number can be compared yet."
+    },
+    "deviations": {
+      "not_yet": "No deviation from a reference implementation is recorded; the exact statements tested (frozen-core energy, full CI, the Dyson equation, the mean-field property of the double counting) hold to the stated tolerances."
+    }
+  },
+  "reference_deviations": [
+    "Published quantum defect embedding starts from a Kohn-Sham supercell calculation in plane waves, screens with the full or constrained RPA including a frequency-dependent treatment, and subtracts an exchange-correlation double counting; this implementation starts from Hartree-Fock over dense integrals, screens statically, and by default subtracts the Hartree-Fock mean field of the effective interaction; the opt-in exact double counting evaluates its self-energy in closed form over the reference's own orbitals where the published implementation uses contour deformation with all empty states. Its excitation energies are not comparable with published ones."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The bare effective Hamiltonian is the frozen-core active-space Hamiltonian of the correlation crate.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet.rs",
+          "function": "run_with_options",
+          "literal": "active::hamiltonian("
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Screening transitions exclude those internal to the active space, and the screening matrix carries a quarter of the gap on its diagonal.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet.rs",
+          "function": "screening_transitions",
+          "literal": "if constrained && chosen.contains(&i) && chosen.contains(&a) {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet.rs",
+          "function": "screen",
+          "literal": "matrix[row * count + row] += 0.25 * gap;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The double counting subtracts the effective interaction's mean field from the Fock matrix, and spin labels come from the correlation crate's routine.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet.rs",
+          "function": "run_with_options",
+          "literal": "one_body.set(p, q, fock.get(cp, cq) - mean_field);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/active_ed.rs",
+          "function": "solve",
+          "literal": "sci::spin_squared(&ctx, n, &determinants, &amplitudes)?"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A reference that is not canonical Hartree-Fock is refused, and the active space is chosen by the weight threshold.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet.rs",
+          "function": "run_with_options",
+          "literal": "not the canonical Hartree-Fock"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet.rs",
+          "function": "run_with_options",
+          "literal": ".filter(|&a| weights[a] >= selection.threshold)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The effective Hamiltonians are solved through the solver trait, exact diagonalisation by default.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet.rs",
+          "function": "states",
+          "literal": "let mut solution = solver.solve(ctx, &problem)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet.rs",
+          "function": "run",
+          "literal": "&ExactDiagonalisation::default(),"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The exact one-body term is the reference's Hamiltonian less its exchange-correlation potential and the Hartree term of the effective interaction, plus the environment's exchange and correlation self-energy.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_dc.rs",
+          "function": "one_body",
+          "literal": "let exact = base - input.potential.get(p, q) - mean_field + bare_exchange + dynamic;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The correlation self-energy is averaged at the two quasiparticle energies and summed over intermediate orbitals outside the active space only.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_dc.rs",
+          "function": "one_body",
+          "literal": "let dynamic = 0.5 * (first.0 + second.0);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_dc.rs",
+          "function": "one_body",
+          "literal": "excitations.correlation(input, p, q, quasiparticles[p].energy, |n| !inside(n));"
+        }
+      ]
+    },
+    {
+      "field": "parameters",
+      "statement": "The quasiparticle is the heaviest solution, and the search stops at one above half the weight.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_dc.rs",
+          "function": "quasiparticle",
+          "literal": "if 1.0 / (1.0 - slope) > QP_WEIGHT {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "run_with is run_with_options with the default options, whose double counting is the Hartree-Fock form.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet.rs",
+          "function": "run_with",
+          "literal": "&Options::default(),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet.rs",
+          "function": "run_with_options",
+          "literal": "if options.double_counting == DoubleCounting::ExactG0W0 {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A spin-flip sector has k more alpha and k fewer beta electrons than pairs, and more flips than pairs or empty orbitals are refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet.rs",
+          "function": "flipped_sectors",
+          "literal": "alpha: pairs + k,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet.rs",
+          "function": "flipped_sectors",
+          "literal": "if spin_flips > most {"
+        }
+      ]
+    }
+  ]
+}

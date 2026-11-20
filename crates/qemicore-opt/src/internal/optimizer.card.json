@@ -1,0 +1,210 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Delocalized internal-coordinate RFO optimization",
+    "aliases": [
+      "internal-coordinate optimization",
+      "DLC RFO"
+    ],
+    "module_path": "qemicore_opt::internal::optimizer",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Build a fixed independent chart U from the initial primitive Wilson matrix, then minimize using RFO steps and BFGS Hessian updates in that chart. At every geometry rebuild the primitive and chart Jacobians and their rank-truncated pseudoinverses. Iteratively fit chart displacements, not inconsistent full redundant primitive targets. Check the actual Cartesian step against the trust radius before evaluating energy. Backtrack until an admissible non-increasing-energy trial is obtained, then update BFGS from the attained chart step and transformed gradient difference. Retain the original chart throughout; refuse rank loss instead of silently changing coordinates. Convergence uses all four existing Cartesian force/displacement criteria. The initial positive Hessian uses Qemicore preconditioner constants 0.45/0.15/0.05 for stretches/bends/torsions; these are not a published force field or accuracy model. The native constrained entry point first enforces independent held scalar coordinates before evaluating energy. Analytic held Wilson rows C define A=C B_s^+ and an orthonormal null basis Z. RFO operates on Z-transformed gradients/Hessians; BFGS differences the projected Lagrangian gradients in the same fixed ambient chart. Back-transformation solves the free chart displacement Z_0^T delta s and the full held targets together. Convergence removes held-coordinate forces but returns the unprojected Cartesian gradient.",
+    "equations": [
+      {
+        "latex": "s=U^Tq,\\quad B_s=U^TB,\\quad g_s=(B_s^+)^Tg_x,\\quad \\delta x=B_s^+\\delta s",
+        "cites": "geometricHowItWorks"
+      },
+      {
+        "latex": "\\begin{pmatrix}H_s&g_s\\\\g_s^T&0\\end{pmatrix}\\begin{pmatrix}d\\\\1\\end{pmatrix}=\\lambda\\begin{pmatrix}d\\\\1\\end{pmatrix}",
+        "cites": "banerjee1985"
+      },
+      {
+        "latex": "H_s\\leftarrow H_s+yy^T/(y^Td)-H_sdd^TH_s/(d^TH_sd)",
+        "cites": "fletcher1970"
+      },
+      {
+        "latex": "K(g_q)=\\sum_i(g_q)_i\\nabla_x^2q_i,\\quad H_x=B^TH_qB+K(g_q),\\quad H_q=(B^+)^T[H_x-K(g_q)]B^+",
+        "cites": "geometricHessianTransform"
+      }
+    ],
+    "equation_source": "The official geomeTRIC developer documentation describes fixed delocalization, gradient transformation and iterative back-transformation. Qemicore forms the same retained left-singular space through B-transpose B to bound dense storage, uses its own relative squared-singular-value cutoff and substitutes its existing RFO step and strict energy backtracking for geomeTRIC's step driver. RFO and BFGS reuse the existing native kernels; no external optimizer is called. The opt-in native linear graph uses fixed molecular or laboratory frames, explicit orientation coordinates where needed, and containment of the physical subspace in the Wilson row space. Those frame/gauge choices are Qemicore-specific, not claimed as geomeTRIC or TRIC equivalence. The constrained-chart equations are the native null-space equality-constraint construction: differentiate the held primitives, solve their tangent null space in the existing chart, and impose free and held equations jointly. Initial feasibility may increase energy; accepted optimization steps thereafter do not. This is not a geomeTRIC constraint-algorithm equivalence claim."
+  },
+  "citations": [
+    {
+      "key": "geometricHessianTransform",
+      "reference": "geomeTRIC developer source, geometric/internal.py, InternalCoordinates.calcHess and calcHessCart. https://github.com/leeping/geomeTRIC/blob/master/geometric/internal.py (accessed 2026-09-17).",
+      "covers": "Off-stationary Cartesian/internal Hessian chain-rule formulas with weighted coordinate second derivatives. Qemicore independently uses its native nested-forward derivatives, streamed curvature, rank cutoffs and memory accounting; no external engine or source code is called."
+    },
+    {
+      "key": "geometricHowItWorks",
+      "reference": "geomeTRIC 1.1 documentation, How It Works, Internal coordinate setup and Conversion to Cartesian step. https://geometric.readthedocs.io/en/latest/how-it-works.html (accessed 2026-09-16).",
+      "covers": "Fixed delocalized combinations of primitive coordinates, gradient transformation and iterative nonlinear back-transformation; not Qemicore's RFO, cutoffs, trust controller or validation."
+    },
+    {
+      "key": "banerjee1985",
+      "reference": "A. Banerjee, N. Adams, J. Simons and R. Shepard, \"Search for stationary points on surfaces\", J. Phys. Chem. 89, 52 (1985).",
+      "covers": "The existing rational-function augmented eigenvalue step; no numeric parameter is taken from this citation."
+    },
+    {
+      "key": "fletcher1970",
+      "reference": "R. Fletcher, \"A new approach to variable metric algorithms\", Comput. J. 13, 317 (1970).",
+      "covers": "The Hessian-form BFGS update, reused in one fixed internal chart."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_force",
+      "summary": "Maximum projected Cartesian force required for convergence.",
+      "default": "4.5e-4",
+      "units": "Hartree/Bohr",
+      "allowed_range": "positive finite value",
+      "effect": "Tighter force thresholds require a more stationary geometry; displacement criteria must also hold.",
+      "code": {
+        "file": "crates/qemicore-opt/src/rfo.rs",
+        "literal": "pub const MAX_FORCE: f64 = 4.5e-4;"
+      }
+    },
+    {
+      "name": "rank_cutoff",
+      "summary": "Relative cutoff on squared singular values of primitive and chart Jacobians.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "compiled constant",
+      "effect": "Discarding a degree needed for a complete internal chart refuses the run instead of reporting false convergence.",
+      "code": {
+        "file": "crates/qemicore-opt/src/internal.rs",
+        "literal": "pub const RANK_CUTOFF: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "fit_tolerance",
+      "summary": "Maximum residual of an independent chart step after back-transformation.",
+      "default": "1e-10",
+      "units": "mixed Bohr/radian/dimensionless chart coordinates",
+      "allowed_range": "compiled constant",
+      "effect": "Controls the residual after nonlinear step realization, not an energy uncertainty, primitive-target guarantee or cutoff for suppressing a small request. Nonzero requested chart/free displacements attempt at least one correction; exactly zero requests retain the feasible no-correction path.",
+      "code": {
+        "file": "crates/qemicore-opt/src/internal/chart.rs",
+        "literal": "pub(super) const FIT_TOLERANCE: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "physical_coverage_cutoff",
+      "summary": "Squared unresolved-physical-motion eigenvalue cutoff for frame-aware coordinates.",
+      "default": "1e-14",
+      "units": "dimensionless",
+      "allowed_range": "compiled constant",
+      "effect": "A framed chart must contain the whole non-rigid Cartesian subspace; extra orientation rows cannot replace missing physical directions.",
+      "code": {
+        "file": "crates/qemicore-opt/src/internal.rs",
+        "literal": "pub const PHYSICAL_COVERAGE_CUTOFF: f64 = 1e-14;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units for the callback and Cartesian measures. Primitive stretches use Bohr, scalar bends/torsions radians, transverse bends and orientation components dimensionless; fixed orthonormal combinations mix those numerical coordinates without additional weighting. Framed bend/direction rows use the same numerical 0.15 preconditioner as scalar bends, not a physical force constant.",
+    "signs": "Callbacks return gradients, not forces. Minimize using the lowest usable augmented eigenvector. Torsion differences use nearest-image wrapping across the principal branch.",
+    "orbital_phase_and_ordering": "No orbital input. Atom order is retained; chart columns use the canonical native eigensolver's ordering and phases at the starting geometry.",
+    "normalization": "Chart columns span the retained left-singular space of the initial Wilson matrix. Coefficients are fixed; the chart Jacobian and gradient mapping vary with geometry. No mass weighting.",
+    "frozen_core": "Electronic frozen-core choices belong to the callback. No atom constraints or frozen nuclear coordinates are implemented by this driver."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "Returns only a heuristic local energy residue, one half g-transpose H-inverse g over positive approximate internal-Hessian modes. This is not a certified energy or geometry bound and is NaN for a cycle-limited run. Opt-in workflow jobs report a finite residue as a one-sided numeric heuristic, never a calibrated bound."
+  },
+  "validity": {
+    "domain": [
+      "Smooth rigid-body-invariant energy/gradient closures, with complete physical coverage and a fixed raw primitive/chart rank throughout the path. Frame-aware charts may carry additional orientation degrees, explicitly distinguished from the physical dimension at the initial and final geometries.",
+      "At most 32 atoms, 512 explicit primitives and 10000 accepted cycles; dense native linear algebra only.",
+      "Native run_constrained supports independent scalar bond/angle/dihedral targets, whether or not present in the primitive graph. At most 3N held coordinates; dependent rows or rank loss are refused even if duplicate targets agree."
+    ],
+    "limitations": [
+      "No chemical connectivity perception, chart resets or automatic Cartesian fallback. Optional native distance-rank fragment completion adds numerical interfragment links and their usual stretches/bends/torsions; it does not implement TRIC rotations or repair incomplete coordinates inside an already-connected input fragment.",
+      "The opt-in native from_bonds_with_linear_bends API replaces angles initially at least 170 degrees, omits incident torsions, and fixes molecular references or axial frames/orientation chords at construction. Pair angles must stay obtuse, frame singularities/rank loss are refused, and physical coverage is checked at every linearization. JobSpec/CLI selects this mode with engine.opt.linear_bends=framed; it combines with distance fragment completion, records the full initial primitive list and physical/gauge dimensions, and reconstructs those fixed frames for cache admission.",
+      "No global-minimum or positive physical Hessian certificate; a stationary saddle can pass gradient criteria.",
+      "The separate native internal::second_order API streams analytic primitive curvature and changes gradient/Hessian representation at one geometry. Redundant inverse mapping selects a minimum-norm gradient and projected Hessian. Both transform endpoints need complete physical coverage; unrepresented gradients are refused. Fixed-multiplier scalar Lagrangians are supported, but this is not an optimizer reset policy or constrained BFGS-history transport with changing multipliers. The optimizer still retains its fixed chart.",
+      "JobSpec/CLI dispatch is opt-in via engine.opt.coordinates=internal and an explicit 1-based bond graph, for standalone fixed-level molecular minimization. Existing engine.opt.constraints selects analytic independent scalar holds, including combined framed bends and distance completion. Planning reconstructs initial feasibility before energy callbacks; cache checks reconstruct that feasible start and use analytic held-force projection. Initial corrections and held rank are separately versioned in opt.internal.constraints. No accuracy targets, time budgets, basis ladders, saddle or nested endpoint dispatch. Electronic validity and accuracy follow the existing gradient path.",
+      "No performance superiority or full geomeTRIC equivalence is claimed."
+    ],
+    "failure_modes": [
+      "Rank loss, undefined coordinates, unsuccessful chart fitting or exhausted downhill backtracking return errors.",
+      "Malformed/nonfinite callback output, cancellation and insufficient memory release reservations and propagate failure.",
+      "The cycle ceiling returns the last evaluated geometry with converged=false and an unestimated residual, suitable for an explicit restart."
+    ]
+  },
+  "scaling": {
+    "formal_time": "For m primitives, d=3N and r retained coordinates, Jacobian metrics and transforms cost O(m d^2 + d^3) per back-transformation correction; RFO costs O(r^3). Electronic evaluations are supplied by the caller.",
+    "formal_memory": "O(m d + d^2 + cycles); fixed optimizer-only admission is 8 MiB. The callback has 5 MiB of optimizer reservations live, plus its own workspace. The returned trajectory retains 1 MiB until dropped.",
+    "measured": {
+      "not_yet": "No production-scale speed or cycle-count benchmark is claimed."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/src/internal/optimizer/tests.rs: chart retraction of independent targets, two-step retracted energy derivatives, independent chain/ring minima, diatomics, torsion branch crossings, rigid motion, restartable cycle limits, true Cartesian trust bounds, uphill-step refusal, memory and callback/cancellation failures.",
+      "crates/qemicore-opt/src/internal/linear_graph/tests.rs: fixed molecular/axial frames, physical coverage rather than raw rank, two-step derivatives and gradient work, linear/nonlinear back-transformation, independent chain and molecular-frame minima, memory/cancellation and concurrent-job bits.",
+      "tests/tests/internal_optimization.rs: native RHF/STO-3G water, H2 and linear/bent CO2 against Cartesian minima, fresh final energy/gradient reevaluation, and numerical state/history bits at 1/2/8 threads.",
+      "tests/tests/internal_optimization_workflow.rs: canonical graph/default identities, domain refusals, native job dispatch, reports, memory and cancellation, restart, cache freshness and full audit.",
+      "crates/qemicore-opt/src/internal/optimizer/tests/constrained.rs: analytic held derivatives, coupled free/held targets, non-graph constraints, independent constrained minima, fully held starts, infeasibility, linear frames, wrapped torsions, evaluated restart states, true trust limits, memory/cancellation, concurrent-job bits and callback-free admission/projector agreement.",
+      "tests/tests/constrained_internal_workflow.rs: canonical/default identities, feasible zero-cycle starts, raw reaction gradients, native Cartesian comparisons, held torsions and framed fragment completion, planning refusals, exact/short/live/cancelled admission, cache mutation rejection, full native audit and 1/2/8-thread job results.",
+      "crates/qemicore-opt/src/internal/second_order/tests.rs: two-step primitive-curvature differences, analytic bond Hessians, preserved first channels, wrapped torsions, off-stationary independent scalar models, redundant normal-gradient curvature, fixed-multiplier Lagrangians, graph/frame changes, maximum-size memory, cancellation and concurrent-job bits."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No external geometry benchmark set or optimization engine is required or vendored for this checkpoint. Native fragment completion is additionally tested in crates/qemicore-opt/src/internal/fragments/tests.rs (canonical links, planar rank completion, singular-link refusal, derivative differences, model minima, resource/cancellation checks and concurrent-job bits), and the workflow tests cover fragment identities, native ethane, cache metadata/audit and 1/2/8-thread results."
+    },
+    "deviations": [
+      "Native RHF/STO-3G water and H2 minima agree with the native Cartesian optimizer within predeclared 1e-8 Hartree and 2e-4 Bohr/radian gates; fresh final energy/gradient reevaluation agrees exactly.",
+      "Independent model-surface derivatives agree within 2e-7 at two displacement sizes; attained model coordinates agree within 2e-6. No production-scale or cross-program cycle-count agreement is asserted."
+    ]
+  },
+  "reference_deviations": [
+    "Uses existing Qemicore RFO with energy backtracking, not geomeTRIC's step controller; no TRIC fragment coordinates or chemical connectivity perception.",
+    "A fixed raw chart losing rank is refused; a linear/nonlinear physical-rank change can instead change the explicit gauge count. No hidden chart reset or fallback changes the optimization algorithm."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "BFGS receives attained chart displacement and transformed-gradient differences in the same fixed chart.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/internal/optimizer.rs",
+          "function": "advance",
+          "literal": "rfo::bfgs(&mut self.hessian, &dq, &difference)"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A deficient primitive set is rejected before the first energy callback.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/internal/chart.rs",
+          "function": "new",
+          "literal": "primitive.missing_degrees() != 0"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "A retained output reservation is distinct from the optimizer's temporary work reservation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/internal/optimizer.rs",
+          "function": "run_impl",
+          "literal": "Reservation::new(ctx, OUTPUT_BYTES)?"
+        }
+      ]
+    }
+  ]
+}

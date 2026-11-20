@@ -1,0 +1,203 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Symmetry-reduced finite displacements for phonons",
+    "aliases": [
+      "irreducible displacements",
+      "space-group reduction of displacements",
+      "symmetrized supercell force constants"
+    ],
+    "module_path": "qemicore_opt::phonons::symmetric",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The caller supplies the crystal's space-group operations s -> W s + w as the cell driver's Operation type; they are checked exactly as a relaxation checks them (integer in the lattice basis, isometries, like atoms onto like within the cell driver's tolerance, closed under composition), must contain the identity, and must map the supercell lattice onto itself. Each operation carries primitive atom kappa onto atom g(kappa) displaced by a lattice translation, and so permutes the supercell atoms. The primitive atoms fall into orbits; the atom of lowest index in each is displaced and the others are not. For a representative, Cartesian axes are kept in the order x, y, z when their images under the representative's site group enlarge the span of the images already kept, until that span is three-dimensional. A kept axis is displaced forward, and backward unless an operation of the site group reverses it, in which case the backward forces are the forward ones carried by that operation. The central difference of each kept axis gives one row of force constants for every supercell atom; each site-group operation turns it into an equation for the block of the atom it lands on, and the blocks are solved in least squares with one 3 by 3 normal matrix, the sum of u u^T over the images u = R_g e_alpha. The other atoms of an orbit take R X R^T from the representative by the first operation that carries it onto them. The rows then pass through the same steps as the full scheme: the index-symmetry defect is measured and the two triangles averaged, the acoustic-sum defect is measured, and the sum rule is imposed by the full scheme's projection.",
+    "equations": [
+      {
+        "latex": "\\Phi(\\sigma_g(a);\\sigma_g(b)) = R_g\\,\\Phi(a;b)\\,R_g^{\\mathsf T}",
+        "cites": "born1954"
+      },
+      {
+        "latex": "X_b = N^{-1}\\sum_{g\\in S_r}\\sum_{\\alpha} u_{g\\alpha}\\,\\big(R_g G_{\\tau_g^{-1}(b)}(\\alpha)\\big)^{\\mathsf T},\\qquad N = \\sum_{g\\in S_r}\\sum_\\alpha u_{g\\alpha}u_{g\\alpha}^{\\mathsf T},\\quad u_{g\\alpha} = R_g e_\\alpha",
+        "cites": "parlinski1997"
+      }
+    ],
+    "equation_source": "The transformation law of force constants under a space-group operation is the textbook one. The selection of displacement axes, the least-squares form with a single normal matrix and the reuse of the full scheme's symmetrisation and sum-rule projection were written for this module; the papers cited use symmetry to reduce displacements and fit force constants, and nothing numerical is taken from them."
+  },
+  "citations": [
+    {
+      "key": "born1954",
+      "reference": "M. Born and K. Huang, Dynamical Theory of Crystal Lattices (Oxford University Press, Oxford, 1954).",
+      "covers": "The invariance of the force constants of a lattice under its space group and the transformation law used to carry one atom's force constants onto another's."
+    },
+    {
+      "key": "parlinski1997",
+      "reference": "K. Parlinski, Z. Q. Li and Y. Kawazoe, \"First-principles determination of the soft mode in cubic ZrO2\", Phys. Rev. Lett. 78, 4063 (1997).",
+      "covers": "The direct method with displacements reduced by the space group and force constants obtained from the forces of the remaining ones. The singular-value fit of that paper is not used; the least-squares problem here has one normal matrix per representative and is solved by its inverse."
+    },
+    {
+      "key": "togo2015",
+      "reference": "A. Togo and I. Tanaka, \"First principles phonon calculations in materials science\", Scr. Mater. 108, 1 (2015).",
+      "covers": "The practice of displacing only symmetry-inequivalent atoms along few directions and reconstructing the force constants with the site symmetry. No code or data of the program it describes is used, and its choice of displacement directions is not reproduced."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "DIRECTION_TOLERANCE",
+      "summary": "Largest component of R_g e_alpha + e_alpha for an operation to count as reversing a displacement axis, and the residual norm below which an image adds nothing to the span of the kept axes.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "A looser value would let an operation that only nearly reverses an axis supply the backward displacement, and the backward forces would then be those of a slightly different displacement. Operations of a crystal with exact symmetry give exact signed permutations or rotations, far from the tolerance either way.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/symmetric.rs",
+        "literal": "pub const DIRECTION_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "operations",
+      "summary": "The space group, or a subgroup, of the crystal, identity included.",
+      "default": "Empty",
+      "units": "rotation integer in the lattice basis, translation in fractions of the lattice vectors",
+      "allowed_range": "1 to the cell driver's maximum number of operations, forming a group the structure has, each leaving the supercell lattice invariant",
+      "effect": "Empty selects the full scheme of 6 N_prim displacements. More operations mean fewer displacements; a subgroup is valid and displaces more. Operations are never detected here.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons.rs",
+        "literal": "    /// The crystal's space-group operations, identity included. Empty, the\n    /// default, makes all `6 N_prim` displacements; otherwise\n    /// [`symmetric::run`] makes only the inequivalent ones.\n    pub symmetry: Vec<Operation>,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "As qemicore_opt::phonons: Bohr, Hartree per Bohr, Hartree per Bohr squared, unified atomic mass units for the masses.",
+    "signs": "Forces are minus the energy's derivative, as the full scheme takes them; the difference is the full scheme's (g+ - g-)/2h with g = -F. The Cartesian rotation of an operation is A^T W (A^T)^-1 with A the lattice rows.",
+    "orbital_phase_and_ordering": "No orbital enters. The engine sees the representatives in ascending order, the kept axes of each in the order x, y, z, forward before backward; requests have exactly the form of the full scheme's. The representative of an orbit is its atom of lowest index; the operation carrying it onto another atom is the first supplied one that does.",
+    "normalization": "Every equation of a block has weight one; the normal matrix is the sum over the site group and the kept axes of u u^T.",
+    "frozen_core": "Not applicable. The symmetry of each displaced supercell, and any k-point reduction by it, belongs to the engine."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The method changes how many displacements are made, not what the force constants approximate; the supercell term of qemicore_opt::phonons is unchanged by it.",
+    "estimation": "No error is estimated. When every image of a kept axis is a Cartesian axis the result equals the full scheme's to round-off; otherwise it equals it to the O(step^2) truncation of a central difference, which differs between displacement directions and is not measured. The symmetry residual of the operations is reported, not corrected."
+  },
+  "validity": {
+    "domain": [
+      "Crystals whose supplied operations are an exact group of the structure to the cell driver's tolerance and leave the chosen supercell lattice invariant, with the full scheme's limits on supercell and primitive cell size.",
+      "Engines with the full scheme's contract whose energy is invariant under the supplied operations."
+    ],
+    "limitations": [
+      "The operations are supplied, never detected here. A crystal that is only nearly symmetric is not symmetrised: the operations must map atoms onto atoms within the cell driver's tolerance and the miss is reported as it is.",
+      "Only Cartesian displacement axes are tried; a site whose group would be served by a lattice direction still gets up to three Cartesian ones.",
+      "Away from groups of signed axis permutations in their standard orientation, the reduced force constants combine differences along rotated directions and differ from the full scheme's by the central difference's O(step^2) truncation, which is not measured.",
+      "A supercell matrix the point group does not leave invariant is refused; the caller must supply an invariant supercell or a subgroup.",
+      "The index-symmetry defect of the reduced rows does not see an asymmetry that the operations average away; it measures less than the full scheme's would on a crystal that is not quite symmetric."
+    ],
+    "failure_modes": [
+      "Operations that are not integer in the lattice basis, not isometries, do not map like atoms onto like, are not closed, lack the identity or do not leave the supercell lattice invariant are refused as invalid input before any engine call.",
+      "Masses, a step and a supercell the full scheme refuses are refused the same way.",
+      "Forces of the wrong length are invalid input and a non-finite energy, force or force constant a numerical error; an engine error is returned unchanged.",
+      "The workspace is admitted against the memory budget before the first engine call; cancellation stops the displacements at the call where it is raised."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Engine calls: at most six per symmetry-inequivalent atom, and as few as one; the plan reports both counts before anything is called. Reconstruction is O(|G| N_super) per representative, negligible beside the engine.",
+    "formal_memory": "The forces of every evaluation, three tables of home-cell force constants of 9 N_prim N_super numbers, one atom map, and the full scheme's image and cell tables; no dense 3 N_super matrix. Reserved before the first engine call.",
+    "measured": [
+      "Engine calls in the tests: fcc 1 against 6, diamond 1 against 12, rocksalt 2 against 12, a hexagonal Bravais crystal 2 against 6.",
+      "Agreement with the full scheme measured in the tests: 4e-15 (fcc), 2e-14 (diamond) and 8e-14 (rocksalt) of the largest force constant, and 4e-16 for the exactly harmonic hexagonal crystal."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/tests/phonons_space_group.rs: for fcc, diamond and rocksalt crystals of a switched Lennard-Jones model with species-dependent strengths in a 2 by 2 by 2 supercell, with the 48 operations of each found in the test by brute force over integer matrices, every force constant equals the full scheme's to 1e-10 of the largest, with and without the sum rule imposed; the acoustic-sum defect equals the full scheme's when it is not imposed; the engine is called 1, 1 and 2 times instead of 6, 12 and 12.",
+      "crates/qemicore-opt/tests/phonons_space_group.rs: the cubic cell of fcc as a non-diagonal supercell agrees to 1e-10; a supercell the point group does not leave invariant is refused with no engine call.",
+      "crates/qemicore-opt/tests/phonons_space_group.rs: a hexagonal crystal with anisotropic harmonic springs, whose six-fold images of the x axis are not Cartesian axes, is rebuilt from two engine calls along x and z and equals the full scheme to 1e-12 of the largest force constant.",
+      "crates/qemicore-opt/tests/phonons_space_group.rs: operations that are not a symmetry, a set without the identity, a species-swapping translation and wrong masses are refused before any call; memory refusal before the first call and nothing left reserved; cancellation stops after the call that raised it; the phonon driver with operations reports the plan and the full scheme's zone-centre eigenvalues."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No electronic-structure engine has been run through the reduced scheme; the validation is the equality with the full scheme on analytic models."
+    },
+    "deviations": {
+      "not_yet": "No comparison against another program's displacement sets or force constants has been made."
+    }
+  },
+  "reference_deviations": [
+    "Displacement directions are Cartesian axes only, where common programs also try lattice directions and may then need fewer displacements on low-symmetry sites.",
+    "Force constants are rebuilt by one least-squares solve per representative with the site group, then index-symmetrised and projected onto the sum rule as the full scheme is; no iterative symmetrisation of the whole force-constant set under the space group is performed.",
+    "The operations are not detected here; a caller must supply them."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The operations are checked by the cell driver's own symmetrizer.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-opt/src/phonons/symmetric.rs",
+          "literal": "let symmetrizer = Symmetrizer::new(crystal, operations)?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A supercell the operations do not leave invariant is refused.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-opt/src/phonons/symmetric.rs",
+          "literal": "does not map the supercell lattice onto"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A backward displacement is replaced by the forward forces carried by a reversing operation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/symmetric.rs",
+          "function": "rebuild",
+          "literal": "None => reversed(group, &site, &maps, axis, &forward.forces)?,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The rebuilt rows go through the full scheme's sum-rule step.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/symmetric.rs",
+          "function": "run",
+          "literal": "let force_constants = force_constants::finish("
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The workspace is reserved before the first engine call.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/symmetric.rs",
+          "function": "run",
+          "literal": "let _workspace = Reservation::new(ctx, workspace_bytes(primitive, atoms, plan.evaluations))?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "No symmetry detection is done here: the crate does not depend on the periodic crates.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-opt/Cargo.toml",
+          "literal": "qemicore-pbc"
+        }
+      ]
+    }
+  ]
+}

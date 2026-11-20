@@ -1,0 +1,343 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Minimal native two-site DMRG for an active space",
+    "aliases": [
+      "DMRG",
+      "density-matrix renormalisation group",
+      "matrix-product state ground state",
+      "QC-DMRG"
+    ],
+    "module_path": "qemicore_stateprep::dmrg",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Two-site DMRG for the electronic Hamiltonian of an active space, one spatial orbital per site with the four local states empty, alpha, beta, doubly occupied. The tensors are block-sparse in (N_alpha, N_beta): every bond is a list of charge sectors, a tensor holds one dense block per row sector, and the right boundary bond holds the single sector of the target, so both particle numbers are conserved by construction with no projection and no penalty. Total spin is not imposed. The Hamiltonian is a matrix-product operator built from the merged list of operator strings (every h_pq a+ a and (pq|rs) a+ a+ a a term turned into one site operator per site with its Jordan-Wigner sign) by cutting the strings bond by bond and taking a minimum vertex cover of the bipartite graph between left parts and remaining suffixes; the cover is verified to cover every edge, which is what makes the operator exact. A sweep runs left to right and back. At each pair of sites the lowest state of the effective Hamiltonian is found by Davidson's method with the diagonal as preconditioner, starting from the current wave function, and split by a singular value decomposition (one-sided Jacobi) of every charge block. At most max_bond singular values are kept across the blocks, values at or below 1e-14 of the largest are always dropped, a group of values equal to a relative 1e-8 is kept or dropped whole, and the kept values are rescaled to keep the norm. The starting state is a random right-canonical state over every sector the target admits. The reported energy is the expectation value of the operator in the returned state, contracted once more after the last sweep.",
+    "equations": [
+      {
+        "latex": "H = E_{core} + \\sum_{pq} h_{pq} \\sum_\\sigma a^\\dagger_{p\\sigma} a_{q\\sigma} + \\tfrac12 \\sum_{pqrs} (pq|rs) \\sum_{\\sigma\\tau} a^\\dagger_{p\\sigma} a^\\dagger_{r\\tau} a_{s\\tau} a_{q\\sigma}",
+        "cites": "white1999"
+      },
+      {
+        "latex": "|\\psi\\rangle = \\sum_{s_1 \\dots s_n} A_1[s_1] A_2[s_2] \\cdots A_n[s_n]\\, |s_1 s_2 \\dots s_n\\rangle",
+        "cites": "schollwock2011"
+      },
+      {
+        "latex": "\\theta_{l s_1 s_2 r} = \\sum_m U_{(l s_1) m}\\, \\sigma_m\\, V^{T}_{m (s_2 r)}, \\qquad w = \\sum_{m\\ \\mathrm{dropped}} \\sigma_m^2 \\Big/ \\sum_m \\sigma_m^2",
+        "cites": "white1992"
+      },
+      {
+        "latex": "E = \\langle\\psi| \\hat H |\\psi\\rangle \\ge E_0(N_\\alpha, N_\\beta)",
+        "cites": "schollwock2011"
+      }
+    ],
+    "equation_source": "The two-site algorithm with truncation by the reduced density matrix spectrum is White (1992), applied to quantum chemistry by White and Martin (1999); the matrix-product formulation with an operator in matrix-product form follows Schollwock (2011). The bipartite-graph construction of the operator is Ren, Li, Jiang and Shuai (2020), implemented here with a breadth-first augmenting-path matching. The local eigensolver is Davidson (1975). No equation number is quoted from any of them; the sign conventions are those of the Jordan-Wigner mapping of qemicore_ops and are checked by the tests against its dense matrix."
+  },
+  "citations": [
+    {
+      "key": "white1992",
+      "reference": "S. R. White, \"Density matrix formulation for quantum renormalization groups\", Phys. Rev. Lett. 69, 2863 (1992).",
+      "covers": "The density-matrix truncation and the sweep algorithm; the discarded weight as the measure of a truncation."
+    },
+    {
+      "key": "white1999",
+      "reference": "S. R. White and R. L. Martin, \"Ab initio quantum chemistry using the density matrix renormalization group\", J. Chem. Phys. 110, 4127 (1999).",
+      "covers": "DMRG for the electronic Hamiltonian with one orbital per site."
+    },
+    {
+      "key": "schollwock2011",
+      "reference": "U. Schollwock, \"The density-matrix renormalization group in the age of matrix product states\", Ann. Phys. 326, 96 (2011).",
+      "covers": "Matrix-product states and operators, canonical forms, the two-site update and the variational character of the energy."
+    },
+    {
+      "key": "ren2020",
+      "reference": "J. Ren, W. Li, T. Jiang and Z. Shuai, \"A general automatic method for optimal construction of matrix product operators using bipartite graph theory\", J. Chem. Phys. 153, 084118 (2020).",
+      "covers": "Construction of the matrix-product operator from a list of operator strings by minimum vertex covers of bipartite graphs."
+    },
+    {
+      "key": "davidson1975",
+      "reference": "E. R. Davidson, \"The iterative calculation of a few of the lowest eigenvalues and corresponding eigenvectors of large real-symmetric matrices\", J. Comput. Phys. 17, 87 (1975).",
+      "covers": "The preconditioned subspace eigensolver used for every local problem."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_ORBITALS",
+      "summary": "Largest number of spatial orbitals a run accepts.",
+      "default": "12",
+      "units": "orbitals",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "A larger system is refused with Unsupported. The operator bond grows as the square of the orbital count and nothing above eight orbitals has been compared with an exact answer.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/dmrg.rs",
+        "literal": "pub const MAX_ORBITALS: usize = 12;"
+      }
+    },
+    {
+      "name": "MAX_BOND",
+      "summary": "Largest bond dimension a run accepts.",
+      "default": "256",
+      "units": "states",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "A larger request is refused with InvalidInput. The memory admitted grows as the square of the bond dimension times the operator bond.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/dmrg.rs",
+        "literal": "pub const MAX_BOND: usize = 256;"
+      }
+    },
+    {
+      "name": "DEFAULT_MAX_BOND",
+      "summary": "Bond dimension kept when the caller names none (Options::max_bond).",
+      "default": "64",
+      "units": "states",
+      "allowed_range": "1 to MAX_BOND",
+      "effect": "Raising it lowers the variational energy and the discarded weight and raises the cost roughly as its cube. Below the number of charge sectors a bond needs, the sweeps can settle on a state orthogonal to the ground state.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/dmrg.rs",
+        "literal": "pub const DEFAULT_MAX_BOND: usize = 64;"
+      }
+    },
+    {
+      "name": "DEFAULT_MAX_SWEEPS",
+      "summary": "Sweeps after which a run stops whether or not it converged (Options::max_sweeps).",
+      "default": "24",
+      "units": "sweeps",
+      "allowed_range": "at least 1",
+      "effect": "More sweeps allow a slowly settling run to finish. A run that stops here returns its state and true energy with converged set to false.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/dmrg.rs",
+        "literal": "pub const DEFAULT_MAX_SWEEPS: usize = 24;"
+      }
+    },
+    {
+      "name": "DEFAULT_ENERGY_TOLERANCE",
+      "summary": "Change in the sweep energy below which a run is converged (Options::energy_tolerance).",
+      "default": "1e-9",
+      "units": "units of the integrals",
+      "allowed_range": "positive and finite",
+      "effect": "Tighter values ask for more sweeps. It measures only that the energy stopped changing, not the distance to the ground state.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/dmrg.rs",
+        "literal": "pub const DEFAULT_ENERGY_TOLERANCE: f64 = 1e-9;"
+      }
+    },
+    {
+      "name": "LOCAL_TOLERANCE",
+      "summary": "Residual norm, relative to max(1, |E|), a local Davidson solve must reach.",
+      "default": "1e-9",
+      "units": "units of the integrals",
+      "allowed_range": "fixed",
+      "effect": "A local solve that does not reach it within LOCAL_MAX_APPLICATIONS is kept as it is and recorded in the sweep report; the run is then not reported as converged.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/dmrg.rs",
+        "literal": "pub const LOCAL_TOLERANCE: f64 = 1e-9;"
+      }
+    },
+    {
+      "name": "LOCAL_MAX_APPLICATIONS",
+      "summary": "Applications of the effective Hamiltonian a local solve may use per visit.",
+      "default": "200",
+      "units": "applications",
+      "allowed_range": "fixed",
+      "effect": "Bounds the time spent at one pair of sites. The next visit restarts from the improved wave function.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/dmrg.rs",
+        "literal": "pub const LOCAL_MAX_APPLICATIONS: usize = 200;"
+      }
+    },
+    {
+      "name": "RANK_TOLERANCE",
+      "summary": "Singular values at or below this fraction of the largest are dropped at every split.",
+      "default": "1e-14",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Removes rank deficiency whose singular vectors are rounding residue. The weight it drops is part of the reported discarded weight.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/numeric.rs",
+        "literal": "pub const RANK_TOLERANCE: f64 = 1e-14;"
+      }
+    },
+    {
+      "name": "DEGENERACY",
+      "summary": "Relative difference below which singular values form one group that a truncation keeps or drops whole.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Keeps the members of a spin multiplet together, which stops the sweeps oscillating, at the price of a bond that can end below max_bond.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/dmrg/block.rs",
+        "literal": "pub(crate) const DEGENERACY: f64 = 1e-8;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies are in the units of the supplied integrals (Hartree for molecular integrals). Discarded weights are dimensionless fractions of the squared norm.",
+    "signs": "Chemists' (pq|rs), flat at ((p*n+q)*n+r)*n+s, with the two-body prefactor one half. Fermionic signs are Jordan-Wigner strings inside the operator strings of the matrix-product operator, produced by one function for every term.",
+    "orbital_phase_and_ordering": "Spin orbital 2p is alpha and 2p+1 beta. Site k holds orbital ordering[k], the identity unless Options::ordering is given, and the local state is n_alpha + 2 n_beta, so a product of local states is the Jordan-Wigner basis state of the site order. The returned state is right-canonical; its overall sign is whatever the eigensolver left.",
+    "normalization": "The returned state is normalised to one; after every truncation the kept singular values are rescaled, and the discarded fraction is reported per sweep. The reported energy is divided by the measured norm.",
+    "frozen_core": "No orbitals are frozen here. The caller's active-space Hamiltonian already carries any frozen core in its one-body integrals and in System::core_energy, which is added exactly once to every reported energy."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The run reports a variational upper bound and the discarded weight, but no interval: the distance from the bound to the ground energy is not estimated here, and no engine component consumes a DMRG truncation term yet. Extrapolation in discarded weight would be the estimate; it is not performed for the energy.",
+    "estimation": "Nothing is estimated. The energy is the exact expectation value of the Hamiltonian in the returned state; the per-sweep discarded weight and the worst local residual are measured diagnostics, not bounds on the energy error."
+  },
+  "validity": {
+    "domain": [
+      "Real symmetric active-space Hamiltonians of 2 to 12 spatial orbitals in a sector of fixed N_alpha and N_beta, bond dimension up to 256.",
+      "Producing a matrix-product state for preparation circuits, overlap analysis and orbital-entropy diagnostics."
+    ],
+    "limitations": [
+      "Ground state of one (N_alpha, N_beta) sector only: no excited states, no total-spin adaptation, no point-group symmetry.",
+      "No noise term and no subspace expansion. With a bond dimension below the number of charge sectors a bond needs, the sweeps can settle on a state with no overlap with the ground state; the energy is still the true energy of that state and visibly poor, and converged is still reported, since it means only that the sweep energy stopped changing.",
+      "A degenerate group of singular values is never split, so the bond dimension reached can be below max_bond.",
+      "No orbital-ordering optimisation; the caller supplies the ordering.",
+      "The operator is a sum-of-strings matrix-product operator of bond dimension about 2n^2 + 3n + 2 for dense integrals, applied without complementary operators, so the cost per sweep grows as n^3 chi^3 and worse; it is written to be right, not fast.",
+      "Compared with exact diagonalisation up to eight orbitals; nothing larger has an independent reference in the tests."
+    ],
+    "failure_modes": [
+      "More than MAX_ORBITALS orbitals or a single orbital: Unsupported.",
+      "A bond dimension of zero or above MAX_BOND, a cutoff outside [0, 1), zero sweeps, a non-positive tolerance or an ordering that is not a permutation: InvalidInput.",
+      "Integrals that are not finite, not symmetric, without the eightfold symmetry of real orbitals, or a sector that does not fit: InvalidInput from System::validate.",
+      "The dense upper bound on the workspace above the memory budget: MemoryExceeded before any tensor is built.",
+      "A decomposition that does not converge or a local problem that returns no state: Numeric.",
+      "Sweeps that do not settle within max_sweeps: the result is returned with converged false."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n D chi^3) per sweep for operator bond D and bond dimension chi with dense blocks, times the Davidson applications per site; D grows as n^2 for dense integrals. The operator construction is O(V E) per bond in the vertices and edges of the bipartite graph.",
+    "formal_memory": "O(n D chi^2) for the environments, admitted as a dense upper bound against the memory budget.",
+    "measured": {
+      "not_yet": "No benchmark has been recorded. In an unoptimised build, on a laptop and outside any harness, an eight-site Hubbard chain at bond dimension 64 took about one second and one sweep over twelve orbitals with dense random integrals at bond dimension 4 about six seconds; those are observations, not a measured scaling."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-stateprep/tests/dmrg.rs: h2_matches_the_exact_energy_and_the_tabulated_one — STO-3G H2 at 1.4 bohr against the dense Jordan-Wigner sector matrix of qemicore_ops to 1e-9 and against the tabulated full CI energy -1.1373 of Szabo and Ostlund to 1e-4.",
+      "crates/qemicore-stateprep/tests/dmrg.rs: h4_chain_and_square_match_exact_diagonalisation, hubbard_chains_match_exact_diagonalisation, random_symmetric_integrals_match_exact_diagonalisation, the_hubbard_dimer_has_its_closed_form_energy — energies to 1e-9 and wave functions to 1e-8 at untruncated bond dimension against qemicore_ops, the closed form of the dimer, and for six sites the determinant-space solver.",
+      "crates/qemicore-stateprep/tests/dmrg.rs: truncated_runs_are_variational_and_improve_with_the_bond — bond dimensions 2 to 32 on the six-site Hubbard chain: never below the exact energy, never worse than a smaller bond, discarded weight reported.",
+      "crates/qemicore-stateprep/tests/dmrg.rs: the_ordering_changes_a_truncated_energy_and_not_the_exact_one, truncation_keeps_multiplets_whole_and_a_starved_bond_shows_in_the_energy, an_unconverged_run_is_reported_as_one.",
+      "crates/qemicore-stateprep/tests/dmrg.rs: the_thread_count_does_not_change_a_bit (1, 2 and 8 threads bitwise), a_run_is_a_function_of_its_seed_and_inputs, malformed_requests_are_refused, cancellation_and_the_memory_budget_are_honoured.",
+      "crates/qemicore-stateprep/src/dmrg/mpo.rs: the_operator_reproduces_every_determinant_matrix_element — every matrix element of the operator against ladder operators on bit strings for random integrals on two to four orbitals.",
+      "crates/qemicore-stateprep/src/dmrg/block.rs: a_degenerate_group_is_kept_or_dropped_whole, the_largest_values_are_kept_across_blocks_and_the_weights_add_up, starting_bonds_cover_every_sector_and_are_complete_when_uncapped."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set is run. The checks are exact comparisons on systems small enough to diagonalise, listed under tests; no molecule beyond H4 in a minimal basis has been run."
+    },
+    "deviations": {
+      "not_yet": "No deviation from an external DMRG code is recorded because none was compared; block2 is deliberately outside this workspace."
+    }
+  },
+  "reference_deviations": [
+    "Production codes (block2, CheMPS2) impose SU(2) and point-group symmetry, use complementary operators and add noise or perturbative corrections; this implementation has U(1) x U(1) only and none of the others, so at equal bond dimension its energy can be higher and its convergence less robust.",
+    "The truncation refuses to split a degenerate group of singular values, which production U(1) codes do not do; it stands in for the multiplet structure an SU(2) code keeps by construction."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The reported energy is the expectation value of the Hamiltonian in the returned state, evaluated after the last sweep and divided by the measured norm.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/dmrg.rs",
+          "function": "run",
+          "literal": "let active_energy = expectation(&table, &mpo, &state)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/dmrg.rs",
+          "function": "run",
+          "literal": "energy: active_energy / norm + system.core_energy,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The right boundary bond holds the one sector of the target, so the state cannot leave it.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/dmrg/block.rs",
+          "function": "starting_bonds",
+          "literal": "bonds[n].sectors.push((charge(alpha, beta), 1));"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The matrix-product operator is refused unless the vertex cover it was built from covers every edge.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/dmrg/mpo.rs",
+          "function": "extend",
+          "literal": "return Err(internal(\"the vertex cover leaves an edge uncovered\"));"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "Every operator string of the Hamiltonian gets its sign from the one Jordan-Wigner string function.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/dmrg/mpo.rs",
+          "function": "strings",
+          "literal": "if let Some((sign, string)) = string_of(ops, n) {"
+        }
+      ]
+    },
+    {
+      "field": "parameters.DEGENERACY",
+      "statement": "A cut that would fall inside a group of equal singular values moves down to the start of the group.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/dmrg/block.rs",
+          "function": "select",
+          "literal": "while start > 0 && same(all[start - 1].0, all[start].0) {"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "After a truncation the kept singular values are rescaled to restore the norm.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/dmrg/block.rs",
+          "function": "split",
+          "literal": "let rescale = (total / kept_weight).sqrt();"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A run is reported converged only when the sweep energy settled and every local solve of that sweep met its tolerance.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/dmrg.rs",
+          "function": "run",
+          "literal": "if settled && report.local_converged {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "The workspace is reserved against the memory budget before the starting state is built.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/dmrg.rs",
+          "function": "run",
+          "literal": "let _memory = Reservation::new(ctx, workspace_bytes(n, options.max_bond, mpo.max_bond())?)?;"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native Niggli lattice reduction",
+    "aliases": ["reduced lattice metric"],
+    "module_path": "qemicore_pbc::niggli",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Apply the eight Niggli metric transformations: order squared lengths with equality-face ties, normalize metric signs with proper diagonal changes, reduce the three pairwise metric entries with integer shears, then reduce the body diagonal including its equality face. Record every proper integer row transformation and reconstruct floating-point vectors from the original lattice after each change. Stop only when no reduction applies, subject to explicit transformation-work, integer-entry and lattice-domain guards.",
+    "equations": [
+      {"latex": "g=(a\\cdot a,b\\cdot b,c\\cdot c,2b\\cdot c,2a\\cdot c,2a\\cdot b)", "cites": "niggli_algorithm_specification"},
+      {"latex": "A'=A U^T,\\qquad U\\in SL(3,\\mathbb Z)", "cites": "niggli_algorithm_specification"}
+    ],
+    "equation_source": "The cited mathematical algorithm specifies the metric inequalities, boundary ties and elementary changes of basis. This implementation uses row vectors and a native proper-sign enumeration. Volume-scaled tolerance, reconstruction from the original input, work/entry limits and volume-residual refusal are explicit native numerical policies, not literature-certified error bounds."
+  },
+  "citations": [
+    {"key": "niggli_algorithm_specification", "reference": "Atsushi Togo, Niggli cell documentation, Algorithm to determine Niggli cell. https://atztogo.github.io/niggli/ . Mathematical specification referencing Krivy and Gruber (1976), Gruber (1973), and Grosse-Kunstleve, Sauter and Adams (2004).", "covers": "Six-component metric, tolerance comparisons, eight elementary reduction steps and basis-change convention. No external code, library or runtime is imported."}
+  ],
+  "parameters": [
+    {"name": "maximum_integer_entry", "summary": "Magnitude ceiling on accumulated integer basis entries.", "default": "67_108_864", "units": "dimensionless", "allowed_range": "Fixed at 2^26.", "effect": "Refuses excessive transformations before coordinate reconstruction; every admitted entry is exactly representable in f64.", "code": {"file": "crates/qemicore-pbc/src/niggli.rs", "literal": "const MAX_ENTRY: i64 = 67_108_864;"}},
+    {"name": "relative_volume_guard", "summary": "Maximum measured relative volume discrepancy after reduction.", "default": "1e-8", "units": "dimensionless", "allowed_range": "Fixed numerical-domain guard, not an accuracy certificate.", "effect": "Refuses accumulated floating-point loss even when the integer transform remains unimodular.", "code": {"file": "crates/qemicore-pbc/src/niggli.rs", "literal": "residual > 1e-8"}}
+  ],
+  "conventions": {
+    "units": "Typed lattice coordinates use Bohr. The six metric entries and derived tolerance use Bohr squared; settings are dimensionless tolerance and integer work count.",
+    "signs": "Every elementary integer row transformation has determinant +1, preserving input handedness. Cartesian axes, body orientation and origin do not change.",
+    "orbital_phase_and_ordering": "No orbitals or sites are consumed. Output vectors follow the reduced-metric convention; boundary symmetries need not yield one unique Cartesian basis across equivalent inputs.",
+    "normalization": "Input and output span the same translation lattice and have the same volume, subject to floating-point reconstruction. Primitive translation multiplicity is not changed.",
+    "frozen_core": "No electronic Hamiltonian, point charges, occupations, core or energy is defined or changed."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Lattice representation changes do not produce an energy uncertainty term.",
+    "estimation": "The measured relative volume discrepancy is retained. Ordinary f64 metric comparisons and reconstruction are not outward-rounded enclosures."
+  },
+  "validity": {
+    "domain": ["Nondegenerate three-dimensional Lattice inputs for which all intermediate bases satisfy the existing lattice length/conditioning guards and the explicit integer/work ceilings.", "Caller must supply dimensionless relative_tolerance in 1e-14..=1e-6 and integer max_steps. Neither has an implicit default. Metric tolerance is relative_tolerance times input volume to power 2/3. Zero steps admits an already reduced input only."],
+    "limitations": ["All seven lattice integration tests, the integer-boundary unit and both compiled-registry capability tests pass outside the checkout with empty PATH. The separate crystal adapter's corrected five-case suite also passes; final strict gates remain pending.", "This is lattice-basis reduction, not primitive motif reduction, conventional-cell standardization, Hall/space-group identification or Wyckoff assignment. Run primitive reduction first when the input motif has additional translations.", "No ordinary JobSpec integration, coordinate/site transformation in this lattice-only entry point, external-engine setting compatibility or broad published structure benchmark is claimed. The separate niggli::crystal adapter has its own validation record.", "Near metric boundaries, equivalent Cartesian bases and tolerance-dependent choices remain possible. The method does not provide a unique representation hash for all equivalent cells."],
+    "failure_modes": ["Invalid tolerance, work exhaustion, excessive integer entries, intermediate lattice-domain failure, volume-loss refusal or cancellation returns a typed error and no reduced lattice."]
+  },
+  "scaling": {
+    "formal_time": "Constant work per elementary basis change, bounded by the caller's max_steps; no exhaustive lattice-vector search.",
+    "formal_memory": "Constant small stack storage; no input-dependent arrays or heap workspace.",
+    "measured": {"not_yet": "Production-scale performance and broad lattice-distribution validation have not been measured."}
+  },
+  "validation": {
+    "tests": ["All seven integration tests pass (0.01 s) outside the checkout with empty PATH, including a fresh post-lint-repair rerun: all metric-boundary restrictions, cubic/FCC/BCC/hexagonal/generic metrics, 27 metric-sign triples, 192 equivalent unimodular bases, scale/handedness/high-shear relations, exact/short work limits, cancellation and 1/2/8-thread equality. The private integer test passes within the fresh 23-case periodic library suite, checking exact-ceiling acceptance and both signs of entry-limit refusal. Repeated runs do not increase distinct test counts.", "Independent checks require exact integer determinant +1, direct input-vector reconstruction, preserved volume/handedness, reduced-cone inequalities including equality faces, and zero-work idempotence. Gates were declared before execution and were not relaxed."],
+    "benchmark_sets": {"not_yet": "No external crystallographic runtime or reference database is used; published structure-set benchmarking remains open."},
+    "deviations": ["Explicit volume-scaled tolerance and bounded refusal policies replace implicit defaults. Proper sign enumeration preserves handedness and retains identity when already normalized."]
+  },
+  "reference_deviations": ["Mathematical algorithm implemented natively in Rust without importing external C/Python code or adding a dependency. Physical crystal fitting and space-group standardization are outside this lattice-only API."],
+  "claims": [
+    {"field": "theory.algorithm", "statement": "Every iterate is reconstructed from the original Cartesian vectors.", "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/niggli.rs", "function": "apply", "literal": "let original = self.original.vectors_bohr();"}]},
+    {"field": "scaling.formal_time", "statement": "Every applied nonidentity transformation checks the explicit work ceiling.", "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/niggli.rs", "function": "apply", "literal": "self.steps >= self.max_steps"}]}
+  ]
+}

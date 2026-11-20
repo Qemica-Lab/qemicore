@@ -1,0 +1,265 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Property operators in the active orbital basis",
+    "aliases": [
+      "active-space property operators",
+      "property readout operators",
+      "one-body property observables",
+      "operator file",
+      "qemicore.active-operators/1"
+    ],
+    "module_path": "qemicore_props::operators",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A one-electron property is a trace of the AO spin densities with a symmetric AO matrix A: value = c + w_alpha Tr(P_alpha A) + w_beta Tr(P_beta A). With orbitals C orthonormal in the overlap and partitioned into a doubly occupied frozen core, active orbitals and discarded virtuals, every state of the active space has P_sigma = C_c C_c^T + C_a D_sigma C_a^T, so the property is a constant plus a contraction of the active one-particle matrices with the active block of C^T A C. The module validates the orbitals (orthonormality over the core and active columns, a partition without repeats, a sector that fits, an electron count that matches the molecule), transforms each AO matrix once, folds the frozen-core trace and the nuclear term into the constant, and returns the active block weighted for each spin. No state is involved: the result is an operator. Exported: the electron number and S_z (identities in the orthonormal basis); the three dipole components and the six components of the traceless quadrupole about a stated origin, with the origin shift inside the operator as r - O; Mulliken and Lowdin populations, charges and spin populations per atom, Mulliken's non-symmetric S Pi_A replaced by its symmetric part, which has the same trace with every symmetric density; and a generic entry point for any symmetric AO one-electron matrix. The set is written as a JSON document, schema qemicore.active-operators/1, with a content hash of the core and active coefficient columns and, when supplied, of the FCIDUMP text written from the same orbitals, so the measurement layer can refuse operators that do not belong to its Hamiltonian.",
+    "equations": [
+      {
+        "latex": "\\langle \\hat O \\rangle = c + (w_\\alpha + w_\\beta) \\sum_{i \\in \\mathrm{core}} (C^T A C)_{ii} + \\sum_{pq \\in \\mathrm{active}} (C^T A C)_{pq} \\big( w_\\alpha D^\\alpha_{qp} + w_\\beta D^\\beta_{qp} \\big), \\qquad D^\\sigma_{pq} = \\langle a^\\dagger_{q\\sigma} a_{p\\sigma} \\rangle",
+        "cites": "helgaker2000"
+      },
+      {
+        "latex": "N_A = \\sum_{\\mu \\in A} (PS)_{\\mu\\mu} = \\mathrm{Tr}\\big( P \\, \\tfrac12 (S \\Pi_A + \\Pi_A S) \\big), \\qquad q_A = Z_A - N_A",
+        "cites": "mulliken1955"
+      },
+      {
+        "latex": "N_A = \\sum_{\\mu \\in A} (S^{1/2} P S^{1/2})_{\\mu\\mu} = \\mathrm{Tr}\\big( P \\, S^{1/2} \\Pi_A S^{1/2} \\big)",
+        "cites": "lowdin1950"
+      },
+      {
+        "latex": "\\mu_k(O) = \\sum_A Z_A (R_A - O)_k - \\mathrm{Tr}\\big( P \\, (r_k - O_k S) \\big), \\qquad \\Theta_{kl} = \\tfrac12 \\big( 3 M_{kl} - \\delta_{kl} \\, \\mathrm{tr} M \\big)",
+        "cites": "buckingham1959"
+      }
+    ],
+    "equation_source": "The first equation is the frozen-core fold of a one-electron operator, derived in the module documentation from P_sigma = C_c C_c^T + C_a D_sigma C_a^T; helgaker2000 is cited for one-electron operators and density matrices in second quantization, and the index order of D is this workspace's (qemicore_corr::casci). The Mulliken and Lowdin expressions are the definitions qemicore_props::population implements, rewritten as traces with a projector Pi_A onto the functions of atom A; the symmetrisation of S Pi_A is this module's step and is stated on the card. The moments are those of qemicore_props::dipole and qemicore_props::quadrupole with the origin shift moved into the operator."
+  },
+  "citations": [
+    {
+      "key": "helgaker2000",
+      "reference": "T. Helgaker, P. Jorgensen and J. Olsen, \"Molecular Electronic-Structure Theory\", Wiley, 2000.",
+      "covers": "One-electron operators in second quantization as sums of matrix elements times excitation operators, and their expectation values as contractions with the one-particle density matrix. The frozen-core fold for a property and the index order used here are this module's and are stated on the card."
+    },
+    {
+      "key": "mulliken1955",
+      "reference": "R. S. Mulliken, \"Electronic population analysis on LCAO-MO molecular wave functions. I\", J. Chem. Phys. 23, 1833 (1955).",
+      "covers": "Gross atomic populations as the diagonal of PS summed over the functions of an atom, with the overlap population split evenly between the two centres. It does not cover the operator form used here."
+    },
+    {
+      "key": "lowdin1950",
+      "reference": "P.-O. Lowdin, \"On the non-orthogonality problem connected with the use of atomic wave functions in the theory of molecules and crystals\", J. Chem. Phys. 18, 365 (1950).",
+      "covers": "Symmetric orthogonalisation of an atomic basis with the square root of the overlap, on which Lowdin populations are defined."
+    },
+    {
+      "key": "buckingham1959",
+      "reference": "A. D. Buckingham, \"Molecular quadrupole moments\", Q. Rev. Chem. Soc. 13, 183 (1959).",
+      "covers": "The traceless quadrupole tensor and the dependence of multipole moments on the origin when lower moments do not vanish."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "orthonormality_tolerance",
+      "summary": "Largest deviation of C^T S C from the identity over the core and active orbitals that is accepted as orthonormal.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "not adjustable",
+      "effect": "Above it the orbitals are refused, never orthogonalised: the constant-plus-contraction identity holds only for orthonormal orbitals, and the electron number operator is written as an exact identity on their strength.",
+      "code": {
+        "file": "crates/qemicore-props/src/operators.rs",
+        "literal": "pub const ORTHONORMALITY_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "symmetry_tolerance",
+      "summary": "Largest asymmetry of a supplied AO matrix, of the overlap, or of an operator block read from a file, relative to its largest element.",
+      "default": "1e-9",
+      "units": "relative",
+      "allowed_range": "not adjustable",
+      "effect": "Above it the matrix is refused, never symmetrised: a non-symmetric matrix is not a Hermitian one-electron operator and its expectation is not a property.",
+      "code": {
+        "file": "crates/qemicore-props/src/operators.rs",
+        "literal": "pub const SYMMETRY_TOLERANCE: f64 = 1e-9;"
+      }
+    },
+    {
+      "name": "max_active_orbitals",
+      "summary": "Most active orbitals an operator set is built or read for.",
+      "default": "256",
+      "units": "orbitals",
+      "allowed_range": "1 to 256",
+      "effect": "Each operator is two dense m x m matrices; at the ceiling one operator is about a mebibyte of doubles, and the ceiling is far above what any consumer in the workspace can measure.",
+      "code": {
+        "file": "crates/qemicore-props/src/operators.rs",
+        "literal": "pub const MAX_ACTIVE_ORBITALS: usize = 256;"
+      }
+    },
+    {
+      "name": "max_operators",
+      "summary": "Most operators one set, and one document, holds.",
+      "default": "4096",
+      "units": "operators",
+      "allowed_range": "1 to 4096",
+      "effect": "Six operators an atom for both population schemes plus eleven molecular ones: the ceiling is reached near 680 atoms.",
+      "code": {
+        "file": "crates/qemicore-props/src/operators.rs",
+        "literal": "pub const MAX_OPERATORS: usize = 4096;"
+      }
+    },
+    {
+      "name": "schema",
+      "summary": "The schema identifier every operator document carries and every reader requires.",
+      "default": "qemicore.active-operators/1",
+      "units": "identifier",
+      "allowed_range": "not adjustable",
+      "effect": "A document with another identifier, or with another contraction sentence, is refused rather than reinterpreted.",
+      "code": {
+        "file": "crates/qemicore-props/src/operators/file.rs",
+        "literal": "pub const SCHEMA: &str = \"qemicore.active-operators/1\";"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Populations and spin populations in electrons, charges in e, S_z in hbar. Dipole components in e*bohr or, on request, Debye; quadrupole components in e*bohr^2 or Debye*angstrom. The units string travels with each operator and applies to its constant and to its value. Origins are in bohr. The generic entry point takes its units from the caller.",
+    "signs": "D[p,q] = <a+_q a_p> per spin, the convention of qemicore_corr::casci and of qemicore_estim. value = constant + sum_pq (alpha[p,q] D_alpha[q,p] + beta[p,q] D_beta[q,p]), the expectation of constant + sum_pq (alpha[p,q] a+_p,alpha a_q,alpha + beta[p,q] a+_p,beta a_q,beta). Electrons carry charge -1: a charge or moment operator has blocks of minus the transformed matrix and the nuclear term in the constant. A spin operator has alpha = +O and beta = -O.",
+    "orbital_phase_and_ordering": "Active orbital p is the p-th entry of the caller's active list, which is the order an FCIDUMP written from the same list numbers them (its orbital p + 1). No orbital phase is fixed: an operator is written in whatever orbitals it is given, and the orbital hash changes with the sign of an orbital, so operators and a Hamiltonian from differently phased orbitals are told apart. Atoms are zero-based in operator names. Quadrupole components come in the order xx, yy, zz, xy, xz, yz.",
+    "normalization": "The electron-number operator has the identity on each spin block and two per frozen orbital in its constant, so its value is the total electron count. Nothing is normalised: orbitals that are not orthonormal are refused, and a density is taken as given.",
+    "frozen_core": "Frozen core orbitals are doubly occupied in every state. Their expectation, (w_alpha + w_beta) times the sum of the transformed matrix's diagonal over the core, is added to the constant and repeated in frozen_core so that it can be reported apart from the nuclear term. A spin operator's frozen core is zero. Discarded virtual orbitals carry no density and contribute nothing; they are not hashed."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The operators are exact to rounding for the orbitals and basis they are given and approximate nothing. The sampling error of a property estimated from them is reported by the estimator that measures it, as a standard error per property.",
+    "estimation": "No error term is estimated by this module. Rounding is observed in the tests, not modelled: the constant-plus-contraction value agrees with the density-based property routines to 1e-10 on every exported property."
+  },
+  "validity": {
+    "domain": [
+      "Any molecule and Gaussian basis the native integral engine supports, with one set of real restricted orbitals that are orthonormal in the overlap, a frozen core of doubly occupied orbitals and at most 256 active orbitals.",
+      "Any state of the active space, of any spin sector and any particle number: the operators are linear in the density and the origin shift of a moment is inside the operator.",
+      "As the classical half of the property readout: the operators are what the measurement layer estimates as observables."
+    ],
+    "limitations": [
+      "One-electron properties only. Forces are not exported: a Hellmann-Feynman force needs derivative integrals and the two-particle matrix, and in an atom-centred basis the gradient has Pulay terms that are not Hellmann-Feynman terms. The measurement layer reports what estimating a force would cost and nothing reads one out.",
+      "One set of restricted orbitals; unrestricted orbital pairs are not supported, because the active-space Hamiltonian of the classical stack has one spatial orbital set.",
+      "Atomic charges are conventions, not observables of nature; Mulliken's degrade without limit in diffuse bases. Estimating one precisely does not change that.",
+      "Dense: no sparsity, no density fitting, no packed storage.",
+      "Molecules only. Periodic systems, X2C picture-change-corrected moments and ECP core reconstruction are not handled.",
+      "Hirshfeld, CM5, ESP-fitted charges and bond orders are not exported. Hirshfeld and CM5 need the integration grid and the reference atoms the workflow crate holds; the ESP fits have not been reduced to operator form here; bond orders are quadratic in the density and so are not one-body observables at all."
+    ],
+    "failure_modes": [
+      "Orbitals that miss orthonormality by more than 1e-8: refused as InvalidInput, not orthogonalised.",
+      "A partition whose frozen core and sector do not make the molecule's electron count, an orbital named twice or out of range, an empty active space, more electrons of a spin than active orbitals: InvalidInput naming which.",
+      "A supplied AO matrix or overlap that is not symmetric, of the wrong shape or nonfinite: InvalidInput; it is not symmetrised.",
+      "An unknown operator name asked of a set: InvalidInput listing the names it holds.",
+      "A document with another schema identifier or contraction sentence, an unknown field, a block that is not m x m, finite and symmetric, a repeated name or a malformed hash: InvalidInput. A nonfinite value on writing: InvalidInput.",
+      "More than 256 active orbitals or 4096 operators: Unsupported. Memory over the budget: MemoryExceeded. Cancellation: Cancelled."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(nbf^2 (n_core + m)) per AO matrix for the transform, O(nbf m^2) for all atoms of a population scheme once S C is held, O(nbf^3) once for Lowdin's root, plus the integral engine's own cost for the moment matrices.",
+    "formal_memory": "O(nbf^2) for the overlap and one AO matrix at a time, O(nbf (n_core + m)) for the column blocks, and 16 m^2 bytes per operator retained.",
+    "measured": {
+      "not_yet": "No timings have been taken. The tests run water in a minimal basis in the debug profile and say nothing about throughput."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-props/tests/operators_reference.rs: every exported operator against props::dipole, props::quadrupole, props::mulliken, props::lowdin and props::spin_populations on the total AO density, to 1e-10, for restricted Hartree-Fock with every orbital active, an unrestricted cation expressed in the neutral orbitals, and configuration-interaction ground states of a doublet with a frozen core and in a truncated window; charges summing to the molecular charge; the electron-number operator; the origin dependence of an ion's dipole; Debye units; the generic entry point on kinetic and nuclear-attraction matrices.",
+      "crates/qemicore-props/tests/operators_file.rs: the committed cross-crate fixture regenerated and compared; the three committed files agreeing with one another through qemicore_corr::casci; the bit-for-bit round trip, including subnormals, the extremes and negative zero; refusals of malformed documents; the two hashes.",
+      "crates/qemicore-props/tests/operators_refusals.rs: non-orthonormal orbitals, inconsistent partitions, malformed matrices, the ceilings, memory admission, cancellation, and the document bitwise identical at one, two and eight threads.",
+      "crates/qemicore-estim/tests/property_fixture.rs: the exact expectation value of every operator of the committed document on the committed state, on the Jordan-Wigner register, equal to the classical value to 1e-10."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no external benchmark for property operators. Every reference is this workspace's own density-based property code, which predates the operators and shares nothing with them."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external package has been run, by design: nothing external is available at build or test time."
+    }
+  },
+  "reference_deviations": [
+    "Mulliken's population matrix S Pi_A is replaced by its symmetric part. The two have the same trace with every symmetric density, so every population is unchanged; they differ on a non-symmetric transition density, which this module does not address.",
+    "The origin shift of a moment is carried in the operator as r - O instead of being applied to the value with the total charge, as qemicore_props::dipole does. The two agree on a state with the molecule's electron count."
+  ],
+  "claims": [
+    {
+      "field": "conventions.frozen_core",
+      "statement": "The frozen core's contribution is the sum of both spin weights times the core trace, and it is added to the constant once.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/operators.rs",
+          "function": "assemble",
+          "literal": "let frozen_core = finite((weights.alpha + weights.beta) * frozen)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/operators.rs",
+          "function": "assemble",
+          "literal": "constant: finite(weights.constant + frozen_core)?,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Mulliken's operator is the symmetric part of S Pi_A: both orders of the pair product, halved.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/operators.rs",
+          "function": "atomic",
+          "literal": "+ column_dot(right_active, p, left_active, q, rows()));"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "A spin population is the population operator with alpha = +O and beta = -O, and a charge carries the nuclear charge as its constant.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/operators.rs",
+          "function": "atomic",
+          "literal": "(\"spin\", \"electrons\", Weights::spin()),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/operators.rs",
+          "function": "atomic",
+          "literal": "(\"charge\", \"e\", Weights::charge(f64::from(nucleus.z))),"
+        }
+      ]
+    },
+    {
+      "field": "reference_deviations",
+      "statement": "The dipole's origin shift is in the operator: the position matrix minus the origin times the overlap.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/operators.rs",
+          "function": "dipole",
+          "literal": "let shifted = position.axpy(-origin[k], frame.overlap())?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Orbitals that are not orthonormal, and matrices that are not symmetric, are refused before any operator is formed.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/operators.rs",
+          "function": "with_overlap",
+          "literal": "if worst.is_nan() || worst > ORTHONORMALITY_TOLERANCE {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/operators.rs",
+          "function": "one_electron",
+          "literal": "check_symmetric(\"matrix\", ao)?;"
+        }
+      ]
+    }
+  ]
+}

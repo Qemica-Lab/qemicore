@@ -1,0 +1,543 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "SCAN (strongly constrained and appropriately normed meta-GGA)",
+    "aliases": [
+      "SCAN",
+      "Sun-Ruzsinszky-Perdew 2015 meta-GGA",
+      "SCAN exchange",
+      "SCAN correlation"
+    ],
+    "module_path": "qemicore_dft::functional::scan",
+    "entry_points": [
+      "Scan",
+      "ScanCorrelation",
+      "ScanExchange"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A meta-generalized-gradient approximation: beside the spin densities and their gradient invariants it reads the positive orbital kinetic-energy density tau of each spin, through the dimensionless alpha = (tau - tau_W)/tau_unif, which is zero where one orbital shape carries the density, one in a slowly varying density and large between closed shells. Exchange and correlation are each written for alpha = 0 and for alpha near 1 and joined by a switching function of alpha alone. ScanExchange applies the exact spin-scaling relation to the paper's spin-unpolarised form, with alpha of each spin formed from that spin's own doubled density, gradient and tau. ScanCorrelation depends on the gradient invariants only through the spin-summed |grad n|^2 and on the two tau only through their sum, and takes its local part from the PW92 routine PBE correlation is built on. Scan is their sum. The energy is written once in forward-mode dual numbers (functional::dual) and the first derivatives, including d e/d tau, fall out of the arithmetic; exchange of one spin is differentiated in the slots (n, sigma, tau) and correlation in (n_alpha, n_beta, |grad n|^2, tau). There are no second derivatives: linearize keeps its refusing default, so every response kernel refuses SCAN by name. Evaluation without tau returns NaN in every field, because that question has no answer and the signature cannot carry a refusal.",
+    "equations": [
+      {
+        "latex": "E_x[n] = \\int d^3r\\, n\\,\\varepsilon_x^{\\mathrm{unif}}(n)\\,F_x(s,\\alpha),\\quad \\varepsilon_x^{\\mathrm{unif}} = -\\tfrac{3}{4\\pi}(3\\pi^2 n)^{1/3},\\quad s = \\frac{|\\nabla n|}{2(3\\pi^2)^{1/3} n^{4/3}}",
+        "cites": "sun2015"
+      },
+      {
+        "latex": "\\alpha = \\frac{\\tau-\\tau_W}{\\tau_{\\mathrm{unif}}},\\quad \\tau_W = \\frac{|\\nabla n|^2}{8n},\\quad \\tau_{\\mathrm{unif}} = \\tfrac{3}{10}(3\\pi^2)^{2/3} n^{5/3} d_s(\\zeta),\\quad d_s = \\tfrac12\\left[(1+\\zeta)^{5/3}+(1-\\zeta)^{5/3}\\right]",
+        "cites": "sun2015"
+      },
+      {
+        "latex": "F_x = \\{h_x^1 + f_x(\\alpha)[h_x^0 - h_x^1]\\}\\,g_x(s),\\quad h_x^1 = 1 + k_1 - \\frac{k_1}{1+x/k_1},\\quad g_x = 1 - e^{-a_1 s^{-1/2}}",
+        "cites": "sun2015"
+      },
+      {
+        "latex": "x = \\mu_{AK}s^2\\left[1 + \\frac{b_4 s^2}{\\mu_{AK}} e^{-|b_4| s^2/\\mu_{AK}}\\right] + \\left\\{b_1 s^2 + b_2(1-\\alpha)e^{-b_3(1-\\alpha)^2}\\right\\}^2",
+        "cites": "sun2015"
+      },
+      {
+        "latex": "f(\\alpha) = e^{-c_1\\alpha/(1-\\alpha)}\\,\\theta(1-\\alpha) - d\\,e^{c_2/(1-\\alpha)}\\,\\theta(\\alpha-1)",
+        "cites": "sun2015"
+      },
+      {
+        "latex": "\\varepsilon_c = \\varepsilon_c^1 + f_c(\\alpha)(\\varepsilon_c^0-\\varepsilon_c^1),\\quad \\varepsilon_c^1 = \\varepsilon_c^{\\mathrm{LSDA1}} + \\gamma\\phi^3\\ln\\left[1+w_1\\left(1-(1+4At^2)^{-1/4}\\right)\\right],\\quad w_1 = e^{-\\varepsilon_c^{\\mathrm{LSDA1}}/(\\gamma\\phi^3)}-1,\\quad A = \\frac{\\beta(r_s)}{\\gamma w_1}",
+        "cites": "sun2015"
+      },
+      {
+        "latex": "\\varepsilon_c^0 = (\\varepsilon_c^{\\mathrm{LDA0}} + H_0)\\,G_c(\\zeta),\\quad \\varepsilon_c^{\\mathrm{LDA0}} = \\frac{-b_{1c}}{1+b_{2c}r_s^{1/2}+b_{3c}r_s},\\quad H_0 = b_{1c}\\ln\\left[1+w_0\\left(1-(1+4\\chi_\\infty s^2)^{-1/4}\\right)\\right],\\quad G_c = \\{1-2.3630[d_x(\\zeta)-1]\\}(1-\\zeta^{12})",
+        "cites": "sun2015"
+      },
+      {
+        "latex": "E_x[n_\\uparrow,n_\\downarrow] = \\tfrac12\\left(E_x[2n_\\uparrow] + E_x[2n_\\downarrow]\\right)",
+        "cites": "oliver1979"
+      },
+      {
+        "latex": "V^\\sigma_{\\mu\\nu} \\mathrel{+}= \\tfrac12\\int \\frac{\\partial e}{\\partial\\tau_\\sigma}\\,\\nabla\\phi_\\mu\\cdot\\nabla\\phi_\\nu\\,d^3r,\\qquad \\tau_\\sigma = \\tfrac12\\sum_{\\mu\\nu}P^\\sigma_{\\mu\\nu}\\nabla\\phi_\\mu\\cdot\\nabla\\phi_\\nu",
+        "cites": "neumann1996"
+      }
+    ],
+    "equation_source": "Every formula was typed from arXiv:1504.03028v3 (23 June 2015), the letter and its Supplementary Material in one file, read on 2026-10-14: exchange from Eqs. (3)-(10) of the main text and correlation from Eqs. (S1)-(S16); each constant carries the equation or table it was read from in the source. Exchange and the alpha = 0 correlation parameters are the paper's digits; correlation's local part and four of its gradient-term constants carry libxc 7.0.0's values instead (below), so that this SCAN is libxc's MGGA_C_SCAN rather than a functional 1e-7 Eh away from it. Three things are not in the paper and are load-bearing: spin-polarised exchange is spin scaling with alpha per spin; alpha = 1 exactly, and the neighbourhood where the exponential underflows to an exact zero, return a constant zero for the switching function (both one-sided limits vanish with every derivative, and the chain rule would otherwise multiply zero by an overflowing 1/(1-alpha)^2); and alpha < 0, which only rounding produces from a positive-semidefinite density matrix, is evaluated on the alpha < 1 branch as written with nothing clamped, so the returned derivatives are those of the returned energy everywhere. The local correlation energy is PW92, which is what the paper names, through the routine PBE correlation is built on: libxc's LDA_C_PW_MOD constants, the 1992 paper's with the three A values and f''(0) carried to more digits, which is also what libxc's MGGA_C_SCAN is built on (checked at the uniform gas, below). The gradient-term constants are libxc's: gamma = (1 - ln 2)/pi^2 and beta(0) = 0.06672455060314922 as libxc reports them for GGA_C_PBE (its external parameters _gamma and _beta; the paper prints 0.031091 and 0.066725), chi_infinity = 0.12802585262625815, the paper's formula for it evaluated in full on the paper's beta(0) = 0.066725 (printed 0.128026), and 2.3630 in G_c (printed 2.3631). MGGA_C_SCAN has no external parameters of its own, so all four were confirmed, and the last two found, by modelling libxc's functional and comparing with eval_xc at 400 random points: 2.0e-15 relative with these values, 3.9e-5 with the printed ones, and a 1e-11 relative change in any one of them moves the worst point by 2e-12 to 9e-12 (PySCF 2.13.0, 2026-10-26; crates/qemicore-dft/tests/libxc_points/README.md). The derivatives are not hand-derived at all."
+  },
+  "citations": [
+    {
+      "key": "sun2015",
+      "reference": "J. Sun, A. Ruzsinszky and J. P. Perdew, \"Strongly Constrained and Appropriately Normed Semilocal Density Functional\", Phys. Rev. Lett. 115, 036402 (2015).",
+      "covers": "The functional: every formula and every constant, the seventeen exact constraints and the appropriate norms the tests check, and the published rare-gas and helium numbers the reference tests reproduce (Table 1, Table SI, Table SII, Table SIII) (read as arXiv:1504.03028v3)."
+    },
+    {
+      "key": "oliver1979",
+      "reference": "G. L. Oliver and J. P. Perdew, \"Spin-density gradient expansion for the kinetic energy\" (1979).",
+      "covers": "The exact spin-scaling relation for exchange, used to make the spin-unpolarised form of the paper spin-polarised and as a test oracle."
+    },
+    {
+      "key": "pw1992",
+      "reference": "J. P. Perdew and Y. Wang, \"Accurate and simple analytic representation of the electron-gas correlation energy\" (1992).",
+      "covers": "The local correlation energy the alpha-near-1 limit of SCAN correlation is built on, and the uniform-gas limit the tests compare against."
+    },
+    {
+      "key": "libxc2018",
+      "reference": "S. Lehtola, C. Steigemann, M. J. T. Oliveira and M. A. L. Marques, \"Recent developments in libxc - A comprehensive library of functionals for density functional theory\" (2018).",
+      "covers": "The MGGA_X_SCAN and MGGA_C_SCAN reference values the functional is checked against pointwise, the LDA_C_PW_MOD constant set its local correlation takes, and the values of the four correlation gradient-term constants (gamma, beta(0), chi_infinity, the G_c slope) it takes in place of the paper's printed digits."
+    },
+    {
+      "key": "neumann1996",
+      "reference": "R. Neumann, R. H. Nobes and N. C. Handy, \"Exchange functionals and potentials\", Mol. Phys. 87, 1 (1996).",
+      "covers": "Self-consistency for a functional of the orbital kinetic-energy density by differentiating with respect to the density matrix, which gives the tau term of the Kohn-Sham matrix; the SCAN paper cites it for its own self-consistent results."
+    },
+    {
+      "key": "bartok2019",
+      "reference": "A. P. Bartok and J. R. Yates, \"Regularized SCAN functional\" (2019).",
+      "covers": "Context only, not read for this implementation: the numerical stiffness of the SCAN switching function and a regularised functional that removes it. A different functional; none of its changes is made here."
+    },
+    {
+      "key": "furness2020",
+      "reference": "J. W. Furness, A. D. Kaplan, J. Ning, J. P. Perdew and J. Sun, \"Accurate and Numerically Efficient r2SCAN Meta-Generalized Gradient Approximation\" (2020).",
+      "covers": "Context only, not read for this implementation: the regularised successor usually recommended where SCAN's grid demands are a burden. A different functional with different energies, implemented separately (qemicore_dft::functional::r2scan); none of its changes is made here."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MINIMUM_RADIAL",
+      "summary": "Fewest radial shells per atom at which SCAN is integrated; XcIntegrator::new refuses fewer.",
+      "default": "350",
+      "units": "shells per atom",
+      "allowed_range": "a floor, not a default: any count at or above it is accepted",
+      "effect": "Below it the quadrature error dominates. Measured self-consistently in cc-pVTZ against 800 shells: the default 60-shell grid leaves 3.8e-3 Eh in water, 1.3e-3 in N2 and 4.8e-3 (3 kcal/mol) in the atomisation energy of N2; 90 shells leave 1.4e-3, 9.4e-4 and 1.8e-3; 350 is the first count at which water, N2, the nitrogen atom and the N2 atomisation energy are all below 1e-5. PBE is within 5e-6 at 60.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "pub const MINIMUM_RADIAL: usize = 350;"
+      }
+    },
+    {
+      "name": "MINIMUM_ANGULAR_DEGREE",
+      "summary": "Lowest angular degree at which SCAN is integrated; XcIntegrator::new refuses lower.",
+      "default": "29",
+      "units": "polynomial degree",
+      "allowed_range": "a floor, not a default",
+      "effect": "At 350 radial shells closed-shell molecules are within 1e-5 Eh of degree 77 from degree 23 up, as with PBE; degree 17 leaves 7e-5 in water and 1.5e-4 in N2. The floor does not converge a non-spherical open-shell atom: triplet oxygen is 7e-5 off at degree 29, 2e-4 at 35, 8e-5 at 41, 1.4e-5 at 53 and 7e-6 at 65, where PBE is 1.2e-5 at 29 and 1e-7 at 41. Atomisation energies involving such atoms need degree 65 for 1e-5.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "pub const MINIMUM_ANGULAR_DEGREE: u32 = 29;"
+      }
+    },
+    {
+      "name": "A1",
+      "summary": "Exponent scale of g_x(s) = 1 - exp(-a1 s^(-1/2)), fitted by the authors to the exchange energy of the hydrogen atom.",
+      "default": "4.9479",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "With the five printed figures the hydrogen atom's exchange energy is -0.3124985 Eh, 1.5e-6 above the exact -5/16; rounding of the printed value moves it by 9e-8 only.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "const A1: f64 = 4.9479;"
+      }
+    },
+    {
+      "name": "H0X",
+      "summary": "The alpha = 0 limit of the exchange enhancement factor: the tight bound for two-electron densities.",
+      "default": "1.174",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "F_x never exceeds it for any s and alpha, which the tests scan.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "const H0X: f64 = 1.174;"
+      }
+    },
+    {
+      "name": "K1",
+      "summary": "The fitted parameter of the resummed fourth-order gradient expansion h_x^1.",
+      "default": "0.065",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "Sets the ceiling 1 + k1 of the alpha-near-1 enhancement factor and, through b4, the s^4 coefficient.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "const K1: f64 = 0.065;"
+      }
+    },
+    {
+      "name": "MU_AK",
+      "summary": "Second-order gradient-expansion coefficient for exchange.",
+      "default": "10.0 / 81.0",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "The slowly-varying limit F_x = 1 + (10/81) s^2 + ..., recovered numerically by the tests.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "const MU_AK: f64 = 10.0 / 81.0;"
+      }
+    },
+    {
+      "name": "B3",
+      "summary": "Smoothness parameter of the alpha term of x.",
+      "default": "0.5",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "Not determined by the gradient expansion; the paper's choice.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "const B3: f64 = 0.5;"
+      }
+    },
+    {
+      "name": "C1X",
+      "summary": "Decay constant of the exchange switching function below alpha = 1.",
+      "default": "0.667",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "Its slope is steepest, -(4/c1x) exp(-(2 - c1x)) = -1.58, at alpha = 1 - c1x/2.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "const C1X: f64 = 0.667;"
+      }
+    },
+    {
+      "name": "C2X",
+      "summary": "Rise constant of the exchange switching function above alpha = 1.",
+      "default": "0.8",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "Its slope is steepest, -(4 dx/c2x) exp(-2) = -0.84, at alpha = 1 + c2x/2.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "const C2X: f64 = 0.8;"
+      }
+    },
+    {
+      "name": "DX",
+      "summary": "Magnitude of the exchange switching function as alpha goes to infinity.",
+      "default": "1.24",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "The extrapolation between closed shells: f_x tends to -dx.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "const DX: f64 = 1.24;"
+      }
+    },
+    {
+      "name": "GAMMA",
+      "summary": "The PBE-form gamma of the alpha-near-1 correlation limit: (1 - ln 2)/pi^2, which the paper prints as 0.031091; the value libxc 7.0.0 reports as GGA_C_PBE's _gamma and builds MGGA_C_SCAN on.",
+      "default": "0.031_090_690_869_654_894",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "Scales H1 and the exponent of w1.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "const GAMMA: f64 = 0.031_090_690_869_654_894;"
+      }
+    },
+    {
+      "name": "BETA_0",
+      "summary": "High-density value of beta(rs) = beta(0) (1 + 0.1 rs)/(1 + 0.1778 rs): 0.06672455060314922, which the paper prints as 0.066725; the value libxc 7.0.0 reports as GGA_C_PBE's _beta and builds MGGA_C_SCAN on.",
+      "default": "0.066_724_550_603_149_22",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "The gradient coefficient of correlation, made rs-dependent where PBE's is constant.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "const BETA_0: f64 = 0.066_724_550_603_149_22;"
+      }
+    },
+    {
+      "name": "BETA_NUMERATOR",
+      "summary": "Numerator slope of beta(rs).",
+      "default": "0.1",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "With the denominator slope fixes beta at low density, and through it chi_infinity.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "const BETA_NUMERATOR: f64 = 0.1;"
+      }
+    },
+    {
+      "name": "BETA_DENOMINATOR",
+      "summary": "Denominator slope of beta(rs).",
+      "default": "0.1778",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "The denominator slope of beta(rs); with the numerator slope it fixes beta at low density, and through it chi_infinity.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "const BETA_DENOMINATOR: f64 = 0.1778;"
+      }
+    },
+    {
+      "name": "B1C",
+      "summary": "Scale of the alpha = 0 local correlation energy.",
+      "default": "0.028_576_4",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "Fitted by the authors to the high-density limit of the two-electron ion.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "const B1C: f64 = 0.028_576_4;"
+      }
+    },
+    {
+      "name": "B2C",
+      "summary": "Square-root coefficient of the alpha = 0 local correlation energy.",
+      "default": "0.0889",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "Fitted by the authors to E_xc(He) = -1.068 Eh, which the reference test reproduces as -1.0685 on a Hartree-Fock density.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "const B2C: f64 = 0.0889;"
+      }
+    },
+    {
+      "name": "B3C",
+      "summary": "Linear coefficient of the alpha = 0 local correlation energy.",
+      "default": "0.125_541",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "Fixed by the lower bound on the exchange-correlation energy of two-electron systems.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "const B3C: f64 = 0.125_541;"
+      }
+    },
+    {
+      "name": "CHI_INFINITY",
+      "summary": "chi_infinity at zeta = 0, the gradient coefficient of g_infinity: the paper's formula (3 pi^2/16)^(2/3) beta(rs -> infinity)/[c_x(0) - f_0] evaluated in full on the paper's beta(0) = 0.066725, as libxc 7.0.0's MGGA_C_SCAN carries it; the paper prints 0.128026.",
+      "default": "0.128_025_852_626_258_15",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "A unit test recomputes the formula to 1e-15 of itself and checks it rounds to the printed 0.128026. Its beta(0) is the paper's 0.066725, not BETA_0: that is the value that reproduces libxc.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "const CHI_INFINITY: f64 = 0.128_025_852_626_258_15;"
+      }
+    },
+    {
+      "name": "GC_SLOPE",
+      "summary": "The coefficient of d_x(zeta) - 1 in G_c(zeta): 2.3630, libxc 7.0.0's effective value (found by fitting MGGA_C_SCAN, pinned to about fourteen digits), where the paper prints 2.3631.",
+      "default": "2.3630",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "Makes the low-density exchange-correlation enhancement independent of zeta below about 0.7.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "const GC_SLOPE: f64 = 2.3630;"
+      }
+    },
+    {
+      "name": "C1C",
+      "summary": "Decay constant of the correlation switching function below alpha = 1.",
+      "default": "0.64",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "Slope steepest, -1.60, at alpha = 0.68.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "const C1C: f64 = 0.64;"
+      }
+    },
+    {
+      "name": "C2C",
+      "summary": "Rise constant of the correlation switching function above alpha = 1.",
+      "default": "1.5",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "Slope steepest, -0.25, at alpha = 1.75.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "const C2C: f64 = 1.5;"
+      }
+    },
+    {
+      "name": "DC",
+      "summary": "Magnitude of the correlation switching function as alpha goes to infinity.",
+      "default": "0.7",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "The extrapolation between closed shells: f_c tends to -dc as alpha grows.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/scan.rs",
+        "literal": "const DC: f64 = 0.7;"
+      }
+    },
+    {
+      "name": "DENSITY_CUTOFF",
+      "summary": "Density below which a spin channel's exchange, or the total's correlation, is not evaluated.",
+      "default": "1e-12",
+      "units": "electrons per cubic Bohr",
+      "allowed_range": "the functional layer's shared cutoff",
+      "effect": "Points below it contribute to the electron count and to nothing else, as for every functional here.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/mod.rs",
+        "literal": "pub const DENSITY_CUTOFF: f64 = 1e-12;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units. Densities in electrons per cubic Bohr, the gradient invariants in electrons squared per Bohr to the eighth, tau in Hartree per cubic Bohr, energy densities in Hartree per cubic Bohr.",
+    "signs": "Exchange and correlation energy densities are non-positive. tau is the positive orbital kinetic-energy density, half the sum of squared orbital gradients, not the Laplacian form. The switching functions are positive below alpha = 1 and negative above it.",
+    "orbital_phase_and_ordering": "Not applicable to the functional. The quadrature forms tau from the density matrix and the basis gradients in the integral engine's atomic-orbital order, and nothing depends on orbital phases.",
+    "normalization": "The energy density is per unit volume. tau_sigma is per spin, so a closed shell passes half the spin-summed tau to each channel. Derivatives are with respect to the two spin densities, the three gradient invariants and the two tau; the contribution of d e/d tau_sigma to the Kohn-Sham matrix is one half of its integral against grad phi_mu . grad phi_nu.",
+    "frozen_core": "Not applicable: the functional is evaluated on the total density and total tau at every grid point with no core/valence distinction."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method",
+      "numeric"
+    ],
+    "estimation": "Not estimated by the functional layer, which emits no ErrorTerm. The numeric part is not left to chance either: the functional states a grid floor and the integrator refuses below it, and the residual at the floor is measured (see the parameters). The method error of SCAN is characterised in the literature and nothing here quantifies it."
+  },
+  "validity": {
+    "domain": [
+      "Molecular Kohn-Sham single points, restricted and unrestricted, through qemicore_dft::xc::XcIntegrator and XcContribution on atom-centred grids at or above the stated floor, for H through Kr (the grid's reviewed elements).",
+      "Nuclear gradients through XcIntegrator::gradient_terms, including the tau term, the moving grid points and the Becke-weight response.",
+      "The full range of the variables: densities over six decades, every polarisation including full, reduced gradients from zero to the tail, and alpha from the single-orbital limit through the switch to the extrapolation. All are covered by tests."
+    ],
+    "limitations": [
+      "No response kernel. Coupled-perturbed Kohn-Sham, analytic Hessians, polarisabilities, TDA and TDDFT, and stability analysis refuse SCAN by name; the exchange-correlation response has tau terms that are not implemented.",
+      "Not available in the sampled-basis quadrature (so not with effective core potentials), not in the plane-wave engine, and not as a component of a user mixture.",
+      "The three named grid levels (coarse, medium, fine) are all refused. A SCAN calculation costs at least 350 radial shells per atom, about six times the points of the default grid.",
+      "At the floor a non-spherical open-shell atom is converged to about 1e-4 Eh only, so atomisation energies need angular degree 65 to reach 1e-5.",
+      "No dispersion correction and no hybrid variant (SCAN0) is provided."
+    ],
+    "failure_modes": [
+      "A caller that evaluates SCAN without tau gets NaN in every field rather than a refusal, because Functional::evaluate cannot return an error. Callers must ask needs_kinetic first; every consumer in this crate does, and a path that did not would fail on the NaN rather than return a number.",
+      "The quadrature error does not fall monotonically with the radial count (water is closer at 150 shells than at 250), because the integrand has narrow features where alpha crosses one. Convergence studies on SCAN must not extrapolate from two grids.",
+      "Finite differences of a SCAN energy need care: alpha is a small difference of large numbers at large reduced gradient, and a step that suits one variable carries another across the switch. Differencing a density-matrix element with a step of 1e-3 misses the potential by 1e-2; with 1e-5 it agrees to 2e-9.",
+      "With the published five-figure a1 the hydrogen atom's exchange energy is 1.5e-6 Eh from exact, not zero."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(1) per grid point for the functional; the quadrature is the blocked one every functional takes, with three more matrix products per block of points for tau and three more for its term of the potential (eight per spin against a GGA's two), so O(N_grid nbf^2) per SCF iteration as for a GGA at about three times the cost per point, on a grid at least six times larger.",
+    "formal_memory": "O(1) per point in the functional; the SCF quadrature holds block scratch that does not grow with the grid (scf_workspace_bytes_with_kinetic: 4.4 MB for 72 functions) and no basis table. The nuclear gradient still samples value, gradient and second-derivative tables of the whole grid.",
+    "measured": {
+      "not_yet": "Not in the performance harness's recorded set. Measured once on ethanol/cc-pVDZ at the floor (524 875 points), one thread, release build, a lightly loaded laptop: one closed-shell evaluation 6.45 s on the point loop this replaced and 1.34 s blocked (potential products 40%, tau products 28%, functional 11%, density product 10%, basis values 9%), and the retained 1.15 GB basis table is gone. The whole single point (15 plain iterations) went from 100 s and 1.30 GB to 20 s and 97 MB, and to 12 s in 34 iterations with the coarse-grid warm-up."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dft/src/functional/scan/tests.rs: the_uniform_electron_gas_is_the_lsda - at s = 0, alpha = 1 exchange is Slater and correlation is PW92 to 4e-16 over six densities and five polarisations.",
+      "crates/qemicore-dft/src/functional/scan/tests.rs: the_hydrogen_atom_has_its_exact_exchange_energy_and_no_correlation - on the exact 1s density E_x = -0.3124985 (exact -0.3125) and E_c = 0, with the quadrature checked against the closed-form LSDA energy and the implementation against an independently integrated closed form.",
+      "crates/qemicore-dft/src/functional/scan/tests.rs: the_exchange_enhancement_factor_obeys_the_tight_bound, the_slowly_varying_limit_recovers_the_gradient_expansion, exchange_obeys_uniform_coordinate_scaling, exchange_obeys_the_spin_scaling_relation, correlation_is_non_positive, the_spin_limits_are_consistent - the exact constraints, each as an identity or bound.",
+      "crates/qemicore-dft/src/functional/scan/tests.rs: the_derived_constants_reproduce_the_published_table - b1, b2, b4 and chi_infinity recomputed from the paper's formulas against the values its tables print, gamma against (1 - ln 2)/pi^2, and the four libxc-valued constants against the digits the paper prints.",
+      "crates/qemicore-dft/src/functional/scan/tests.rs: derivatives_match_finite_differences_away_from_the_switch, the_switch_is_consistent_and_has_its_published_shape - all seven derivatives against fourth-order differences (worst 2e-8), and the switching function's slope against closed forms.",
+      "crates/qemicore-dft/src/xc/kinetic/tests.rs: the_kinetic_energy_density_integrates_to_the_kinetic_energy - the integral of tau against the analytic kinetic-energy matrix (4e-8 on the fine grid).",
+      "crates/qemicore-dft/src/xc/kinetic/tests.rs: the_potential_is_the_derivative_of_the_energy, the_nuclear_gradient_is_the_derivative_of_the_energy_at_a_fixed_density - the Kohn-Sham matrix and the nuclear gradient against finite differences of the quadrature energy at unequal spin densities (2e-9 and 7e-10).",
+      "crates/qemicore-dft/src/xc/kinetic/tests.rs: the_table_route_is_the_serial_loop_on_any_number_of_threads, a_gga_through_the_kinetic_path_is_the_pinned_quadrature - the point-by-point reference quadrature bitwise against a serial loop on 1, 2, 3 and 8 threads, and PBE through the same path against the pinned GGA quadrature; the_blocked_route_is_the_table_route_within_rounding - the SCF quadrature against that reference for SCAN, r2SCAN, r2SCANh and wB97M-V, open and closed (energy to 1e-13 relative, potentials to 1e-12 of their largest element), bitwise closed against general and across 1, 2, 3 and 8 threads. crates/qemicore-dft/src/xc/blocked/tests.rs: the_quadrature_is_its_reference_bitwise - the blocked quadrature of the same four functionals bitwise against a plain-loop statement of its arithmetic.",
+      "crates/qemicore-dft/tests/meta_gga_scf.rs: restricted and unrestricted SCF gradients against central differences of the SCF energy (6e-9), restricted against unrestricted, rotation, and the floor against a finer grid.",
+      "crates/qemicore-dft/tests/meta_gga_consumers.rs: the grid floor and every unsupported consumer refuse by name.",
+      "crates/qemicore-dft/tests/meta_gga_reference.rs: the_rare_gas_errors_of_table_1_are_reproduced, the_helium_norm_is_reproduced - the published numbers below.",
+      "crates/qemicore-dft/tests/libxc_points.rs: scan_exchange_and_scan_correlations_lsda_are_libxcs - ScanExchange against libxc 7.0.0's MGGA_X_SCAN at ten points (1.2e-11 relative, every derivative), ScanCorrelation against MGGA_C_SCAN at fifteen uniform-gas points (1.0e-15); scan_correlation_away_from_the_uniform_gas_is_libxcs - ScanCorrelation against MGGA_C_SCAN and Scan against SCAN,SCAN at the ten general points and twelve more chosen for correlation (alpha 0 to 6 across the switch, zeta to 0.95, s to 3, non-parallel spin gradients): correlation energy density to 1.5e-15, every derivative to 1.2e-13; Scan to 6e-16 in the energy and 3.6e-12 in a derivative."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. No atomisation-energy or reaction-energy set has been run with SCAN here. The paper's G3 enthalpies of formation were computed with 6-311++G(3df,3pd), thermal corrections and standard geometries, none of which this crate can reproduce under the same conditions, so they are not compared."
+    },
+    "deviations": [
+      "Table 1 of the paper, relative errors of SCAN on Hartree-Fock orbitals against its Table SIII, in per cent. Argon, cc-pVQZ: E_x +0.253 (published 0.25), E_c -4.49 (-4.49), E_xc +0.142 (0.14). Neon, cc-pVQZ: E_x +0.469 (0.46), E_c -11.79 (-11.80), E_xc +0.086 (0.07); in cc-pVTZ +0.491, -11.77, +0.108. The neon residual shrinks by 0.02 per zeta towards the published value; the paper's density is from Slater-type orbitals.",
+      "E_xc(He) on a Hartree-Fock/cc-pVQZ density is -1.0685 Eh against the -1.068 the paper states b2c was fitted to.",
+      "The hydrogen atom's exchange energy is -0.3124985 Eh against the exact -0.3125 the paper fitted a1 to: 1.5e-6, of which rounding of the printed a1 explains 9e-8."
+    ]
+  },
+  "reference_deviations": [
+    "Pointwise against libxc 7.0.0 through PySCF 2.13 (crates/qemicore-dft/tests/libxc_points.rs), a one-time fixture; nothing external runs in the tests. Exchange agrees with MGGA_X_SCAN to 1.2e-11 relative in the energy density and all seven derivatives. Correlation agrees with MGGA_C_SCAN to 1.0e-15 at the uniform gas, where only its PW92 part is left (both use the LDA_C_PW_MOD constants), and to 1.5e-15 in the energy density and 1.2e-13 in every derivative away from it, at twenty-two points spanning alpha from 0 to 6.",
+    "The four gradient-term constants of correlation are libxc's, not the digits the paper prints: gamma = (1 - ln 2)/pi^2 against 0.031091, beta(0) = 0.06672455060314922 against 0.066725, chi_infinity = 0.12802585262625815 against 0.128026, and 2.3630 against 2.3631 in G_c(zeta). With the printed digits the correlation energy density differs from libxc's by up to 7.1e-6 of itself at the fixture's points (1.5e-7 for SCAN as a whole); with these it agrees to rounding. A code that types the printed digits is therefore a different functional by that much.",
+    "This implementation neither clamps alpha at zero nor applies a threshold to tau, where other codes enforce tau >= tau_W; the two agree for any positive-semidefinite density matrix up to rounding."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The local part of SCAN correlation is the PW92 routine PBE correlation is built on.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/functional/scan.rs",
+          "function": "correlation_energy",
+          "literal": "pw92_energy(rs.value, zeta.value.clamp(-1.0, 1.0))"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "SCAN has no response kernel of its own: it keeps the refusing default of Functional::linearize.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/functional/scan.rs",
+          "literal": "fn linearize"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/xc/response.rs",
+          "literal": "\"the exchange-correlation response kernel\""
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Evaluation without the kinetic-energy density returns NaN, not a number.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/functional/scan.rs",
+          "function": "no_kinetic_energy_density",
+          "literal": "e: f64::NAN"
+        }
+      ]
+    },
+    {
+      "field": "theory.equation_source",
+      "statement": "alpha is not clamped and the switching function is not regularised; only an exact zero of the exponential is short-circuited.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/functional/scan.rs",
+          "function": "switching",
+          "literal": "if argument.value.exp() == 0.0 {"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/functional/scan.rs",
+          "literal": "alpha.max("
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/functional/scan.rs",
+          "literal": "alpha.clamp("
+        }
+      ]
+    },
+    {
+      "field": "parameters",
+      "statement": "The grid floor is stated by the functional and enforced where the grid meets it, before the basis table is built.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/functional/scan.rs",
+          "literal": "Some(GRID_FLOOR)"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/xc.rs",
+          "literal": "if let Some(floor) = functional.minimum_grid() {"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The sampled-basis quadrature and the nuclear response of the potential refuse a functional of tau before doing any work.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/xc/sampled.rs",
+          "literal": "\"the sampled-basis exchange-correlation quadrature\""
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/xc/geometry.rs",
+          "literal": "\"the nuclear response of the exchange-correlation potential\""
+        }
+      ]
+    }
+  ]
+}

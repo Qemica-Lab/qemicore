@@ -1,0 +1,148 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Overlap of the active spaces of two structures",
+    "aliases": [
+      "active-space correspondence",
+      "principal angles between active subspaces",
+      "orbital following along a path"
+    ],
+    "module_path": "qemicore_workflow::stationary::overlap",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Two structures of the same atoms in the same order have the same basis functions, each moving with its atom. The second structure is superposed on the first by a proper rotation so that the Cartesian components of its functions point the same way, the restricted Hartree-Fock reference and the active orbitals are computed again at both with the jobs' own settings, and each active set C is written in its structure's symmetrically orthogonalised basis, X = S^(1/2) C. The singular values of X1^T X2 are the cosines of the principal angles between the two spaces.",
+    "equations": [
+      {
+        "latex": "X_a = S_a^{1/2} C_a,\\qquad X_a^{\\mathsf T} X_a = 1",
+        "cites": "lowdin1950"
+      },
+      {
+        "latex": "M = X_1^{\\mathsf T} X_2 = U\\,\\mathrm{diag}(\\cos\\theta_1,\\dots,\\cos\\theta_m)\\,V^{\\mathsf T},\\qquad 0 \\le \\cos\\theta_i \\le 1",
+        "cites": "bjorck1973"
+      }
+    ],
+    "equation_source": "Symmetric orthogonalisation after Lowdin; principal angles from the singular values of the product of two orthonormal bases after Bjorck and Golub. Comparing coefficient vectors in the orthogonalised basis of each structure, rather than the spatial overlap of the orbitals, is this module's choice and is argued in its documentation."
+  },
+  "citations": [
+    {
+      "key": "lowdin1950",
+      "reference": "P.-O. Lowdin, \"On the non-orthogonality problem connected with the use of atomic wave functions in the theory of molecules and crystals\", J. Chem. Phys. 18, 365 (1950).",
+      "covers": "Symmetric orthogonalisation of an atomic basis by the inverse square root of its overlap matrix, and so the orthonormal coefficient vectors S^(1/2) C."
+    },
+    {
+      "key": "bjorck1973",
+      "reference": "A. Bjorck and G. H. Golub, \"Numerical methods for computing angles between linear subspaces\", Math. Comp. 27, 579 (1973).",
+      "covers": "Principal angles between two subspaces as the arccosines of the singular values of Q1^T Q2 for orthonormal bases Q1 and Q2."
+    },
+    {
+      "key": "kabsch1976",
+      "reference": "W. Kabsch, \"A solution for the best rotation to relate two sets of vectors\", Acta Cryst. A32, 922 (1976).",
+      "covers": "The proper rotation that superposes one structure on another, used through qemicore_opt::align."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "DEFAULT_THRESHOLD",
+      "summary": "Smallest singular value for two spaces to be called the same when the request gives none: 1/sqrt(2).",
+      "default": "FRAC_1_SQRT_2",
+      "units": "dimensionless",
+      "allowed_range": "greater than 0 and at most 1",
+      "effect": "At 1/sqrt(2) every principal direction of one space lies more than half inside the other. Below the threshold the barrier workflow enters the active-space terms as independent.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/stationary/overlap.rs",
+        "literal": "pub const DEFAULT_THRESHOLD: f64 = std::f64::consts::FRAC_1_SQRT_2;"
+      }
+    },
+    {
+      "name": "MAX_FUNCTIONS",
+      "summary": "Most basis functions the comparison is made over.",
+      "default": "256",
+      "units": "basis functions",
+      "allowed_range": "1 to 256",
+      "effect": "The comparison recomputes two references and diagonalises two overlap matrices; a larger basis is refused.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/stationary/overlap.rs",
+        "literal": "pub const MAX_FUNCTIONS: usize = 256;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Dimensionless singular values in [0, 1], largest first.",
+    "signs": "Singular values are non-negative; the sign and the order of the orbitals within a space do not enter.",
+    "orbital_phase_and_ordering": "Invariant to any orthogonal mixing of the active orbitals within each space and to the sign of each orbital. Basis functions are matched by index, which requires the same atoms in the same order and the same basis set.",
+    "normalization": "The active orbitals are orthonormal in their own overlap metric, so the columns of X are orthonormal Euclidean vectors; squares of singular values are clamped to [0, 1] against rounding.",
+    "frozen_core": "Core orbitals are not part of the comparison: only the active columns enter."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A diagnostic, not an energy: it decides whether the barrier budget may enter the active-space terms as one source and emits no term itself.",
+    "estimation": "No error is estimated. The measure follows basis functions with their atoms and is not the spatial overlap of the orbitals; it says whether the two spaces are the same combination of atom-centred functions."
+  },
+  "validity": {
+    "domain": [
+      "Two resource jobs on the same atoms in the same order, in one basis set, with a restricted Hartree-Fock reference and an active space of one size."
+    ],
+    "limitations": [
+      "Restricted Hartree-Fock references only (method HF, RHF or MP2), as the resource estimate itself takes.",
+      "The references are recomputed here and not read from the store, which holds no orbitals: two SCF calculations per comparison.",
+      "A natural-orbital or entropy selection needs dense integrals and is refused on a job whose Fock build keeps none.",
+      "A threshold on the smallest singular value is a criterion, not a proof that the truncation errors cancel."
+    ],
+    "failure_modes": [
+      "Typed refusals for mismatched atoms, spaces of different sizes, an unsupported reference and more basis functions than the ceiling; the reference calculation's own failures and cancellation pass through."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Two reference SCF calculations and active-space selections, two eigendecompositions of an nbf x nbf overlap matrix and one of an m x m matrix.",
+    "formal_memory": "That of the two reference calculations; the comparison itself holds two nbf x m matrices.",
+    "measured": {
+      "not_yet": "No timings have been taken; the test suite runs eleven basis functions in the debug profile."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/stationary_jobs.rs: a structure against a rotated and translated copy of itself gives singular values of one; a space that spans every orbital gives one at any pair of structures, the algebraic identity for two orthonormal bases of the whole space; the frontier pair of HCN and of its isomerisation saddle falls below the threshold while an eight-orbital space stays above it.",
+      "Refusals for mismatched atoms and different sizes, cancellation, and bitwise identity across thread counts."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published set of active-space overlaps along reaction paths has been reproduced."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external package has been run."
+    }
+  },
+  "reference_deviations": [
+    "Orbital-tracking schemes in other packages usually compare C1^T S C2 with one overlap matrix and assume a small step; this uses each structure's own symmetric orthogonalisation so that the singular values are bounded by one at any separation."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The second structure is superposed on the first before its reference is computed.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/stationary/overlap.rs",
+          "function": "run",
+          "literal": "let aligned = qemicore_opt::align::superpose(scoped, &fixed, &moving)?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Structures that are not the same atoms in the same order are refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/stationary/overlap.rs",
+          "function": "run",
+          "literal": ".any(|(a, b)| a.z != b.z)"
+        }
+      ]
+    }
+  ]
+}

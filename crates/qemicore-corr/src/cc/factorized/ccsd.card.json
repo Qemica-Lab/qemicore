@@ -1,0 +1,478 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "CCSD from three-index integral factors",
+    "aliases": [
+      "DF-CCSD",
+      "RI-CCSD",
+      "CD-CCSD",
+      "density-fitted CCSD",
+      "Cholesky CCSD"
+    ],
+    "module_path": "qemicore_corr::cc::factorized::ccsd",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Closed-shell CCSD with the two-electron integrals supplied as three-index factors B^Q_{mu nu} (pivoted Cholesky vectors, or a density fit over a named auxiliary basis) instead of the nbf^4 array. The amplitude equations, the first-order start, the quasi-Newton update, DIIS and the convergence test are the dense module's own code (cc::ccsd), called, not copied; this module prepares what that code reads. The factors are checked (finite, symmetric, matching the basis and their stated origin) and transformed to the orbitals one vector at a time. The Fock matrix and reference energy are either built from the same factors (MeanField::Factors), with the Brillouin and canonical conditions then measured, or taken as the diagonal of supplied canonical orbital energies (MeanField::Canonical), as RI-MP2 takes them. Every integral block with at most two virtual indices - (ij|kl), (ia|jk), (ia|jb), (ij|ab) - is assembled once as a product over the vector index and stored; (ia|bc) is not. The six residual terms that read it are evaluated from the factors: the singles are folded into three-index intermediates once per evaluation (D^Q_jb = sum_c t_j^c B^Q_cb, E^Q_ia = sum_d B^Q_ad t_i^d, F^Q_ki = sum_d B^Q_kd t_i^d, g^Q = sum_kd B^Q_kd t_k^d), five terms become contractions over the vector index of these with B^Q_kc and B^Q_ac, and the sixth, sum_cd (kc|bd) tau_ij^cd, is evaluated one virtual b at a time from an o v^2 slab (kc|bd) = sum_Q B^Q_kc B^Q_bd built per thread and discarded. The one term that reads (ac|bd), the particle-particle ladder, is evaluated one virtual pair a <= b at a time: the pair's v x v slice of the block is built from two slices of the virtual-virtual factors, contracted with every tau_ij, and discarded, and the mirror element follows from tau_ij^cd = tau_ji^dc. Neither the v^4 block, the o v^3 block nor the nbf^4 array is formed. The factors' own error measure is evaluated at the converged amplitudes and added to the budget. The slices, the slabs and their contractions are products of the tensor crate's blocked kernel (qemicore_tensor::gemm) in its fused order: a ladder slice is the product of two N x v blocks of the factors, and the slices of o + 1 consecutive pairs are contracted with tau in one product; each task runs its products on its own thread. Until 2026-11 these were rank-one updates and scalar loops with a separate multiply and add; energies differ from those results in the last bits (6e-17 Eh measured for water/6-31G), iteration counts do not.",
+    "equations": [
+      {
+        "latex": "(pq|rs) \\approx \\sum_Q B^Q_{pq} B^Q_{rs}, \\qquad B^Q_{pq} = \\sum_{\\mu\\nu} C_{\\mu p} B^Q_{\\mu\\nu} C_{\\nu q}",
+        "cites": "deprince2013"
+      },
+      {
+        "latex": "X_{ij}^{ab} = \\sum_{cd} (ac|bd)\\,\\tau_{ij}^{cd} = \\sum_{cd}\\Big[\\sum_Q B^Q_{ac} B^Q_{bd}\\Big]\\tau_{ij}^{cd}, \\qquad X_{ji}^{ba} = X_{ij}^{ab}",
+        "cites": "deprince2013"
+      },
+      {
+        "latex": "\\sum_{cd}(kc|bd)\\,\\tau_{ij}^{cd} = \\sum_{cd}\\Big[\\sum_Q B^Q_{kc} B^Q_{bd}\\Big]\\tau_{ij}^{cd}, \\qquad \\sum_c (ia|cb)\\,t_j^c = \\sum_Q B^Q_{ia} \\Big[\\sum_c t_j^c B^Q_{cb}\\Big]",
+        "cites": "rendell1994"
+      },
+      {
+        "latex": "f_{pq} = h_{pq} + \\sum_Q\\Big[2 B^Q_{pq}\\Gamma_Q - \\sum_k B^Q_{pk} B^Q_{qk}\\Big], \\qquad \\Gamma_Q = \\sum_k B^Q_{kk}",
+        "cites": "vahtras1993"
+      },
+      {
+        "latex": "E_{\\mathrm{corr}} = 2\\sum_{ia} f_{ia} t_i^a + \\sum_{ijab}\\left[2(ia|jb)-(ib|ja)\\right]\\left(t_{ij}^{ab}+t_i^a t_j^b\\right)",
+        "cites": "scuseria1988"
+      },
+      {
+        "latex": "|\\Delta(ia|jb)| \\le w_{ia} w_{jb}, \\qquad w_{ia} = \\sum_{\\mu\\nu} |C_{\\mu i}|\\,|C_{\\nu a}|\\,\\sqrt{d_{\\mu\\nu}}",
+        "cites": "koch2003"
+      }
+    ],
+    "equation_source": "The amplitude equations are those of the dense module and their provenance is stated on its card (Scuseria, Janssen and Schaefer 1988 in the arrangement of Hirata et al. 2004); they are shared as code, so nothing was re-derived. Building the integral blocks and the particle ladder from three-index factors follows the density-fitted/Cholesky CCSD of DePrince and Sherrill (2013) in its straightforward form: their t1-dressed three-index Hamiltonian is not used, so that the terms differing from the validated dense equations are only those that read a block with three or four virtual indices, each evaluated from bare factors. Generating the three- and four-virtual integrals from three-index quantities when they are needed rather than storing them is the approach of Rendell and Lee (1994); the particular rewriting of the six (ia|bc) terms through singles-dressed three-index intermediates and per-virtual (kc|bd) slabs was written for this implementation, and each identity is checked term by term against the stored-block contraction in a unit test. The pairwise evaluation with the a <= b restriction, the mean field written in the orbital basis from the factors, and the integral bound from the remaining Cholesky diagonal (Cauchy-Schwarz on a positive semidefinite residual, carried through the transformation with absolute coefficient values) were written for this implementation and are not taken from a source; the last is established numerically in the tests against the exact (ia|jb) block. The budgeted Cholesky error is not derived from that bound: it is a scale, the residual per correlated occupied orbital, chosen from the errors measured in the tests."
+  },
+  "citations": [
+    {
+      "key": "deprince2013",
+      "reference": "A. E. DePrince III and C. D. Sherrill, \"Accuracy and Efficiency of Coupled-Cluster Theory Using Density Fitting/Cholesky Decomposition, Frozen Natural Orbitals, and a t1-Transformed Hamiltonian\", J. Chem. Theory Comput. 9, 2687 (2013).",
+      "covers": "Closed-shell CCSD from three-index (density-fitted or Cholesky) integrals with the particle-particle ladder assembled from the virtual-virtual factors instead of a stored v^4 block. Their t1-dressed formulation is the alternative named and not used here."
+    },
+    {
+      "key": "rendell1994",
+      "reference": "A. P. Rendell and T. J. Lee, \"Coupled-cluster theory employing approximate integrals: An approach to avoid the input/output and storage bottlenecks\", J. Chem. Phys. 101, 400 (1994).",
+      "covers": "Coupled cluster with resolution-of-the-identity integrals: the three-virtual and four-virtual integrals generated from three-index quantities when needed instead of stored."
+    },
+    {
+      "key": "scuseria1988",
+      "reference": "G. E. Scuseria, C. L. Janssen and H. F. Schaefer III, \"An efficient reformulation of the closed-shell coupled cluster single and double excitation (CCSD) equations\", J. Chem. Phys. 89, 7382 (1988).",
+      "covers": "Spin adaptation for a closed-shell reference and the use of intermediates to bound the cost of each step; the closed-shell energy expression."
+    },
+    {
+      "key": "beebe1977",
+      "reference": "N. H. F. Beebe and J. Linderberg, \"Simplifications in the generation and transformation of two-electron integrals in molecular calculations\", Int. J. Quantum Chem. 12, 683 (1977).",
+      "covers": "The Cholesky factorisation of the two-electron integral supermatrix that one kind of accepted factors comes from."
+    },
+    {
+      "key": "koch2003",
+      "reference": "H. Koch, A. Sánchez de Merás and T. B. Pedersen, \"Reduced scaling in electronic structure calculations using Cholesky decompositions\", J. Chem. Phys. 118, 9481 (2003).",
+      "covers": "Cholesky vectors as a controlled integral approximation whose threshold bounds the residual; the premise of the integral bound reported here."
+    },
+    {
+      "key": "vahtras1993",
+      "reference": "O. Vahtras, J. Almlöf and M. W. Feyereisen, \"Integral approximations for LCAO-SCF calculations\", Chem. Phys. Lett. 213, 514 (1993).",
+      "covers": "The symmetric three-index form B = (mu nu|Q) J^{-1/2} of a density fit, the other kind of accepted factors."
+    },
+    {
+      "key": "weigend2002",
+      "reference": "F. Weigend, A. Köhn and C. Hättig, \"Efficient use of the correlation consistent basis sets in resolution of the identity MP2 calculations\", J. Chem. Phys. 116, 3175 (2002).",
+      "covers": "The correlation-fitting auxiliary sets and the per-atom size of the RI error budgeted for a fit."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_WORKSPACE_BYTES",
+      "summary": "Ceiling on the workspace either factorised method is admitted for: two 128^4 arrays of doubles, the storage the dense form's 128-orbital ceiling was set by. Fixed; not an accuracy control.",
+      "default": "1 << 32",
+      "units": "bytes",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "A problem whose workspace_bytes exceeds it is refused by name before any allocation; nothing is truncated to fit. A context with a smaller memory budget refuses earlier, by admission.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/factorized.rs",
+        "literal": "pub const MAX_WORKSPACE_BYTES: u64 = 1 << 32;"
+      }
+    },
+    {
+      "name": "MAX_CHOLESKY_THRESHOLD",
+      "summary": "Largest Cholesky decomposition threshold a set of factors may state.",
+      "default": "1e-2",
+      "units": "Hartree",
+      "allowed_range": "a stated threshold must be positive, finite and at most this; the largest remaining diagonal supplied with the vectors must not exceed the stated threshold",
+      "effect": "Not a setting of this module: the threshold is chosen when the vectors are made. A tighter threshold gives more vectors, a smaller error and proportionally more work in the ladder.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/factorized.rs",
+        "literal": "pub const MAX_CHOLESKY_THRESHOLD: f64 = 1e-2;"
+      }
+    },
+    {
+      "name": "FACTOR_SYMMETRY_TOLERANCE",
+      "summary": "Largest asymmetry of a vector in its two basis-function indices, relative to the largest element of the factors (or 1, if that is larger).",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Vectors less symmetric than this are refused as invalid input; they are never symmetrised.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/factorized.rs",
+        "literal": "pub const FACTOR_SYMMETRY_TOLERANCE: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "CHOLESKY_ERROR_PER_OCCUPIED",
+      "summary": "Cholesky error budgeted on the correlation energy per correlated occupied orbital, in units of the decomposition's largest remaining diagonal.",
+      "default": "1.0",
+      "units": "dimensionless (Hartree of error per Hartree of residual, per correlated occupied orbital)",
+      "allowed_range": "fixed heuristic",
+      "effect": "Sets the width of an uncalibrated interval only. Measured against the dense methods on water/cc-pVDZ for thresholds 1e-3 to 1e-8 the CCSD error per correlated occupied orbital is 0.02 to 0.16 of the residual, and on ethane/cc-pVTZ at 1e-5, against vectors at 1e-7, 0.04.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/factorized.rs",
+        "literal": "pub const CHOLESKY_ERROR_PER_OCCUPIED: f64 = 1.0;"
+      }
+    },
+    {
+      "name": "RI_ERROR_PER_ATOM",
+      "summary": "Fitting error budgeted per atom on the correlation energy when the factors are a density fit: the figure RI-MP2 budgets.",
+      "default": "1e-4",
+      "units": "Hartree per atom",
+      "allowed_range": "fixed heuristic",
+      "effect": "Sets the width of an uncalibrated interval only. Measured: water/cc-pVDZ over cc-pVDZ-RIFIT, CCSD error 1.3e-4 Eh against 3e-4 budgeted; ethane/cc-pVTZ over cc-pVTZ-RIFIT, 2.5e-4 Eh against 8e-4. The margin is a factor of two to three, not of ten.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mp2.rs",
+        "literal": "pub const RI_ERROR_PER_ATOM: f64 = 1e-4;"
+      }
+    },
+    {
+      "name": "ORTHONORMALITY_TOLERANCE",
+      "summary": "Largest deviation of C^T S C from the identity accepted for the supplied orbitals.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Orbitals further from orthonormal are refused as invalid input instead of being correlated as if they were orthonormal.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc.rs",
+        "literal": "pub const ORTHONORMALITY_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "frozen_core",
+      "summary": "Occupied orbitals excluded from the correlation treatment, counted from the lowest column. None means all-electron. Frozen orbitals stay in the reference determinant and its Fock matrix and are dropped before the integral transformation.",
+      "default": "None",
+      "units": "count of spatial orbitals",
+      "allowed_range": "0 to the number of occupied orbitals; more is refused. Freezing every occupied orbital returns exactly zero correlation with no iteration.",
+      "effect": "Freezing recovers less correlation energy and shrinks every occupied index. Off by default, as for MP2; two calculations differing in it are not comparable, so the count is recorded on the result.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/ccsd.rs",
+        "literal": "frozen_core: None, // all-electron, as for MP2"
+      }
+    },
+    {
+      "name": "energy_tolerance",
+      "summary": "Largest change of the correlation energy between successive iterations at convergence; the dense module's setting, used unchanged.",
+      "default": "1e-9",
+      "units": "Hartree",
+      "allowed_range": "positive and finite",
+      "effect": "Tighter costs iterations, each of which evaluates the ladder from the factors.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/ccsd.rs",
+        "literal": "energy_tolerance: 1e-9,"
+      }
+    },
+    {
+      "name": "residual_tolerance",
+      "summary": "Largest Euclidean norm of the amplitude-equation residual at convergence; the dense module's setting, used unchanged.",
+      "default": "1e-7",
+      "units": "Hartree",
+      "allowed_range": "positive and finite",
+      "effect": "Tighter costs iterations. Both tolerances must hold together.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/ccsd.rs",
+        "literal": "residual_tolerance: 1e-7,"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Amplitude updates allowed before the calculation is declared unconverged.",
+      "default": "100",
+      "units": "count",
+      "allowed_range": "at least 1",
+      "effect": "Reaching it is an error carrying the iteration history, never a result.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/ccsd.rs",
+        "literal": "max_iterations: 100,"
+      }
+    },
+    {
+      "name": "diis_space",
+      "summary": "Amplitude vectors DIIS extrapolates over; 0 or 1 switches it off.",
+      "default": "8",
+      "units": "count",
+      "allowed_range": "0 to MAX_DIIS_SPACE (20)",
+      "effect": "Each retained vector is two o^2 v^2 arrays; without a v^4 block the history is a large part of the workspace when the occupied space is not small.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/ccsd.rs",
+        "literal": "diis_space: 8,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units. Energies, Fock elements, thresholds and residual norms in Hartree; amplitudes dimensionless; workspace in bytes.",
+    "signs": "As the dense module: the correlation energy is added to the reference determinant's energy, chemists' notation (pq|rs), t1 stored [i*v+a] and t2 [((i*o+j)*v+a)*v+b]. Factors are vector-major, B^Q_{mu nu} at Q*nbf^2 + mu*nbf + nu, each vector symmetric in mu, nu; no sign convention is attached to a vector since only products of a vector with itself enter. reference_energy is electronic only. With MeanField::Canonical it is sum_k (h_kk + eps_k), which equals the SCF's electronic energy only if the orbital energies belong to the orbitals and the one-electron matrix.",
+    "orbital_phase_and_ordering": "Occupied orbitals are the first columns of the coefficient matrix, frozen ones lowest. With MeanField::Factors the energy is invariant to rotations among the correlated occupied orbitals or among the virtuals (tested against the dense module in the same rotated orbitals). With MeanField::Canonical the orbitals are asserted canonical and a rotated set would be solved with the wrong Fock matrix: the assertion is the caller's and is not checked beyond the aufbau ordering of the supplied energies.",
+    "normalization": "Intermediate normalisation, as the dense module. Orbitals must be orthonormal in the supplied overlap to 1e-8, checked and never repaired. Density-fitted factors carry J^{-1/2}; Cholesky vectors are the vectors as decomposed.",
+    "frozen_core": "Optional and off by default, the dense module's setting. Frozen orbitals enter the mean field built from the factors (the sums over k run over every occupied orbital) and the reference energy, and are absent from every block and every excitation."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method",
+      "numeric",
+      "factorization"
+    ],
+    "estimation": "Method and numeric: the dense module's terms, unchanged. Factorization, ConfidenceBasis::Heuristic in both cases. Cholesky: CHOLESKY_ERROR_PER_OCCUPIED (1.0) times the decomposition's largest remaining diagonal times the number of correlated occupied orbitals - a scale, not a bound, and not derived from this calculation's amplitudes. Observed errors lie below it by a factor of 12 to 55 on water/cc-pVDZ (6 to 42 with the mean field rebuilt from the factors) and of 24 on ethane/cc-pVTZ at 1e-5; that is an observation on those molecules, not a calibration. Two rigorous figures are reported on the result beside it and are not budgeted: integral_bound, a bound on every |delta (ia|jb)|, and fixed_amplitude_bound, a bound on the change of the energy functional at the converged amplitudes, both under the premise that the decomposition's residual is positive semidefinite in exact arithmetic (qemicore_ints::cholesky states that premise and does not certify it). They are loose - the functional bound by 140 to 400 times on water/cc-pVDZ, and 0.44 Eh on ethane/cc-pVTZ at 1e-5 where the error is 3e-6 - and neither bounds the converged energy. Density fitting: RI_ERROR_PER_ATOM times the number of atoms, the figure RI-MP2 budgets; not a bound, and not derived from this calculation. No term is emitted when nothing is correlated."
+  },
+  "validity": {
+    "domain": [
+      "Closed-shell single-determinant references over real orthonormal orbitals with the two-electron integrals as symmetric three-index factors: Cholesky vectors at a stated threshold of at most 1e-2 Eh, or a density fit over a correlation-fitting auxiliary set. Problems whose workspace is at most 4 GiB; in orbitals, with four vectors per orbital, about 350 virtual orbitals beside 4 correlated occupied ones, 345 beside 8, 213 beside 16, 109 beside 32 (289, 225, 160 and 99 while the (ia|bc) block was stored, until 2026-10-15)."
+    ],
+    "limitations": [
+      "Closed shell only; an open-shell reference is refused by name.",
+      "Nothing with three or four virtual indices is stored. The largest arrays are the o^2 v^2 amplitudes and the arrays of their size that the iteration and its DIIS history hold, and the factors N v^2: arrays that grow as the fourth power of the system size only as the unknowns of any canonical CCSD do; holding fewer of them is what a local treatment is for. The (kc|bd) slabs are rebuilt every evaluation (N o v^3 per iteration, the assembly the stored form did once); there is no t1-dressed three-index formulation and no out-of-core path.",
+      "The ladder costs N v^4 / 2 per iteration to assemble, N the number of vectors: for a few occupied orbitals and N several times v this is more arithmetic than the dense ladder it replaces. The gain is memory, not time. The (kc|bd) slabs add N o v^3 + o^3 v^3 per iteration, about half the ladder's assembly again for a few occupied orbitals: removing the o v^3 block bought memory with time.",
+      "With MeanField::Canonical the Fock matrix is taken on the caller's word; an inconsistent set of orbital energies is detected only through reference_energy. With MeanField::Factors and factors that are not tight, orbitals converged in the exact Hamiltonian are measurably non-canonical.",
+      "A density fit's error is whatever the auxiliary set gives: a set fitted for Coulomb and exchange, or one too small for the orbital basis, is not detected. Factors with more vectors than symmetric products of basis functions are refused as linearly dependent by count; no other dependence is tested.",
+      "The budgeted Cholesky error is a heuristic scale supported by three molecules, not a bound and not calibrated; the two bounds reported beside it rest on a premise about the decomposition (positive semidefinite residual in exact arithmetic) that is not certified, and are too loose to budget.",
+      "Energies only; no lambda equations, densities or gradients. Singlet excited states are cc::eom::factorized, on this module's residual; the PNO local method is cc::pno::domain.",
+      "Rust API only at the time of writing: not reachable from a JobSpec method string."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED for an open-shell reference, for factors with more vectors than nbf(nbf+1)/2, and for a workspace above MAX_WORKSPACE_BYTES. INVALID_INPUT for arrays that disagree in shape, non-finite or asymmetric matrices, orbitals that are not orthonormal, factors of the wrong basis size or length, non-finite or non-symmetric vectors, a Cholesky threshold that is not positive, finite and at most 1e-2 or that the supplied remaining diagonal exceeds, a fit without a name, an atom count or a consistent function count, orbital energies of the wrong number or not finite, and settings out of range. MEM_EXCEEDED when workspace_bytes does not fit the budget. NUMERIC for a reference that is not an aufbau ground state, for diverging amplitudes, and for amplitudes that do not converge within max_iterations (the message lists every iteration). CANCELLED propagates without a partial result."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per iteration N v^4 / 2 + o^2 v^4 / 2 for the particle ladder (assembly of the pair slices, and their contraction), plus N o v^3 + o^3 v^3 for the (kc|bd) slabs, O(N o^2 v^2) for the other singles-dressed (ia|bc) terms, and the dense iteration's O(o^3 v^3) and O(o^4 v^2) terms. Once: O(N nbf^2 nmo) for the transformation, O(N o^2 v^2) for the stored blocks, O(N nmo^2 occ) for the mean field. N vectors, o correlated occupied, v virtual.",
+    "formal_memory": "O(o^2 v^2 + N v^2 + N nmo^2): kept, o^4 + o^3 v + 2 o^2 v^2 and the factors N v^2 + N o v; while preparing, N nmo^2 + N (o^2 + o v + v^2) + t nbf nmo; while iterating, one residual evaluation (20 o^2 v^2 + 6 o^3 v + 3 o^4 for the iteration's arrays and temporaries, 4 N o v + N o^2 + N for the singles-dressed factors, t (v^2 + o v^2) for each thread's ladder slice and (kc|bd) slab) and the DIIS history 2 (diis_space + 1)(o v + o^2 v^2). workspace_bytes returns the kept part plus the larger of the other two, rounded up to a mebibyte, and it is reserved before any allocation. No v^4, no o v^3 and no nbf^4 term. The caller's factors (N nbf^2) are additional. During the ladder each thread holds the slices of one batch of o + 1 pairs, (o + 1) v^2, which is the t (v^2 + o v^2) the count already carries for a slice and a slab that are not alive together. The blocked kernel's own packing buffers, a fixed 0.55 MiB at most per thread whatever the problem, are not counted.",
+    "measured": [
+      "Ethane/cc-pVTZ, frozen core (o=7, v=135, nbf=144; 142 correlated orbitals, refused by the dense module), one release run on 14 threads of an Apple-silicon laptop that other jobs were also using; wall times are therefore upper figures, not benchmarks. Measured with the (ia|bc) block stored, before 2026-10-15. Density fitting over cc-pVTZ-RIFIT (342 vectors): 837 MiB admitted (351 MiB by the present formula, not run), 13 iterations, 23.5 s. Integral-direct Cholesky at 1e-5 (790 vectors, decomposed in 14.3 s): 899 MiB (430 by the present formula), 13 iterations, 58.3 s. At 1e-7 (1333 vectors, 42.5 s): 975 MiB (618 by the present formula), 13 iterations, 93.0 s. The v^4 block alone would be 2534 MiB and the nbf^4 array 3280 MiB.",
+      "Time per iteration grows linearly with the number of vectors across those three runs (1.8, 4.5, 7.2 s for 342, 790, 1333), as the N v^4 / 2 assembly predicts. No scaling exponent in v or o has been fitted.",
+      "Be/cc-pVTZ (o=2, v=28) over cc-pVTZ-RIFIT (81 vectors), two threads: 2 MiB admitted, against 3 MiB while the (ia|bc) block was stored and 12 MiB for the dense module; runs under a memory limit of 2 MiB, which the former count exceeds, and gives -0.050704737110 Eh, the energy the stored-block version printed to nine digits.",
+      "Water/cc-pVTZ over cc-pVTZ-RIFIT, frozen core (o=4, v=53, 141 vectors), release build of crates/qemicore-corr/examples/cc_timing.rs on an Apple-silicon laptop (14 cores) that other jobs were also using (load average 6 to 9), the least of five runs, 2026-11-15; the split into parts is from one instrumented run of each build. One thread: 13 iterations in 0.80 s, 54 ms per residual evaluation, of which the ladder's slices are 33 ms, their contraction 9 ms and the (kc|bd) slabs 6 ms; four threads: 0.26 s. Before the ladder, the slabs and the shared contractions moved onto the blocked product: 1.58 s on one thread, 104 ms per evaluation (62, 15 and 11 ms), and 0.47 s on four. The ethane figures above predate the move and were not measured again."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/tests/factorized_exact.rs: with Cholesky vectors at 1e-12 the energy, the reference energy, the MP2 start and every t1 and t2 amplitude equal the dense cc::ccsd::run on water/6-31G, water/cc-pVDZ (frozen core) and ammonia/6-31G (with and without frozen core), with both mean-field choices; two distant waters add; invariance to occupied-occupied and virtual-virtual rotations, compared with the dense module in the same rotated orbitals. With coarse Cholesky vectors (1e-3) on water/6-31G the result equals the dense module run on the four-index array the vectors stand for, an independent evaluation of every (ia|bc) and (ac|bd) term.",
+      "crates/qemicore-corr/tests/factorized_accuracy.rs: error against the dense module for Cholesky thresholds 1e-3 to 1e-8 (monotone, below the threshold); the integral bound against the exact (ia|jb) block and the fixed-amplitude bound against the functional evaluated with exact integrals; the budgeted estimate against the observed error; density fitting over cc-pVDZ-RIFIT against the dense module and against RI-MP2's error, and the first-order start against mp2::run_fitted.",
+      "crates/qemicore-corr/tests/factorized_contract.rs: Be/cc-pVTZ run under a memory limit below the size of the nbf^4 array and of the v^4 block, which the dense module refuses; memory admitted at exactly workspace_bytes and refused one byte below; Be/cc-pVTZ CCSD run under a limit the former stored-block count exceeds; the workspace ceiling; refusals of open-shell references, mismatched, corrupt and linearly dependent factors, thresholds out of range or not reached, malformed references and settings; non-convergence carrying the history; the all-frozen case; cancellation before and during iteration; bitwise identity on 1, 2 and 8 threads.",
+      "crates/qemicore-corr/tests/factorized_large.rs (ignored; run once in release): ethane/cc-pVTZ, 142 correlated orbitals, which the dense module refuses by size; the reference energy against the density-fitted SCF, the start against mp2::run_fitted, and a density fit against integral-direct Cholesky vectors.",
+      "crates/qemicore-corr/src/cc/factorized/ccsd.rs (unit): the workspace formula, the absence of any term cubic in v at a fixed vector count, and the orbital counts the ceiling admits. crates/qemicore-corr/src/cc/factorized/virtuals.rs (unit): each of the six (ia|bc) terms against the contraction of the block the factors stand for, written out element by element, with a virtual-virtual factor that is not symmetric, to 1e-13 relative.",
+      "crates/qemicore-corr/src/cc/factorized/ladder.rs (unit): the batched ladder against the pair loop it replaced on random symmetric factors and amplitudes, to 1e-12 of the largest element, with a short last batch, one vector and one orbital; one element against the double sum written out; X_ij^ab = X_ji^ba to the bit; the same bits on 1, 2 and 8 threads. crates/qemicore-corr/src/cc/factorized/virtuals.rs (unit): exchange_singles, tau_contracted and the (pa|bd) slab against the loops they replaced, to 1e-12, and bitwise on 1 and 8 threads. crates/qemicore-corr/src/cc/former.rs (unit): factorised CCSD and (T) for water/6-31G (Cholesky 1e-8, frozen core) on the former kernels and on the blocked product - the same iteration count, energies within 1e-11 Eh (measured 6e-17 and 2e-18), amplitudes within 1e-10 (measured 3e-17)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set has been run. The reference is the dense implementation in this crate, itself validated against full CI and two published energies; no statistical statement about density-fitting or Cholesky errors in CCSD is made beyond the molecules in the tests."
+    },
+    "deviations": [
+      "Exact factors (Cholesky 1e-12) against the dense module: correlation energy within 1e-15 Eh and amplitudes within 6e-14 on every molecule tested.",
+      "Coarse factors (Cholesky 1e-3, rank 41, water/6-31G) against the dense module on the array they stand for: correlation energy within 2e-16 Eh, amplitudes within 3e-15, while the same factors miss the exact-integral CCSD by 1.5e-4 Eh.",
+      "Water/cc-pVDZ, frozen core, Cholesky thresholds 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8 with canonical orbital energies asserted: CCSD correlation-energy errors 6.2e-5, 1.4e-5, 7.2e-7, 1.9e-7, 3.0e-8, 1.3e-9 Eh; with the mean field rebuilt from the factors 9.4e-5, 2.0e-5, 9.4e-7, 5.9e-7, 5.9e-8, 1.9e-9 Eh. Budgeted: 3.4e-3, 3.9e-4, 4.0e-5, 3.6e-6, 3.9e-7, 3.6e-8 Eh.",
+      "Water/cc-pVDZ, frozen core, cc-pVDZ-RIFIT (84 functions): CCSD error 1.3e-4 Eh where RI-MP2's is 1.9e-5 Eh; seven times RI-MP2's, inside the 3e-4 Eh budgeted.",
+      "Ethane/cc-pVTZ, frozen core, against Cholesky vectors at 1e-7 (no dense result exists): Cholesky at 1e-5 errs by 3.0e-6 Eh in CCSD (7.0e-5 budgeted); cc-pVTZ-RIFIT by 2.5e-4 Eh (8e-4 budgeted), where its MP2 error is 6.4e-5 Eh."
+    ]
+  },
+  "reference_deviations": [
+    "The dense amplitude equations are used with the particle ladder and the six (ia|bc) terms taken from the factors through bare (not t1-dressed) three-index intermediates; psi4's DF-CCSD (DePrince and Sherrill) uses a t1-dressed three-index Hamiltonian instead.",
+    "The mean field is a stated choice: rebuilt from the same factors, or asserted canonical. psi4 and ORCA take the SCF's Fock matrix (conventionally from a JK-fitting set) and the correlation-fitting set for everything else, which is MeanField::Canonical here.",
+    "The factorisation error is budgeted on the result and labelled heuristic; other codes report none.",
+    "Non-convergence is an error, never a result flagged as unconverged; no frozen core by default."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The amplitude equations are solved by the dense module's own iteration, handed the factors in place of the v^4 and o v^3 blocks.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/factorized/ccsd.rs",
+          "function": "run",
+          "literal": "dense::iterate(&ctx, &sys, settings, Virtuals::Factored(&factored))?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/ccsd.rs",
+          "function": "amplitude_equations",
+          "literal": "Virtuals::Factored(factors) => factors.particle_ladder(ctx, &tau)?,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The v^4 slot of the ladder blocks holds no element, and the dense transformation is never called.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/factorized.rs",
+          "function": "prepare_ccsd",
+          "literal": "vvvv: Tensor::zeros(&[0, 0, 0, 0]),"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-corr/src/cc/factorized.rs",
+          "literal": "ao2mo::"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-corr/src/cc/factorized/blocks.rs",
+          "literal": "ao2mo::"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-corr/src/cc/factorized/ladder.rs",
+          "literal": "ao2mo::"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The (ia|bc) slot of the system holds no element; its terms, the tau contraction among them, are taken from the factors.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/factorized.rs",
+          "function": "prepare_ccsd",
+          "literal": "let ovvv = Tensor::zeros(&[0, 0, 0, 0]);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/ccsd.rs",
+          "function": "amplitude_equations",
+          "literal": "let ovvv_tau = three.tau_contracted(ctx, &tau)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/factorized/virtuals.rs",
+          "function": "tau_contracted",
+          "literal": "out.par_chunks_mut(o * oo)"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-corr/src/cc/factorized/virtuals.rs",
+          "literal": "ao2mo::"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The ladder visits virtual pairs a <= b, one task per batch of o + 1 pairs, builds each slice and contracts the batch by the blocked kernel in the fused order, and mirrors each result.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/factorized/ladder.rs",
+          "function": "apply",
+          "literal": "(0..v).flat_map(|a| (a..v).map(move |b| (a, b)))"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/factorized/ladder.rs",
+          "function": "apply",
+          "literal": "data[((j * o + i) * v + b) * v + a] = x;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/factorized/ladder.rs",
+          "function": "pairs",
+          "literal": "let batch = (o + 1).min(pairs.len());"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/factorized/ladder.rs",
+          "function": "pairs",
+          "literal": "MatRef::new(&slices[..count * vv], count, vv, vv)?,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/factorized/ladder.rs",
+          "function": "pairs",
+          "literal": "ORDER,"
+        }
+      ]
+    },
+    {
+      "field": "parameters.MAX_WORKSPACE_BYTES",
+      "statement": "The ceiling is checked on the workspace count before the workspace is reserved.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/factorized/ccsd.rs",
+          "function": "run",
+          "literal": "super::check_ceiling(\"CCSD\", &shape, reference.factors.vectors, bytes)?;\n    let _workspace = Reservation::new(&ctx, bytes)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/factorized.rs",
+          "function": "check_ceiling",
+          "literal": "if bytes <= MAX_WORKSPACE_BYTES {"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The factorisation term is labelled heuristic for both kinds of factors; the Cholesky figure is the residual's scale and is not computed from the bounds.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/factorized.rs",
+          "function": "error_term",
+          "literal": "basis: ConfidenceBasis::Heuristic,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/factorized.rs",
+          "function": "measure",
+          "literal": "error_estimate: CHOLESKY_ERROR_PER_OCCUPIED * residual * o as f64,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/factorized.rs",
+          "function": "measure",
+          "literal": "error_estimate: RI_ERROR_PER_ATOM * n_atoms as f64,"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Factors with more vectors than symmetric products of basis functions are refused as linearly dependent.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/factorized.rs",
+          "function": "shape",
+          "literal": "if factors.vectors > independent {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Every contraction's matrix product is the tensor crate's blocked kernel in the fused order, cut into row blocks only for cancellation.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-corr/src/cc/tensor.rs",
+          "literal": "pub(super) const ORDER: Order = Order::Fused;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/tensor.rs",
+          "function": "in_row_blocks",
+          "literal": "gemm::gemm_par(ORDER, Mode::Overwrite, Op::N, left, Op::N, right, target)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/tensor.rs",
+          "function": "contract",
+          "literal": "let product = product(ctx, m, k, n, &left.data, &right.data)?;"
+        }
+      ]
+    }
+  ]
+}

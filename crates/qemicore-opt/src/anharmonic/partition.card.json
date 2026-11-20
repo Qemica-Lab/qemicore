@@ -1,0 +1,130 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Primary, auxiliary and spectator mode-partitioned force field",
+    "aliases": [
+      "reduced-dimensionality VPT2",
+      "primary/auxiliary/spectator modes",
+      "RD-GVPT2",
+      "mode-partitioned quartic force field"
+    ],
+    "module_path": "qemicore_opt::anharmonic::partition",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Modes are divided into primary (spectroscopic targets), auxiliary (their perturbers) and spectator (kept harmonic). On the gradient-difference stencil of qemicore_opt::anharmonic::displacements, every primary mode p is displaced singly and in a pair with every other mode (delivering every cubic constant with a primary index, the gradient analogue of a Hessian displaced along p), every auxiliary mode singly, and spectators not at all. run evaluates the primary stencil first, ranks the other modes by the screening parameter max_p |phi_pp tau|/omega_tau from those constants, makes the modes at or above a threshold auxiliary (or takes a given list), evaluates only the auxiliary singles, reusing every stage-1 point, and assembles the field; constants with no route are absent and counted. Partition::plan gives the displaced geometries for a workflow that schedules the evaluations itself. fundamentals reports GVPT2 levels for primary and auxiliary modes and harmonic frequencies for spectators.",
+    "equations": [
+      {
+        "latex": "\\alpha_\\tau=\\max_{p\\in P}\\frac{|\\phi_{pp\\tau}|}{\\omega_\\tau}\\ \\ge\\ t\\ \\Rightarrow\\ \\tau\\in A",
+        "cites": "barone2026"
+      },
+      {
+        "latex": "N_{\\mathrm{eval}}=1+4(N_P+N_A)+4\\,\\#\\{(p,j):p\\in P,\\ j\\ne p\\}\\quad\\text{vs}\\quad 2M^2+2M+1",
+        "cites": "barone2026"
+      }
+    ],
+    "equation_source": "The partition, its screening parameter and the treatment of spectators at the harmonic level are Barone, Lazzari and Mendolicchio's; they differentiate Hessians along primary modes, and the mapping onto gradient singles and pairs was derived for this module. The threshold is this engine's choice: the paper gives none."
+  },
+  "citations": [
+    {
+      "key": "barone2026",
+      "reference": "V. Barone, F. Lazzari, and M. Mendolicchio, \"Accurate and Affordable Vibrational Spectra of Large Molecules: Primary, Auxiliary, and Spectator Modes in a Perturb-then-Diagonalize Framework\", J. Chem. Theory Comput. 22, 2453 (2026), doi:10.1021/acs.jctc.5c02123.",
+      "covers": "Primary, auxiliary and spectator modes; the screening parameter |rho_ii tau/omega_tau|; spectators at the harmonic level; reduced cost (2N_P Hessians plus 2(N - N_P - N_S) gradients) at near-full accuracy (glycine 9.8 against 8.9 cm-1 MAE)."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "DEFAULT_AUXILIARY_THRESHOLD",
+      "summary": "Screening parameter at which a mode becomes auxiliary.",
+      "default": "0.02",
+      "units": "dimensionless",
+      "allowed_range": "non-negative and finite",
+      "effect": "Lower values make more modes auxiliary and cost four gradients each.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/partition.rs",
+        "literal": "pub const DEFAULT_AUXILIARY_THRESHOLD: f64 = 0.02;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Constants in cm-1, as the force field.",
+    "signs": "Signs of the constants as the force field defines them, in the supplied mode phases.",
+    "orbital_phase_and_ordering": "Primary and auxiliary lists ascending; strengths strongest first, ties by mode.",
+    "normalization": "As the force field: dimensionless normal coordinates, unrestricted sums.",
+    "frozen_core": "Not applicable to electrons. Coriolis coupling, the Watson pseudopotential and terms beyond quartic are omitted and listed on the result."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Force constants and vibrational levels are not the electronic total energy the budget describes.",
+    "estimation": "No error estimate; the number of undetermined constants and every candidate's screening strength are reported."
+  },
+  "validity": {
+    "domain": [
+      "Molecules where a subset of modes is of interest and the rest couple weakly to it; the cost lever for molecules above about fifteen atoms."
+    ],
+    "limitations": [
+      "Constants with no route (e.g. phi_ppsk for spectators s and k, and spectator-only constants) are zero downstream.",
+      "Auxiliary fundamentals lack phi_aajj and phi_ajk for non-primary j and k (no pair displacement between non-primary modes), so their x_aj are incomplete; only primary fundamentals have every constant second order needs.",
+      "The augmented correction (RD-aug) and the similarity-based promotion of spectators are not implemented.",
+      "Spectator fundamentals are reported harmonic."
+    ],
+    "failure_modes": [
+      "No primary mode, a repeated or out-of-range mode, or a non-finite threshold is refused as invalid input.",
+      "The force field's refusals (non-stationary reference, harmonic residual) propagate."
+    ]
+  },
+  "scaling": {
+    "formal_time": "1 + 4(N_P + N_A) + 4 x (pairs with a primary) gradient evaluations.",
+    "formal_memory": "As the force field over the evaluated points.",
+    "measured": [
+      "Six-mode polynomial test surface, two primaries: 49 evaluations (one auxiliary chosen) against 85 for the full field.",
+      "RHF/STO-3G water, both stretches primary: the bend is auxiliary at strength 0.090 and all 25 points are needed (no saving at three modes); fundamentals equal the full field's."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "src/anharmonic/partition.rs unit tests: the plan of two primaries and one auxiliary of six modes holds exactly three singles and the nine pairs touching a primary; strengths rank by |phi_pp tau|/omega_tau.",
+      "crates/qemicore-opt/tests/anharmonic_stencil.rs: on a quartic polynomial surface every cubic constant with a primary index is exact, a typed spectator-only constant is not reached, the typed strong coupler is chosen as auxiliary, and the evaluated plan is the scheduled one.",
+      "crates/qemicore-opt/tests/anharmonic_complete.rs: RHF/STO-3G water with the stretches primary reproduces the full GVPT2 fundamentals."
+    ],
+    "benchmark_sets": {
+      "not_yet": "The glycine, uracil and pyrene sets of Barone et al. are beyond the tests' size limit."
+    },
+    "deviations": {
+      "not_yet": "No comparison against another program; a Hessian-based implementation determines more constants per primary mode."
+    }
+  },
+  "reference_deviations": [
+    "Gradient singles and pairs replace Hessians along primary modes, so phi_ppsk with two non-primary indices besides p is not determined for spectator s."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Stage-1 points are reused in stage 2.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/partition.rs",
+          "function": "run",
+          "literal": "points.push(first_points[*old].clone());"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Auxiliaries are chosen by the screening parameter.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/partition.rs",
+          "function": "run",
+          "literal": "let strengths = coupling_strengths(&stage1.field.constants, primary);"
+        }
+      ]
+    }
+  ]
+}

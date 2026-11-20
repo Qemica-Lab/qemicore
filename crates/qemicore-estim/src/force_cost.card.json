@@ -1,0 +1,220 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Quantum-force sampling cost model",
+    "aliases": [
+      "quantum force cost",
+      "Hellmann-Feynman force sampling cost",
+      "force measurement cost",
+      "gradient sample complexity"
+    ],
+    "module_path": "qemicore_estim::force_cost",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A Hellmann-Feynman force component is minus the expectation value of the derivative of the electronic Hamiltonian with respect to a nuclear coordinate, a contraction of the one- and two-particle reduced density matrices with derivative integrals supplied by the caller. Each component's derivative Hamiltonian is mapped to qubits by qemicore_ops::jordan_wigner::hamiltonian and treated as one observable, so the count is for the force and not for the max-norm of the density matrix. All components are read from the same shots with a union bound over them. The count of state preparations for every component to be within epsilon_F with probability 1 - delta is then taken from the chosen estimator's own account: Hoeffding for grouped Pauli measurement; the smaller of median-of-means and Bernstein for Pauli shadows and for fermionic shadows. With the state supplied, a central-limit estimate from exact variances is available for grouped Pauli measurement and Pauli shadows. A count is refused wherever a constant would have to be invented: for a number-conserving shadow scheme with electron-number scaling, for an estimate without the state, and for an estimate under fermionic shadows. The report carries the number and weight of non-zero two-body derivative integrals, the Pauli term count and one-norm of each component, and a sentence saying what the number leaves out.",
+    "equations": [
+      {
+        "latex": "F_x = -\\Big\\langle \\frac{\\partial H}{\\partial x}\\Big\\rangle = -\\Big(\\sum_{pq} \\frac{\\partial h_{pq}}{\\partial x} \\sum_\\sigma \\langle a^\\dagger_{p\\sigma} a_{q\\sigma}\\rangle + \\tfrac12 \\sum_{pqrs} \\frac{\\partial (pq|rs)}{\\partial x}\\, \\Gamma_{pqrs}\\Big)",
+        "cites": "feynman1939"
+      },
+      {
+        "latex": "N_{\\mathrm{Hoeffding}} = \\frac{2\\ln(2L/\\delta)}{\\epsilon_F^2}\\, \\max_x \\sum_g \\frac{\\lambda_{xg}^2}{f_g}\\quad\\big(= 2\\ln(2/\\delta)\\,\\lambda^2/\\epsilon_F^2 \\text{ for one component, } f_g \\propto \\lambda_g\\big)",
+        "cites": "hoeffding1963"
+      },
+      {
+        "latex": "N_{\\mathrm{shadow}} = \\min\\Big\\{ \\Big\\lceil \\frac{4V}{\\epsilon_F^2}\\Big\\rceil \\Big\\lceil 8\\ln\\frac{L}{\\delta}\\Big\\rceil,\\ \\Big\\lceil \\frac{(2V + 2b\\epsilon_F/3)\\ln(2L/\\delta)}{\\epsilon_F^2}\\Big\\rceil \\Big\\}",
+        "cites": "huang2020"
+      }
+    ],
+    "equation_source": "The first equation is the Hellmann-Feynman theorem in the density-matrix form of this crate's conventions. The second and third are the accounts of qemicore_estim::pauli_estimation, shadows and fermionic_shadows, whose derivations and constants are in crates/qemicore-estim/src/stats.rs; the third is attached to huang2020 for the scaling it shares with that paper's theorem, not for its constants, which are this crate's."
+  },
+  "citations": [
+    {
+      "key": "feynman1939",
+      "reference": "R. P. Feynman, \"Forces in molecules\", Phys. Rev. 56, 340 (1939).",
+      "covers": "The Hellmann-Feynman theorem: for an exact eigenstate the force is the expectation value of the derivative of the Hamiltonian. The Pulay terms of a finite basis are outside it and outside this module."
+    },
+    {
+      "key": "hoeffding1963",
+      "reference": "W. Hoeffding, \"Probability inequalities for sums of bounded random variables\", J. Am. Stat. Assoc. 58, 13 (1963).",
+      "covers": "The inequality behind every count labelled a bound for grouped measurement, and the second step of the median-of-means argument."
+    },
+    {
+      "key": "huang2020",
+      "reference": "H.-Y. Huang, R. Kueng and J. Preskill, \"Predicting many properties of a quantum system from very few measurements\", Nature Physics 16, 1050 (2020).",
+      "covers": "Classical shadows, the random Pauli-basis (local Clifford) ensemble, the inverted measurement channel, the median-of-means estimator and the scaling O(log(L) max ||O||_shadow^2 / epsilon^2) of Theorem 1. It does NOT cover the constants this module reports: those are derived in stats.rs and the paper's are not asserted."
+    },
+    {
+      "key": "zhao2021",
+      "reference": "A. Zhao, N. C. Rubin and A. Miyake, \"Fermionic partial tomography via classical shadows\", Phys. Rev. Lett. 127, 110504 (2021).",
+      "covers": "Fermionic classical shadows from the Clifford subgroup of the fermionic Gaussian unitaries, and the scaling of order C(n,k) k^(3/2) log(n) / epsilon^2 for all k-body reduced density matrices of n modes. It does NOT cover the constants this module reports, nor the particle-number-conserving variant, which is not implemented."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_components",
+      "summary": "Most force components one report covers.",
+      "default": "4096",
+      "units": "components",
+      "allowed_range": "1 to 4096",
+      "effect": "The union bound grows as the logarithm of the count, so the ceiling is about the size of the input, not about the answer.",
+      "code": {
+        "file": "crates/qemicore-estim/src/force_cost.rs",
+        "literal": "pub const MAX_COMPONENTS: usize = 4096;"
+      }
+    },
+    {
+      "name": "max_terms",
+      "summary": "Most distinct Pauli strings across all components.",
+      "default": "1 << 16",
+      "units": "strings",
+      "allowed_range": "0 to 65536; 8192 for fully commuting groups",
+      "effect": "Real derivative integrals give at most eight strings for every four of the 2m qubits, so at most about 8 C(2m,4): under 39000 at ten spatial orbitals. Where dense integrals cross the ceiling has not been measured. Above it the model refuses instead of counting a truncated operator.",
+      "code": {
+        "file": "crates/qemicore-estim/src/grouping.rs",
+        "literal": "pub const MAX_TERMS: usize = 1 << 16;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "epsilon_F is in the unit of the derivative integrals per unit of the coordinate, Hartree per Bohr when they are in atomic units. The result is a number of state preparations: for a phase-estimated eigenstate, a number of phase-estimation runs.",
+    "signs": "The force is minus the expectation of the derivative Hamiltonian. The sign does not affect a sample count, and the module never forms the force itself: it counts.",
+    "orbital_phase_and_ordering": "Spin orbital 2p is the alpha spin of spatial orbital p and 2p+1 its beta spin; spin orbital j is qubit j of the Jordan-Wigner register and qubit j is bit j of a basis-state index, least significant first - the conventions of qemicore_ops and qemicore_sim. No orbital phase is fixed here: the matrices are those of the state in whatever orbitals the register encodes. Derivative integrals are over spatial orbitals: one_body[p,q] and two_body flat at ((p*m + q)*m + r)*m + s in chemists' notation, exactly as jordan_wigner::hamiltonian takes the integrals themselves.",
+    "normalization": "The target is the max-norm over force components: every component within epsilon_F at once, with total failure probability delta shared by a union bound. A root-mean-square or two-norm target on the force vector is a different, weaker requirement and is not what is counted.",
+    "frozen_core": "A frozen core contributes to the force through the core density and the active-space derivative integrals, both of which are the caller's to supply; a constant term in a derivative Hamiltonian needs no measurement and costs nothing here."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The model takes a target precision as input and returns the cost of meeting it. It emits no energy or force with an uncertainty, so there is no budget term to emit; the precision asked for is the caller's allocation of a budget made elsewhere.",
+    "estimation": "The count labelled a bound is a finite-sample inequality with a union bound and holds for every state. The count labelled an estimate is the normal approximation with exact variances of the supplied state. The test suite runs the estimator at the estimated count and finds the component outside epsilon_F in 16 to 64 of 400 runs for delta = 0.1."
+  },
+  "validity": {
+    "domain": [
+      "Asking what a quantum force would cost at a given geometry and precision, from classical derivative integrals in an active space small enough that its derivative Hamiltonians hold at most 65536 distinct Pauli strings - roughly ten spatial orbitals with dense integrals, a figure that has not been measured.",
+      "Comparing measurement schemes for the same force at the same target, where shared assumptions cancel."
+    ],
+    "limitations": [
+      "The Hellmann-Feynman term only. Pulay and orbital-response terms of a finite basis, and the classical nuclear-repulsion derivative, are not included.",
+      "The cost of ONE state preparation - the gates of a phase estimation - is not here; it is qemicore_resource's. The product of the two is the caller's to form.",
+      "The bias of a state that is not an exact eigenstate, for which the Hellmann-Feynman theorem does not hold, is not counted.",
+      "No electron-number-scaling shadow bound and no central-limit estimate under fermionic shadows: both are refused.",
+      "The bounds are loose. The grouped-Pauli bound uses the range of a shot, and the shadow bounds a triangle-inequality variance; the true cost is lower, by a factor this model cannot state without the state.",
+      "It counts; it does not run an optimisation, a finite-difference force or a Hessian."
+    ],
+    "failure_modes": [
+      "Estimator::NumberConservingShadows: Unsupported, saying that no constant is held for its bound.",
+      "Confidence::Estimate without the state, or under fermionic shadows: Unsupported, saying what is missing.",
+      "No components, components over different orbital counts, a wrong-length or non-finite integral array, or integrals that do not define a Hermitian operator: InvalidInput naming the component.",
+      "A derivative that is identically zero: InvalidInput, since there is nothing to measure.",
+      "A target so tight that the count exceeds 9e18: Unsupported, never saturated. More than 4096 components or 65536 strings: Unsupported."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(m^4) ladder products per component to map the derivative Hamiltonian, then the grouping or the variance bounds of the chosen estimator; for an estimate, O(G n 2^n) more for the exact variances.",
+    "formal_memory": "The qubit operators of the components and, for the grouped estimator, the grouping: a few hundred bytes a string.",
+    "measured": {
+      "not_yet": "No timings have been taken in either profile. The test suite runs in the debug profile on four to eight qubits (sixteen for refusals and one one-body run) and says nothing about throughput."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-estim/tests/force_cost.rs: the_bound_for_one_component_is_the_hoeffding_formula - the count against 2 ln(2/delta) lambda^2 / epsilon^2 with lambda from the qubit operator, the reported term counts and weights against the inputs, and the 1/epsilon^2 scaling to one part in ten thousand.",
+      "crates/qemicore-estim/tests/force_cost.rs: the_counts_are_the_estimators_own_accounts - three components under grouped (qubit-wise and fully commuting), Pauli-shadow and fermionic-shadow estimators, each equal to that estimator's account with a union bound over three.",
+      "crates/qemicore-estim/tests/force_cost.rs: the_estimate_is_below_the_bound_and_is_borne_out_by_sampling - at the central-limit count the sampled component misses epsilon_F in 16 to 64 of 400 runs for delta = 0.1.",
+      "crates/qemicore-estim/tests/force_cost.rs: counts_that_would_need_an_invented_constant_are_refused and malformed_inputs_cancellation_and_ceilings."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published table of quantum-force sample counts has been reproduced. The counts are checked against their own formulas and against the estimator's behaviour on four qubits, which establishes that the model is implemented as stated and not that its bounds are tight for a molecule of interest."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external package (OpenFermion, Qiskit, PennyLane) has been run, by design: nothing external is available at build or test time. Agreement is established against qemicore_ops and closed forms only."
+    }
+  },
+  "reference_deviations": [
+    "Published estimates of gradient measurement cost usually quote a scaling or a central-limit count for a particular state. The default here is a rigorous bound that needs no state, and it is larger.",
+    "The target is every component within epsilon_F simultaneously; estimates that target the root-mean-square force are not comparable without converting."
+  ],
+  "claims": [
+    {
+      "field": "validity.failure_modes",
+      "statement": "A number-conserving shadow scheme is refused by name, before any work.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/force_cost.rs",
+          "function": "number_conserving",
+          "literal": "\"a force cost under number-conserving shadows\","
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/force_cost.rs",
+          "function": "run",
+          "literal": "if options.estimator == Estimator::NumberConservingShadows {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A central-limit estimate without the state is refused; no variance is assumed.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/force_cost.rs",
+          "function": "state_for_estimate",
+          "literal": "state.ok_or_else(|| {"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-estim/src/force_cost.rs",
+          "literal": "and none is assumed; supply the state or ask for Confidence::Bound"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A central-limit estimate under fermionic shadows is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/force_cost.rs",
+          "function": "fermionic",
+          "literal": "if options.basis == Confidence::Estimate {"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "What the count leaves out travels with every report.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/force_cost.rs",
+          "function": "run",
+          "literal": "excluded: EXCLUDED,"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-estim/src/force_cost.rs",
+          "literal": "orbital-response terms, the nuclear-repulsion derivative, the gate cost of one state"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Each component is one observable, the Jordan-Wigner image of its derivative Hamiltonian.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/force_cost.rs",
+          "function": "observables",
+          "literal": "jordan_wigner::hamiltonian(&component.one_body, &component.two_body)"
+        }
+      ]
+    }
+  ]
+}

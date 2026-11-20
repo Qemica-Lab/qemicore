@@ -1,0 +1,208 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Fragment to active space to quantum region",
+    "aliases": [
+      "embedding pipeline",
+      "quantum-region construction",
+      "embedded active Hamiltonian"
+    ],
+    "module_path": "qemicore_embed::pipeline",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The input is a strictly nested sequence of atom sets. For each, an embedded problem is built by one of two embeddings. DMET: the atoms' fragment and its Schmidt bath with the interacting-bath Hamiltonian of qemicore_embed::dmet; the core determinant's energy is the Hamiltonian's core energy and the nuclear repulsion the classical term. Projection: the subsystem converged in the projection-embedding operator of qemicore_embed::projection; the embedded orbitals whose energies are at or above SHIFTED_ORBITAL_CUT times the level shift (exactly the environment's occupied count, or the step is refused) are removed, the embedded operator and the molecule's integrals are transformed to the rest, and the classical term is the nuclear repulsion plus the low-level add-back. The problem's Hartree-Fock determinant is converged; with a window, the stated electrons and orbitals around its Fermi level are kept, the occupied orbitals below are folded into the one-body term and the core energy by qemicore_corr::active::hamiltonian, and the MP2 correlation energy left outside is reported as a heuristic active-space term. The region's energy is measured with one classical solver (mean field, MP2, CCSD, CCSD(T) or exact diagonalisation) and the change from the previous step recorded. The embedding error term for the last region is zero as a bound when that region is the whole molecule; the magnitude of the last energy change, labelled heuristic, when the environment is described by Hartree-Fock and there are at least two steps; and absent, with the reason, otherwise.",
+    "equations": [
+      {
+        "latex": "E=E_0\\big(\\hat H_{region}\\big)+E_{core}+E_{classical}",
+        "cites": "knizia2012"
+      },
+      {
+        "latex": "E_{classical}^{proj}=E_{nuc}+E_{low}[\\gamma_A+\\gamma_B]-E_{low}[\\gamma_A]-\\mathrm{tr}[\\gamma_A v_{emb}]",
+        "cites": "manby2012"
+      },
+      {
+        "latex": "\\varepsilon_{embedding}=|E_n-E_{n-1}|\\ \\text{(heuristic)},\\qquad \\varepsilon_{embedding}=0\\ \\text{(bound) when the region is the molecule}",
+        "cites": "knizia2012"
+      }
+    ],
+    "equation_source": "The first equation is the statement that the product of the core determinant and a cluster wavefunction is a wavefunction of the molecule (the embedded-cluster picture of the cited DMET paper); the second is the energy expression of qemicore_embed::projection rearranged. The error-term rule is this module's own and is a labelled heuristic, not a result from the literature; the citation key on it names where the embedded-cluster energy it differences comes from."
+  },
+  "citations": [
+    {
+      "key": "knizia2012",
+      "reference": "G. Knizia and G. K.-L. Chan, Density Matrix Embedding: A Simple Alternative to Dynamical Mean-Field Theory, Physical Review Letters 109, 186404 (2012), doi:10.1103/PhysRevLett.109.186404.",
+      "covers": "The Schmidt decomposition of a mean-field determinant between a fragment and its environment, the bath orbitals it defines and the embedding of the fragment in them."
+    },
+    {
+      "key": "manby2012",
+      "reference": "F. R. Manby, M. Stoll, J. D. Goodpaster and T. F. Miller III, A Simple, Exact Density-Functional-Theory Embedding Scheme, Journal of Chemical Theory and Computation 8, 2564-2568 (2012), doi:10.1021/ct300544e.",
+      "covers": "Projection-based embedding: the partition of the occupied orbitals, the level-shift projector, the embedded Fock operator, the wavefunction-in-DFT energy expression and the perturbative treatment of a finite level shift."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "SHIFTED_ORBITAL_CUT",
+      "summary": "Fraction of the level shift at or above which an embedded orbital energy marks an environment orbital to be left out of a projection-embedded region.",
+      "default": "0.5",
+      "units": "dimensionless (fraction of the level shift)",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Any value well inside (0, 1) selects the same orbitals at a usable level shift; if the count selected differs from the environment's occupied count the step is refused, not adjusted.",
+      "code": {
+        "file": "crates/qemicore-embed/src/pipeline.rs",
+        "literal": "pub const SHIFTED_ORBITAL_CUT: f64 = 0.5;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units for every energy and Hamiltonian element.",
+    "signs": "Chemists' notation (pq|rs), flat at ((p*n+q)*n+r)*n+s, as qemicore_corr::active::ActiveHamiltonian. The region's total energy is the ground-state energy of the one- and two-body terms in the (alpha, beta) sector plus hamiltonian.core_energy plus classical_energy. The window's MP2 energy outside is negative; its error term carries the magnitude.",
+    "orbital_phase_and_ordering": "Region orbitals are returned as atomic-orbital coefficients. Without a window a DMET region is in fragment-then-bath order and a projection region in ascending embedded orbital energy; with a window the region is in the canonical Hartree-Fock orbitals of the embedded problem, ascending, restricted to the window.",
+    "normalization": "Region orbitals are orthonormal in the molecule's overlap, and the region's two-body term is the molecule's integrals transformed to them; both are tested. Sectors are closed-shell: alpha equals beta.",
+    "frozen_core": "Frozen orbitals are the DMET core determinant and the occupied orbitals below a window; both are folded into the one-body term and core_energy and counted in frozen_orbitals. A coupled-cluster frozen-core count is refused: a window is how orbitals are frozen here. The projection environment is not counted as frozen orbitals; it enters through the embedded operator and the classical term."
+  },
+  "error_term": {
+    "budget_terms": [
+      "embedding",
+      "active_space"
+    ],
+    "estimation": "Embedding: zero with ConfidenceBasis::Bound when the last region is the whole molecule. Otherwise, for a DMET region or projection embedding in Hartree-Fock with at least two steps, the magnitude of the energy change between the last two regions with ConfidenceBasis::Heuristic and a source string saying it is a measured difference and not a bound (measured on an H6 chain: 3.0e-2 Eh against a true remaining error of 3.5e-2 Eh, an underestimate). For projection embedding in a density functional, for the mean-field solver (whose energy is the reference's for every region) and for a single step, no term is returned and the reason is given as text: total energies of two subsystem sizes there differ by the functional's own error on the atoms moved (0.13 Eh for one carbon atom of methanol), not by a boundary effect. Active space: the MP2 correlation energy of the embedded region outside the window, Heuristic, reported per region and not combined with the embedding term."
+  },
+  "validity": {
+    "domain": [
+      "Closed-shell molecules with dense two-electron integrals and a converged determinant: Hartree-Fock for DMET regions, the low level's own determinant for projection regions. Atom sets that grow strictly, regions within the measuring solver's ceiling, and windows that fit inside every region."
+    ],
+    "limitations": [
+      "A single DMET region's energy is the variational energy of the core determinant times a cluster wavefunction, not the democratically partitioned DMET energy; it converges to the exact energy only as the region approaches the molecule (measured 6.5e-2 and 3.5e-2 Eh above full CI for one and two end atoms of an H6 chain).",
+      "The heuristic embedding term is a measured difference between two sizes and can underestimate or overestimate the remaining error; it is absent for density-functional environments and single steps.",
+      "Every step rebuilds its embedding from scratch; nothing is reused between steps. Regions are dense and returned whole to the caller.",
+      "The solver chosen for measuring is a classical one; the module does not call a quantum estimator. Open-shell references, bath truncation and concentric virtual-space truncation are not available."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED for an open-shell reference and for whatever the embedding or the solver refuses (a region above the solver's ceiling, a subsystem boundary through a localised orbital). INVALID_INPUT for an inconsistent reference, an empty or non-nested sequence, malformed atom sets, a window that does not fit a region (odd electrons, more electrons or orbitals than the region has), a coupled-cluster frozen core and settings out of range. NUMERIC for a basis too close to linear dependence, a cluster that is not a determinant, embedded orbitals that do not separate at the shift cut, and solver failures. SCF_NO_CONV from a region's self-consistent field. MEM_EXCEEDED on admission; CANCELLED propagates without a partial result."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per step: the embedding's cost (see the dmet and projection cards), an O(n^4) Hartree-Fock build per iteration and one O(n^5) transformation for a region of n orbitals, and the measuring solver's cost on the region.",
+    "formal_memory": "Per step, sixty nbf x nbf matrices and three nbf^4 arrays are admitted as an upper bound, rounded up to a mebibyte, and released when the step is built; returned regions are caller-owned and not held against the budget.",
+    "measured": {
+      "not_yet": "No performance benchmark is claimed. The six pipeline tests run in about ten seconds in an unoptimised build."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-embed/tests/pipeline.rs: a DMET region grown along an H6 chain has orthonormal orbitals and the molecule's own integrals, satisfies the energy contract against an independent exact solve of each region, lies between full CI and Hartree-Fock, decreases with the fragment and reaches full CI when fragment plus bath spans the space; the heuristic, absent and bound cases of the embedding term; every DMET region of methanol has the Hartree-Fock energy with the mean-field solver; a window on the whole-molecule region equals a complete active space built by qemicore_corr::active directly, and windows that do not fit are refused; a projection region's CCSD(T) energy reproduces qemicore_embed::projection to 1e-7 Eh and no term is derived in a PBE environment; bitwise identity for 1, 2 and 8 workers; malformed sequences, a frozen core, an open-shell reference, memory admission and cancellation."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set exists for this construction; the checks are exact identities and comparisons with independent native calculations on molecules of at most fourteen orbitals."
+    },
+    "deviations": [
+      "Measured: the projection region without the environment's shifted orbitals differs from the full embedding calculation by 2.5e-9 Eh at a shift of 1e6 Eh."
+    ]
+  },
+  "reference_deviations": [
+    "No reference program defines this pipeline. Its DMET-region energy is deliberately not the DMET energy other codes print: it is the embedded-cluster energy a single quantum region can return."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "A sequence that is not strictly nested is refused, and each step's region comes from the DMET cluster or the projection embedding.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/pipeline.rs",
+          "function": "nested",
+          "literal": "does not enlarge step"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/pipeline.rs",
+          "function": "dmet_problem",
+          "literal": "dmet::cluster("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/pipeline.rs",
+          "function": "projection_problem",
+          "literal": "projection::embed("
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The environment's shifted orbitals are separated at a fixed fraction of the level shift and a region that does not separate is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/pipeline.rs",
+          "function": "projection_problem",
+          "literal": "let cut = SHIFTED_ORBITAL_CUT * level_shift;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/pipeline.rs",
+          "function": "projection_problem",
+          "literal": "the environment's orbitals cannot be told from the subsystem's"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The embedding term is a bound of zero for the whole molecule, absent for a density-functional environment, and otherwise the last energy change labelled heuristic.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/pipeline.rs",
+          "function": "embedding_term",
+          "literal": "ConfidenceBasis::Bound,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/pipeline.rs",
+          "function": "embedding_term",
+          "literal": "low_level: Some(_),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/pipeline.rs",
+          "function": "embedding_term",
+          "literal": "} else if settings.solver == Solver::MeanField {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/pipeline.rs",
+          "function": "embedding_term",
+          "literal": "ConfidenceBasis::Heuristic,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/pipeline.rs",
+          "function": "embedding_term",
+          "literal": "a measured difference, not a bound"
+        }
+      ]
+    },
+    {
+      "field": "conventions.frozen_core",
+      "statement": "A window is cut by the active-space module with the orbitals below it folded into the core energy.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/pipeline.rs",
+          "function": "windowed",
+          "literal": "active::hamiltonian("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/pipeline.rs",
+          "function": "windowed",
+          "literal": "core_energy: problem.core_energy + cut.core_energy,"
+        }
+      ]
+    }
+  ]
+}

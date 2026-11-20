@@ -1,0 +1,154 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Exact interval propagation through a linear combination",
+    "aliases": [
+      "reaction-level error cancellation",
+      "coherent shared-term combination"
+    ],
+    "module_path": "qemicore_uq::propagate::linear",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Each input carries named error sources as signed deviations at the source's two extremes. For y = c0 + sum c_i x_i the signed effects of one identity are summed over inputs with their coefficients, so a shared source cancels or reinforces before anything else happens. Each identity's reach is the range of the resulting piecewise-linear response. Distinct identities are then combined by the caller's recorded Combination through the schema Budget total. The weakest confidence basis of every source is kept, and each source's Euler share of each side of the interval forms the dominant-term report.",
+    "equations": [
+      {
+        "latex": "y=c_0+\\sum_i c_i x_i,\\quad a_k=\\sum_i c_i\\,\\delta^{+}_{ik},\\ b_k=\\sum_i c_i\\,\\delta^{-}_{ik},\\quad [\\,-m_k,\\,p_k\\,]=[\\min(0,a_k,b_k),\\ \\max(0,a_k,b_k)]",
+        "cites": "qemicore_propagation_derivation"
+      },
+      {
+        "latex": "f_k=\\frac{T_-\\,s^-_k+T_+\\,s^+_k}{T_-+T_+},\\qquad s_k=m_k/\\textstyle\\sum_j m_j\\ \\text{(linear)},\\ m_k^2/\\sum_j m_j^2\\ \\text{(quadrature)}",
+        "cites": "qemicore_propagation_derivation"
+      }
+    ],
+    "equation_source": "The treatment of correlated inputs follows the GUM law of propagation specialised to fully correlated and uncorrelated pairs; the signed-extreme source model, its closure under composition and the Euler-share report are derived in Qemicore."
+  },
+  "citations": [
+    {
+      "key": "gum_2008",
+      "reference": "Joint Committee for Guides in Metrology, Evaluation of measurement data - Guide to the expression of uncertainty in measurement, JCGM 100:2008 (GUM 1995 with minor corrections), BIPM, 2008.",
+      "covers": "First-order law of propagation of uncertainty for a function of several inputs, including correlated inputs (clause 5). Qemicore applies it to bounded signed deviations rather than standard uncertainties."
+    },
+    {
+      "key": "qemicore_propagation_derivation",
+      "reference": "Qemicore native derivation, module documentation of crates/qemicore-uq/src/propagate.rs and its submodules, 2026-10-13.",
+      "covers": "Signed per-identity source model, coherent combination of shared sources, composition through the schema Budget total, Euler-share dominant-term report and its inheritance through a monotone map."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_INPUTS",
+      "summary": "Largest number of input quantities in one combination.",
+      "default": "4096",
+      "units": "integer",
+      "allowed_range": "1..=4096 inputs.",
+      "effect": "Bounds the work of one call; a larger combination is refused, never truncated.",
+      "code": {
+        "file": "crates/qemicore-uq/src/propagate.rs",
+        "literal": "pub const MAX_INPUTS: usize = 4096;"
+      }
+    },
+    {
+      "name": "MAX_SOURCES",
+      "summary": "Largest number of distinct error-source identities.",
+      "default": "4096",
+      "units": "integer",
+      "allowed_range": "0..=4096 distinct ids across all inputs.",
+      "effect": "Bounds the ledger of identities; exceeding it is refused as unsupported.",
+      "code": {
+        "file": "crates/qemicore-uq/src/propagate.rs",
+        "literal": "pub const MAX_SOURCES: usize = 4096;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Every quantity and its deviations share one unit chosen by the caller: Hartree for an energy, as the error-term schema states.",
+    "signs": "A source carries two signed deviations, at its upper and at its lower extreme; intervals are reported as non-negative minus and plus magnitudes about the value.",
+    "orbital_phase_and_ordering": "No orbitals. Sources keep order of first appearance; the dominant-term report is sorted by fraction, largest first, ties in declaration order.",
+    "normalization": "Side shares sum to one on each side of nonzero width; fractions sum to one whenever the interval has nonzero width and the budget is complete.",
+    "frozen_core": "Not applicable: no electronic structure is evaluated here."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Propagation creates no error term of its own: it carries the caller's typed terms to another quantity and reports which of them dominates.",
+    "estimation": "No term is estimated. The interval is exact for the stated source model: full coherence within one identity, and the recorded Combination across identities."
+  },
+  "validity": {
+    "domain": [
+      "Finite values, coefficients and deviations; identities unique within one quantity and naming one TermKind across quantities; at most 4096 inputs and 4096 identities."
+    ],
+    "limitations": [
+      "Sharing is declared by the caller through the id; nothing infers whether two species really share an error, and a wrongly shared id produces a wrongly small interval.",
+      "Within one identity only full coherence is expressible; partial correlation between two sources is not modelled and must be bracketed by the caller (shared id versus distinct ids).",
+      "An incomplete budget yields a NaN interval and no dominant term, as the schema Budget does."
+    ],
+    "failure_modes": [
+      "Empty input, non-finite numbers, duplicate ids on one quantity, one id with two kinds, size ceilings, overflow and cancellation return errors; no partial result is returned."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(total number of sources x log(identities)) for the ledger plus O(identities log identities) for the sorted report.",
+    "formal_memory": "O(identities); a few kilobytes at the ceiling, not admitted against the memory budget.",
+    "measured": {
+      "not_yet": "No production timing is claimed; inputs are a handful of species and terms."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-uq/src/propagate/linear.rs unit tests: shared-source cancellation and reinforcement, sign exchange of an asymmetric term, orientation kept across chaining, refusals and cancellation.",
+      "crates/qemicore-uq/tests/propagate_exact.rs: closed-form intervals under each Combination, thermodynamic-cycle closure with exact cancellation, fractions summing to one, basis inheritance and bitwise determinism.",
+      "crates/qemicore-uq/tests/propagate_coverage.rs: seeded Monte-Carlo coverage of the linear and quadrature intervals for independent terms."
+    ],
+    "benchmark_sets": {
+      "not_yet": "Propagation is arithmetic on supplied terms; no chemical benchmark set applies to it."
+    },
+    "deviations": {
+      "not_yet": "No measured coverage on real chemical error terms; coverage is tested on synthetic independent terms only."
+    }
+  },
+  "reference_deviations": [
+    "PySCF, ORCA and Gaussian report no propagated interval on a derived answer; there is no reference behaviour to deviate from."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Distinct sources are combined by the schema Budget total, not by a second rule.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-uq/src/propagate.rs",
+          "function": "compose",
+          "literal": ".total()"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Cancellation is checked on entry and for every input.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-uq/src/propagate/linear.rs",
+          "function": "run",
+          "literal": "ctx.check_cancelled()?"
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "One identity must name one kind of approximation across inputs.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-uq/src/propagate.rs",
+          "function": "add",
+          "literal": "held.kind != source.kind"
+        }
+      ]
+    }
+  ]
+}

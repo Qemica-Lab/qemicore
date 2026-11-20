@@ -1,0 +1,595 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "EOM-EE-CCSD excited states",
+    "aliases": [
+      "EOM-CCSD",
+      "EOM-EE-CCSD",
+      "equation-of-motion coupled cluster singles and doubles",
+      "EOMEE-CCSD"
+    ],
+    "module_path": "qemicore_corr::cc::eom",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Equation-of-motion coupled cluster for excitation energies on a closed-shell CCSD ground state: singlet and triplet right eigenvectors R = r0 + R1 + R2 of the similarity-transformed Hamiltonian Hbar = exp(-T) H exp(T) in the space of the reference and its single and double excitations, and, when dipole integrals are supplied, left eigenvectors and the ground-state Lambda vector for the singlets' oscillator strengths. The reference is prepared exactly as for CCSD (Fock matrix rebuilt, orbitals checked), the supplied amplitudes are verified twice — their correlation energy is recomputed and the residual of the amplitude equations is re-evaluated — and refused if either fails. The product Hbar R is evaluated over spin orbitals (2o occupied, 2v virtual, dense antisymmetrised arrays) as the Jacobian of the amplitude equations: the singles amplitudes are folded into the integrals (a T1-transformed two-body Hamiltonian with non-symmetric integrals), the doubles-only amplitude equations Omega of a general two-body operator are implemented once, and a product is their directional derivative — along R2 the linearisation in T2, along R1 the same equations evaluated with the operator [H~, R1], whose integrals are H~'s with one index transformed by R1. The left product is the term-by-term transpose. Each spin is solved separately in a spin-adapted parametrisation over spatial orbitals (singlets: r_i^a and r_ij^ab = r_ji^ba; triplets, M_S = 0: r_i^a, an opposite-spin block antisymmetric under exchange of the pairs and an independent same-spin block), which is expanded to a spin-orbital vector for each product and read back. The lowest roots are found by a non-symmetric Davidson iteration: guess vectors from configuration interaction singles computed in the module, completed by unit doubles in order of orbital-energy difference when more guesses than singles are wanted; a diagonal preconditioner of Fock-diagonal differences (eps_a - eps_i, eps_a + eps_b - eps_i - eps_j) standing in for the diagonal of Hbar; the small projected matrix diagonalised by a real Schur decomposition (Householder-Hessenberg plus Francis double-shift QR with EISPACK hqr exceptional shifts every tenth stalled sweep, written in the module; a block that has not deflated after 120 sweeps is deflated at its smallest subdiagonal element if that is at most STALLED_DEFLATION (1e-9) of its diagonal neighbours, which is what a degenerate level of a symmetric molecule, known to the products' rounding, needs); convergence on the residual norm together with the eigenvalue change; collapse onto the current approximations when the subspace is full. The roots returned are the lowest of the subspace built, with no overlap-based root following. A complex-conjugate pair among the requested roots that persists to convergence is an error. Lambda is solved by a subspace linear solver with the same preconditioner, restarted from its current solution when its subspace reaches the Davidson limit, and the left eigenvectors by the same Davidson iteration on the transposed product, started from the right eigenvectors and then biorthonormalised against them. The ground-state residual, the integral transformation and the dense contractions of the transformed Hamiltonian run on the tensor crate's blocked kernel (2026-11); the zero-skipping contraction keeps its own loop.",
+    "equations": [
+      {
+        "latex": "\\bar H R_n = E_n R_n,\\quad \\bar H = e^{-T} H e^{T},\\quad R_n = r_0 + R_1 + R_2,\\quad \\omega_n = E_n - E_{\\mathrm{CCSD}}",
+        "cites": "stanton1993"
+      },
+      {
+        "latex": "\\langle\\mu|[\\bar H, R]|\\Phi\\rangle = \\omega\\, r_\\mu,\\qquad r_0 = \\langle\\Phi|[\\bar H, R]|\\Phi\\rangle / \\omega",
+        "cites": "stanton1993"
+      },
+      {
+        "latex": "\\langle\\mu|[\\bar H, \\tau_\\nu]|\\Phi\\rangle = \\partial\\Omega_\\mu/\\partial t_\\nu,\\qquad \\Omega_\\mu(T) = \\langle\\mu|e^{-T} H e^{T}|\\Phi\\rangle",
+        "cites": "koch1990"
+      },
+      {
+        "latex": "\\Omega_{ij}^{ab} = \\langle ab\\|ij\\rangle + P(ab) f_{be} t_{ij}^{ae} - P(ij) f_{mj} t_{im}^{ab} + \\tfrac12\\langle mn\\|ij\\rangle t_{mn}^{ab} + \\tfrac12\\langle ab\\|ef\\rangle t_{ij}^{ef} + P(ij)P(ab)\\langle mb\\|ej\\rangle t_{im}^{ae} + \\langle mn\\|ef\\rangle\\left[\\tfrac14 t_{mn}^{ab} t_{ij}^{ef} + \\tfrac12 P(ij)P(ab) t_{im}^{ae} t_{jn}^{bf} - \\tfrac12 P(ab) t_{ij}^{ae} t_{mn}^{bf} - \\tfrac12 P(ij) t_{im}^{ab} t_{jn}^{ef}\\right]",
+        "cites": "koch1990"
+      },
+      {
+        "latex": "f_n = \\tfrac23\\,\\omega_n \\sum_k \\langle\\Phi|(1+\\Lambda)\\,\\bar\\mu_k R_n|\\Phi\\rangle\\,\\langle\\Phi|L_n \\bar\\mu_k|\\Phi\\rangle,\\qquad \\langle L_m|R_n\\rangle = \\delta_{mn},\\quad \\Lambda \\bar H = -\\eta",
+        "cites": "stanton1993"
+      }
+    ],
+    "equation_source": "The model — Hbar diagonalised in the singles and doubles, r0 from the reference row, left eigenvectors and Lambda for transition properties, the oscillator strength as the product of the two one-sided moments — is Stanton and Bartlett (1993). The working equations are not transcribed from that paper's table of Hbar elements. They were derived for this implementation from two statements: that exp(-T1) H exp(T1) is a two-body Hamiltonian with transformed integrals, and that the matrix of Hbar in the excited space is the Jacobian of the amplitude equations (the coupled-cluster response matrix of Koch and Jorgensen, 1990). What is coded is the doubles-only amplitude equation of a general two-body operator with non-symmetric antisymmetrised integrals (the fourth equation above, with the singles equation Omega_i^a = f_ai + f_me t_im^ae - 1/2 <ma||ef> t_im^ef - 1/2 <mn||ie> t_mn^ae), its linearisation, and the commutator [H~, R1] as an integral transformation. None of it is taken on the derivation: the energy, the amplitude residual, the right product, the left product and the transformed property operator are each compared in unit tests, to 1e-11 or better, with the operator definition evaluated in the full determinant space of a random Hamiltonian with random amplitudes, and the assembled method with exact results in the integration tests."
+  },
+  "citations": [
+    {
+      "key": "stanton1993",
+      "reference": "J. F. Stanton and R. J. Bartlett, \"The equation of motion coupled-cluster method. A systematic biorthogonal approach to molecular excitation energies, transition probabilities, and excited state properties\", J. Chem. Phys. 98, 7029 (1993).",
+      "covers": "The EOM-CCSD model: right and left eigenvectors of the transformed Hamiltonian, r0, the Lambda-based transition moments and the oscillator strength."
+    },
+    {
+      "key": "koch1990",
+      "reference": "H. Koch and P. Jorgensen, \"Coupled cluster response functions\", J. Chem. Phys. 93, 3333 (1990).",
+      "covers": "The coupled-cluster Jacobian — the derivative of the amplitude equations with respect to the amplitudes — as the matrix whose eigenvalues are the excitation energies; the identity the products here are built on."
+    },
+    {
+      "key": "davidson1975",
+      "reference": "E. R. Davidson, \"The iterative calculation of a few of the lowest eigenvalues and corresponding eigenvectors of large real-symmetric matrices\", J. Comput. Phys. 17, 87 (1975).",
+      "covers": "The subspace iteration and its diagonal preconditioner."
+    },
+    {
+      "key": "hirao1982",
+      "reference": "K. Hirao and H. Nakatsuji, \"A generalization of the Davidson's method to large nonsymmetric eigenvalue problems\", J. Comput. Phys. 45, 246 (1982).",
+      "covers": "The extension of Davidson's method to a non-symmetric matrix, as used for both the right and the left eigenvectors."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "singlets",
+      "summary": "Singlet excited states computed, lowest first.",
+      "default": "3",
+      "units": "states",
+      "allowed_range": "0 to the number of singlets that singles and doubles span, o v + o v (o v + 1)/2; not both root counts zero",
+      "effect": "More roots enlarge the guess space and the subspace and find states the lowest few miss; a state of a symmetry no guess vector has is only found by asking for enough roots that a guess of that symmetry is included.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom.rs",
+        "literal": "singlets: 3,"
+      }
+    },
+    {
+      "name": "triplets",
+      "summary": "Triplet excited states computed (M_S = 0 component), lowest first.",
+      "default": "0",
+      "units": "states",
+      "allowed_range": "0 to the number of triplets that singles and doubles span",
+      "effect": "As for singlets. Triplets carry no oscillator strength here.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom.rs",
+        "literal": "triplets: 0,"
+      }
+    },
+    {
+      "name": "residual_tolerance",
+      "summary": "Largest Euclidean norm of the eigenvector residual Hbar R - omega R at convergence, in the sector's coordinates with the vector at unit length; also the convergence threshold of Lambda and of the left eigenvectors.",
+      "default": "1e-6",
+      "units": "Hartree",
+      "allowed_range": "positive finite",
+      "effect": "Bounds the error of the eigenvector; the eigenvalue error is smaller, at worst of the same order since Hbar is not symmetric. A complex pair whose imaginary part is below this value is treated as two degenerate real roots.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom.rs",
+        "literal": "residual_tolerance: 1e-6,"
+      }
+    },
+    {
+      "name": "energy_tolerance",
+      "summary": "Largest change of an excitation energy between successive Davidson iterations at convergence.",
+      "default": "1e-8",
+      "units": "Hartree",
+      "allowed_range": "positive finite",
+      "effect": "Must hold together with the residual criterion; guards against declaring convergence on a residual that happens to be small while the root is still moving.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom.rs",
+        "literal": "energy_tolerance: 1e-8,"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Davidson expansions allowed per spin, and per left-hand problem and Lambda solve.",
+      "default": "100",
+      "units": "iterations",
+      "allowed_range": "at least 1",
+      "effect": "Exceeding it is an error carrying the iteration history; no unconverged excitation energy is returned.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom.rs",
+        "literal": "max_iterations: 100,"
+      }
+    },
+    {
+      "name": "guess_vectors",
+      "summary": "Guess vectors per spin; None means max(2n, n + 4) for n roots, never more than the sector holds.",
+      "default": "None",
+      "units": "vectors",
+      "allowed_range": "at least the number of roots",
+      "effect": "CIS eigenvectors first, then unit doubles by orbital-energy difference. More guesses cost one product each and make it less likely that a low-lying state is missed; the converged lowest root does not depend on the choice (tested).",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom.rs",
+        "literal": "guess_vectors: None,"
+      }
+    },
+    {
+      "name": "max_subspace",
+      "summary": "Subspace size at which the Davidson basis is collapsed onto the current approximations; None means the guess vectors plus four per root.",
+      "default": "None",
+      "units": "vectors",
+      "allowed_range": "at least the guess vectors and 2n + 2, at most MAX_SUBSPACE",
+      "effect": "A memory and cost setting: a smaller subspace collapses more often and needs more products; the converged roots do not depend on it (tested). It is also the length at which the Lambda solver restarts.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom.rs",
+        "literal": "max_subspace: None,"
+      }
+    },
+    {
+      "name": "MAX_CORRELATED_ORBITALS",
+      "summary": "Ceiling on correlated spatial orbitals (active occupied plus virtual); fixed, not an accuracy control.",
+      "default": "64",
+      "units": "spatial orbitals",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "Larger problems are refused by name before any array is examined. Half the CCSD ceiling because everything is stored dense over spin orbitals; lifting it needs the spin-adapted equations and factorised integrals, not a larger constant.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom.rs",
+        "literal": "pub const MAX_CORRELATED_ORBITALS: usize = 64;"
+      }
+    },
+    {
+      "name": "MAX_SUBSPACE",
+      "summary": "Ceiling on the Davidson subspace per spin.",
+      "default": "1024",
+      "units": "vectors",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "The projected matrix is dense and its real Schur form is recomputed every iteration; a request that needs a larger subspace is refused.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom.rs",
+        "literal": "pub const MAX_SUBSPACE: usize = 1024;"
+      }
+    },
+    {
+      "name": "AMPLITUDE_RESIDUAL_TOLERANCE",
+      "summary": "Largest norm of the CCSD amplitude-equation residual, re-evaluated from the supplied amplitudes, for which excited states are built on them.",
+      "default": "1e-6",
+      "units": "Hartree",
+      "allowed_range": "fixed",
+      "effect": "Amplitudes converged more loosely are refused: excitation energies inherit the amplitudes' error to first order.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom.rs",
+        "literal": "pub const AMPLITUDE_RESIDUAL_TOLERANCE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "AMPLITUDE_CONSISTENCY",
+      "summary": "Largest difference between the CCSD correlation energy recomputed from the supplied amplitudes and the one recorded with them (shared with the triples correction).",
+      "default": "1e-10",
+      "units": "Hartree",
+      "allowed_range": "fixed",
+      "effect": "Amplitudes from another molecule, basis or frozen-core setting are refused before anything is built on them.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/triples.rs",
+        "literal": "pub const AMPLITUDE_CONSISTENCY: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "SINGLES_WEIGHT_THRESHOLD",
+      "summary": "Singles weight ||R1||^2 / (||R1||^2 + ||R2||^2) below which a state is reported as having double-excitation character.",
+      "default": "0.85",
+      "units": "dimensionless",
+      "allowed_range": "fixed rule of thumb",
+      "effect": "Does not change any number computed; decides what ExcitedState::double_excitation_character returns and which heuristic method error the state's budget carries.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom.rs",
+        "literal": "pub const SINGLES_WEIGHT_THRESHOLD: f64 = 0.85;"
+      }
+    },
+    {
+      "name": "METHOD_ERROR_EV",
+      "summary": "Method error budgeted for a state dominated by single excitations.",
+      "default": "0.3",
+      "units": "electron-volts",
+      "allowed_range": "fixed heuristic",
+      "effect": "Sets the width of an uncalibrated interval only.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom.rs",
+        "literal": "pub const METHOD_ERROR_EV: f64 = 0.3;"
+      }
+    },
+    {
+      "name": "DOUBLE_EXCITATION_ERROR_EV",
+      "summary": "Method error budgeted for a state below the singles-weight threshold.",
+      "default": "1.0",
+      "units": "electron-volts",
+      "allowed_range": "fixed heuristic",
+      "effect": "A floor rather than an estimate: for such states nothing computed here bounds the model's error.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom.rs",
+        "literal": "pub const DOUBLE_EXCITATION_ERROR_EV: f64 = 1.0;"
+      }
+    },
+    {
+      "name": "LEFT_RIGHT_FACTOR",
+      "summary": "Largest difference between a left eigenvalue and the right eigenvalue it is paired with, as a multiple of residual_tolerance.",
+      "default": "100.0",
+      "units": "multiples of residual_tolerance",
+      "allowed_range": "fixed",
+      "effect": "A larger difference means the left-hand iteration found another state; the run then fails instead of reporting a transition moment built from an unrelated pair.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom.rs",
+        "literal": "pub const LEFT_RIGHT_FACTOR: f64 = 100.0;"
+      }
+    },
+    {
+      "name": "LARGEST_AMPLITUDES",
+      "summary": "How many of the largest singles and doubles amplitudes each state lists.",
+      "default": "5",
+      "units": "amplitudes",
+      "allowed_range": "fixed",
+      "effect": "Reporting only; the whole eigenvector is returned as well.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom.rs",
+        "literal": "pub const LARGEST_AMPLITUDES: usize = 5;"
+      }
+    },
+    {
+      "name": "DENOMINATOR_FLOOR",
+      "summary": "Smallest magnitude of a Davidson preconditioner denominator omega - D.",
+      "default": "1e-4",
+      "units": "Hartree",
+      "allowed_range": "fixed",
+      "effect": "A smaller denominator is replaced by this value with its sign, so a root that coincides with an orbital-energy difference does not produce an unbounded correction. Affects convergence speed only.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom/davidson.rs",
+        "literal": "const DENOMINATOR_FLOOR: f64 = 1e-4;"
+      }
+    },
+    {
+      "name": "DEPENDENCE",
+      "summary": "Norm a unit correction vector must keep after projection out of the subspace to be added to it.",
+      "default": "1e-6",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Corrections below it are linearly dependent on the subspace and are dropped; if every correction is dropped while a residual is above tolerance the run fails as stalled.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom/davidson.rs",
+        "literal": "const DEPENDENCE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "SPARSE_BELOW",
+      "summary": "Fraction of non-zero elements below which the second operand of a contraction is indexed by its non-zeros.",
+      "default": "0.6",
+      "units": "fraction",
+      "allowed_range": "fixed",
+      "effect": "Performance only: the sum is the same either way, and zeros of the first operand are always skipped.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom/sparse.rs",
+        "literal": "const SPARSE_BELOW: f64 = 0.6;"
+      }
+    },
+    {
+      "name": "STALLED_DEFLATION",
+      "summary": "Looser deflation test of the projected-matrix solver, applied only once 120 QR sweeps have not met the strict one: a subdiagonal element at most this fraction of its two diagonal neighbours is set to zero.",
+      "default": "1e-9",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Lets a cluster of eigenvalues that coincide to rounding (a degenerate level of a symmetric molecule) deflate; moves the eigenvalues of a well-conditioned block by at most the element's size. A block the strict test deflates never reaches it, so no result that converged before it was added changes.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom/schur.rs",
+        "literal": "const STALLED_DEFLATION: f64 = 1e-9;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units. Excitation energies in Hartree and, converted with HARTREE_PER_EV, in electron-volts; total energies are electronic (reference plus CCSD correlation plus omega) without nuclear repulsion. Transition moments in atomic units for the electronic dipole operator -r, from position integrals <mu|r_k|nu> supplied in the atomic-orbital basis about any origin (the transition moments do not depend on it). Oscillator strengths are dimensionless, length gauge.",
+    "signs": "Excitation energies are positive for a reference that is the ground state. Antisymmetrised integrals <pq||rs> = <pq|rs> - <pq|sr> with the first two indices the creators; after the singles are folded in they are not symmetric between bra and ket. The two transition moments of a state, <Phi|(1+Lambda) mu-bar R|Phi> and <Phi|L mu-bar|Phi>, are not complex conjugates and need not have the same sign; only their product enters the oscillator strength, which can be slightly negative for a very weak transition.",
+    "orbital_phase_and_ordering": "Orbitals as in cc::Reference: occupied columns first. Any closed-shell determinant is accepted — canonical or not, Hartree-Fock or not — because every Fock term is kept; excitation energies and oscillator strengths are invariant to rotations among the occupied or among the virtual orbitals (tested), while the listed amplitudes are in the orbitals supplied. Spin orbitals are ordered with the alpha and beta copy of each spatial orbital adjacent. Orbital labels on the reported amplitudes are columns of the coefficient matrix.",
+    "normalization": "Each right eigenvector is returned in the sector's coordinates over spatial orbitals — singles [i*v+a] for i-alpha to a-alpha, opposite-spin doubles [((i*o+j)*v+a)*v+b] for i-alpha j-beta to a-alpha b-beta, and for triplets the same-spin doubles i-alpha j-alpha to a-alpha b-alpha — normalised so that the squared norm over distinct spin-orbital excitations, ||R1||^2 + ||R2||^2, is one; r0 is reported separately and is not part of the norm. The sign makes the largest singles amplitude positive. The singles weight is ||R1||^2 in that normalisation. Left eigenvectors are scaled so that <L_m|R_n> = delta_mn and are not returned. Within a degenerate level the individual states, and the split of the level's oscillator strength among them, are arbitrary; the level's total is not.",
+    "frozen_core": "Taken from the CCSD result, not set separately: the same occupied orbitals are frozen in both, they stay in the reference determinant and its Fock matrix, and no excitation leaves them. A CCSD result with every occupied orbital frozen is refused: there is nothing to excite."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method",
+      "numeric"
+    ],
+    "estimation": "Each state carries its own budget for its excitation energy. Method: exactly zero for two correlated electrons, where the model is full configuration interaction; otherwise a symmetric interval with ConfidenceBasis::Heuristic of METHOD_ERROR_EV (0.3 eV) for a state whose singles weight is at least SINGLES_WEIGHT_THRESHOLD, and of DOUBLE_EXCITATION_ERROR_EV (1.0 eV) for a state below it. Both are uncalibrated and neither is a bound; the second is a floor, since nothing computed here limits the error of a state of double-excitation character. Numeric: the larger of the eigenvector's residual norm and the numeric term of the CCSD result, heuristic. No term is emitted for the oscillator strength. Basis-set incompleteness — large for excited states, and qualitative for Rydberg states in a basis without diffuse functions — belongs to the basis layer and is not emitted here."
+  },
+  "validity": {
+    "domain": [
+      "Closed-shell restricted references with converged CCSD amplitudes from ccsd::run on the same reference and frozen-core count, up to 64 correlated spatial orbitals; singlet and triplet excited states dominated by single excitations; dipole oscillator strengths of the singlets."
+    ],
+    "limitations": [
+      "Closed shell only; no UHF- or ROHF-based EOM-CCSD, no spin-flip variant.",
+      "Excitation energies (EOM-EE) only: no ionised or electron-attached states (EOM-IP, EOM-EA), although they are the simpler problems.",
+      "States of double-excitation character are described poorly — the model has no triples — and are flagged through the singles weight, not corrected. No EOM-CCSD(T)-type or CC3 correction.",
+      "Dense and over spin orbitals without using the spin structure of a closed shell: the storage is up to sixteen times and the arithmetic up to sixty-four times that of a spin-adapted implementation (zeros are skipped in the contractions, which recovers part of it). No density fitting, no integral-direct particle ladder, no out-of-core path here; singlet excitation energies from three-index factors in the closed-shell coordinates, without this ceiling, are cc::eom::factorized.",
+      "The roots are the lowest of the subspace the iteration built. There is no overlap-based root following, no targeting of an energy window or of a symmetry, and no point-group symmetry: a state that no guess vector and no correction overlaps is not found.",
+      "Oscillator strengths are EOM-CC, not coupled-cluster linear response: they are not strictly size-intensive, and no response term restoring that is evaluated. Length gauge only. Triplets get none (spin-forbidden without spin-orbit coupling, which is not here).",
+      "No excited-state gradients, no excited-state densities or dipole moments, no natural transition orbitals.",
+      "A complex-conjugate pair of eigenvalues among the requested roots — possible because the transformed Hamiltonian is not Hermitian, typically near a same-symmetry intersection — is reported as an error, not resolved.",
+      "Rust API only at the time of writing: not reachable from a JobSpec method string."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED for an open-shell reference, more than 64 correlated orbitals, or a Davidson subspace above 1024. INVALID_INPUT for settings out of range, more roots of a spin than singles and doubles span, a reference with every occupied orbital frozen, amplitudes of the wrong shape or with non-finite values, amplitudes whose recomputed CCSD energy differs from the recorded one or whose amplitude-equation residual exceeds AMPLITUDE_RESIDUAL_TOLERANCE, dipole matrices that are not finite, symmetric and of the basis dimension, and everything ccsd::run refuses about the reference. MEM_EXCEEDED when workspace_bytes does not fit. NUMERIC, with the whole iteration history in the message, for roots that do not converge in max_iterations, an iteration that stalls on linearly dependent corrections, a converged complex pair among the roots, a Lambda solve that does not converge, a left eigenvalue that does not match its right partner, and left and right eigenvectors that cannot be biorthonormalised (a root count that cuts through a degenerate level). CANCELLED propagates without a partial result."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per product with the transformed Hamiltonian: O(O^2 V^4) for the particle ladder and O(O^3 V^3) for the ring terms, with O = 2o and V = 2v spin orbitals — the o^2 v^4 scaling of spin-adapted EOM-CCSD with a prefactor up to 64 times larger, reduced by skipping the spin-forbidden zeros. One product per unconverged root per Davidson iteration; a left product costs the same. Once: O(N^5) for the integral transformation and for folding the singles into the integrals, O((o v)^3) for the CIS guess. Per iteration: O(m^3) for the Schur form of the m-dimensional projected matrix.",
+    "formal_memory": "O(V^4): the (o+v)^4 spatial integrals; the spin-orbital blocks O^4 + 2 O^3 V + 3 O^2 V^2 + 2 O V^3 + V^4 doubles and, for left products, an index of the particle block's non-zeros of up to the same size; amplitudes, intermediates and one product's temporaries of order O^2 V^2 and O V^3; and five vectors of ov + 2 o^2 v^2 doubles per subspace vector. workspace_bytes returns that figure rounded up to a mebibyte and it is reserved before the reference is prepared.",
+    "measured": {
+      "not_yet": "No scaling exponent has been measured. The only timings on record are incidental: water in cc-pVDZ (o=5, v=19), all-electron, one singlet and one triplet with oscillator strength, took 1.5 s in an optimised build before the zero-skipping contraction was introduced, and about a third of a second per product in the unoptimised test profile after it."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/src/cc/eom/hbar/tests.rs (unit): the coupled-cluster energy, the amplitude-equation residual, the right product (R1 alone, R2 alone, both; spin-flipping components included), and a transformed one-electron property operator and its products, each against exp(-T) O exp(T) built as a dense matrix over every determinant of a random Hamiltonian with random amplitudes; the left product against the right one through l.(Hr) = (lH).r.",
+      "crates/qemicore-corr/tests/eom_exact.rs: for H2, HeH+ and He in STO-3G, 6-31G and cc-pVDZ (He/STO-3G has no virtual orbital and is skipped), every singlet and every triplet excitation energy against full CI from a dense diagonalisation of the determinant Hamiltonian classified by <S^2>, the triplets also against the M_S = +1 and -1 sectors, and every singlet oscillator strength against |<Psi0|r|Psin>|^2 from the full CI vectors; the same from a reference determinant that is not Hartree-Fock; two different H2 molecules 100 bohr apart reproducing each molecule's full CI excitation energies and oscillator strengths at four electrons; for H4, LiH, H2O (all-electron and frozen-core) and BeH2 in STO-3G, and for LiH with orbitals that are neither canonical nor Hartree-Fock, the eigenvalue equation Hbar R = (E + omega) R evaluated element by element with Hbar applied by its definition in the determinant space; oscillator strengths for H4 and H2O against Lambda, left eigenvectors and transition moments recomputed by dense linear algebra on that same definition.",
+      "crates/qemicore-corr/tests/eom_physics.rs: water/STO-3G against full CI excitation energies and oscillator strengths (441 determinants); water/6-31G frozen-core singlets below CIS computed in the test, lowest triplet below lowest singlet; the two PySCF regression values for water/cc-pVDZ; excitation energies unchanged by an H2 molecule 100 bohr away; invariance of energies, r0 and oscillator strengths to occupied-occupied and virtual-virtual rotations; the lowest roots identical from five different guess and subspace sizes.",
+      "crates/qemicore-corr/tests/eom_contract.rs: open-shell reference refused; unconverged, altered, misshapen, non-finite and foreign amplitudes refused; more roots than the space holds and an all-frozen reference refused; the size ceiling decided before any array is read; malformed dipole matrices refused; memory admitted at exactly workspace_bytes and refused one byte below; cancellation before and during the iteration; non-convergence returned with every iteration in the message; the recorded history, orbital labels, phase convention, normalisation and budget; bitwise identity of energies, eigenvectors and oscillator strengths on 1, 2 and 8 threads.",
+      "crates/qemicore-corr/src/cc/eom/davidson.rs, schur.rs, sector.rs, sparse.rs (unit): the Davidson iteration against the dense solver, through a collapse, on the whole space, with a complex pair, without convergence and under cancellation; the linear solver; invariant subspaces of unstructured, degenerate symmetric, companion and rotation matrices, and degenerate levels known only to rounding (which the strict deflation test alone never deflates); the spin sectors' expansion, antisymmetry, spin-exchange parity, dimension and norms; the zero-skipping contraction against the dense one.",
+      "crates/qemicore-corr/tests/eom_factorized.rs: methane/STO-3G, whose lowest singlets are a triply degenerate level that the projected-matrix solver could not deflate before the stalled-block test was added, converges to one level in this module and in the factorised one.",
+      "crates/qemicore-corr/src/cc/former.rs (unit): two singlets and a triplet of water/6-31G (frozen core) on the former kernels and on the blocked product - the same Davidson iteration counts, excitation energies within 1e-11 Eh (measured 4e-16 to 8e-16)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set has been run: neither Thiel's set nor the QUEST excitation energies has been reproduced, and no statistical accuracy claim is made. The heuristic method error is not derived from any."
+    },
+    "deviations": [
+      "Two-electron full CI (H2, HeH+, He; STO-3G, 6-31G, cc-pVDZ): every excitation energy within 2e-13 Eh, every oscillator strength within 4e-11.",
+      "Definition of the transformed Hamiltonian (H4, LiH, H2O, BeH2 in STO-3G; four to ten electrons, two to five occupied orbitals): largest element of Hbar R - (E + omega) R over reference, singles and doubles 4e-11 at eigenvector residuals of 1e-10; oscillator strengths within 1e-11 of the definition.",
+      "PySCF regression values for water/cc-pVDZ, all-electron, lowest triplet 0.2757159395886167 Eh and lowest singlet 0.3005716731825082 Eh, asserted there to five places (pyscf/cc/test/test_eom_rccsd.py, test_eomee_ccsd_triplet and test_eomee_ccsd_singlet): tightly converged this implementation gives 0.2757159469 and 0.3005716601, differences of 7e-9 and 1.3e-8. Both numbers were first entered from memory and were read in that file on 2026-10-14, where they stand digit for digit.",
+      "Water/STO-3G against full CI, a statement about the model and not the implementation: the four lowest singlets differ by -1.1e-3, +4.4e-4, +2.6e-3 and +5.3e-3 Eh, the four lowest triplets by at most 1.8e-3 Eh, oscillator strengths by at most 5e-3."
+    ]
+  },
+  "reference_deviations": [
+    "The amplitudes are verified against the reference — energy and amplitude-equation residual — before use, and refused when they fail; other codes take the ground-state amplitudes on trust.",
+    "The working equations are the Jacobian of T1-transformed doubles-only amplitude equations evaluated over spin orbitals, not the precomputed spin-adapted Hbar intermediates of PySCF, psi4 or CFOUR. The eigenvalues are the same; the cost per product is higher.",
+    "Singlets and triplets are solved in separate spin-adapted sectors and labelled by construction; a generalised spin-orbital solver such as PySCF's eeccsd returns all multiplicities together, with each triplet three times.",
+    "A complex pair of eigenvalues among the requested roots is an error naming the pair; several codes keep the real part.",
+    "The lowest roots of the subspace are returned without root following; psi4 and Q-Chem follow roots by overlap with the guess and can target states by symmetry.",
+    "Oscillator strengths are EOM-CC with the full ground-state Lambda and separately converged, biorthonormalised left eigenvectors. Codes that report coupled-cluster linear-response strengths (Dalton, psi4's cclambda/ccresponse path) differ from these by a term that restores size-intensivity.",
+    "No frozen core by default, following the CCSD calculation; ORCA freezes the core by default."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The supplied amplitudes are verified by recomputing their correlation energy and by re-evaluating the residual of the amplitude equations, and refused above the tolerance.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom.rs",
+          "function": "prepare",
+          "literal": "system::correlation_energy(&sys, &ccsd.t1, &ccsd.t2)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom.rs",
+          "function": "prepare",
+          "literal": "hbar.ground_residual(ctx)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom.rs",
+          "function": "prepare",
+          "literal": "amplitude_residual > AMPLITUDE_RESIDUAL_TOLERANCE"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A product is the commutator with R1 as a transformed operator, plus the amplitude equations linearised along R2, including both orderings of the bilinear term.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom/hbar.rs",
+          "function": "product",
+          "literal": "let derived = op.commutator(ctx, r1, o, v)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom/hbar.rs",
+          "function": "product",
+          "literal": "quadratic(ctx, t2, &fold(ctx, oovv, r2, o, v)?, o, v)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom/hbar.rs",
+          "function": "product",
+          "literal": "quadratic(ctx, r2, folded, o, v)?"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A complex pair is an error once its plane has converged or the subspace is the whole space; below the residual tolerance a pair counts as two real roots.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom/davidson.rs",
+          "function": "complex_pair",
+          "literal": "t.imaginary > 0.0 && (whole || t.residual_norm <= settings.residual_tolerance)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom/davidson.rs",
+          "function": "targets",
+          "literal": "let complex = pair && eigen.im > real_below;"
+        }
+      ]
+    },
+    {
+      "field": "parameters.MAX_CORRELATED_ORBITALS",
+      "statement": "The size ceiling is decided from the orbital counts before the reference's arrays are examined.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom.rs",
+          "function": "admitted",
+          "literal": "correlated > MAX_CORRELATED_ORBITALS"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom.rs",
+          "function": "admitted",
+          "literal": "let shape = system::shape(reference, Some(ccsd.frozen_core))?;"
+        }
+      ]
+    },
+    {
+      "field": "parameters.singlets",
+      "statement": "More roots of a spin than singles and doubles span are refused, and the default guess and subspace sizes follow from the root count.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom.rs",
+          "function": "plan",
+          "literal": "if roots > dimension {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom.rs",
+          "function": "plan",
+          "literal": "None => (2 * roots).max(roots + 4),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom.rs",
+          "function": "plan",
+          "literal": "None => (guesses + 4 * roots).max(2 * roots + 2),"
+        }
+      ]
+    },
+    {
+      "field": "conventions.frozen_core",
+      "statement": "The frozen-core count is read from the CCSD result.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom.rs",
+          "function": "admitted",
+          "literal": "system::shape(reference, Some(ccsd.frozen_core))?"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The stated workspace is reserved before the reference is prepared.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom.rs",
+          "function": "run",
+          "literal": "let _workspace = Reservation::new(&ctx, workspace_bytes(o, v, settings)?)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom.rs",
+          "function": "run",
+          "literal": "let ground = Ground::prepare(&ctx, reference, ccsd, shape, &plans)?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Transition properties are computed only for singlets and only when dipole integrals are supplied, and a left eigenvalue that does not match its right partner fails the run.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom.rs",
+          "function": "run",
+          "literal": "(Some(dipole), Spin::Singlet) => {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom.rs",
+          "function": "solve_left",
+          "literal": "difference > LEFT_RIGHT_FACTOR * settings.residual_tolerance"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "r0 is the reference row of the product divided by the excitation energy, and the oscillator strength is two thirds of the energy times the product of the two one-sided moments.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom.rs",
+          "function": "reference_weights",
+          "literal": "hbar.reference_product(&r1, &r2) / energy"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom.rs",
+          "function": "transitions",
+          "literal": "oscillator_strength: 2.0 / 3.0 * roots.energies[k] * strength,"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The method term is one of two labelled heuristics chosen by the singles weight, and zero for two electrons.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom.rs",
+          "function": "budget_for",
+          "literal": "METHOD_ERROR_EV * HARTREE_PER_EV"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom.rs",
+          "function": "budget_for",
+          "literal": "DOUBLE_EXCITATION_ERROR_EV * HARTREE_PER_EV"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom.rs",
+          "function": "budget_for",
+          "literal": "\"EOM-CCSD is exact for two correlated electrons\""
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_time",
+      "statement": "The contraction writes each output row from one task and skips zero elements of the first operand.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom/sparse.rs",
+          "function": "contract",
+          "literal": ".par_chunks_mut(n)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom/sparse.rs",
+          "function": "contract",
+          "literal": "if x == 0.0 {"
+        }
+      ]
+    }
+  ]
+}

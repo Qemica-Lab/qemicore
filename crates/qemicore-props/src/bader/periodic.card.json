@@ -1,0 +1,106 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Periodic supplied-density site populations",
+    "aliases": [
+      "periodic density Bader adapter"
+    ],
+    "module_path": "qemicore_props::bader::periodic",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Compose the native representation-independent Hermitian density sampler, regular Bravais or legacy orthogonal periodic weighted partition and all-maximum-sample site association. Total or separate alpha/beta matrices produce raw populations, volumes and optional spin for every basin. Only uniquely associated sites receive reference-charge-minus-population values. Return unresolved mass and direct-versus-partition conservation diagnostics without rescaling, core reconstruction or nearest-site fallback.",
+    "equations": [
+      {
+        "latex": "q_A=Z_A^{\\mathrm{supplied}}-N_A,\\qquad m_A=N_A^\\alpha-N_A^\\beta",
+        "cites": "qemicore_periodic_populations"
+      }
+    ],
+    "equation_source": "Original composition of the separately documented native field, Yu-Trinkle periodic partition and geometric association routines; no change to those scientific kernels."
+  },
+  "citations": [
+    {
+      "key": "qemicore_periodic_populations",
+      "reference": "Qemicore periodic density-to-site populations derivation and original implementation, 2026-10-04, crates/qemicore-props/src/bader/periodic.rs.",
+      "covers": "Original Apache-2.0 integration of already reviewed methods. Official Apache terms and the Yu-Trinkle arXiv distribution notice reviewed; no external text, implementation, data, dependency or runtime adopted. Conditional royalty-free source use is not universal patent clearance."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "CHUNK",
+      "summary": "Fixed number of sample positions in the reusable buffer.",
+      "default": "256",
+      "units": "points",
+      "allowed_range": "Fixed native sampling block size.",
+      "effect": "Bounds positional scratch without changing contraction order, quadrature or density normalization.",
+      "code": {
+        "file": "crates/qemicore-props/src/bader/periodic.rs",
+        "literal": "const CHUNK: usize = 256;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Typed Cartesian positions and radius in Bohr; densities in electrons per Bohr cubed, populations in electrons, volume in Bohr cubed and reference/site charges in elementary-charge units.",
+    "signs": "Site charge is supplied reference charge minus electron population. Spin is alpha minus beta; each sampled electron channel must be nonnegative. Cell charge remains defined even if individual site charges are unresolved.",
+    "orbital_phase_and_ordering": "Preserve the field module's coefficient density convention P_mu,nu phi_mu conjugate(phi_nu), including complex interference. Site order is caller order; basin order is native representative order.",
+    "normalization": "No normalization, clamping, basin dropping or merging. Sampled positivity does not establish positive semidefiniteness or representability. Caller asserts basis/cell compatibility.",
+    "frozen_core": "Caller explicitly selects all-electron or valence-only meaning and corresponding reference charges. No nuclear charge, pseudopotential core, missing density or charge correction is inferred."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Supplied-density integration does not supply an energy error or per-site charge uncertainty.",
+    "estimation": "Partition electron/volume/spin conservation residuals and unresolved mass are numerical diagnostics, not physical or grid-convergence certificates."
+  },
+  "validity": {
+    "domain": [
+      "Supplied real or complex exactly Hermitian density matrices and compatible basis, a fully periodic regular orthogonal or Bravais native grid, 1..=128 explicit sites, nonnegative finite reference charges and positive finite radius."
+    ],
+    "limitations": [
+      "No periodic SCF engine, nonuniform metric, automatic grid/convergence planner, core reconstruction, moving-boundary derivatives or physical charge benchmark. Separate PERIODIC-BADER jobs supply a bounded plane-wave workflow/CLI consumer. A finite constant density is a degenerate plateau, not proof of an atomic attractor. Provider-internal scratch and caller inputs are additional to the adapter quote."
+    ],
+    "failure_modes": [
+      "Malformed inputs, negative sampled electron channels, all-zero density, overflow, provider failure, memory exhaustion and cancellation return no partial result. Geometric ambiguity preserves every raw basin and null site assignments."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N K^2 + N log N + M S), for N samples, K functions, M maximum samples and S sites, plus provider evaluation cost.",
+    "formal_memory": "O(N + K + S) adapter storage with bounded sample chunks, no point-by-function/site/basin table. Complete retained results and native temporary owners are charged.",
+    "measured": {
+      "not_yet": "No production performance claim."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-props/tests/bader_density.rs: independent complex interference/population/volume, real plateau, explicit spin/valence, ambiguity, image invariance, exact/short/occupied memory, provider/numeric refusal and staged cancellation.",
+      "crates/qemicore-workflow/tests/periodic_density.rs and cli/qemicore-cli/tests/periodic_density.rs: supplied-plane-wave public planning, execution, JSON/TOML/report/SQLite, native-before-lookup cache replay, memory/cancellation and standalone worker checks.",
+      "Bravais integration: crates/qemicore-props/tests/bader_bravais.rs and crates/qemicore-workflow/tests/periodic_density/bravais.rs cover independent analytic FCC/BCC forward fluxes, actual-cell images, shared ownership, complete phase geometry, supplied plane-wave jobs and cache corruption."
+    ],
+    "benchmark_sets": {
+      "not_yet": "Original analytic fixtures, not calibrated chemical data."
+    },
+    "deviations": {
+      "not_yet": "No physical charge accuracy claim."
+    }
+  },
+  "reference_deviations": [
+    "Original native integration with versioned Bravais geometry; legacy orthogonal numerical paths are retained. No third-party implementation, dataset, runtime or dependency is imported."
+  ],
+  "claims": [
+    {
+      "field": "scaling.formal_memory",
+      "statement": "Admit the complete peak before sampling/result allocation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/bader/periodic.rs",
+          "function": "run",
+          "literal": "ctx.memory().check(bytes)?"
+        }
+      ]
+    }
+  ]
+}

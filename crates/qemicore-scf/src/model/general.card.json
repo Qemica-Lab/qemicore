@@ -1,0 +1,232 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native general-ECP HF models",
+    "aliases": [
+      "general ECP RHF",
+      "general ECP UHF",
+      "general ECP ROHF",
+      "def2-ECP HF",
+      "valence SAD guess for ECP models"
+    ],
+    "module_path": "qemicore_scf::model::general",
+    "entry_points": [
+      "run_rhf()",
+      "run_uhf()",
+      "run_rohf()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Assemble the complete valence attraction -sum_A Z_eff,A/r_A + sum_C U_C (local plus s-f semilocal projectors), the effective-charge ion repulsion and the valence occupation with qemicore_ints::relativistic::semilocal::general::terms, which has no atom, AO or exponent envelope, and hand them to the existing supplied-Hamiltonian RHF, UHF and ROHF solvers: core guess, dense native ERIs, ordinary DIIS (coupled-spin for UHF), zero field (or, through run_rhf_in_field, run_uhf_in_field and run_rohf_in_field, a uniform field F added to the model attraction as F.<mu|r|nu> from the coordinate origin and to the ion repulsion as -sum_A Z_eff,A F.R_A, for finite-field properties), no second-order rescue and no stability analysis. gradient_rhf, gradient_uhf and gradient_rohf differentiate general::directional_terms along each of the 3N Cartesian directions for the model attraction and effective-ion repulsion (P:dV_model/dR + dE_ion/dR), and take the kinetic, two-electron (same-spin exchange) and Pulay terms once from the ordinary analytic derivative integrals of qemicore_ints::gradient on the converged spin densities and the stationary energy-weighted density (the physical shared-orbital multiplier for ROHF), in qemicore_scf::model::gradient::ordinary; no dual-number envelope. The energy is reconstructed once from the reference's densities and model (E_ion + P:(T+V_model) + P:J/2 - sum_s P_s:K_s/2) and must match the SCF within 1e-8 Ha. The previous dual-number contraction of the same Lagrangian is kept as a test cross-check. The general evaluator lays its radial panels out at the undisplaced geometry for every seed, so all directions share the reference's panels; a direction that needs a further refinement round changes the value report and is refused as a component mismatch. Each general quadrature report enters the shared result rows as one site-level row: radial_order = accepted fine radial nodes, comparison_order = the coarse nodes on the same panels, net = term_sum = the largest elementwise 16- vs 24-point change, with no per-term split. Energies start from the core guess by default or, with Settings::guess = Guess::Sad, from qemicore_scf::guess::sad::valence: each element is converged once as an isolated spherical atom of the model (kinetic energy, its own complete general ECP attraction, Coulomb and exchange) with fractional occupations of its valence configuration, the NIST ASD ground configuration (ver. 5.12, doi:10.18434/T4W30F; Rb-Rn read 2026-10-25, agreeing with PySCF's CONFIGURATION table) with the subshells the ECP replaces removed in (n, l) order; a core that splits a subshell is refused by name. The atomic densities go down the block diagonal; UHF and ROHF split them evenly between the spins. The guess changes only where the iteration starts.",
+    "equations": [
+      {
+        "latex": "F_\\sigma=T+V_{\\mathrm{model}}+J(P_\\alpha+P_\\beta)-K(P_\\sigma)",
+        "cites": "pople1954"
+      }
+    ],
+    "equation_source": "Existing native spin-HF and ROHF equations with the complete general model attraction and effective ion constant substituted before iteration, never by subtracting an all-electron energy. No external implementation or new parameter data is adopted."
+  },
+  "citations": [
+    {
+      "key": "pople1954",
+      "reference": "J. A. Pople and R. K. Nesbet, \"Self-Consistent Orbitals for Radicals\", J. Chem. Phys. 22, 571 (1954).",
+      "covers": "The unrestricted equations as implemented: independent orbital sets per spin, a shared Coulomb term, and per-spin exchange."
+    },
+    {
+      "key": "roothaan1960",
+      "reference": "C. C. J. Roothaan, \"Self-Consistent Field Theory for Open Shells of Electronic Systems\" (1960).",
+      "covers": "The single effective Fock operator for an open shell, its block structure, and the coupling blocks that define the ROHF stationary point."
+    },
+    {
+      "key": "davidson1973",
+      "reference": "E. R. Davidson, \"Spin-restricted open-shell self-consistent field theory\" (1973).",
+      "covers": "The alternative diagonal-block choice implemented as Convention::Davidson, and the fact that the conventions differ only in those blocks."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "quadrature.tolerance",
+      "summary": "Largest accepted elementwise change between the 16- and 24-point radial panel rules of a projector centre, for values and derivatives.",
+      "default": "1e-12",
+      "units": "Ha (Ha/Bohr for derivatives)",
+      "allowed_range": "1e-14 through 1e-6 inclusive",
+      "effect": "A centre whose change exceeds it is refined (every panel halved) or refused by name; not an energy-error bound.",
+      "code": {
+        "file": "crates/qemicore-ints/src/relativistic/semilocal/general.rs",
+        "literal": "tolerance: 1e-12,"
+      }
+    },
+    {
+      "name": "quadrature.max_rounds",
+      "summary": "Radial refinement rounds of the general evaluator.",
+      "default": "2",
+      "units": "rounds",
+      "allowed_range": "1 through 3 inclusive",
+      "effect": "Allows one further halving of every panel before a centre is refused.",
+      "code": {
+        "file": "crates/qemicore-ints/src/relativistic/semilocal/general.rs",
+        "literal": "max_rounds: 2,"
+      }
+    },
+    {
+      "name": "gradient.spin_convergence",
+      "summary": "Stationarity threshold of the UHF/ROHF references a gradient contracts.",
+      "default": "1e-11",
+      "units": "atomic-unit matrix residual",
+      "allowed_range": "fixed",
+      "effect": "The Lagrangian contraction assumes a stationary reference; a looser solve would bias the force.",
+      "code": {
+        "file": "crates/qemicore-scf/src/model/general.rs",
+        "literal": "convergence: 1e-11,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Native Gaussian AO matrices and energies in atomic units; gradients in Ha/Bohr. energy_ion reports effective-charge repulsion, not physical-Z nuclear repulsion.",
+    "signs": "Coulomb sees the total valence density; exchange is same-spin only. Gradients are dE/dR (forces are their negatives).",
+    "orbital_phase_and_ordering": "The existing canonical orthogonalizer and native eigensolver determine ordering and phases. ROHF eigenvalues depend on the explicit diagonal-block convention and are not ionization energies.",
+    "normalization": "Native normalized contracted pure or Cartesian s-g Gaussians for energies and gradients; metric-normalized spin orbitals.",
+    "frozen_core": "Physical atoms and molecular charge are unchanged. The ECP cores are removed for valence bookkeeping; this is not a post-HF frozen-core approximation."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "Stationarity residual scales are Heuristic. Radial quadrature changes are recorded as diagnostics; basis, ECP transferability, correlation, spin-orbit and SCF root/global-minimum errors are explicitly omitted, and nothing certifies physical accuracy."
+  },
+  "validity": {
+    "domain": [
+      "Any molecule the general evaluator admits: s-g shells (at most 32 primitives), local plus s-f projector channels, no atom or AO envelope beyond MAX_FUNCTIONS and memory admission. Positive valence occupation alpha >= beta fitting the retained overlap rank. Core guess (or the opt-in valence guess for energies), dense ERIs, zero field and no rescue; the stability analysis is the workflow's opt-in report on a converged reference.",
+      "Gradients run on every molecule the energy admits (s-g shells, no atom or AO envelope): the general directional terms for the model attraction and the McMurchie-Davidson derivative kernels (to l = 6) for kinetic, overlap and two-electron terms. RHF derivative references use 1e-11 convergence and 200 iterations, spin references 1e-11 and 256; the 1e-8 Ha energy-reconstruction gate and exact Hamiltonian/value-report identity across directions are kept."
+    ],
+    "limitations": [
+      "Kohn-Sham on this model is qemicore_scf::model::ks::general (its own card); this module solves no response and runs no stability analysis or correlated method. Since 2026-10-27 the public def2 correlated jobs (ECP-MP2, ECP-CCSD, ECP-CCSD(T)) correlate these RHF/UHF references with the all-electron MP2 and coupled-cluster code over the kinetic-plus-model-attraction one-electron operator and dense native integrals (crates/qemicore-workflow/src/ecp/correlation.rs; tests/tests/def2_ecp_correlation.rs against PySCF within 4.5e-10 Eh), and the def2 multireference jobs (ECP-CASCI, ECP-CASSCF, ECP-NEVPT2, ECP-CASPT2) run the all-electron CASCI, CASSCF and NEVPT2/CASPT2 code on the same operators from these RHF references and the ROHF ones (Roothaan blocks) (crates/qemicore-workflow/src/ecp/multireference.rs; tests/tests/ecp_multireference.rs against PySCF within 1.3e-11 Eh). Since 2026-10-27 the public def2 jobs analyse these references with the shared model stability analysis (qemicore_scf::model::extended::stability, whose RHF/UHF eigenvalues match PySCF's dense Hessians within 1.5e-11 Ha and whose ROHF real class matches central differences of the exact ROHF gradient within 7.2e-10, tests/tests/def2_ecp_properties.rs) and solve their static polarizability with the shared CPHF solver (qemicore_props::ecp card). Since 2026-10-27 the public def2 frequency jobs form their Hessian by central differences of this module's analytic gradients (6N displaced references at engine.hessian_step, default 5e-3 Bohr; the workflow's ecp::frequencies::differenced): wavenumbers within 4e-5 cm-1 of PySCF's central differences of its own analytic gradients at the same step and within the O(h^2) truncation (2e-2 cm-1) of PySCF's analytic ECP Hessian (tests/tests/def2_ecp_frequencies.rs). No analytic Hessian of the general model exists. Physical accuracy, ECP transferability, spin-orbit coupling, spin purity and global-minimum status are not certified.",
+      "A gradient costs 3N general directional assemblies (dual numbers in the ECP evaluator only); no Hessian, response or numerical-gradient fallback."
+    ],
+    "failure_modes": [
+      "INVALID_INPUT for domain, settings, valence occupation and rank failures; NUMERIC when a projector centre misses the quadrature tolerance after the last round; a direction whose value report differs from the reference is refused as a component mismatch.",
+      "SCF_NO_CONV at iteration exhaustion, MEM_EXCEEDED on admission and CANCELLED on cancellation; reservations release on every failed exit."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Dense ERI setup and J/K contractions O(n^4), diagonalization O(n^3); the general integrals stream one centre and one panel group at a time. A gradient costs 3N directional assemblies and contractions on one SCF reference.",
+    "formal_memory": "Existing 16 MiB solver admission plus general::workspace_bytes; spin states retain an 8 MiB owner and gradients an 8 MiB report owner; dense ERIs are priced by the caller.",
+    "measured": {
+      "not_yet": "No throughput benchmark has been performed for this adapter."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-scf/src/model/general/tests.rs: HI and Xe RHF on the registered def2-SVP pair reproduce PySCF 2.13's RHF energies of the integral crate's ecp_general fixtures within 8e-13 Ha; HI+ UHF lies below ROHF; RHF (HI) and UHF (HI+) gradients agree with central differences of the same route's energies within 2.1e-9 Ha/Bohr, and the f-shell AgH RHF gradient within 1.4e-9; the assembled HI RHF and HI+ UHF/ROHF gradients reproduce the previous dual-number assembly within 1.5e-14 Ha/Bohr. The valence guess reaches the same HI and Xe RHF energies (Xe in 4 iterations against 15 from the core guess) and the same HI+ UHF and ROHF states; guess::sad::valence's tests pin every def2 valence configuration's electron count, the NIST exceptions (Pd 4d10, Ag 4d10 5s1, Au 5d10 6s1, La 5d1 6s2) and refusals of split cores.",
+      "tests/tests/def2_ecp_jobs.rs: through workflow::execute, ECP-RHF on HI, AgH, Xe, AuH, PbH4 (five atoms), Rn, CsH (def2-SVP) and HI (def2-TZVP) within 2.2e-12 Ha of PySCF 2.13 fed qemicore's own def2 basis and ECP numbers; ECP-UHF/ROHF on Rb, Ag, Au, PbH3 and SrH within 1.0e-12 Ha; analytic gradients of HI and CsH (RHF) and SrH (UHF, ROHF) within 5.3e-11 Ha/Bohr of PySCF's analytic ECP gradients.", "tests/tests/def2_ecp_optimization.rs: past the dual-number domain, analytic gradients of AgH, AuH, PbH4, BaO (def2-SVP, f shells on Ag, Au, Ba) and HI (def2-TZVP, f shells, 56 AOs) in RHF, PbH3 (41 AOs) in UHF and AgH+ in UHF and ROHF agree with PySCF 2.13's analytic ECP gradients (fed qemicore's basis and ECP numbers, tests/fixtures/def2-ecp-opt) within 2.0e-10 Ha/Bohr. With engine.guess = \"sad\" HI, Xe, AuH, PbH4, Au (UHF) and SrH (ROHF) reach the PySCF energies within 1.1e-12 Ha in 4-17 iterations against 15-22 from the core guess."
+    ],
+    "benchmark_sets": {
+      "not_yet": "PySCF agreement on tiny systems checks integrals, data and SCF together; it is not a physical accuracy or ECP transferability benchmark."
+    },
+    "deviations": {
+      "not_yet": "No production-ECP deviation benchmark against experiment or all-electron relativistic references has been measured."
+    }
+  },
+  "reference_deviations": [
+    "Original integration of previously reviewed Apache-2.0 native solvers and the native general ECP integrals, retaining notice obligations. No new external implementation, dataset, chemistry runtime or dependency. This is not universal patent clearance."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Energies reuse the native supplied-Hamiltonian solvers with the general terms.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/model/general.rs",
+          "function": "run_rhf_in_field",
+          "literal": "model_rhf::solve("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/model/general.rs",
+          "function": "run_uhf_in_field",
+          "literal": "super::solve_uhf_from("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/model/general.rs",
+          "function": "run_rohf_in_field",
+          "literal": "super::solve_rohf_start("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/model/general.rs",
+          "function": "terms",
+          "literal": "general::terms(ctx, mol, basis, sites, settings)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Gradients differentiate the general directional terms for the model attraction and take every other term from the ordinary derivative integrals.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/grad/autodiff/analytic_model.rs",
+          "literal": "(Self::General(settings), _) => crate::model::general::directional_terms("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/model/general.rs",
+          "function": "directional_terms",
+          "literal": "general::directional_terms(ctx, mol, basis, sites, direction, settings)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/model/gradient/ordinary.rs",
+          "function": "gradient",
+          "literal": "let assembly = Assembly::General(quadrature);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/model/gradient/ordinary.rs",
+          "function": "fixed_terms",
+          "literal": "two_electron_scaled(ctx, basis, alpha, beta, exchange(reference))?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/model/general.rs",
+          "function": "gradient_rhf",
+          "literal": "super::gradient::ordinary::gradient(ctx, mol, basis, sites, quadrature, |model| {"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "Residual scales are heuristic and unbounded errors are explicitly omitted from certification.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/model.rs",
+          "function": "honest_budget",
+          "literal": "ConfidenceBasis::Heuristic"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The valence guess converges each atom under its own general ECP attraction and supplies the starting density of the energy solvers.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/guess/sad/valence.rs",
+          "function": "atom_density",
+          "literal": "general::terms(ctx, &atom, &local, &sites, quadrature)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/model/general.rs",
+          "function": "run_rhf_in_field",
+          "literal": "crate::rhf::solve_model_hamiltonian_from("
+        }
+      ]
+    }
+  ]
+}

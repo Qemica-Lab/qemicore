@@ -1,0 +1,54 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native complex supplied-operator static HF/KS response",
+    "aliases": ["Complex CPHF", "Complex CPKS"],
+    "module_path": "qemicore_scf::cpks::complex",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Differentiate stationary occupied/virtual equations in a fixed metric-orthonormal retained frame. Preserve full complex occupied and virtual Fock blocks and actual signed-density J/K/XC actions. Pack real and imaginary rotations into the native real-linear restarted GMRES; restricted spins share a rotation. Validate the full zero-direction AO action, stationary reference and true residual. Return physical spin-density derivatives and unsymmetrized field-row response with separately funded solver, provider, callback and retained output regions.",
+    "equations": [
+      {"latex": "A_\\sigma(\\kappa)=F_{vv,\\sigma}\\kappa_\\sigma-\\kappa_\\sigma F_{oo,\\sigma}+(C_v^\\dagger\\delta F_\\sigma C_o),\\quad A(\\kappa^{(k)})=V_{vo}^{(k)}", "cites": "native_complex_response"},
+      {"latex": "D_\\sigma=C_v\\kappa_\\sigma C_o^\\dagger+\\mathrm{h.c.},\\quad P'_\\sigma=-D_\\sigma,\\quad R_{kl}=-\\sum_\\sigma\\operatorname{ReTr}(V_l P'_{\\sigma,k})", "cites": "native_complex_response"}
+    ],
+    "equation_source": "Original conjugate/product-rule assembly of the in-tree orbital-stationarity equations using existing Apache-2.0 GMRES and providers. No external implementation, data, runtime or dependency. The official licensing terms were checked; contributor-scoped grants are not universal patent clearance."
+  },
+  "citations": [{"key": "native_complex_response", "reference": "Qemicore contributors, complex supplied-operator static response derivation and native implementation (2026-10-06).", "covers": "Original complex real-linear orbital equations, conjugation/spin/sign conventions and retained resource composition."}],
+  "parameters": [{
+    "name": "TOLERANCE", "summary": "True relative orbital-equation residual required for success.",
+    "default": "1e-9", "units": "dimensionless", "allowed_range": "fixed native positive threshold",
+    "effect": "Numerical solve stopping criterion, not an energy-error or stability certificate.",
+    "code": {"file": "crates/qemicore-scf/src/cpks.rs", "literal": "pub const TOLERANCE: f64 = 1e-9;"}
+  }],
+  "conventions": {
+    "units": "Complex covariant common-basis matrices in atomic units; response units follow supplied perturbation parameters.",
+    "signs": "H(lambda)=H0+lambda V; returned density derivatives are physical P', and R=-Tr(V P'). R equals minus an energy Hessian only for a variational provider/kernel. Raw tensor asymmetry is retained.",
+    "orbital_phase_and_ordering": "Occupied-first metric-orthonormal frames, including rectangular retained spaces. Full noncanonical blocks are used; no derivative of canonical eigenvectors or ordering is taken.",
+    "normalization": "Density and kernel inputs are per spin. Restricted references have identical spin matrices and one shared rotation. Real and imaginary coordinates are independent real degrees of freedom.",
+    "frozen_core": "No implicit frozen core or omitted rotations beyond the explicit retained spaces and occupations."
+  },
+  "validity": {
+    "domain": ["Finite exactly Hermitian overlap/Focks/perturbations and metric-orthonormal stationary occupied-first frames.", "Fixed linear signed-Hermitian-density providers, optional explicit FockResponse<Complex> with exchange in [0,1], restricted/unrestricted occupations including empty/full channels."],
+    "limitations": ["Common Hamiltonian, provider/kernel identity and variational consistency are caller assertions; zero-direction checks do not prove global linearity.", "Fixed metric and retained spaces only. No moving-basis, spin-flip, frequency, root continuity, stability or physical-accuracy certificate.", "No provider reconstruction or frozen-screening fallback. Persistent input/provider storage is additional; accounting is cooperative, not an allocation sandbox."],
+    "failure_modes": ["Malformed matrices, nonorthonormal or nonstationary frames, invalid exchange and nonzero zero-direction outputs refuse before solving.", "Nonfinite arithmetic, native GMRES breakdown/nonconvergence, cancellation and quota exhaustion return no partial response.", "Retained provider/callback context clones keep their own parent charges alive; output charge survives until the response is dropped."]
+  },
+  "error_term": {"budget_terms": ["numeric", "method"], "estimation": "Reports worst true relative residual and iteration counts, not a physical or energy-error bound. Model/basis, quadrature, screening, root and functional errors remain unestimated."},
+  "scaling": {
+    "formal_time": "At most 200 native Arnoldi iterations per perturbation, with complex matrix contractions and actual interaction/kernel actions; no explicit excitation Hessian or four-index tensor is built.",
+    "formal_memory": "Checked MiB output with two complex n*n density matrices per perturbation and a real field-field tensor; solver 256 complex matrices plus native metric eigensolver quote, provider eight matrices plus 4096 bytes and requested extra scratch, captured callback quote rounded separately.",
+    "measured": {"not_yet": "No new performance benchmark; numerical, determinism and admission checks are recorded separately."}
+  },
+  "validation": {
+    "tests": ["crates/qemicore-scf/tests/complex_scf/response.rs: independent real-linear spin inverses, shared/empty/full spaces, noncanonical blocks, metric covariance, interacting HF finite fields, malformed inputs, retained ownership, quotas, cancellation and worker identity.", "tests/tests/complex_xc/scf.rs: native plane-wave sampled polynomial/SVWN/PBE/PBE0 restricted and unrestricted CPKS versus two-step reconverged density and observable derivatives."],
+    "benchmark_sets": {"not_yet": "Independent finite-input algebra and native reconvergence, not a physical periodic benchmark."},
+    "deviations": {"not_yet": "No external-engine comparison."}
+  },
+  "reference_deviations": {"not_yet": "No imported external results or scientific implementation."},
+  "claims": [{
+    "field": "theory.algorithm", "statement": "Complex coordinates reuse native true-residual GMRES.",
+    "evidence": [{"kind": "within", "file": "crates/qemicore-scf/src/cpks/complex.rs", "function": "run", "literal": "super::gmres::solve("}]
+  }]
+}

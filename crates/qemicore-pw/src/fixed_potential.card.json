@@ -1,0 +1,177 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Fixed electron chemical potential (grand-canonical) outer loop in a continuum electrolyte",
+    "aliases": [
+      "constant-potential DFT",
+      "grand-canonical DFT",
+      "fixed Fermi level",
+      "electrode potential control"
+    ],
+    "module_path": "qemicore_pw::fixed_potential",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The electron count is changed between converged self-consistent cycles, never inside one: after each cycle the Fermi level is measured from the mean electrostatic potential energy of the bulk electrolyte of qemicore_pw::solvation (mu = eps_F - V_solvent), and the electron count moves by -C (mu - mu_target), with C a capacitance in electrons per Hartree started at one electron per eV and replaced by the secant dN/dmu of the last two cycles once mu has moved by more than 1 meV; steps are capped at half an electron. Each cycle starts from the previous ground state (qemicore_pw::scf::run_from). The linearised Poisson-Boltzmann electrolyte is required: it neutralises the charged cell and fixes the potential far from the solute, which is the reference. The loop returns every cycle's charge, Fermi level, solvent potential, free energy and grand potential Omega = F - N eps_F, the last ground state, and whether the target was met.",
+    "equations": [
+      {
+        "latex": "N_{i+1}=N_i-C\\,(\\varepsilon_{F,i}-\\mu_e),\\qquad C=\\frac{N_i-N_{i-1}}{\\varepsilon_{F,i}-\\varepsilon_{F,i-1}}",
+        "cites": "islam2023"
+      },
+      {
+        "latex": "\\Omega=A-q\\,\\mu_e",
+        "cites": "islam2023"
+      }
+    ],
+    "equation_source": "The electron-count update between cycles, the secant capacitance and the grand potential are eqs. 93-95 of Islam, Khezeli, Ringe and Plaisance (arXiv:2307.04551, read on ar5iv), where they update the count along a geometry relaxation with a 0.1 eV secant threshold and a starting capacitance of 1 per eV. Here the count changes at a fixed geometry between fully converged cycles, the secant threshold is 1 meV and a step cap is added; the grand potential is written with the electron count, Omega = F - N eps_F, the Fermi level being the electron chemical potential on the cell's potential scale."
+  },
+  "citations": [
+    {
+      "key": "islam2023",
+      "reference": "S. M. R. Islam, F. Khezeli, S. Ringe and C. Plaisance, \"A nonlocal and nonlinear implicit electrolyte model for plane wave density functional theory\", arXiv:2307.04551 (2023).",
+      "covers": "The constant-potential outer loop on the electron count with a secant capacitance, the grand (Landau) potential, and the bulk-electrolyte reference of the Fermi level."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "tolerance",
+      "summary": "Largest accepted distance of mu from the target.",
+      "default": "1e-3",
+      "units": "eV (stored in Hartree)",
+      "allowed_range": "Positive.",
+      "effect": "Each further cycle costs one self-consistent run started from the last.",
+      "code": {
+        "file": "crates/qemicore-pw/src/fixed_potential.rs",
+        "literal": "tolerance: 1e-3 * ev,"
+      }
+    },
+    {
+      "name": "max_cycles",
+      "summary": "Largest number of self-consistent cycles.",
+      "default": "12",
+      "units": "cycles",
+      "allowed_range": "At least 1.",
+      "effect": "Reaching it returns the last state with converged = false.",
+      "code": {
+        "file": "crates/qemicore-pw/src/fixed_potential.rs",
+        "literal": "max_cycles: 12,"
+      }
+    },
+    {
+      "name": "capacitance",
+      "summary": "Starting capacitance dN/dmu of the electron-count update.",
+      "default": "1.0",
+      "units": "electrons per eV (stored per Hartree)",
+      "allowed_range": "Positive.",
+      "effect": "Only the first step uses it unless mu moves by less than the secant threshold.",
+      "code": {
+        "file": "crates/qemicore-pw/src/fixed_potential.rs",
+        "literal": "capacitance: 1.0 / ev,"
+      }
+    },
+    {
+      "name": "max_step",
+      "summary": "Largest change of the electron count in one step.",
+      "default": "0.5",
+      "units": "electrons",
+      "allowed_range": "Positive.",
+      "effect": "Guards against a secant from two nearly equal Fermi levels.",
+      "code": {
+        "file": "crates/qemicore-pw/src/fixed_potential.rs",
+        "literal": "max_step: 0.5,"
+      }
+    },
+    {
+      "name": "secant_threshold",
+      "summary": "Smallest move of mu between two cycles for which the secant replaces the capacitance.",
+      "default": "1e-3",
+      "units": "eV (stored in Hartree)",
+      "allowed_range": "Nonnegative.",
+      "effect": "The paper's 0.1 eV would leave a small solute, whose capacitance in an electrolyte is several electrons per eV, converging only geometrically from the 1 e/eV start.",
+      "code": {
+        "file": "crates/qemicore-pw/src/fixed_potential.rs",
+        "literal": "secant_threshold: 1e-3 * ev,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: potentials and energies in Hartree, charges in elementary charges.",
+    "signs": "The charge is that of the solute, ions minus electrons; a target below the neutral Fermi level makes it positive. mu is an electron chemical potential (an energy), so a more positive electrode potential is a lower mu.",
+    "orbital_phase_and_ordering": "Cycles are listed in the order run.",
+    "normalization": "mu is measured from the mean electron potential energy over the grid points that are bulk solvent; with the electrolyte that potential vanishes far from the solute.",
+    "frozen_core": "Not applicable in the molecular sense: core electrons are not frozen orbitals but are replaced by the norm-conserving pseudopotential, and only the valence electrons its header declares are treated."
+  },
+  "error_term": {
+    "budget_terms": [
+      "absolute_potential_reference"
+    ],
+    "estimation": "Not estimated. The distance of mu from the target is returned with every cycle. The conversion of an electrode potential into mu needs an absolute potential of the reference electrode, which in an implicit solvent is a model quantity (the continuum's solvent-vacuum potential drop is not that of water); absolute potentials of zero charge from such models are usually aligned to one measured electrode and only relative trends are a test. This module makes no conversion and the term is omitted."
+  },
+  "validity": {
+    "domain": [
+      "Any solute the solvated cycle accepts, with a linearised (tested), nonlinear or size-modified (accepted, untested in this loop) Poisson-Boltzmann electrolyte, smeared occupations and unpolarised spin; molecules and clusters in a box, bulk cells and slabs with the dipole correction off."
+    ],
+    "limitations": [
+      "The geometry is held fixed; a constant-potential relaxation would interleave this loop with position updates.",
+      "The loop is tested with the linearised electrolyte (adequate near the potential of zero charge). The nonlinear and size-modified responses of qemicore_pw::solvation are accepted and also neutralise the cell and fix the bulk reference, but no fixed-potential run with them was made; point ions are refused where their Boltzmann factor overflows (a compact cation with ions admitted in the dielectric transition), so far from the potential of zero charge the size-modified response is the usable one.",
+      "The bulk-solvent potential is a mean over grid points below the solvent threshold; in a small box those points are not far from the solute and the reference carries the residual field.",
+      "A delayed continuum start (solvation::Start::Delayed) restarts in vacuum at every self-consistent run of the loop; from the warm start the first cycle's residual is already small, so it only costs a cycle per step, but it buys nothing here."
+    ],
+    "failure_modes": [
+      "No continuum returns INVALID_INPUT; no electrolyte, fixed occupations, spin polarisation and a cell without bulk solvent return UNSUPPORTED.",
+      "A self-consistent cycle that does not converge stops the loop with SCF_NO_CONV instead of steering on its Fermi level."
+    ]
+  },
+  "scaling": {
+    "formal_time": "One solvated self-consistent run per cycle, each started from the last.",
+    "formal_memory": "Two ground states.",
+    "measured": [
+      "Optimised build, 2026-11-10: a hydrogen atom in a 9 Bohr box at 4 Ha with the electrostatic water model and a 1 M electrolyte reached a target 50 meV below its neutral Fermi level within 2 meV in five cycles (charges 0, 0.05, 0.077, 0.093 and 0.103 e) in 7 s."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-pw/tests/solvation.rs: that hydrogen atom: the loop converges, the final charge is positive (a lower Fermi level takes electrons away), mu is within the 2 meV tolerance and the electrolyte carries minus the solute charge to 1e-4 (-0.103077 against -0.103080 e); no electrolyte and fixed occupations are refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No capacitance or potential of zero charge is compared with experiment or another code."
+    },
+    "deviations": {
+      "not_yet": "No literature number is reproduced."
+    }
+  },
+  "reference_deviations": [
+    "Islam et al. change the electron count along the geometry relaxation with a 0.1 eV secant threshold; here it changes between converged cycles at a fixed geometry with a 1 meV threshold and a step cap.",
+    "The grand potential is reported as F - N eps_F rather than A - q mu_e; they are the same quantity on the cell's potential scale."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The charge rises by the capacitance times the mismatch, capped by the step.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/fixed_potential.rs",
+          "function": "run",
+          "literal": "let step = (capacitance * mismatch).clamp(-target.max_step, target.max_step);"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "An electrolyte is required.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/fixed_potential.rs",
+          "function": "run",
+          "literal": "\"a fixed potential without an electrolyte\","
+        }
+      ]
+    }
+  ]
+}

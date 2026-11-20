@@ -1,0 +1,125 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native complex supplied-Hamiltonian SCF",
+    "aliases": [
+      "Complex finite-basis RHF",
+      "Complex finite-basis UHF"
+    ],
+    "module_path": "qemicore_scf::finite_basis::complex",
+    "entry_points": [
+      "run_rhf()",
+      "run_uhf()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Validate exact Hermitian supplied overlap/core matrices, project onto the positive retained overlap space using native fixed-order unitary Jacobi diagonalization, and iterate actual complex Coulomb/exchange providers and optional scalar-typed contributions. Joint-spin DIIS packs real and imaginary channels without dropping either. Convergence uses the orthonormal-frame physical commutator. Final occupied and virtual blocks are canonicalized separately, preserving the converged projector. Solver, provider, callback and returned state have separate parent-funded regions.",
+    "equations": [
+      {
+        "latex": "P_\\sigma=C_{\\sigma,\\mathrm{occ}}C_{\\sigma,\\mathrm{occ}}^\\dagger,\\quad F_\\sigma=h+J(P_\\alpha+P_\\beta)-aK(P_\\sigma)+V_{c,\\sigma}",
+        "cites": "native_complex_scf"
+      },
+      {
+        "latex": "E=E_0+\\sum_\\sigma\\left[\\operatorname{ReTr}(P_\\sigma h)+\\tfrac12\\operatorname{ReTr}(P_\\sigma[J(P_\\alpha+P_\\beta)-aK(P_\\sigma)])\\right]+E_c",
+        "cites": "native_complex_scf"
+      }
+    ],
+    "equation_source": "Original complex unitary and variational algebra composed with existing Apache-2.0 native DIIS/provider contracts. No external implementation, data or runtime dependency. The contributor-scoped license review is not universal patent clearance."
+  },
+  "citations": [
+    {
+      "key": "native_complex_scf",
+      "reference": "Qemicore contributors, complex supplied-Hamiltonian SCF derivation and native implementation (2026-10-06).",
+      "covers": "Original Hermitian linear algebra, complex density/Fock conventions, spin and energy factors, DIIS packing and resource composition."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "convergence",
+      "summary": "Joint-spin orthonormal-frame commutator norm threshold.",
+      "default": "1e-9",
+      "units": "Hartree",
+      "allowed_range": "finite positive f64",
+      "effect": "Stops at a stationary projector; does not certify stability or ground-state selection.",
+      "code": {
+        "file": "crates/qemicore-scf/src/finite_basis/complex.rs",
+        "literal": "convergence: 1e-9,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Finite supplied common-basis matrices in atomic units; energies in Hartree.",
+    "signs": "Complex density is C_occ C_occ†; matrix energies use ReTr(P A), and contribution energy is added once.",
+    "orbital_phase_and_ordering": "Deterministic largest-component phases in native eigensolves; final occupied/virtual blocks sorted separately. No root continuity through degeneracies.",
+    "normalization": "Returned densities are per spin. Restricted callbacks receive twice the common one-spin density; unrestricted callbacks receive separate channels.",
+    "frozen_core": "No implicit frozen core or real/molecular reference conversion."
+  },
+  "validity": {
+    "domain": [
+      "Finite exactly Hermitian dense common-basis matrices with an adequate positive retained overlap space.",
+      "Restricted or unrestricted fixed-integer occupations, including empty/full channels; actual complex interaction and optional contribution providers."
+    ],
+    "limitations": [
+      "Provider identity, linear interaction and variational energy/potential consistency remain caller assertions.",
+      "No ROHF, Newton/stability, ground-state/root certificate, complex coupled response, matrix-free solver, full periodic engine, geometry driver or complete physical error budget.",
+      "Callback internal variables must be converged in evaluate; the update hook is not invoked.",
+      "Provider-owned persistent data and input matrices remain caller-accounted. Quotas are cooperative accounting, not an allocation sandbox."
+    ],
+    "failure_modes": [
+      "Invalid controls, occupation/rank, guesses, metadata and non-Hermitian outputs are refused. Nonfinite arithmetic, iteration exhaustion, cancellation and quota errors propagate without returning a partial state.",
+      "Retained provider/callback contexts retain independent parent charges; output charge lasts until the state is dropped."
+    ]
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric",
+      "method"
+    ],
+    "estimation": "Reports a stationarity residual, not an energy-error bound. Basis/model, quadrature, callback consistency, stability and physical/convergence certification remain omitted."
+  },
+  "scaling": {
+    "formal_time": "O(n^3) dense algebra per iteration plus interaction/callback costs and DIIS history.",
+    "formal_memory": "Checked MiB-rounded output, solver/history/eigensolver, interaction and callback regions. Scalar complex matrix storage is 16*n*n bytes; extra provider/callback scratch is explicit.",
+    "measured": {
+      "not_yet": "Correctness and admission checks only; no scaling benchmark or full periodic performance claim."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-tensor/tests/hermitian.rs: independent spectra, extreme scales, eigenvector/unitary identities, real limits, quotas and refusals.",
+      "crates/qemicore-scf/tests/complex_scf.rs: independent separable interactions, metric/unitary covariance, density/projector identities, real-HF parity, finite-field derivatives, retained ownership, malformed providers and worker identity.",
+      "tests/tests/complex_xc/scf.rs: actual native complex plane-wave sampled LDA/GGA/hybrid contributions in restricted/unrestricted SCF, independent energy/Fock checks and reconverged finite fields."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No external chemistry runtime or independent physical periodic benchmark."
+    },
+    "deviations": {
+      "not_yet": "No external deviation feed."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "Independent numerical identities and existing real native drivers are used, not an external-engine reference."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Both public entries use the complex native driver and its actual provider/callback path.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/finite_basis/complex/iteration.rs",
+          "function": "physical",
+          "literal": ".build_jk_pair(p.provider, &density[0], &density[1])?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/finite_basis/complex/iteration.rs",
+          "function": "physical",
+          "literal": "term.evaluate(p.callback, &input)?"
+        }
+      ]
+    }
+  ]
+}

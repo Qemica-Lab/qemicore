@@ -1,0 +1,290 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "RI-J + COSX Fock route with a grid schedule",
+    "aliases": [
+      "RIJCOSX",
+      "density-fitted Coulomb with chain-of-spheres exchange",
+      "seminumerical exchange with a final-energy grid"
+    ],
+    "module_path": "qemicore_scf::provider::rijcosx",
+    "entry_points": [
+      "run_rhf()",
+      "run_uhf()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The Coulomb matrix from a named build (the stored density-fitted tensor, the split build that never stores it, or any provider's J) and the exchange matrix from a seminumerical build on a caller's quadrature are composed into one two-electron interaction (qemicore_ints::seminumerical_k::route::JK) and handed to the supplied-interaction molecular drivers as a bare-exchange, responsive, non-native interaction. The exchange is qemicore_ints::seminumerical_k::exchange::Exchange: the chain-of-spheres estimator symmetrised over the pair exchange with the overlap fit applied to each of the four indices, with a choice of kernel. The per-point kernel forms F, contracts it through the point-potential kernel and sums R in row loops, which is the arithmetic of qemicore_dft::cosx. The batched kernel does the three steps a batch of 128 grid points at a time: the batch's list of significant basis functions, F and R as matrix products over that list, and each shell pair's point-potential blocks from a Hermite form prepared once per handle (coefficients, primitive prefactor, component norms and Cartesian-to-function transform folded into one matrix, so a batch costs the Hermite Coulomb tables and one product per primitive pair). Both kernels apply the same rigorous shell-pair screening with the same threshold. With a schedule, the SCF is converged on the iteration exchange and the exchange energy of the converged density is then evaluated on both quadratures; the reported energy is the iteration grid's with the exchange energy replaced by the final grid's, and no second SCF is run.",
+    "equations": [
+      {
+        "latex": "F_{\\mu\\nu}=h_{\\mu\\nu}+J^{\\mathrm{RI}}_{\\mu\\nu}(P)-\\tfrac{a}{2}K^{\\mathrm{COSX}}_{\\mu\\nu}(P)+V^{xc}_{\\mu\\nu},\\qquad K^{\\mathrm{COSX}}(P)=\\tfrac14\\left[C\\,R(P)+R(C^{T}P)+(C\\,R(P^{T}))^{T}+R(C^{T}P^{T})^{T}\\right]",
+        "cites": "neese2009"
+      },
+      {
+        "latex": "R(M)_{\\mu\\nu}=\\sum_g w_g\\,\\phi_\\mu(\\mathbf r_g)\\sum_\\sigma A_{\\nu\\sigma}(\\mathbf r_g)\\sum_{\\lambda\\in S_b}\\phi_\\lambda(\\mathbf r_g)M_{\\lambda\\sigma},\\qquad C=S\\tilde S^{-1},\\quad \\tilde S=\\sum_g w_g\\,\\phi\\phi^{T}",
+        "cites": "izsak2011"
+      },
+      {
+        "latex": "E_{\\mathrm{reported}}=E_{\\mathrm{SCF}}+a\\left[E_x^{\\mathrm{final}}(P)-E_x^{\\mathrm{iterations}}(P)\\right],\\qquad E_x(P)=-\\tfrac14\\operatorname{Tr}P\\,K(P)",
+        "cites": "neese2009"
+      }
+    ],
+    "equation_source": "The first two lines are the estimator of qemicore_dft::cosx (its module documentation and card derive the four-index fit, which is this code's variant of the published one-index fit), restated with the batch's function list S_b; with the default function cutoff of zero S_b drops only functions that vanish identically on the batch. The third line is original to this module: the final grid's energy functional at the density that is stationary for the iteration grid's, which differs from the final grid's own self-consistent energy at second order in the difference of the two exchange operators. The cited paper supplies the idea of separate grids for the iterations and the final energy, not this expression."
+  },
+  "citations": [
+    {
+      "key": "neese2009",
+      "reference": "F. Neese, F. Wennmohs, A. Hansen and U. Becker, \"Efficient, approximate and parallel Hartree-Fock and hybrid DFT calculations. A 'chain-of-spheres' algorithm for the Hartree-Fock exchange\", Chem. Phys. 356, 98 (2009).",
+      "covers": "The seminumerical exchange: one electron integrated on a grid, the other analytically through the point-potential matrix, contracted as F = XP, G = A F, K = X G."
+    },
+    {
+      "key": "izsak2011",
+      "reference": "R. Izsák and F. Neese, \"An overlap fitted chain of spheres exchange method\", J. Chem. Phys. 135, 144105 (2011).",
+      "covers": "Overlap fitting: replacing the collocation by a fitted one that reproduces the analytic two-centre overlap on the grid."
+    },
+    {
+      "key": "neese2003",
+      "reference": "F. Neese, \"An improvement of the resolution of the identity approximation for the formation of the Coulomb matrix\", J. Comput. Chem. 24, 1740-1747 (2003), doi:10.1002/jcc.10318.",
+      "covers": "The Coulomb matrix from three-centre integrals contracted with the density and with the fitting coefficients as they are evaluated, in the Hermite Gaussian basis, with no stored three-index tensor. Bibliographic data checked against PubMed (PMID 12964192) on 2026-11-17; the paper itself was not read, and the working equations of rij::split are derived from this code's own three-centre factorisation."
+    },
+    {
+      "key": "helmichparis2021",
+      "reference": "B. Helmich-Paris, B. de Souza, F. Neese and R. Izsák, \"An improved chain of spheres for exchange algorithm\", J. Chem. Phys. 155, 104109 (2021), doi:10.1063/5.0058766.",
+      "covers": "The published error scale the measured errors are set beside: average absolute energy errors much lower than 0.1 kcal/mol with that paper's default grids, read from the abstract on the publisher's page on 2026-11-17. Neither its grids nor its integral code are used here."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "function_cutoff",
+      "summary": "Batched kernel only: a basis function is dropped from a batch when its largest absolute value over the batch's points is at or below this.",
+      "default": "0.0",
+      "units": "the basis function's value, Bohr^-3/2",
+      "allowed_range": "Finite and not negative.",
+      "effect": "Zero drops only functions that are exactly zero on a batch and changes no number. A positive value shortens the batches' function lists and is an approximation with no bound attached: at 1e-8 on water in cc-pVDZ the largest raw element moved by 8.0e-10.",
+      "code": {
+        "file": "crates/qemicore-ints/src/seminumerical_k/batched.rs",
+        "literal": "function_cutoff: 0.0,"
+      }
+    },
+    {
+      "name": "batch",
+      "summary": "Batched kernel only: grid points per batch.",
+      "default": "128",
+      "units": "grid points",
+      "allowed_range": "A compile-time constant, not a job setting.",
+      "effect": "A batch is one parallel task. Partial sums are added in batch order, so the last bits of a result depend on where the batch boundaries fall and not on the thread count.",
+      "code": {
+        "file": "crates/qemicore-ints/src/seminumerical_k/batched.rs",
+        "literal": "pub const POINTS: usize = 128"
+      }
+    },
+    {
+      "name": "threshold",
+      "summary": "Shell-pair screening of the analytic integrals, shared by both kernels: a pair is skipped at a point when its rigorous bound times the 1-norm of the F segment it would multiply is below this.",
+      "default": "1e-12",
+      "units": "Hartree per unit of the contracted vector",
+      "allowed_range": "Finite and positive under PairScreening::Rigorous; PairScreening::Unscreened evaluates every pair.",
+      "effect": "Raising it skips more blocks and raises the bound returned as Built::neglected in proportion.",
+      "code": {
+        "file": "crates/qemicore-ints/src/seminumerical_k.rs",
+        "literal": "pub const DEFAULT_THRESHOLD: f64 = 1e-12"
+      }
+    },
+    {
+      "name": "fit_condition",
+      "summary": "Smallest ratio of the numerical overlap's extreme eigenvalues for which the overlap fit is attempted.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "A compile-time constant.",
+      "effect": "A quadrature too coarse to resolve the basis is refused rather than regularised.",
+      "code": {
+        "file": "crates/qemicore-ints/src/seminumerical_k/exchange.rs",
+        "literal": "pub const FIT_CONDITION: f64 = 1e-10"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units; points in Bohr, energies in Hartree.",
+    "signs": "K is a plain positive contraction; the driver applies the sign and the exact-exchange fraction. The schedule's change is the reported energy minus the iteration grid's, signed.",
+    "orbital_phase_and_ordering": "The native iteration's, unchanged. Basis values are point-major, points x nbf, in the basis set's function order; the caller supplies them with the points and weights.",
+    "normalization": "The exchange energy is -1/4 Tr P K(P) for a spin-summed closed-shell density and -1/2 times the sum over spins of Tr P_s K(P_s) for spin densities, at full exchange.",
+    "frozen_core": "No frozen-core approximation is applied."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "With a schedule, one numeric term labelled heuristic: the magnitude of the measured step of the exchange energy between the iteration grid and the final grid at the converged density, scaled by the exact-exchange fraction. It is a measurement of how far apart the two grids are at one density. It is not a bound on the final grid's own quadrature error, which is not variational, has no computable bound, and is named among the budget's omitted contributions together with the approximation error of the supplied interaction; without a schedule only the omitted entries are added. The Coulomb fit's error is the caller's to state, as a fitted SCF states it."
+  },
+  "validity": {
+    "domain": [
+      "Closed-shell and unrestricted molecular SCF, Hartree-Fock or a global hybrid through a contribution whose exact-exchange fraction lies in (0, 1].",
+      "Any quadrature whose weights and points integrate products of the basis well enough for the numerical overlap to be inverted; the production grids are qemicore_dft::cosx's levels, passed in with the basis values on them."
+    ],
+    "limitations": [
+      "The exchange error is measured, not bounded, and is not monotonic in the grid level: on the native levels 1 to 4 the Hartree-Fock total-energy error per atom changed sign between levels on every molecule measured.",
+      "At the size where it was timed, ethanol in cc-pVDZ, the route is slower than both the dense array and stored RI-JK; it removes the naux x n^2 exchange term and is expected to pay only for larger molecules and basis sets, which has not been measured.",
+      "The final-grid energy is not self-consistent on the final grid; orbitals, density and orbital energies are the iteration grid's.",
+      "No analytic gradient, Hessian or response property of a state converged here: the record refuses them by name. No restricted open-shell entry point, no range-separated exchange, no functional without exact exchange.",
+      "The batched kernel holds the Hermite form of every shell pair whose bound supremum reaches the screening threshold; its storage is admission-checked and grows with the number of overlapping shell pairs."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED for an exact-exchange fraction outside (0, 1].",
+      "INVALID_INPUT for an empty Coulomb label, a stored Coulomb handle that is not density-fitted, a split handle or a final exchange on another basis size, and a final exchange identical to the iteration exchange.",
+      "UNSUPPORTED from the exchange when the numerical overlap is too ill-conditioned to fit with; MEM_EXCEEDED when a build's workspace does not fit; cancellation and everything the supplied-interaction drivers refuse propagate."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per Fock build: the Coulomb half's cost, plus O(N_grid x N_shell_pairs) point-potential blocks before screening and two matrix products of N_grid x n x n flops. A schedule adds two exchange builds after convergence.",
+    "formal_memory": "The basis values on each quadrature, N_grid x n doubles, for the life of the handle; per build one group of 16 batches' partial rows and scratch; the Coulomb half's own storage. No naux x n^2 exchange intermediate.",
+    "measured": [
+      "One-off release-build measurements on a shared 14-core laptop, 2026-11-17; other jobs were running, so the ratios are more reliable than the absolute times.",
+      "Kernel, ethanol in cc-pVDZ (72 functions) on the native exchange grid levels 1 to 4 of qemicore_dft::cosx (4680 to 33552 points), one exchange build of a converged density, through an uncommitted harness above this crate: the batched kernel took 0.060, 0.135, 0.220 and 0.515 s against 0.150, 0.350, 0.572 and 1.082 s for the per-point kernel on all threads (2.5, 2.6, 2.6 and 2.1 times faster), and 0.38, 0.92, 1.44 and 2.71 s against 0.93, 2.24, 3.52 and 6.67 s on one thread (2.4 to 2.5 times). Both kernels evaluated the same shell-pair blocks, and the per-point kernel reproduced qemicore_dft::cosx::Cosx bit for bit on every level.",
+      "crates/qemicore-ints/examples/cosx_kernel_timing.rs, ethanol in cc-pVDZ on the fixtures' quadrature of 21168 points, 14 threads: one exchange build 0.75 s per-point and 0.26 s batched (2.9 times), the matrices 1.2e-14 apart; one Coulomb-and-exchange build 0.003 s from the stored RI-JK tensor, 0.37 s for stored RI-J + COSX with the batched kernel and 0.32 s with the split Coulomb half. At this size one RI-J + COSX build costs about a hundred stored RI-JK builds.",
+      "crates/qemicore-scf/examples/rijcosx_scf_timing.rs, Hartree-Fock on ethanol in cc-pVDZ, whole run including set-up: dense 0.40 s and stored RI-JK 0.44 s, 15 iterations each; RI-J + COSX on the 21168-point fixture grid 13.3 s with the per-point kernel and 4.2 s with the batched kernel, 15 iterations; with the iterations on 7200 points and the final energy on 21168, 2.1 s and 16 iterations. The route's set-up there includes the fixtures' slow per-point basis evaluation."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-ints/tests/seminumerical_batched.rs: the batched kernel against the per-point kernel on water in cc-pVDZ, fitted and unfitted, unscreened and at thresholds 1e-12 and 1e-4, for a symmetric and an unsymmetric density, to 2e-12 per element with identical evaluated and skipped block counts; the symmetries of the estimator; convergence on the exact dense exchange with the quadrature; 1/2/5/8-thread bit identity; a positive function cutoff; the composition against its two halves, stored and split; refusals.",
+      "crates/qemicore-ints/src/backend/native/mcmurchie_davidson/point_potential.rs: the Hermite form against the per-point point-potential kernel for s, p, Cartesian and pure d and f shell pairs to 5e-14 relative.",
+      "crates/qemicore-scf/tests/provider_rijcosx.rs: Hartree-Fock on water in cc-pVDZ against the dense native run with exact J and a schedule, the final-grid energy against an SCF converged on the final grid itself, the budget term and the record; the stored-fit route against the native RI-JK run and the split Coulomb half against the stored one; a quarter-exchange model functional against its dense run; an unrestricted water cation against dense UHF; 1/2/6-thread bit identity of energy, iteration count and density; the two kernels converging to the same state and the default stability analysis running on the route; refusals."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. The systems are water, ammonia, lithium hydride and ethanol in cc-pVDZ, small enough for a dense reference."
+    },
+    "deviations": [
+      "Fixture quadrature (crates/qemicore-ints/tests/seminumerical_support, not a production grid), water in cc-pVDZ, RHF with exact J: +224.0 microhartree per atom on 2400 points and +40.1 with the final energy on 7056 points; that final-grid energy is 1.4e-6 Hartree from the SCF converged on the 7056-point grid itself; 13 iterations against the dense run's 13. Against native RI-JK with the stored fit: +18.5 microhartree per atom, split against stored Coulomb half 2.8e-14 Hartree apart. Unrestricted water cation in 6-31G: +97.4 and -28.0 microhartree per atom on the two grids, 21 iterations against 22.",
+      "Native grid levels 1 to 4 of qemicore_dft::cosx, one-off measurement through an uncommitted harness above this crate, cc-pVDZ, exact J, SCF total energy against the dense run in microhartree per atom. Hartree-Fock: water -295.8, +11.2, +2.4, +1.2; ammonia -378.0, +1.1, -10.1, -1.4; lithium hydride +401.1, -122.2, +56.2, +3.1; ethanol +8.6, -20.1, +0.6, +8.4. B3LYP: water -58.6, +2.2, +0.4, +0.2; ammonia -72.1, +0.1, -1.8, -0.3; lithium hydride +75.5, -25.6, +11.1, +0.8; ethanol +6.7, -3.5, -0.0, +1.6. PBE0: water -74.1, +2.7, +0.6, +0.3; ammonia -90.3, +0.2, -2.3, -0.3; lithium hydride +97.7, -31.0, +13.8, +0.9; ethanol +6.6, -4.3, +0.0, +2.0. Iteration counts equal the dense run's except ammonia with B3LYP and PBE0 on levels 1 and 2, one more.",
+      "Schedules on the native levels, Hartree-Fock, final-grid energy against dense in microhartree per atom: iterations on level 1 and energy on level 3, water +2.8, ammonia -8.2, lithium hydride +58.2, ethanol +4.2; level 2 then 4, +1.2, -1.4, +3.4, +8.6. The final-grid energy is within 3.6 microhartree per atom of the SCF converged on the final level when the iterations run on level 1, and within 0.5 when they run on level 2. With the stored def2-universal-JKFIT Coulomb fit and the level 1 then 3 schedule: Hartree-Fock -7.9, -16.0, +33.8, -6.9; B3LYP -9.6, -8.8, -11.3, -9.8; PBE0 -9.5, -9.4, -9.7, -9.7.",
+      "Against the fitting-error allowance of the SCF driver, 100 microhartree per atom (FITTING_ERROR_PER_ATOM): level 1 alone exceeds it for Hartree-Fock on water, ammonia and lithium hydride, and level 2 alone exceeds it for Hartree-Fock on lithium hydride; every schedule measured that ends on level 3 or 4 is inside it, the largest being 58.2 for Hartree-Fock on lithium hydride at level 3."
+    ]
+  },
+  "reference_deviations": {
+    "not_yet": "Not compared against another implementation's RIJCOSX energies, and no number generated by another program enters this card. The published error scale is an average absolute energy error much lower than 0.1 kcal/mol with the default grids of Helmich-Paris et al. (2021), which is 159 microhartree per molecule; the measured ethanol errors correspond to 0.05, 0.11, 0.003 and 0.05 kcal/mol for Hartree-Fock on levels 1 to 4. The grids are native and are not that paper's, so errors at a named grid are not expected to coincide."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Both entry points compose the Coulomb build with the iteration exchange and run the supplied-interaction drivers on the composition, declared bare, responsive and non-native.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/rijcosx.rs",
+          "function": "compose",
+          "literal": "let jk = JK::new(route.coulomb, route.iterations)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/rijcosx.rs",
+          "function": "run_rhf",
+          "literal": "let mut outcome = super::run_rhf("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/rijcosx.rs",
+          "function": "run_uhf",
+          "literal": "let mut outcome = super::run_uhf("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/rijcosx.rs",
+          "function": "interaction",
+          "literal": "native_kernel: false,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/rijcosx.rs",
+          "function": "interaction",
+          "literal": "exchange: Scaling::Bare,"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The reported energy is the iteration grid's plus the exchange-energy step between the grids scaled by the exact-exchange fraction, and the state's energy is replaced by it.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/rijcosx.rs",
+          "function": "step",
+          "literal": "let change = fraction * (exchange_final - exchange_iterations);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/rijcosx.rs",
+          "function": "step",
+          "literal": "energy_final: energy_iterations + change,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/rijcosx.rs",
+          "function": "run_rhf",
+          "literal": "outcome.scf.energy_total = schedule.energy_final;"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The step enters the budget as a heuristic numeric term, and the quadrature error of the reporting grid is named as omitted.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/rijcosx.rs",
+          "function": "term",
+          "literal": "ConfidenceBasis::Heuristic,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/rijcosx.rs",
+          "function": "run_rhf",
+          "literal": "outcome.scf.budget.omitted.push(OMITTED.to_owned());"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The batched kernel forms F and R as matrix products over the batch's function list and takes each shell pair's blocks from its Hermite form.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/seminumerical_k/batched.rs",
+          "function": "batch",
+          "literal": ".filter(|&mu| (0..m).any(|q| values[q * n + mu].abs() > cutoff))"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/seminumerical_k/batched.rs",
+          "function": "contract_pairs",
+          "literal": "form.blocks_into(kept_points, kernel, blocks);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/seminumerical_k/batched.rs",
+          "function": "contract_pairs",
+          "literal": "if bound * partner < threshold {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A functional without exact exchange and a final exchange identical to the iteration exchange are refused before any matrix is built.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/rijcosx.rs",
+          "function": "compose",
+          "literal": "if !(fraction.is_finite() && fraction > 0.0 && fraction <= 1.0) {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider/rijcosx.rs",
+          "function": "compose",
+          "literal": "if last.identity() == route.iterations.identity() {"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,382 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Multiconfiguration pair-density functional theory (translated on-top functionals, hybrid)",
+    "aliases": [
+      "MC-PDFT",
+      "tPBE, tBLYP, tSVWN",
+      "ftPBE, ftBLYP, ftSVWN",
+      "hybrid MC-PDFT, tPBE0",
+      "on-top pair-density functional"
+    ],
+    "module_path": "qemicore_dft::mcpdft",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The energy of a multiconfigurational wavefunction - a closed core times an active state, given by its orbitals, its core/active partition and the spin-summed active one- and two-particle densities - with the exchange and correlation of a density functional. run() forms the total atomic-orbital density 2 C_c C_c^T + C_a D C_a^T, asks the caller's two-electron interaction for one Coulomb matrix of it, and adds nuclear repulsion, one-electron energy and classical Coulomb energy to the on-top energy; density(), classical(), on_top() and PdftEnergy::assemble are the same steps for a caller that builds the Coulomb matrix itself. on_top() samples the density rho, its gradient and the on-top pair density Pi (and, fully translated, its gradient) on the molecular grid. The active part of Pi, a quartic form in the active orbital values, is folded once into a symmetric matrix G over orbital pairs t <= u, so that at a point Pi_a = 1/2 p^T G p and grad Pi_a = (grad p)^T G p with p_tu = phi_t phi_u; the closed core enters in closed form, Pi = rho_c^2/4 + rho_c rho_a/2 + Pi_a. An OnTopFunctional is a pure LDA or GGA Kohn-Sham functional evaluated at effective spin densities: with R = 4 Pi / rho^2, the translated form sets zeta = sqrt(1 - R) for R <= 1 and 0 above and scales rho and grad rho by (1 +- zeta)/2; the fully translated form also adds +- (rho/2) grad zeta to the effective gradients and replaces the square root on R0 <= R <= R1 by a quintic that reaches zero at R1 with two continuous derivatives. A negative Pi (quadrature rounding; Pi >= 0 for every wavefunction) is clamped so that R >= 0. Points are processed in slabs: the basis is sampled on one slab, its points are evaluated by parallel tasks that each write their own slots, and the energy, the electron count and the integral of Pi are folded serially in point order afterwards, so the result does not depend on the thread count. hybrid() is lambda E_MC + (1 - lambda) E_PDFT; Method::named maps a name ending in 0 (tPBE0) to lambda = 0.25. A state-averaged reference is treated one state at a time, each with its own densities in the shared orbitals.",
+    "equations": [
+      {
+        "latex": "E_{\\mathrm{PDFT}} = V_{nn} + \\sum_{\\mu\\nu} h_{\\mu\\nu} D_{\\mu\\nu} + \\tfrac12 \\sum_{\\mu\\nu} D_{\\mu\\nu} J_{\\mu\\nu}[D] + E_{\\mathrm{ot}}[\\rho, \\Pi]",
+        "cites": "limanni2014"
+      },
+      {
+        "latex": "\\rho(\\mathbf r) = \\sum_{pq} D_{pq}\\,\\phi_p\\phi_q,\\qquad \\Pi(\\mathbf r) = \\tfrac12 \\sum_{pqrs} \\Gamma_{pqrs}\\,\\phi_p\\phi_q\\phi_r\\phi_s,\\qquad \\Gamma_{pqrs} = \\sum_{\\sigma\\tau}\\langle a^\\dagger_{p\\sigma} a^\\dagger_{r\\tau} a_{s\\tau} a_{q\\sigma}\\rangle",
+        "cites": "mostafanejad2019"
+      },
+      {
+        "latex": "R = \\frac{4\\,\\Pi}{\\rho^2},\\qquad \\zeta_t = \\begin{cases}\\sqrt{1-R} & R \\le 1\\\\ 0 & R > 1\\end{cases},\\qquad \\tilde\\rho_\\sigma = \\frac{\\rho}{2}(1 + c_\\sigma\\zeta_t),\\quad \\nabla\\tilde\\rho_\\sigma = \\frac{\\nabla\\rho}{2}(1 + c_\\sigma\\zeta_t),\\quad c_{\\alpha,\\beta} = \\pm 1",
+        "cites": "mostafanejad2019"
+      },
+      {
+        "latex": "E_{\\mathrm{ot}}[\\rho,\\Pi] = E_{xc}[\\tilde\\rho_\\alpha, \\tilde\\rho_\\beta, \\nabla\\tilde\\rho_\\alpha, \\nabla\\tilde\\rho_\\beta]",
+        "cites": "limanni2014"
+      },
+      {
+        "latex": "\\zeta_{ft} = \\begin{cases}\\sqrt{1-R} & R < R_0\\\\ A\\,\\Delta R^5 + B\\,\\Delta R^4 + C\\,\\Delta R^3 & R_0 \\le R \\le R_1\\\\ 0 & R > R_1\\end{cases},\\qquad \\Delta R = R - R_1,\\qquad \\nabla\\tilde\\rho_\\sigma = \\frac{\\nabla\\rho}{2}(1 + c_\\sigma\\zeta_{ft}) + c_\\sigma\\frac{\\rho}{2}\\nabla\\zeta_{ft}",
+        "cites": "carlson2015"
+      },
+      {
+        "latex": "\\nabla\\zeta = \\frac{d\\zeta}{dR}\\nabla R,\\qquad \\nabla R = \\frac{4\\nabla\\Pi}{\\rho^2} - \\frac{8\\,\\Pi\\,\\nabla\\rho}{\\rho^3}",
+        "cites": "mostafanejad2019"
+      },
+      {
+        "latex": "E_{\\mathrm{hybrid}} = \\lambda\\,E_{\\mathrm{MC}} + (1-\\lambda)\\,E_{\\mathrm{PDFT}},\\qquad \\lambda_{\\mathrm{tPBE0}} = \\tfrac14",
+        "cites": "pandharkar2020"
+      },
+      {
+        "latex": "\\Pi = \\tfrac14\\rho_c^2 + \\tfrac12\\rho_c\\rho_a + \\tfrac12\\,p^{T} G\\,p,\\qquad p_{tu} = \\phi_t\\phi_u\\ (t \\le u),\\qquad \\nabla\\Pi_a = (\\nabla p)^{T} G\\,p",
+        "cites": "qemicore_on_top_fold"
+      }
+    ],
+    "equation_source": "The translation, the fully translated piecewise definition with R0 = 0.9, R1 = 1.15 and the constants A, B, C, the gradient of the on-top ratio and the definition of Pi were typed from arXiv:1810.00753 (Mostafanejad and DePrince), Eqs. 13-19 and its Appendix Eqs. 21-29, read on 2026-11-15; that paper restates them from Li Manni et al. 2014 and Carlson et al. 2015, which were not read (paywalled). The three constants are also the unique solution of the continuity conditions at R0, which a test solves. The hybrid energy and lambda = 0.25 for tPBE0 are as restated in King et al. 2022 (read at PMC9558375, Section 3.6); Pandharkar et al. 2020 itself was not read. The pair folding and the closed-form core are this module's own algebra from the convention of the two-particle density. The installed PySCF mcpdft module was run once for reference numbers and its documented conventions (constants, R > 1, the meaning of its LDA name) were compared; no code was taken from it."
+  },
+  "citations": [
+    {
+      "key": "limanni2014",
+      "reference": "G. Li Manni, R. K. Carlson, S. Luo, D. Ma, J. Olsen, D. G. Truhlar and L. Gagliardi, \"Multiconfiguration Pair-Density Functional Theory\", J. Chem. Theory Comput. 10, 3669 (2014).",
+      "covers": "The energy expression and the translated functionals. Not read (paywalled): the equations are taken as restated in mostafanejad2019."
+    },
+    {
+      "key": "carlson2015",
+      "reference": "R. K. Carlson, D. G. Truhlar and L. Gagliardi, \"Multiconfiguration Pair-Density Functional Theory: A Fully Translated Gradient Approximation and Its Performance for Transition Metal Dimers and the Spectroscopy of Re2Cl8(2-)\", J. Chem. Theory Comput. 11, 4077 (2015).",
+      "covers": "The fully translated functionals, R0, R1 and the smoothing polynomial. Not read (paywalled): taken as restated in mostafanejad2019, with the constants re-derived from the continuity conditions."
+    },
+    {
+      "key": "pandharkar2020",
+      "reference": "R. Pandharkar, M. R. Hermes, D. G. Truhlar and L. Gagliardi, \"A New Mixing of Nonlocal Exchange and Nonlocal Correlation with Multiconfiguration Pair-Density Functional Theory\", J. Phys. Chem. Lett. 11, 10158 (2020).",
+      "covers": "Hybrid MC-PDFT and tPBE0. Not read (paywalled): the definition is taken as restated in king2022."
+    },
+    {
+      "key": "mostafanejad2019",
+      "reference": "M. Mostafanejad and A. E. DePrince III, \"Combining Pair-Density Functional Theory and Variational Two-Electron Reduced-Density Matrix Methods\", read as arXiv:1810.00753 (the journal reference, J. Chem. Theory Comput. 15, 290 (2019), was not checked).",
+      "covers": "The source actually read for the on-top pair density, the translated and fully translated spin densities and gradients, R0, R1, A, B, C and the gradient of the on-top ratio."
+    },
+    {
+      "key": "king2022",
+      "reference": "D. S. King, M. R. Hermes, D. G. Truhlar and L. Gagliardi, \"Large-Scale Benchmarking of Multireference Vertical-Excitation Calculations via Automated Active-Space Selection\", J. Chem. Theory Comput. 18, 6065 (2022); read at PMC9558375.",
+      "covers": "The hybrid energy lambda E_SA-CASSCF + (1 - lambda) E_tPBE with lambda = 0.25 for tPBE0, per state on state-averaged references, and the accuracy statement for vertical excitations quoted under validity."
+    },
+    {
+      "key": "qemicore_on_top_fold",
+      "reference": "Qemicore contributors, pair folding of the active two-particle density and closed-form core terms of the on-top pair density (2026-11-15).",
+      "covers": "The symmetric pair matrix G, the closed-form core contributions to Pi and its gradient, the clamp of a negative Pi, and the slab-wise thread-independent quadrature. Original algebra; checked against the unfolded quartic sum."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "TPBE0_LAMBDA",
+      "summary": "Fraction of the wavefunction's own energy in the hybrid named tPBE0 (and in any name formed by appending 0 to an on-top functional).",
+      "default": "0.25",
+      "units": "dimensionless",
+      "allowed_range": "hybrid() and Method::with_lambda accept any lambda in [0, 1].",
+      "effect": "lambda = 1 returns the wavefunction energy bit for bit and lambda = 0 the pair-density energy. Only lambda = 0.25 with tPBE is a published definition.",
+      "code": {
+        "file": "crates/qemicore-dft/src/mcpdft.rs",
+        "literal": "pub const TPBE0_LAMBDA: f64 = 0.25;"
+      }
+    },
+    {
+      "name": "FT_R0",
+      "summary": "On-top ratio below which a fully translated functional uses the square root.",
+      "default": "0.9",
+      "units": "dimensionless",
+      "allowed_range": "Fixed: part of the published definition.",
+      "effect": "Together with FT_R1 it bounds the window in which the square root is replaced by the smoothing polynomial.",
+      "code": {
+        "file": "crates/qemicore-dft/src/mcpdft.rs",
+        "literal": "pub const FT_R0: f64 = 0.9;"
+      }
+    },
+    {
+      "name": "FT_R1",
+      "summary": "On-top ratio above which a fully translated functional is unpolarised.",
+      "default": "1.15",
+      "units": "dimensionless",
+      "allowed_range": "Fixed: part of the published definition.",
+      "effect": "The gradient term of the fully translated densities vanishes above it; where the ratio changes quickly the window R0..R1 is a thin shell the grid has to resolve.",
+      "code": {
+        "file": "crates/qemicore-dft/src/mcpdft.rs",
+        "literal": "pub const FT_R1: f64 = 1.15;"
+      }
+    },
+    {
+      "name": "FT_A, FT_B, FT_C",
+      "summary": "Coefficients of the quintic A x^5 + B x^4 + C x^3, x = R - R1, of the fully translated zeta on [R0, R1].",
+      "default": "-475.606_560_09",
+      "units": "dimensionless",
+      "allowed_range": "Fixed: B = -379.47331922 and C = -85.38149682 complete the published triple, which is the unique solution of continuity of zeta, its slope and its curvature at R0.",
+      "effect": "They make zeta twice continuously differentiable at both ends of the window, so that grad zeta stays finite where the square root's slope diverges.",
+      "code": {
+        "file": "crates/qemicore-dft/src/mcpdft.rs",
+        "literal": "pub const FT_A: f64 = -475.606_560_09;"
+      }
+    },
+    {
+      "name": "DENSITY_CUTOFF",
+      "summary": "Total density below which a grid point contributes to the electron count and the on-top integral but not to the on-top energy.",
+      "default": "1e-12",
+      "units": "electrons per cubic Bohr",
+      "allowed_range": "the functional layer's shared cutoff",
+      "effect": "Avoids forming 4 Pi / rho^2 from two rounding-sized numbers. The reference implementation compared with uses 1e-15 on the same quantity; no difference was resolved.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/mod.rs",
+        "literal": "pub const DENSITY_CUTOFF: f64 = 1e-12;"
+      }
+    },
+    {
+      "name": "TRACE_TOLERANCE",
+      "summary": "Largest accepted defect of the partial trace sum_v Gamma_tuvv = (N - 1) D_tu, relative to the largest element of D (at least one).",
+      "default": "1e-6",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "Refuses a two-particle density in another index convention, or of another state than the one-particle density, both of which fail the trace by order one.",
+      "code": {
+        "file": "crates/qemicore-dft/src/mcpdft.rs",
+        "literal": "pub const TRACE_TOLERANCE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "DENSITY_SYMMETRY_TOLERANCE",
+      "summary": "Largest asymmetry of the active one-particle density accepted as rounding.",
+      "default": "1e-8",
+      "units": "dimensionless, relative to the largest element (at least one)",
+      "allowed_range": "Fixed.",
+      "effect": "Within it the density is symmetrised; beyond it the wavefunction is refused.",
+      "code": {
+        "file": "crates/qemicore-dft/src/mcpdft.rs",
+        "literal": "pub const DENSITY_SYMMETRY_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "SLAB",
+      "summary": "Grid points whose basis values are sampled and held together.",
+      "default": "4096",
+      "units": "grid points",
+      "allowed_range": "Fixed; not observable in the result.",
+      "effect": "Bounds the live basis table at 32 n_bf bytes per point of one slab with gradients, whatever the size of the grid.",
+      "code": {
+        "file": "crates/qemicore-dft/src/mcpdft.rs",
+        "literal": "pub const SLAB: usize = 4096;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: densities in electrons per cubic Bohr, Pi in pairs per Bohr^6, energies in Hartree.",
+    "signs": "The on-top energy is negative. The classical Coulomb energy is 1/2 D.J with the total (core plus active) density, self-interaction included, as the method defines it.",
+    "orbital_phase_and_ordering": "Atomic orbitals in the integral engine's order; molecular orbitals as columns of the coefficient matrix, core and active named by column index, the active densities indexed in the order the active columns are listed. Nothing depends on orbital phase beyond the densities being expressed in the orbitals supplied.",
+    "normalization": "One-particle density spin-summed, tr D = active electrons. Two-particle density Gamma[t,u,v,w] = sum over spins of <a+_t a+_v a_w a_u>, flat m^4 at ((t m + u) m + v) m + w, the tensor for which the two-electron energy is 1/2 sum (tu|vw) Gamma_tuvw (the convention of qemicore_corr::casscf::two_particle_density); its partial trace is (N - 1) D. Pi integrates to the weighted number of coincident pairs, not to N(N-1)/2.",
+    "frozen_core": "Core orbitals are doubly occupied and enter rho and Pi in closed form; there is no frozen-core approximation in the energy. With an effective core potential the caller's one-electron operator carries it and the grid quantities are those of the valence electrons."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "This layer emits no ErrorTerm. Its numeric part is the quadrature on the caller's grid, reported through the integrated electron count and measured in the tests; the method error of an on-top functional is not systematically improvable and nothing here quantifies it. A workflow that reports this energy must name the on-top quadrature and the functional among what its budget omits.",
+    "estimation": "Not estimated. Measured against a dense reference grid: tPBE on H2 CASSCF(2,2)/6-31G is 6e-6 Eh off on the coarse grid and 1e-7 on medium and fine; translated functionals on the two-singlet average of LiH/STO-3G are within 2e-6 on medium. Fully translated gradient functionals scatter by 1e-5 to 1e-4 Eh between grids where the on-top ratio crosses 0.9..1.15 in regions of appreciable density (stretched H2, the open-shell singlet of LiH), and by 1e-7 at equilibrium ground states. A linear molecule on the z axis is the worst case for the product angular rule: 4e-6 (tPBE) and 4e-4 (ftPBE) on that singlet at 140 radial points and degree 53."
+  },
+  "validity": {
+    "domain": [
+      "Any wavefunction that is a closed core times an active state with real orbitals and spin-summed one- and two-particle densities: CASCI, CASSCF, each state of a state-averaged CASSCF, any spin (a high-spin state has no on-top pair density and reduces to the parent functional at the fully polarised density).",
+      "Parent functionals of the spin densities and their gradients alone: named tSVWN (Slater with VWN5), tPBE, tBLYP and the ft forms; any other pure LDA or GGA through OnTopFunctional::new.",
+      "Elements for which the molecular grid has reviewed atomic data; any one-electron operator the caller supplies (field, effective core potential, scalar-relativistic correction).",
+      "Reported accuracy of the hybrid for vertical excitations (King et al. 2022, not reproduced here): tPBE0 performed about as well as NEVPT2 on 373 excitations with automatically selected active spaces."
+    ],
+    "limitations": [
+      "Energies only: no on-top potential, so no nuclear gradient, no response property and no self-consistent optimisation of the pair-density energy.",
+      "No multi-state treatment: states of an average do not interact through the functional. CMS-PDFT, XMS-PDFT, L-PDFT and state interaction are not implemented and their names are refused.",
+      "No meta-GGA, hybrid, range-separated or nonlocal parent; the MC23/MC25 class of on-top functionals is not available.",
+      "The name tLDA is refused: programs disagree on the local functional under it (Slater alone in PySCF, Slater with VWN3 elsewhere).",
+      "Selected-CI references cannot be used: qemicore_corr::sci produces no two-particle density.",
+      "The quadrature cost grows as the fourth power of the active orbitals per grid point (a quarter of m^4 after folding); nothing is screened.",
+      "Fully translated gradient functionals need grids well beyond the defaults for stretched bonds and open-shell singlets (error_term.estimation)."
+    ],
+    "failure_modes": [
+      "QError::Unsupported for a functional name that is not known (tLDA, hybrid and multi-state names included) and for a parent that is hybrid, range-separated, nonlocal or a meta-GGA.",
+      "QError::InvalidInput for orbital indices out of range or repeated, densities of the wrong length or not finite, an asymmetric one-particle density, a two-particle density that does not trace to the one-particle density, a basis that does not match the orbitals, matrices of different sizes, and lambda outside [0, 1].",
+      "QError::MemoryExceeded when the module's reservation or a slab's basis table does not fit the budget; QError::Cancelled per slab and per task; QError::Numeric for a non-finite integrand, naming the grid point."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N_grid [N_bf (c + m) + (m(m+1)/2)^2]) for the quadrature with c core and m active orbitals, plus one Coulomb build and O(N_bf^2 (c + m^2)) for the density.",
+    "formal_memory": "Three numbers per grid point, the folded pair matrix (m(m+1)/2)^2, the occupied orbital columns, and the basis table of one slab of 4096 points (32 N_bf bytes per point with gradients); reserved against the budget and quoted by workspace_bytes.",
+    "measured": {
+      "not_yet": "No benchmark. In a debug build the 31464-point medium grid of water/STO-3G with a three-orbital active space takes a fraction of a second; nothing larger was timed."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dft/src/mcpdft/tests.rs: the fully translated constants solve the continuity conditions at R0 to 5e-8 and zeta and its slope are continuous at R0 and R1; a single-determinant point translates back to its own spin densities; R > 1 and a negative Pi behave as documented; the fully translated gradient invariants are the derivatives of the translated densities by finite differences across all three regimes.",
+      "The same file, on water/STO-3G Hartree-Fock: tSVWN and tPBE of a closed-shell determinant equal the Kohn-Sham functional's energy to 1e-11 relative, with the determinant written as all core, as a one-orbital active space and as all active; run() equals V_nn + h.D + 1/2 D.J + E_xc[PBE] assembled separately to 1e-10 Eh; grid convergence; bitwise equality on 1, 2, 3 and 8 threads across more than one slab; refusals, memory admission at the quoted figure and one byte under the reservation, cancellation; hybrid() returns each energy's bits at lambda 1 and 0.",
+      "crates/qemicore-corr/tests/mcpdft.rs: CASSCF(2,2) of H2 (6-31G, 1.4 and 6.0 Bohr) and LiH (STO-3G, one core orbital) against PySCF for tPBE, tBLYP, tSVWN, ftPBE, ftBLYP, ftSVWN and tPBE0; the two-singlet state average of LiH per state; the on-top energy of LiH against the unfolded quartic sum over every occupied orbital with the translation written out again (1e-11 Eh); a triplet and H2 at 12 Bohr against the parent functional at the fully polarised density; densities of two different states refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. No excitation-energy or bond-energy set has been run with this implementation; the accuracy statements are the literature's."
+    },
+    "deviations": [
+      "PySCF 2.13.0 with its mcpdft module, CASSCF(2,2), reference quadrature 250 radial by 5810 Lebedev points per atom, here 140 radial points at angular degree 53, unpruned: total energies of H2/6-31G at 1.4 Bohr within 1.1e-7 Eh for all seven methods; at 6.0 Bohr within 1.2e-7 for tPBE, tBLYP, tSVWN, ftSVWN and tPBE0, 5.3e-6 for ftPBE and 1.9e-5 for ftBLYP; LiH/STO-3G within 2.1e-7 for all seven.",
+      "The same reference for the two-singlet state average of LiH/STO-3G, per state: tPBE 3e-8 and 5.6e-7 Eh, tPBE0 2e-8 and 4.3e-7, ftPBE 3.2e-7 and 5.8e-5. The ftPBE value of the second singlet moves by 1.3e-5 Eh between PySCF's own grid level 9 and the reference grid.",
+      "The CASSCF energies themselves differ from PySCF's by 5e-9 Eh (H2), 1e-8 (LiH) and up to 2.5e-8 (state-averaged LiH), attributed to basis-set data and not investigated."
+    ]
+  },
+  "reference_deviations": [
+    "PySCF's tLDA is Slater exchange without correlation; this module refuses the name and offers tSVWN, which is PySCF's 'tLDA,VWN'.",
+    "The density cutoff is the functional layer's 1e-12 where PySCF uses 1e-15 on the on-top ratio; a negative Pi is clamped to zero ratio here.",
+    "The angular quadrature is a product rule, not a Lebedev rule: for a linear molecule on the z axis translated functionals converge more slowly with the angular degree than on a Lebedev grid of similar size.",
+    "Not compared against OpenMolcas or ORCA."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The translated zeta is sqrt(1 - R) below one and zero above, with a negative ratio clamped to zero.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/mcpdft.rs",
+          "function": "translate",
+          "literal": "let ratio = (4.0 * point.pi / (rho * rho)).max(0.0);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/mcpdft.rs",
+          "function": "translate",
+          "literal": "let zeta = if ratio < 1.0 {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The fully translated zeta is the square root below R0, the quintic up to R1 and zero above.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/mcpdft.rs",
+          "function": "fully_translated_zeta",
+          "literal": "if ratio < FT_R0 {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/mcpdft.rs",
+          "function": "fully_translated_zeta",
+          "literal": "let zeta = x * x * x * FT_A.mul_add(x, FT_B).mul_add(x, FT_C);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The core enters the on-top pair density in closed form: rho_c^2/4 + rho_c rho_a/2 + Pi_a.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/mcpdft.rs",
+          "function": "sample",
+          "literal": "pi: (0.5 * rho_core).mul_add(rho_active, 0.25 * rho_core * rho_core) + pi_active,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Points are evaluated by tasks writing their own slots and folded serially in point order; nothing is reduced across threads.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/mcpdft.rs",
+          "function": "on_top",
+          "literal": "out.par_chunks_mut(POINT_CHUNK).enumerate().try_for_each("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/mcpdft.rs",
+          "function": "on_top",
+          "literal": "for term in &terms {"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/mcpdft.rs",
+          "literal": ".reduce("
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The hybrid is lambda E_MC + (1 - lambda) E_PDFT, formed so that both ends are exact.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/mcpdft.rs",
+          "function": "hybrid",
+          "literal": "Ok(lambda.mul_add(wavefunction_energy, (1.0 - lambda) * pair_density_energy))"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A hybrid, range-separated, nonlocal or meta-GGA parent is refused, and so is the name tLDA.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/mcpdft.rs",
+          "function": "labelled",
+          "literal": "if parent.exact_exchange() != 0.0 {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/mcpdft.rs",
+          "function": "labelled",
+          "literal": "crate::functional::kinetic::refuse(parent.as_ref(), consumer)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/mcpdft.rs",
+          "function": "named",
+          "literal": "if rest == \"lda\" {"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "The two-particle density must trace to (N - 1) times the one-particle density.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/mcpdft.rs",
+          "function": "validate",
+          "literal": "if (trace - want).abs() > TRACE_TOLERANCE * scale {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "run() asks the interaction for one Coulomb matrix of the total density.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/mcpdft.rs",
+          "function": "run",
+          "literal": "let coulomb = eri.build_j(ctx, &total_density)?;"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+# Numerics code carries wide types by nature.
+too-many-arguments-threshold = 10
+type-complexity-threshold = 500
+
+# Determinism gate. Reductions over work-stolen
+# splits combine partial results in an order that depends on the thread count
+# and the machine's load, so a float sum through any of these is not
+# reproducible. The Cargo.toml lint block asserted this ban existed for months
+# before this file implemented it; the only rule under that comment was
+# `float_arithmetic = "allow"`, which is not a denial of anything.
+#
+# The deterministic spelling is a `collect()` into an indexed buffer followed by
+# a serial fold, or tasks that own disjoint output and never combine at all.
+# `crates/qemicore-dft/src/xc.rs` is the worked example of the second.
+#
+# These are banned for every element type, not only floats, because
+# `disallowed-methods` cannot see the type parameter. An integer reduction is
+# genuinely order-independent; annotate the call site with an `expect` and a
+# one-line reason rather than removing the rule.
+disallowed-methods = [
+  { path = "rayon::iter::ParallelIterator::sum", reason = "combines in work-stealing order; collect() into an indexed buffer and fold serially" },
+  { path = "rayon::iter::ParallelIterator::product", reason = "combines in work-stealing order; collect() into an indexed buffer and fold serially" },
+  { path = "rayon::iter::ParallelIterator::reduce", reason = "combines in work-stealing order; collect() into an indexed buffer and fold serially" },
+  { path = "rayon::iter::ParallelIterator::reduce_with", reason = "combines in work-stealing order; collect() into an indexed buffer and fold serially" },
+  { path = "rayon::iter::ParallelIterator::try_reduce", reason = "combines in work-stealing order; collect() into an indexed buffer and fold serially" },
+  { path = "rayon::iter::ParallelIterator::try_reduce_with", reason = "combines in work-stealing order; collect() into an indexed buffer and fold serially" },
+]

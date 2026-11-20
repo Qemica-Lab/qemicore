@@ -1,0 +1,68 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "MD dipole-autocorrelation infrared spectrum",
+    "aliases": ["dipole autocorrelation", "AIMD IR spectrum", "MD IR", "time-correlation infrared", "anharmonic IR cross-check"],
+    "module_path": "qemicore_opt::md::infrared",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "run_with_dipoles runs the existing Born-Oppenheimer MD with a wrapping gradient source that keeps the dipole of every evaluation (one per step, steps + 1 in all), leaving the integrator unchanged; periodic cells are refused. run differentiates the dipole series by central differences, forms the unbiased autocorrelation of the derivative, 1/(N - tau) sum mu_dot_n . mu_dot_{n+tau}, by one zero-padded FFT per component, truncates it at the maximum lag L (half the series by default), tapers it with a Hann window w(tau) = (1 + cos(pi tau/(L+1)))/2 (or none), and cosine-transforms the even extension zero-padded eight-fold. The central difference's transfer function (sin x/x)^2, x = omega dt, is divided out below half the Nyquist limit so the line shape is omega^2 times the dipole spectrum. The optional harmonic quantum correction multiplies by beta hbar omega/(1 - exp(-beta hbar omega)) at the trajectory temperature. Intensities are normalized to their maximum. Peaks are local maxima above 2% of it and above 50 cm-1, located by a three-point parabola on the logarithm (exact for a Gaussian line) and given an interpolated FWHM; with blocks >= 2 the series is cut into consecutive blocks, each analysed the same way, and the standard error of the matched positions is the band's statistical uncertainty. compare matches reference bands (harmonic, VPT2, VCI) to the nearest peak within a tolerance, one peak per band, and reports the signed gap, which BandGap::term turns into a heuristic method error term on the reference transition energy.",
+    "equations": [
+      {"latex": "I(\\omega) \\propto \\int_{-\\infty}^{\\infty} \\langle \\dot{\\boldsymbol\\mu}(0)\\cdot\\dot{\\boldsymbol\\mu}(t)\\rangle\\, w(t)\\, e^{-i\\omega t}\\, dt", "cites": "thomas2013"},
+      {"latex": "I_{\\mathrm{QC}}(\\omega) = \\frac{\\beta\\hbar\\omega}{1 - e^{-\\beta\\hbar\\omega}}\\, I_{\\mathrm{cl}}(\\omega)", "cites": "ramirez2004"},
+      {"latex": "C(\\tau) = \\frac{1}{N-\\tau}\\sum_{n=0}^{N-1-\\tau} \\dot{\\boldsymbol\\mu}_n\\cdot\\dot{\\boldsymbol\\mu}_{n+\\tau}", "cites": "thomas2013"}
+    ],
+    "equation_source": "The time-correlation route to IR spectra from MD (dipole autocorrelation, its derivative form and windowing) as reviewed by Thomas, Brehm, Fligg, Vohringer and Kirchner (2013, read as the RSC abstract and metadata); the harmonic quantum correction factor as compared and recommended by Ramirez, Lopez-Ciudad, Kumar and Marx (2004, read as the AIP abstract). The FFT evaluation, Hann taper, transfer-function division, log-parabolic peak location and block standard error are written here."
+  },
+  "citations": [
+    {"key": "thomas2013", "reference": "M. Thomas, M. Brehm, R. Fligg, P. Vohringer and B. Kirchner, \"Computing vibrational spectra from ab initio molecular dynamics\", Phys. Chem. Chem. Phys. 15, 6608 (2013), doi:10.1039/C3CP44302G.", "covers": "Infrared spectra from ab initio MD as the Fourier transform of dipole time-correlation functions, compared with static harmonic spectra, and the effect of simulation length and temperature."},
+    {"key": "ramirez2004", "reference": "R. Ramirez, T. Lopez-Ciudad, P. Kumar P and D. Marx, \"Quantum corrections to classical time-correlation functions: Hydrogen bonding and anharmonic floppy modes\", J. Chem. Phys. 121, 3973 (2004), doi:10.1063/1.1774986.", "covers": "The harmonic quantum correction factor for classical line shapes, which performs best among the simple corrections and is the only one consistent with the fluctuation-dissipation theorem."},
+    {"key": "swope1982", "reference": "W. C. Swope, H. C. Andersen, P. H. Berens and K. R. Wilson, J. Chem. Phys. 76, 637 (1982).", "covers": "The velocity Verlet integrator of the trajectory, whose numerical frequency arccos(1 - (omega dt)^2/2)/dt is the analytic answer of the harmonic-diatomic test."}
+  ],
+  "parameters": [
+    {"name": "window", "summary": "Taper of the autocorrelation.", "default": "Window::Hann", "units": "enum", "allowed_range": "Hann or Rectangular", "effect": "Hann removes truncation ripple at about twice the rectangular line width.", "code": {"file": "crates/qemicore-opt/src/md/infrared.rs", "literal": "window: Window::Hann,"}},
+    {"name": "max_lag_fraction", "summary": "Maximum correlation lag as a fraction of the series.", "default": "0.5", "units": "dimensionless", "allowed_range": "(0, 1)", "effect": "Longer lags sharpen lines (resolution 1/(c L dt)) and use noisier tails of the unbiased estimate.", "code": {"file": "crates/qemicore-opt/src/md/infrared.rs", "literal": "max_lag_fraction: 0.5,"}},
+    {"name": "padding", "summary": "Zero-padding factor of the cosine transform.", "default": "8", "units": "dimensionless", "allowed_range": "1..=64", "effect": "Finer frequency grid for peak location; adds no information.", "code": {"file": "crates/qemicore-opt/src/md/infrared.rs", "literal": "padding: 8,"}},
+    {"name": "quantum_correction", "summary": "Classical to approximate quantum line-shape factor.", "default": "QuantumCorrection::None", "units": "enum", "allowed_range": "None or Harmonic", "effect": "Harmonic reweights intensities by beta hbar omega/(1 - exp(-beta hbar omega)); a band's maximum moves only within its width, never toward a quantum band position.", "code": {"file": "crates/qemicore-opt/src/md/infrared.rs", "literal": "quantum_correction: QuantumCorrection::None,"}},
+    {"name": "max_wavenumber", "summary": "Highest wavenumber reported.", "default": "4500.0", "units": "cm^-1", "allowed_range": "positive; capped at the Nyquist limit", "effect": "Truncates the reported grid.", "code": {"file": "crates/qemicore-opt/src/md/infrared.rs", "literal": "max_wavenumber: 4500.0,"}},
+    {"name": "min_wavenumber", "summary": "Lowest wavenumber searched for peaks.", "default": "50.0", "units": "cm^-1", "allowed_range": "nonnegative", "effect": "Keeps residual rotation and drift out of the peak list.", "code": {"file": "crates/qemicore-opt/src/md/infrared.rs", "literal": "min_wavenumber: 50.0,"}},
+    {"name": "peak_threshold", "summary": "Peak threshold relative to the strongest point.", "default": "0.02", "units": "dimensionless", "allowed_range": "(0, 1)", "effect": "Lower values report weaker bands and more noise maxima.", "code": {"file": "crates/qemicore-opt/src/md/infrared.rs", "literal": "peak_threshold: 0.02,"}},
+    {"name": "blocks", "summary": "Consecutive blocks for the statistical error of peak positions.", "default": "1", "units": "count", "allowed_range": "1, or at least 2 with 16 samples per block", "effect": "With two or more, each peak reports the standard error of its position over the blocks and the number of blocks it was found in.", "code": {"file": "crates/qemicore-opt/src/md/infrared.rs", "literal": "blocks: 1,"}}
+  ],
+  "conventions": {
+    "units": "Dipoles in e bohr, time in fs, wavenumbers in cm^-1; intensities in arbitrary units normalized to one; band gaps in cm^-1, error terms in Hartree.",
+    "signs": "A band gap is MD minus reference; a negative gap (MD below) becomes the minus side of the error term.",
+    "orbital_phase_and_ordering": "No orbitals. Peaks ascend in wavenumber; gaps follow the reference bands' order.",
+    "normalization": "Spectrum maximum one; the unbiased autocorrelation divides by N - tau.",
+    "frozen_core": "Not applicable; the electronic method is the dipole source's."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The spectrum itself emits no budget term. BandGap::term converts an MD-versus-reference gap into a heuristic Method term on the reference transition energy for the caller's budget; it is heuristic because classical MD carries its own known bias (no zero-point energy, so X-H stretches are too blue).",
+    "estimation": "Each spectrum reports its natural resolution and Nyquist limit; with blocks each peak carries the standard error of its position."
+  },
+  "validity": {
+    "domain": ["Isolated molecules with a smooth dipole surface, classical nuclei, a time step that resolves the highest band (the Nyquist limit 1/(2 c dt) must exceed it) and a run long enough for the wanted resolution."],
+    "limitations": ["No path-integral, centroid or ring-polymer correction; the harmonic factor reweights intensities only.", "Periodic cells are refused (wrapped dipoles are discontinuous).", "Absolute absorption cross sections are not reported, only normalized line shapes and positions.", "Velocity Verlet raises a harmonic band by about (omega dt)^2/24 relative, which the comparison does not remove: 8 cm-1 for a 4475 cm-1 band at 0.25 fs."],
+    "failure_modes": ["Fewer than 16 samples (per block), invalid settings, a non-oscillating dipole (no positive intensity), a harmonic correction at zero temperature and a recorded-count mismatch are refused."]
+  },
+  "scaling": {
+    "formal_time": "O(N log N) FFTs for the autocorrelation and the transform, plus the MD run, whose dipole source is evaluated once per step.",
+    "formal_memory": "O(N) for the series and the FFT buffers.",
+    "measured": ["Harmonic diatomic (1500 cm-1, 0.5 fs, 8000 steps): peak within 0.1 cm-1 of the velocity-Verlet frequency arccos(1 - (omega dt)^2/2)/dt (1.25 cm-1 above 1500), found in all four blocks with standard error below 0.5 cm-1.", "Morse diatomic at E/D = 0.19: band within 2 cm-1 of the classical omega_0 sqrt(1 - E/D) = 1349.1 cm-1, gap to the harmonic band within 2 cm-1 of -150.9, and the first overtone near twice it.", "Hydrogen fluoride, RHF/STO-3G, 600 steps of 0.25 fs from a 0.02 bohr stretch: MD band 4482.3 cm-1 against the harmonic 4475.0 cm-1 of the same surface (gap +7.3, the integrator's +8.3 less a small anharmonic red shift), resolution 445 cm-1."]
+  },
+  "validation": {
+    "tests": ["md::infrared tests: a_pure_tone_is_found_at_its_frequency (0.05 cm-1), the_harmonic_quantum_correction_reweights_bands_within_their_width, a_harmonic_diatomic_absorbs_at_its_verlet_frequency, a_morse_diatomic_shows_its_anharmonic_gap_to_the_harmonic_band and malformed_inputs_are_refused.", "crates/qemicore-opt/tests/vib_thermo_rhf.rs: hydrogen_fluoride_md_band_matches_its_harmonic_frequency."],
+    "benchmark_sets": {"not_yet": "No experimental or literature MD spectrum was reproduced; the validation is against analytic classical oscillators and the engine's own harmonic frequency."},
+    "deviations": {"not_yet": "No comparison with another MD spectrum code (TRAVIS, i-PI) was made."}
+  },
+  "reference_deviations": ["The derivative is a central difference with its transfer function divided out below half the Nyquist limit, rather than an analytic dipole velocity; above that the uncorrected central-difference line shape is reported."],
+  "claims": [
+    {"field": "theory.algorithm", "statement": "The autocorrelation is the unbiased estimate, divided by N - tau.", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/md/infrared.rs", "function": "analyse", "literal": "raw[t][0] / (n - t) as f64"}]},
+    {"field": "parameters.quantum_correction", "statement": "The harmonic factor is x/(1 - exp(-x)).", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/md/infrared.rs", "function": "analyse", "literal": "x / -(-x).exp_m1()"}]},
+    {"field": "parameters.window", "statement": "The Hann taper is (1 + cos(pi tau/(L+1)))/2.", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/md/infrared.rs", "function": "analyse", "literal": "0.5 * (1.0 + (std::f64::consts::PI * t as f64 / (lag + 1) as f64).cos())"}]}
+  ]
+}

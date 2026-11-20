@@ -1,0 +1,75 @@
+use super::{JobSpec, Result, invalid};
+use qemicore_common::schema::job::OptSpec;
+
+pub(in crate::ecp) fn validate(spec: &JobSpec) -> Result<()> {
+    if !spec.task.prop.eq_ignore_ascii_case("optimize") {
+        if spec.engine.opt.is_some() {
+            return Err(invalid("engine.opt", "requires an optimization job"));
+        }
+        return Ok(());
+    }
+    if let Some(o) = &spec.engine.opt
+        && (o
+            .coordinates
+            .as_ref()
+            .is_some_and(|s| !s.eq_ignore_ascii_case("cartesian"))
+            || o.bonds.is_some()
+            || o.fragment_completion.is_some()
+            || o.linear_bends.is_some()
+            || o.reset_interval.is_some()
+            || o.follow.is_some()
+            || o.recompute_hessian.is_some()
+            || o.max_cycles.is_some_and(|n| n > 256)
+            || o.constraints.as_ref().is_some_and(|rows| {
+                rows.len() > 12 || rows.iter().any(|c| c.kind.len() > 16 || c.atoms.len() > 4)
+            }))
+    {
+        return Err(invalid(
+            "engine.opt",
+            "paired ECP optimization requires Cartesian controls, at most 256 cycles and 3N bond/angle/dihedral constraints; internal coordinates and saddle controls are unsupported",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn settings(spec: &JobSpec) -> Result<qemicore_opt::Settings> {
+    crate::settings::resolve_opt(spec)?.ok_or_else(|| invalid("engine.opt", "requires optimize"))
+}
+
+pub(in crate::ecp) fn canonical(spec: &mut JobSpec) -> Result<()> {
+    if spec.task.prop != "optimize" {
+        return Ok(());
+    }
+    let s = settings(spec)?;
+    let native = crate::settings::resolve_constraints(spec)?;
+    let mut constraints = spec
+        .engine
+        .opt
+        .as_ref()
+        .and_then(|o| o.constraints.clone())
+        .unwrap_or_default();
+    for (row, c) in constraints.iter_mut().zip(&native) {
+        row.kind = c.kind().into();
+        if row.value.is_none() {
+            row.value = Some(crate::settings::constraint_display(c, c.target()));
+        }
+    }
+    spec.engine.opt = Some(OptSpec {
+        coordinates: Some("cartesian".into()),
+        verify: Some(super::verification_requested(spec)),
+        constraints: (!constraints.is_empty()).then_some(constraints),
+        max_cycles: Some(
+            u32::try_from(s.max_cycles).map_err(|_| invalid("engine.opt", "cycle overflow"))?,
+        ),
+        max_force: Some(s.max_force),
+        rms_force: Some(s.rms_force),
+        max_displacement: Some(s.max_displacement),
+        rms_displacement: Some(s.rms_displacement),
+        trust_radius: Some(s.trust_radius),
+        max_trust: Some(s.max_trust),
+        ..OptSpec::default()
+    });
+    // Replay from canonical input-unit values, never repeatedly radians -> degrees.
+    crate::settings::resolve_constraints(spec)?;
+    Ok(())
+}

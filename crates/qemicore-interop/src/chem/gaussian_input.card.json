@@ -1,0 +1,201 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Gaussian input deck reader",
+    "aliases": [
+      "Gaussian input",
+      "gjf",
+      "com file",
+      "route section"
+    ],
+    "module_path": "qemicore_interop::chem::gaussian_input",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Reads a deck section by section: Link 0 lines are captured, the route is split into keywords at spaces and commas outside parentheses, the title and the charge and multiplicity line are taken, and each line of the molecule specification is read as `symbol x y z` (or with a freeze code). `method/basis` is placed by position; without a slash a keyword is a method or a basis only if the recognition tables of qemicore_interop::chem know it. Opt, Freq, Force and SP set the task; Units and Geom are understood because they change what the geometry is. Every other keyword, and every task keyword's options, is appended verbatim to `unmapped`. Sections after the molecule specification are listed by their first line. A Z-matrix, a checkpoint geometry, labelled or dummy atoms, fragment charges and multi-step decks are refused by name.",
+    "equations": [
+      {
+        "latex": "r_{\\mathrm{bohr}} = r_{\\mathrm{\\AA}} / 0.529177210903",
+        "cites": "tiesinga2021"
+      }
+    ],
+    "equation_source": "The deck layout was compared on 2026-10-14 with the Gaussian 16 Users Reference at gaussian.com: 'Gaussian 16 Input Overview' (section 'Syntax Rules'), 'Route Section', 'Molecule Specifications', 'Link 0 Commands' and the keyword Units. Three things changed as a result: a comment now starts at an exclamation point anywhere on a line, the blanks the manual allows around an option's equals sign are closed up, and the forward slash is a separator on the charge and atom lines as it is everywhere else."
+  },
+  "citations": [
+    {
+      "key": "frisch2016",
+      "reference": "M. J. Frisch et al., Gaussian 16 (Gaussian, Inc., Wallingford CT, 2016): the program whose input and output layouts are read; a program citation, not a paper.",
+      "covers": "The program whose input format is read: Link 0, route, title, charge and multiplicity, molecule specification."
+    },
+    {
+      "key": "tiesinga2021",
+      "reference": "E. Tiesinga, P. J. Mohr, D. B. Newell and B. N. Taylor, \"CODATA recommended values of the fundamental physical constants: 2018\", Rev. Mod. Phys. 93, 025010 (2021).",
+      "covers": "The bohr radius used to convert angstrom coordinates."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "SECTION_EXCERPT_CHARS",
+      "summary": "Longest excerpt of an unread trailing section kept in `unmapped`.",
+      "default": "60",
+      "units": "characters",
+      "allowed_range": "a compile-time constant",
+      "effect": "Affects only how much of an unread section's first line is quoted.",
+      "code": {
+        "file": "crates/qemicore-interop/src/chem/gaussian_input.rs",
+        "literal": "pub const SECTION_EXCERPT_CHARS: usize = 60;"
+      }
+    },
+    {
+      "name": "MAX_SOURCE_BYTES",
+      "summary": "Largest source text the reader accepts. A file handed to the wrong reader is refused by size before it is refused line by line.",
+      "default": "64 * 1024 * 1024",
+      "units": "bytes",
+      "allowed_range": "a compile-time constant shared by every reader of the crate",
+      "effect": "Raising it admits larger inputs at a proportionally larger admitted memory footprint; it changes no result for an input under it.",
+      "code": {
+        "file": "crates/qemicore-interop/src/text.rs",
+        "literal": "pub const MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Coordinates are stored in bohr. Angstrom input is converted where it is read with the conversion of qemicore_common::units, 1 bohr = 0.529177210903 angstrom (CODATA 2018).",
+    "signs": "Charge is the total charge with its sign as written. No sign is changed.",
+    "orbital_phase_and_ordering": "Not applicable in the sense of the schema: this module holds no orbitals. Atoms are kept in deck order, which fixes basis-function order downstream. Angstrom unless the route says Units=Bohr or Units=AU.",
+    "normalization": "Method and basis are the deck's spelling lower-cased, not translated to this workspace's names; a leading R, U or RO is read as the spin restriction only on a recognised method name. `program` distinguishes the same name in different programs: B3LYP is VWN-III based in Gaussian and VWN5 based in ORCA.",
+    "frozen_core": "Not read. A frozen-core keyword in a deck is not understood and is listed in `unmapped`."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Reading a deck or a log computes nothing. A deck reader's failure mode is a job that differs from the deck, which is what `unmapped` and the refusals exist to expose; a log reader reports numbers another program computed, with that program's error and none added.",
+    "estimation": "Nothing is estimated. Numbers are read with a correctly rounded parser; the only arithmetic is the angstrom-to-bohr conversion, one multiplication per coordinate."
+  },
+  "validity": {
+    "domain": [
+      "Single-step Gaussian decks with a Cartesian geometry of elements H-Rn.",
+      "Decks whose keywords this layer does not know: they read, with those keywords listed."
+    ],
+    "limitations": [
+      "Validated on fixtures written by hand in the program's documented layout, not on a corpus of real files; none of these programs can be run here.",
+      "The manual's rule that every keyword and option may be shortened to its shortest unique abbreviation is not implemented: an abbreviated keyword is listed as unmapped, never guessed.",
+      "An element label that carries further characters (C1, C2), which the manual allows, is refused by name; so are `@file` includes, which are left where they stand and fail as what they are not.",
+      "Z-matrix geometries are refused although qemicore_mol has a Z-matrix reader: the two dialects were not reconciled.",
+      "Elements beyond Kr are refused, from the element table of qemicore_mol.",
+      "No keyword's meaning is translated here: a route keyword is placed (method, basis, task, units, geometry source) or listed. Translation into a native job is qemicore_interop::chem::translate.",
+      "The method and basis tables are recognition lists written by hand; a method written without a slash and absent from the table is listed as unmapped, not taken as the method.",
+      "Gen and GenECP basis sections, ModRedundant input and connectivity are not read."
+    ],
+    "failure_modes": [
+      "A deck that cannot be read faithfully: QError::Unsupported naming the construct and its line (Z-matrix, Geom=Check, an unknown Units option, --Link1--).",
+      "A malformed section: QError::InvalidInput with its line.",
+      "A caller that ignores a non-empty `unmapped` runs a different calculation from the deck's; the list is the only signal, and it is not an error.",
+      "A five-field atom line whose second field is a positive integer is taken for a Z-matrix row and refused; a freeze code is 0 or negative."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n) in the length of the deck.",
+    "formal_memory": "O(number of atoms and keywords); admitted at 8 bytes per source byte.",
+    "measured": {
+      "not_yet": "Never timed. The cost is one pass over the text, and nothing in a calculation waits on it; a measurement would be made if a multi-gigabyte input ever made it matter, which the source-size ceiling currently rules out."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-interop/tests/migration.rs: a_gaussian_deck_reads_into_a_neutral_job and a_gaussian_deck_in_bohr_with_numbers_for_symbols_reads, two fixture decks against every field written by hand, coordinates against the CODATA conversion typed in the test.",
+      "crates/qemicore-interop/tests/migration.rs: gaussian_routes_place_every_keyword_or_list_it, routes with and without a slash, print levels, spin prefixes, parenthesised options.",
+      "crates/qemicore-interop/tests/migration.rs: no_keyword_is_dropped_silently, 200 routes of random non-keywords, each of which must appear in `unmapped` in order.",
+      "crates/qemicore-interop/tests/migration.rs: gaussian_decks_that_cannot_be_read_faithfully_are_refused, 27 decks each with the line and wording of its refusal.",
+      "crates/qemicore-interop/tests/migration.rs: the_three_decks_of_one_molecule_give_one_molecule, every_reader_honours_its_context and mutated_decks_and_logs_return_and_never_panic."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for a file format. The validation that would take its place is a corpus of files written by the other programs, and none is checked in: nothing here was run against a real third-party file."
+    },
+    "deviations": {
+      "not_yet": "No deck from a real project has been read. The syntax was implemented from the author's knowledge of the manual; a corpus of real decks is the missing validation."
+    }
+  },
+  "reference_deviations": [
+    "Gaussian accepts far more than is read here; whatever is not read is refused or listed, never interpreted approximately.",
+    "A method named without a slash and not in the recognition table is unmapped here, where Gaussian would run it.",
+    "Before 2026-10-14 a `!` was a comment only at the start of a line and `opt = tight` was read as three keywords; both disagreed with the manual's syntax rules and were corrected."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "A route keyword that is not placed is appended to `unmapped` as written.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/gaussian_input.rs",
+          "function": "keyword",
+          "literal": "_ => self.unmapped.push(written.to_owned()),"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A Z-matrix is refused by name.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/gaussian_input.rs",
+          "function": "z_matrix",
+          "literal": "\"a Z-matrix molecule specification\","
+        }
+      ]
+    },
+    {
+      "field": "conventions.units",
+      "statement": "Units=Bohr and Units=AU switch the geometry to bohr.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/gaussian_input.rs",
+          "function": "units",
+          "literal": "\"bohr\" | \"au\" => self.bohr = true,"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "A spin-restriction prefix is read only off a recognised method name.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/gaussian_input.rs",
+          "function": "method_and_reference",
+          "literal": "&& is_method(rest)"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A checkpoint geometry is refused, since no file is opened.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/gaussian_input.rs",
+          "function": "keyword",
+          "literal": "\"the geometry is in a checkpoint file, which is not opened\","
+        }
+      ]
+    },
+    {
+      "field": "theory.equation_source",
+      "statement": "A comment starts at an exclamation point anywhere on a line, and a line holding only a comment ends no section.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/gaussian_input.rs",
+          "function": "uncommented",
+          "literal": "Some((before, _)) if before.trim().is_empty() => None,"
+        }
+      ]
+    }
+  ]
+}

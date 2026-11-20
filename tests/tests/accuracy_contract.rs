@@ -1,0 +1,326 @@
+//! The accuracy contract, end to end.
+//!
+//! "This property, this target uncertainty" instead of a level of theory chosen
+//! from folklore. The engine picks, and — the part that matters — reports what
+//! it picked and why.
+
+use qemicore::common::ctx::Ctx;
+use qemicore::common::schema::error_term::TermKind;
+use qemicore::common::schema::job::JobSpec;
+use qemicore::common::schema::result::{CalcResult, Status};
+use qemicore::workflow;
+
+fn run(json: &str) -> CalcResult {
+    let spec = JobSpec::from_json(json).expect("spec");
+    workflow::execute(&Ctx::new(), &spec).expect("execute")
+}
+
+fn with_target(target: &str) -> String {
+    format!(r#"{{"mol":{{"geom":"H 0 0 0\nH 0 0 0.74\n"}},"task":{{"target":"{target}"}}}}"#)
+}
+
+/// **A target chooses a level, and the result says which and why.**
+///
+/// 10 kcal/mol buys cc-pVTZ, not cc-pVDZ as it did while the ladder's figures
+/// were guesses: the vendored calibration measured MP2/cc-pVDZ up to 14 kcal/mol
+/// from the extrapolated limit on reaction energies. The
+/// assertion on the level is the assertion that the contract reads the
+/// measurement rather than the old table.
+#[test]
+fn a_target_selects_a_level_and_reports_the_decision() {
+    let result = run(&with_target("25 kcal/mol"));
+    assert_eq!(result.status, Status::Ok, "{:?}", result.error);
+    assert_eq!(result.plan.level, "MP2/cc-pVTZ");
+    assert!(
+        result.plan.rationale.starts_with("auto <- target"),
+        "{}",
+        result.plan.rationale
+    );
+    assert!(
+        result.plan.rationale.contains("25.00 kcal/mol"),
+        "the rationale must name the target that produced the choice: {}",
+        result.plan.rationale
+    );
+    assert!(
+        result.plan.rationale.contains("calibrated -"),
+        "the rationale must quote the measured interval: {}",
+        result.plan.rationale
+    );
+    // H2 is a singlet, so the reference's own figure is the held-out
+    // closed-shell model: 91 of the 126 hydrogenation energies, not all of
+    // them pooled as it was before the class models.
+    assert!(
+        result.plan.rationale.contains(
+            "held-out closed-shell model -8.0/+11.3 kcal/mol at nominal 90% against W4-11 on 91 \
+             hydrogenation energies of closed-shell species"
+        ),
+        "the rationale must say how the reference's own figure is known: {}",
+        result.plan.rationale
+    );
+    assert!(
+        result
+            .plan
+            .rationale
+            .contains("on 21 reactions (same-sample, not held out)"),
+        "the level's own band is not held out and must say so: {}",
+        result.plan.rationale
+    );
+    assert!(
+        !result.plan.rationale.contains("uncalibrated"),
+        "the reference rung is calibrated against W4-11 now: {}",
+        result.plan.rationale
+    );
+    let contract = result
+        .plan
+        .contract
+        .expect("a contracted job reports its terms");
+    assert_eq!(contract.reference_level, "MP2/cc-pV[DT]Z");
+    assert!(
+        contract.reference.is_some(),
+        "a calibrated rung carries the reference's own term beside its measured one"
+    );
+}
+
+/// A looser target buys a cheaper level.
+#[test]
+fn a_looser_target_gets_a_cheaper_level() {
+    let loose = run(&with_target("50 kcal/mol"));
+    let tight = run(&with_target("25 kcal/mol"));
+    assert_eq!(loose.plan.level, "RHF/6-31G");
+    assert_eq!(tight.plan.level, "MP2/cc-pVTZ");
+    // The cheaper level is also the less accurate one, so the energies differ.
+    assert!(loose.energy.total > tight.energy.total, "MP2 must be lower");
+}
+
+/// **The target is not part of the calculation's identity.**
+///
+/// Two targets that select the same level are the same calculation and must
+/// share a run id. The target is *why* a level was chosen — provenance — and the
+/// level is *what* ran. Folding the target into the hash would fork the id of
+/// two jobs that computed exactly the same number, which is what the id exists
+/// not to do; the memory ceiling is kept out of the hash for the same reason.
+#[test]
+#[allow(
+    clippy::float_cmp,
+    reason = "one calculation must give one number, not a nearby one"
+)]
+fn two_targets_selecting_one_level_are_one_calculation() {
+    let a = run(&with_target("25 kcal/mol"));
+    let b = run(&with_target("22 kcal/mol"));
+    assert_eq!(a.plan.level, b.plan.level, "both must select the same rung");
+    assert_eq!(
+        a.run.id, b.run.id,
+        "two targets landing on one level are the same calculation"
+    );
+    assert_eq!(a.energy.total, b.energy.total);
+
+    // ...and it is the same calculation as pinning that level directly, which is
+    // the strongest form of the statement: the contract chooses a job, it does
+    // not create a different kind of job.
+    let pinned = run(r#"{"mol":{"geom":"H 0 0 0\nH 0 0 0.74\n"},
+            "method":{"method":"MP2","basis":"cc-pVTZ"}}"#);
+    assert_eq!(
+        a.run.id, pinned.run.id,
+        "a contracted job and the same job pinned must share an id"
+    );
+}
+
+/// **Chemical accuracy is refused, naming what would close it.**
+///
+/// The target everyone asks for, and nothing implemented reaches it. Returning
+/// MP2 and letting the user believe otherwise would be the most damaging
+/// possible behaviour here, because the number would look entirely reasonable.
+#[test]
+fn chemical_accuracy_is_refused() {
+    let spec = JobSpec::from_json(&with_target("1 kcal/mol")).expect("spec");
+    let error = workflow::execute(&Ctx::new(), &spec).expect_err("must refuse");
+    assert_eq!(error.code(), "TARGET_UNREACHABLE");
+    let message = error.to_string();
+    assert!(message.contains("CCSD(T)"), "{message}");
+    assert!(
+        message.contains("Pin a method explicitly"),
+        "a refusal must offer a way through: {message}"
+    );
+}
+
+/// A target alongside a pinned level is a contradiction, and is refused.
+///
+/// Honouring either silently would mean a user who asked for an accuracy got
+/// folklore, or a user who pinned a level got something else — and neither is
+/// visible in the result.
+#[test]
+fn a_target_and_a_pinned_level_together_are_refused() {
+    let spec = JobSpec::from_json(
+        r#"{"mol":{"geom":"H 0 0 0\nH 0 0 0.74\n"},
+            "method":{"method":"MP2","basis":"cc-pVTZ"},
+            "task":{"target":"10 kcal/mol"}}"#,
+    )
+    .expect("spec");
+    let error = workflow::execute(&Ctx::new(), &spec).expect_err("must refuse");
+    assert_eq!(error.code(), "INVALID_INPUT");
+    assert!(
+        error.to_string().contains("Give one or the other"),
+        "{error}"
+    );
+}
+
+/// An unreadable target names the units that work.
+#[test]
+fn a_malformed_target_is_refused_with_the_units() {
+    let spec = JobSpec::from_json(&with_target("very accurate")).expect("spec");
+    let error = workflow::execute(&Ctx::new(), &spec).expect_err("must refuse");
+    assert_eq!(error.code(), "INVALID_INPUT");
+    assert!(error.to_string().contains("kcal/mol"), "{error}");
+}
+
+/// A pinned job is untouched — the contract only fires when asked.
+///
+/// The shortest path in must stay the shortest path in: a user who pins a level
+/// gets exactly what they pinned, with the rationale that says so.
+#[test]
+fn a_pinned_job_still_reports_that_it_was_pinned() {
+    let result = run(r#"{"mol":{"geom":"H 0 0 0\nH 0 0 0.74\n"},
+            "method":{"method":"RHF","basis":"STO-3G"}}"#);
+    assert_eq!(result.plan.level, "RHF/STO-3G");
+    assert_eq!(result.plan.rationale, "pinned");
+}
+
+fn with_target_and_budget(target: &str, budget: &str) -> String {
+    format!(
+        r#"{{"mol":{{"geom":"H 0 0 0\nH 0 0 0.74\n"}},"task":{{"target":"{target}","budget":"{budget}"}}}}"#
+    )
+}
+
+/// **A budget the level fits changes nothing but the accounting**: the same
+/// level, with the prediction and the ceiling on the contract block.
+#[test]
+fn a_budget_that_admits_the_level_is_recorded() {
+    let result = run(&with_target_and_budget("25 kcal/mol", "10 min"));
+    assert_eq!(result.status, Status::Ok, "{:?}", result.error);
+    assert_eq!(result.plan.level, "MP2/cc-pVTZ");
+    let contract = result.plan.contract.expect("contract");
+    assert_eq!(contract.budget_seconds, Some(600.0));
+    assert!(contract.predicted_seconds > 0.0 && contract.predicted_seconds < 600.0);
+    assert!(contract.met);
+    assert!(contract.escalated_from.is_empty());
+    assert!(
+        contract.cost_model.contains("n⁴"),
+        "{}",
+        contract.cost_model
+    );
+    assert!(
+        result.plan.rationale.contains("of the 600 s budget"),
+        "{}",
+        result.plan.rationale
+    );
+}
+
+/// **A budget the level does not fit is refused with both numbers**: the
+/// level that would meet the target and what it costs, and what to move.
+#[test]
+fn a_budget_that_excludes_the_level_is_refused_with_both_numbers() {
+    let spec =
+        JobSpec::from_json(&with_target_and_budget("25 kcal/mol", "0.0001 s")).expect("spec");
+    let error = workflow::execute(&Ctx::new(), &spec).expect_err("must refuse");
+    assert_eq!(error.code(), "TARGET_UNREACHABLE");
+    let message = error.to_string();
+    assert!(message.contains("MP2/cc-pVTZ"), "{message}");
+    assert!(message.contains("budget"), "{message}");
+    assert!(message.contains("Raise the budget"), "{message}");
+}
+
+/// **A budget without a target is a contradiction**, like a target with a
+/// pinned level: the budget is the contract's to spend.
+#[test]
+fn a_budget_needs_a_target() {
+    let spec =
+        JobSpec::from_json(r#"{"mol":{"geom":"H 0 0 0\nH 0 0 0.74\n"},"task":{"budget":"60 s"}}"#)
+            .expect("spec");
+    let error = workflow::execute(&Ctx::new(), &spec).expect_err("must refuse");
+    assert_eq!(error.code(), "INVALID_INPUT");
+    assert!(error.to_string().contains("task.target"), "{error}");
+}
+
+/// A pinned run at `method`/`basis`: the error terms the contract can only
+/// learn by running (every term but the method and basis heuristics, which the
+/// calibration already covers), in Hartree, and the level string it reports.
+fn pinned(method: &str, basis: &str) -> (f64, String) {
+    let result = run(&format!(
+        r#"{{"mol":{{"geom":"H 0 0 0\nH 0 0 0.74\n"}},"method":{{"method":"{method}","basis":"{basis}"}}}}"#
+    ));
+    assert_eq!(result.status, Status::Ok, "{:?}", result.error);
+    let own: f64 = result
+        .unc
+        .terms
+        .iter()
+        .filter(|t| !matches!(t.kind, TermKind::Method | TermKind::Basis))
+        .map(|t| t.minus.max(t.plus))
+        .sum();
+    assert!(
+        own > 0.0,
+        "a run always carries at least its convergence residue"
+    );
+    (own, result.plan.level)
+}
+
+/// **A run that misses its target escalates.** The target is set between
+/// cc-pVTZ's calibrated claim and that claim plus the run's own terms, so
+/// selection picks cc-pVTZ and the run proves it insufficient; the executor
+/// climbs to the extrapolated limit, and the delivered result names the level
+/// it abandoned and says why, with the first run's id.
+#[test]
+fn a_run_that_misses_its_target_escalates() {
+    use qemicore::workflow::contract::{LADDER, SpinClass, effective_error_for};
+    // The claim the contract selects on is the job's class's: H2 is a singlet.
+    let effective_error = |rung| effective_error_for(rung, Some(SpinClass::ClosedShell));
+    let tz = LADDER
+        .iter()
+        .find(|r| r.basis == "cc-pVTZ")
+        .expect("the cc-pVTZ rung");
+    let (own, _) = pinned("MP2", "cc-pVTZ");
+    let (_, top_level) = pinned("MP2", "cc-pV[DT]Z");
+    let target = effective_error(tz) + 0.5 * own;
+    let result = run(&with_target(&format!("{target:.12} Ha")));
+    assert_eq!(result.status, Status::Ok, "{:?}", result.error);
+    assert_eq!(result.plan.level, top_level, "{}", result.plan.rationale);
+    let contract = result.plan.contract.as_ref().expect("contract");
+    assert_eq!(contract.escalated_from, vec!["MP2/cc-pVTZ".to_string()]);
+    assert!(
+        result
+            .plan
+            .rationale
+            .starts_with("escalated from MP2/cc-pVTZ (run "),
+        "{}",
+        result.plan.rationale
+    );
+    let missed = result.warnings.iter().any(|w| w.code == "TARGET_MISSED");
+    assert_eq!(contract.met, !missed, "{:?}", result.warnings);
+}
+
+/// **A miss at the top of the ladder is delivered, marked.** Nothing above
+/// can be run, so the result comes back with `met = false` and a warning
+/// that says what the claim is, rather than a refusal after the work.
+#[test]
+fn a_miss_at_the_top_is_delivered_marked() {
+    use qemicore::workflow::contract::{SpinClass, effective_error_for, reference_rung};
+    let top = reference_rung();
+    let (own, top_level) = pinned(top.method, top.basis);
+    // The claim the contract selects on is the job's class's: H2 is a singlet.
+    let target = effective_error_for(top, Some(SpinClass::ClosedShell)) + 0.5 * own;
+    let result = run(&with_target(&format!("{target:.12} Ha")));
+    assert_eq!(result.status, Status::Ok, "{:?}", result.error);
+    assert_eq!(result.plan.level, top_level);
+    let contract = result.plan.contract.as_ref().expect("contract");
+    assert!(!contract.met);
+    assert!(contract.escalated_from.is_empty());
+    let warning = result
+        .warnings
+        .iter()
+        .find(|w| w.code == "TARGET_MISSED")
+        .expect("the miss is a warning");
+    assert!(
+        warning.message.contains("no level above it"),
+        "{}",
+        warning.message
+    );
+}

@@ -1,0 +1,677 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Selected CI",
+    "aliases": [
+      "heat-bath CI",
+      "HCI",
+      "SHCI variational stage with deterministic PT2",
+      "SHCI with an opt-in seeded semistochastic PT2",
+      "CIPSI-style selection",
+      "SCI"
+    ],
+    "module_path": "qemicore_corr::sci",
+    "entry_points": [
+      "run()",
+      "run_with()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Selected configuration interaction in one (N_alpha, N_beta) determinant sector of a fixed-orbital Hamiltonian (the ActiveHamiltonian casci diagonalises). Variational stage: from one determinant (lowest-index orbitals of each spin filled) or a supplied list, repeat (1) diagonalise the Hamiltonian in the current space for the lowest state the start overlaps, by Davidson's method on a stored sparse matrix; (2) add the external determinants that pass the criterion; stop when a diagonalisation adds none. Heat-bath criterion (default): add a when |H_ai c_i| >= eps1 for some selected i; double excitations are generated from per-orbital-pair lists sorted by |H|, read only down to the threshold, and every single excitation is evaluated and tested. Perturbative (CIPSI) criterion: add a when |<a|H|Psi>|^2 / |E - H_aa| >= eps1, which needs the full coupling of every external determinant at every iteration. Matrix elements are Slater-Condon rules with phases from the same ladder operator the dense solver uses. The sparse matrix is grown in selection order; the earlier determinants a new row is connected to (those differing from it in at most four spin orbitals) are found through an index of the space by alpha string and by beta string - the row's own beta group, its own alpha group, and the groups of the alpha strings one excitation away - or, on request, by comparing the determinant with every earlier one. The two give the same matrix to the bit; both triangles are stored. The Davidson preconditioner is the diagonal averaged over the selected determinants of one spatial configuration, which commutes with S^2, and the solver follows the lowest Ritz vector whose overlap with the starting vector is at least 1e-4 rather than the lowest Ritz value. On request (Options::spin_closure) the space is kept closed under spin flips: with every determinant that starts in the space or is selected into it, every determinant of the same spatial configuration (the same doubly and the same singly occupied orbitals) and the same alpha count is added, so that S^2 maps the space into itself, the projected Hamiltonian commutes with it and the state found is a spin eigenfunction to the accuracy of the diagonalisation. Perturbative stage: deterministic Epstein-Nesbet second order over every external determinant reached, with terms |H_ai c_i| < eps2 screened out of the inner sum; external couplings are accumulated in a hash map in fixed order. On request (Options::pt2_batch) the same sum is evaluated in batches: the external determinants are divided into consecutive windows of their numerical value, each holding at most the set number of them, and the selected space is expanded once per window keeping only the determinants inside it; a window that overflows is cut at the median of the determinants met before it did. Every coupling is accumulated in the same order whatever the window and the windows are summed in ascending order, so the batched energy is the unbatched one to the bit. Only on request (Options::pt2_tail) the stage is semistochastic: the deterministic sum is screened at a looser eps_d, and the difference between the sum at eps2 and at eps_d is estimated from samples of the variational wavefunction. One sample draws N_d selected determinants with replacement with probability |c_i| / sum_j |c_j|; the unbiased multinomial estimator of the second-order sum is evaluated on the same draws at both screens and their difference is averaged over the samples, with the standard error of that mean reported. Sample k is drawn from its own SplitMix64 stream, seeded by two mixes of the caller's seed, a stream label and k, and every sum has a fixed order, so a seed gives the same bits on any number of threads. A helper (extrapolate; extrapolated runs the ladder) fits E_var + E_PT2 of several calculations linearly in E_PT2 by unweighted least squares and reads the line at E_PT2 = 0, returning the intercept with the slope, every residual, their root mean square and maximum, and the distance from the rung of smallest correction. Outputs the selected determinants and amplitudes, E_var, E_PT2, their sum, <S^2>, the one-particle density and natural occupations. The spin-summed two-particle density of any listed wavefunction is available separately (two_particle_density), contracted with the ladder operator of the dense solver, a determinant outside the list counting as amplitude zero; with the one-particle density it reproduces E_var.",
+    "equations": [
+      {
+        "latex": "\\text{add } a \\notin V \\ \\text{if}\\ \\max_{i\\in V}|H_{ai}c_i|\\ge\\epsilon_1",
+        "cites": "holmes2016"
+      },
+      {
+        "latex": "E_{\\mathrm{PT2}}=\\sum_{a\\notin V}\\frac{\\left(\\sum_{i\\in V}^{(\\epsilon_2)}H_{ai}c_i\\right)^2}{E_{\\mathrm{var}}-H_{aa}}",
+        "cites": "holmes2016"
+      },
+      {
+        "latex": "E_S=\\frac{1}{N_d(N_d-1)}\\sum_a\\frac{1}{E_{\\mathrm{var}}-H_{aa}}\\left[\\left(\\sum_i\\frac{w_i H_{ai}c_i}{p_i}\\right)^2+\\sum_i\\left(\\frac{w_i(N_d-1)}{p_i}-\\frac{w_i^2}{p_i^2}\\right)H_{ai}^2c_i^2\\right],\\quad p_i=\\frac{|c_i|}{\\sum_j|c_j|}",
+        "cites": "sharma2017"
+      },
+      {
+        "latex": "E_{\\mathrm{PT2}}[\\epsilon_2]\\approx E_D[\\epsilon_d]+\\left\\langle E_S[\\epsilon_2]-E_S[\\epsilon_d]\\right\\rangle",
+        "cites": "sharma2017"
+      },
+      {
+        "latex": "E_{\\mathrm{var}}(\\epsilon_1)+E_{\\mathrm{PT2}}(\\epsilon_1)\\approx E_\\infty+b\\,E_{\\mathrm{PT2}}(\\epsilon_1)",
+        "cites": "holmes2017"
+      },
+      {
+        "latex": "\\text{add } a \\notin V\\ \\text{if}\\ \\frac{|\\langle a|H|\\Psi\\rangle|^2}{|E_{\\mathrm{var}}-H_{aa}|}\\ge\\epsilon_1",
+        "cites": "huron1973"
+      },
+      {
+        "latex": "\\langle a^\\dagger_a a^\\dagger_b a_j a_i J|H|J\\rangle=(ai|bj)\\delta_{\\sigma_a\\sigma_i}\\delta_{\\sigma_b\\sigma_j}-(aj|bi)\\delta_{\\sigma_a\\sigma_j}\\delta_{\\sigma_b\\sigma_i}",
+        "cites": "condon1930ci"
+      },
+      {
+        "latex": "\\Gamma_{tuvw}=\\sum_{\\sigma\\tau}\\langle\\Psi|a^\\dagger_{t\\sigma}a^\\dagger_{v\\tau}a_{w\\tau}a_{u\\sigma}|\\Psi\\rangle,\\qquad E_{\\mathrm{var}}=\\sum_{tu}h_{tu}D_{tu}+\\tfrac12\\sum_{tuvw}(tu|vw)\\Gamma_{tuvw}",
+        "cites": "condon1930ci"
+      }
+    ],
+    "equation_source": "The heat-bath selection criterion, the sorted double-excitation lists and the screened second-order sum are those of Holmes, Tubman and Umrigar (2016), with the second-order sum evaluated deterministically in full by default. The sampled tail is equations 7, 10 and 11 of Sharma, Holmes, Jeanmairet, Alavi and Umrigar (arXiv:1610.06660), read from the paper; determinants are drawn through the cumulative distribution rather than the alias method, which changes the draws and not their distribution. The perturbative selection is the CIPSI ranking of Huron, Malrieu and Rancurel (1973) applied as a threshold. The organisation of the matrix build by alpha and beta strings follows Li, Otten, Holmes, Sharma and Umrigar (2018), without their stored string-to-string connection lists. Evaluating the second-order sum in batches under a memory setting is the idea of the same paper, which divides the external determinants by a hash; here they are divided by value so that the order of the sum is kept. The extrapolation against the second-order correction is section V of Holmes, Umrigar and Sharma (arXiv:1708.03456), which finds it close to linear and uses a linear fit. Matrix elements are the Slater-Condon rules written for the second-quantised Hamiltonian of the casci module. The implementation is original and is established by the tests against an operator-algebra matrix that contains no rule; no external code or table is incorporated."
+  },
+  "citations": [
+    {
+      "key": "holmes2016",
+      "reference": "A. A. Holmes, N. M. Tubman and C. J. Umrigar, \"Heat-Bath Configuration Interaction: An Efficient Selected Configuration Interaction Algorithm Inspired by Heat-Bath Sampling\", J. Chem. Theory Comput. 12, 3674 (2016).",
+      "covers": "The selection criterion |H_ai c_i| >= eps1, the sorted double-excitation lists that make it cheap, and the eps2-screened Epstein-Nesbet second-order energy."
+    },
+    {
+      "key": "huron1973",
+      "reference": "B. Huron, J. P. Malrieu and P. Rancurel, \"Iterative perturbation calculations of ground and excited state energies from multiconfigurational zeroth-order wavefunctions\", J. Chem. Phys. 58, 5745 (1973).",
+      "covers": "CIPSI: iterative selection of determinants by their second-order energy contribution, with perturbation theory for the rest."
+    },
+    {
+      "key": "li2018",
+      "reference": "J. Li, M. Otten, A. A. Holmes, S. Sharma and C. J. Umrigar, \"Fast semistochastic heat-bath configuration interaction\", J. Chem. Phys. 149, 214110 (2018), arXiv:1809.04600.",
+      "covers": "Finding the non-zero elements of the selected-space Hamiltonian through the alpha and beta strings of the determinants instead of testing every pair; evaluating the second-order sum in batches of external determinants so that its memory is bounded by a setting."
+    },
+    {
+      "key": "sharma2017",
+      "reference": "S. Sharma, A. A. Holmes, G. Jeanmairet, A. Alavi and C. J. Umrigar, \"Semistochastic Heat-bath Configuration Interaction method: selected configuration interaction with semistochastic perturbation theory\", arXiv:1610.06660, doi:10.1021/acs.jctc.6b01028.",
+      "covers": "The unbiased sampled estimator of the Epstein-Nesbet second-order energy and its semistochastic combination with a deterministic sum at a looser screen."
+    },
+    {
+      "key": "holmes2017",
+      "reference": "A. A. Holmes, C. J. Umrigar and S. Sharma, \"Excited states using semistochastic heat-bath configuration interaction\", arXiv:1708.03456, doi:10.1063/1.4998614.",
+      "covers": "Extrapolating heat-bath CI total energies to the full-CI limit linearly in the second-order correction."
+    },
+    {
+      "key": "davidson1975",
+      "reference": "E. R. Davidson, \"The iterative calculation of a few of the lowest eigenvalues and corresponding eigenvectors of large real-symmetric matrices\", J. Comput. Phys. 17, 87 (1975).",
+      "covers": "The subspace eigensolver with a diagonal preconditioner used for the selected-space Hamiltonian."
+    },
+    {
+      "key": "condon1930ci",
+      "reference": "E. U. Condon, The Theory of Complex Spectra, Physical Review 36, 1121-1133 (1930), doi:10.1103/PhysRev.36.1121.",
+      "covers": "Reduction of many-electron determinant matrix elements to one-/two-electron integrals; historical scientific antecedent, not a software or data source."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "criterion",
+      "summary": "The selection rule: heat-bath (|H_ai c_i| >= eps1 for some i) or perturbative (second-order contribution of a at least eps1).",
+      "default": "Criterion::HeatBath",
+      "units": "enum",
+      "allowed_range": "HeatBath or Perturbative",
+      "effect": "Heat-bath generates only the excitations that pass. Perturbative ranks by energy contribution and costs a full external expansion per iteration; its thresholds are energies and are not comparable to heat-bath ones.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci.rs",
+        "literal": "criterion: Criterion::HeatBath,"
+      }
+    },
+    {
+      "name": "epsilon_variational",
+      "summary": "eps1, the selection threshold.",
+      "default": "1e-4",
+      "units": "Hartree",
+      "allowed_range": "finite and >= 0; zero selects every determinant connected through non-zero elements",
+      "effect": "Smaller selects more determinants: E_var falls toward full CI, memory and time rise. Two runs at different eps1 are different variational spaces.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci.rs",
+        "literal": "epsilon_variational: 1e-4,"
+      }
+    },
+    {
+      "name": "epsilon_perturbative",
+      "summary": "eps2, the screen on individual terms H_ai c_i of the second-order sum (and of the couplings the perturbative criterion ranks by).",
+      "default": "1e-8",
+      "units": "Hartree",
+      "allowed_range": "finite and >= 0; zero keeps every term",
+      "effect": "Smaller includes more terms and reaches more external determinants; at zero the correction is the complete Epstein-Nesbet second-order energy of the variational state.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci.rs",
+        "literal": "epsilon_perturbative: 1e-8,"
+      }
+    },
+    {
+      "name": "max_determinants",
+      "summary": "Largest selected space. Selection that would pass it is an UNSUPPORTED error, never a truncation.",
+      "default": "1 << 16",
+      "units": "count of determinants",
+      "allowed_range": "1 to MAX_SELECTED (2^18)",
+      "effect": "Bounds the memory of the selected space and of its sparse Hamiltonian.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci.rs",
+        "literal": "max_determinants: 1 << 16,"
+      }
+    },
+    {
+      "name": "max_external",
+      "summary": "Largest number of distinct external determinants held at once by the perturbative stage (and by the perturbative criterion). Reaching more is an UNSUPPORTED error, never a truncation or a sample. Does not limit a perturbative stage evaluated in batches.",
+      "default": "1 << 22",
+      "units": "count of determinants",
+      "allowed_range": "any; admission reserves 64 bytes for each, capped by what the sector can hold",
+      "effect": "Bounds the memory of the deterministic second-order sum.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci.rs",
+        "literal": "max_external: 1 << 22,"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Selection iterations allowed before a space that is still growing is an error carrying its history.",
+      "default": "40",
+      "units": "count",
+      "allowed_range": "at least 1",
+      "effect": "The space normally closes in under ten iterations at fixed eps1.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci.rs",
+        "literal": "max_iterations: 40,"
+      }
+    },
+    {
+      "name": "residual_tolerance",
+      "summary": "Largest norm of the eigenvector residual ||H Psi - E Psi|| in the selected space.",
+      "default": "1e-8",
+      "units": "Hartree",
+      "allowed_range": "positive and finite",
+      "effect": "The variational energy error is second order in it; amplitudes are first order.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci.rs",
+        "literal": "residual_tolerance: 1e-8,"
+      }
+    },
+    {
+      "name": "max_solver_iterations",
+      "summary": "Products with the Hamiltonian allowed to one diagonalisation.",
+      "default": "400",
+      "units": "count",
+      "allowed_range": "at least 1",
+      "effect": "A diagonalisation that needs more is a numeric error.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci.rs",
+        "literal": "max_solver_iterations: 400,"
+      }
+    },
+    {
+      "name": "Options::pt2_batch",
+      "summary": "Evaluate the second-order sum in batches of at most this many distinct external determinants. An option of run_with.",
+      "default": "None",
+      "units": "count of determinants",
+      "allowed_range": "None (the whole external space at once, under max_external) or at least 1",
+      "effect": "None on the energy, the count of external determinants or the smallest denominator: they are the unbatched ones to the bit. Memory of the stage becomes 64 bytes times the batch instead of times the external space; time grows by one expansion of the selected space per batch, and by up to one more per batch for windows that overflowed and were cut.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci.rs",
+        "literal": "pt2_batch: None,"
+      }
+    },
+    {
+      "name": "Options::pt2_tail",
+      "summary": "Make the second-order stage semistochastic: Semistochastic { epsilon_deterministic, draws, samples, seed } screens the deterministic sum at epsilon_deterministic and samples the remainder down to epsilon_perturbative. An option of run_with; never the default.",
+      "default": "None",
+      "units": "epsilon_deterministic in Hartree; draws and samples are counts; seed is a 64-bit integer",
+      "allowed_range": "None, or epsilon_deterministic finite and not below epsilon_perturbative, draws from 2 to MAX_DRAWS, samples from 2 to MAX_SAMPLES, any seed",
+      "effect": "E_PT2 becomes the deterministic part plus a sampled mean and carries a statistical error, reported with the seed and the sample count in SciResult::pt2_tail and as a second budget term. The standard error falls as the inverse square root of samples and with more draws; a looser epsilon_deterministic makes the deterministic part cheaper and the tail larger and noisier. Equal screens give a tail of exactly zero.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci.rs",
+        "literal": "pt2_tail: None,"
+      }
+    },
+    {
+      "name": "Options::spin_closure",
+      "summary": "Close the selected space under spin flips: every determinant enters with all determinants of its spatial configuration. An option of run_with.",
+      "default": "false",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "<S^2> of the variational state becomes S(S+1) to the accuracy of the diagonalisation instead of approaching it as eps1 falls. The space grows by up to C(o, o_alpha) determinants for a determinant with o open shells, all counted against max_determinants; the selection path, E_var and E_PT2 differ from the unclosed calculation at the same eps1.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci.rs",
+        "literal": "spin_closure: false,"
+      }
+    },
+    {
+      "name": "MAX_DRAWS",
+      "summary": "Largest number of determinants one sample of the tail may draw.",
+      "default": "1 << 24",
+      "units": "count",
+      "allowed_range": "fixed",
+      "effect": "More is refused as invalid input.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci/pt2.rs",
+        "literal": "pub const MAX_DRAWS: usize = 1 << 24;"
+      }
+    },
+    {
+      "name": "MAX_SAMPLES",
+      "summary": "Largest number of samples the tail may be averaged over.",
+      "default": "1 << 20",
+      "units": "count",
+      "allowed_range": "fixed",
+      "effect": "More is refused as invalid input.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci/pt2.rs",
+        "literal": "pub const MAX_SAMPLES: usize = 1 << 20;"
+      }
+    },
+    {
+      "name": "MAX_RUNGS",
+      "summary": "Most calculations one extrapolation is fitted through.",
+      "default": "64",
+      "units": "count",
+      "allowed_range": "fixed; at least 2 rungs are needed",
+      "effect": "More is refused as invalid input.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci/extrapolate.rs",
+        "literal": "pub const MAX_RUNGS: usize = 64;"
+      }
+    },
+    {
+      "name": "MAX_ORBITALS",
+      "summary": "Largest number of spatial orbitals: a determinant is one 64-bit word, two bits per orbital.",
+      "default": "32",
+      "units": "count of spatial orbitals",
+      "allowed_range": "fixed",
+      "effect": "More is refused as unsupported.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci.rs",
+        "literal": "pub const MAX_ORBITALS: usize = 32;"
+      }
+    },
+    {
+      "name": "MAX_SELECTED",
+      "summary": "Largest value max_determinants may take.",
+      "default": "1 << 18",
+      "units": "count of determinants",
+      "allowed_range": "fixed",
+      "effect": "Keeps a row index of the sparse matrix within 32 bits.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci.rs",
+        "literal": "pub const MAX_SELECTED: usize = 1 << 18;"
+      }
+    },
+    {
+      "name": "MINIMUM_DENOMINATOR",
+      "summary": "Smallest |E_var - H_aa| the perturbative stage divides by; a coupled external determinant closer than this is a numeric error.",
+      "default": "1e-8",
+      "units": "Hartree",
+      "allowed_range": "fixed",
+      "effect": "Refuses an unbounded second-order term instead of returning it.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci.rs",
+        "literal": "pub const MINIMUM_DENOMINATOR: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "MAX_SUBSPACE",
+      "summary": "Largest Davidson subspace before it collapses to the target vector.",
+      "default": "24",
+      "units": "count of vectors",
+      "allowed_range": "fixed",
+      "effect": "Memory admitted for a diagonalisation is 53 vectors of the space dimension at this size.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci/sparse.rs",
+        "literal": "pub(super) const MAX_SUBSPACE: usize = 24;"
+      }
+    },
+    {
+      "name": "OVERLAP_FLOOR",
+      "summary": "Smallest overlap with the starting vector at which a Ritz vector counts as a state the start overlaps and may be the solver's target.",
+      "default": "1e-4",
+      "units": "dimensionless overlap (weight 1e-8)",
+      "allowed_range": "fixed",
+      "effect": "Lets the solver pass exact eigenvectors of another symmetry than the start; a lower state with less weight than this on the start is skipped and reported, not returned.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci/sparse.rs",
+        "literal": "pub(super) const OVERLAP_FLOOR: f64 = 1e-4;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree for molecular integrals and energies, or the consistent energy unit of an algebraic model. E_var and E_var+PT2 include the supplied core energy exactly once; nuclear repulsion is the caller's to add.",
+    "signs": "Chemists' notation (pq|rs), flat at ((p*n+q)*n+r)*n+s, two-body prefactor one half. A determinant is the product of creation operators in ascending bit order; bit 2p is orbital p with alpha spin, 2p+1 with beta. E_PT2 is added to E_var and is not positive when every denominator is negative.",
+    "orbital_phase_and_ordering": "Fixed real orthonormal orbitals supplied by the caller; none is rotated. The default start fills the lowest-index orbitals of each spin, which is the Hartree-Fock determinant only when the orbitals are canonical and ordered by energy. Returned determinants ascend numerically; starting determinants are sorted and deduplicated first, so their order cannot matter.",
+    "normalization": "The variational vector has unit norm and its amplitude of largest magnitude is positive (the earliest of equals). The one-particle density by spin follows casci's convention D[p,q] = <a+_q a_p>; natural occupations are of the spin-summed density. The two-particle density is spin-summed, flat m^4 at ((t*m+u)*m+v)*m+w, in the convention of casscf::two_particle_density; amplitudes are used as given.",
+    "frozen_core": "Not a concept of this module: a frozen core is folded into the supplied Hamiltonian by the caller (active::hamiltonian), entering its one-body term and its core_energy."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method",
+      "numeric"
+    ],
+    "estimation": "Method: a symmetric interval of |E_PT2| with ConfidenceBasis::Heuristic, standing for the error of E_var + E_PT2 against full CI in the supplied orbitals; zero when every determinant of the sector is selected. Uncalibrated, and no statement about the orbital space or the basis. Numeric, only with a sampled tail: a symmetric interval of one standard error of the sampled mean (the sample standard deviation of the per-sample differences over the square root of their number), ConfidenceBasis::Heuristic, with the seed, the sample count and the draws per sample in its source. It is one standard error, not a confidence interval, and it assumes the samples are enough for their mean to be near normal."
+  },
+  "validity": {
+    "domain": [
+      "Real symmetric Hamiltonians with the eightfold integral symmetry over at most 32 orbitals, any (N_alpha, N_beta) sector, selected spaces up to 2^18 determinants - including sectors far above the 4096-determinant ceiling of the dense solver.",
+      "States dominated by the starting determinants, where a second-order treatment of the unselected determinants is meaningful."
+    ],
+    "limitations": [
+      "The state found is the lowest eigenstate of the selected-space Hamiltonian that the start overlaps with weight at least 1e-8. If the lowest state of the sector has a spin or spatial symmetry the start does not contain, it is not found; lower Ritz values the solver meets are reported in states_below, but nothing searches for them.",
+      "Without Options::spin_closure a selected space is not closed under spin flips, so the variational state is in general not an S^2 eigenfunction; <S^2> is reported and reaches the exact value as eps1 -> 0. With it the state is spin-pure unless states of different spin are degenerate in the space, but which spin is found still depends on the start (the lowest state the start overlaps): there is no spin adaptation, no spin targeting and no spin penalty, and determinants are not symmetrised in time-reversal pairs, so the closed space costs its full determinant count.",
+      "E_var + E_PT2 is not variational and is not monotone in eps1. The extrapolation to E_PT2 -> 0 is an unweighted straight-line fit, not a bound: it assumes linearity, which fails on small sectors at coarse thresholds where the correction overshoots (there the intercept is no better than the best rung's corrected energy); two rungs give zero residuals by construction; a sampled correction is refused by the ladder driver because its statistical error would not be propagated.",
+      "E_var(eps1) <= E_var(eps1') for eps1 < eps1' is a theorem only when the two selected spaces are nested, which the algorithm does not enforce across separate runs.",
+      "The second-order stage is deterministic unless a sampled tail is asked for. Unbatched it holds every external determinant in memory and max_external bounds the reachable accuracy on large sectors; in batches its memory is bounded but every batch repeats the expansion of the whole selected space, and the windows are found by bisection, which spends up to one aborted expansion per batch. The expansions the perturbative criterion selects by are never batched.",
+      "A sampled tail is an estimate: E_PT2 then depends on the seed and is uncertain by the reported standard error, which is itself estimated from the samples and is unreliable for few samples or when a few determinants of large weight dominate. Samples are evaluated one after another, each holding every external determinant it reaches (at most max_external), and determinants are drawn through a cumulative table by bisection, not the alias method.",
+      "The matrix build stores both triangles and no string-to-string connection lists: the opposite-spin partners of a row are found by generating the single excitations of its alpha string and searching the alpha strings present, which is linear in the space but not the fastest published organisation.",
+      "Ground state only; no excited states and no orbital optimisation. The two-particle density is provided for a later orbital optimisation but nothing in this crate consumes it: CASSCF takes its states and densities from casci, requires the complete determinant list of the sector, and does not rotate active orbitals among themselves, which a selected wavefunction is not invariant to. The density costs D x N^2 x m^2 ladder applications with a search each, on one thread, and holds m^4 numbers; no spin-resolved or transition density."
+    ],
+    "failure_modes": [
+      "INVALID_INPUT: a Hamiltonian casci would refuse (shape, non-finite, asymmetric), an impossible sector, a starting determinant outside the sector or more of them than max_determinants (counted after spin closure when that is on), thresholds negative or non-finite, limits of zero or above the ceilings, a pt2_batch of zero, a tail with fewer than two draws or samples, more than MAX_DRAWS or MAX_SAMPLES, or a deterministic screen below epsilon_perturbative; an extrapolation through fewer than 2 or more than 64 rungs, a non-finite energy, or rungs with one and the same correction.",
+      "UNSUPPORTED: more than 32 orbitals; selection that would pass max_determinants, with the determinants a spin closure adds counted; an external expansion reaching more than max_external determinants (not the batched second-order sum, which that ceiling does not limit). A sample of the tail reaching more than max_external determinants. Nothing is truncated in any case. A ladder of sampled corrections.",
+      "MEM_EXCEEDED: the heat-bath tables, the sparse matrix (admitted chunk by chunk as it is built), the Davidson subspace or the external map do not fit the budget. CANCELLED on cancellation.",
+      "NUMERIC: a space still growing after max_iterations (history in the message); a diagonalisation that does not converge or cannot extend its subspace; a coupled external determinant within 1e-8 Eh of the variational energy, in the deterministic sum or in a sample; a variational vector with no weight to sample."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n^4 log n) once for the heat-bath tables over n orbitals. Matrix build, with the string index: O(D log D) to group the space at each enlargement, and per new row the determinants of its own alpha group and beta group plus N_a(n-N_a) searches of the alpha strings present and the determinants of the groups found; one Slater-Condon element per stored non-zero (O(N) for a single, O(1) for a double). Each Davidson iteration O(nnz + k D) for nnz stored entries and subspace size k <= 24. Each external expansion O(D x c log D) with c the excitations per determinant that pass the screen - at most N_a(n-N_a) + N_b(n-N_b) singles and C(N_a,2)C(n-N_a,2) + C(N_b,2)C(n-N_b,2) + N_a N_b (n-N_a)(n-N_b) doubles. Spin closure sorts the determinants added at each iteration by configuration and generates C(o, o_alpha) determinants per distinct configuration. A batched second-order sum performs one expansion per batch, plus one aborted expansion per cut. A sampled tail costs, per sample, the expansion of the distinct determinants drawn (at most N_d) at eps2 and a sort of the external determinants reached. The heat-bath criterion performs one screened expansion per selection iteration, the perturbative criterion one eps2-screened expansion per iteration. The two-particle density of D listed determinants costs D x N^2 x m^2 ladder applications, each with a binary search of the list.",
+    "formal_memory": "16 bytes per stored off-diagonal entry, both triangles, admitted exactly; 8 bytes per determinant leased for the string index while rows are being added (covered in workspace_bytes by the Davidson term, with which it never coexists); 53 vectors of dimension D admitted for the Davidson subspace (24 basis vectors, their images and working vectors); the heat-bath tables, at most C(2n,2)^2 x 16 bytes; 64 bytes admitted per external determinant up to min(max_external, sector dimension - D, D x excitations per determinant), or up to pt2_batch in its place when the second-order sum is batched (workspace_bytes_with prices that). A sample of the tail is admitted at 160 bytes per external determinant up to min(max_external, sector dimension - D, D x excitations per determinant), plus 8 bytes per selected determinant for the cumulative weights (not admitted). The caller's n^4 integrals are additional. workspace_bytes(orbitals, sector, settings) bounds the whole from the shape and the ceilings alone, for a plan to price before a run: the tables, the matrix at D = min(max_determinants, sector dimension) with every determinant connected to min(excitations, D - 1) others, and the larger of the subspace at D and the external determinants of one expansion; each term comes from the function that sizes the corresponding reservation in run, and a term under the mebibyte from which reservations are accounted counts as zero in both. run itself admits what it selected, not this bound, which is that of a dense selected-space matrix: 371 GiB for 32 orbitals at the default ceilings. The two-particle density is m^4 numbers, returned to the caller and not admitted.",
+    "measured": [
+      "N2/STO-3G, R = 2.074 bohr, all 14 electrons in 10 RHF orbitals (sector 14400), heat-bath, eps2 = 1e-7; eps1 / selected / external / E_var / E_PT2 / E_var+PT2 (total, Eh): 3e-2 / 42 / 856 / -107.637546275 / -0.017723523 / -107.655269798; 1e-2 / 87 / 1137 / -107.648653161 / -0.004574722 / -107.653227883; 3e-3 / 243 / 1402 / -107.652307530 / -0.000422520 / -107.652730049; 1e-3 / 441 / 1325 / -107.652614325 / -0.000120525 / -107.652734850; 3e-4 / 842 / 972 / -107.652720523 / -0.000001540 / -107.652722063.",
+      "H2O/6-31G, frozen 1s core, 8 electrons in 12 RHF orbitals (sector 245025), heat-bath, eps2 = 1e-7: 3e-2 / 134 / 11152 / -76.076807307 / -0.024919517 / -76.101726824; 1e-2 / 256 / 12883 / -76.091051768 / -0.012954246 / -76.104006015; 3e-3 / 571 / 24416 / -76.095590023 / -0.008065963 / -76.103655986; 1e-3 / 2967 / 42449 / -76.101601245 / -0.001713505 / -76.103314750.",
+      "The nine runs above together take about one second in an unoptimised debug build on one laptop (the large-sector test of tests/sci_exact.rs); no scaling exponent or large-space throughput has been measured.",
+      "Matrix build alone, random Hamiltonian, scattered selections in scrambled order, unoptimised build of this crate over optimised dependencies, one laptop (unit test the_string_index_builds_the_matrix_of_the_pair_scan); string index / the test's scan of every pair: 20405 determinants of the (4,4) sector of 12 orbitals, 2417348 stored entries, 1.12 s / 2.35 s on one thread and 0.33 s / 0.68 s on fourteen; 20289 determinants of the (5,5) sector of 14 orbitals, 292400 stored entries, 0.63 s / 2.04 s on one thread and 0.15 s / 0.41 s on fourteen. The index is 0.16 MB beside 39 MB and 5.3 MB of stored matrix. The pair scan was an option of the build until 2026-11-18 and was removed as never faster; it remains the test's oracle.",
+      "Batched second-order sum, bitwise equal to the unbatched one in every row; external determinants / batch / batches / expansions: N2/STO-3G eps1 = 3e-3 (243 selected), 1402 / 100 / 16 / 31 and 1402 / 7 / 256 / 511; H2O/6-31G eps1 = 1e-2 (256 selected), 12883 / 100 / 211 / 421. H2O/6-31G eps1 = 1e-3 (2967 selected, 42449 external): the unbatched stage is refused under a 12 MiB budget (its map is admitted at 15 MiB) and under max_external = 4096, and runs in batches of 4096 in both to the same bits (tests/sci_upgrades.rs).",
+      "Sampled tail, eps2 = 1e-7, 60 draws a sample; seed / deterministic part / tail / standard error / deviation from the deterministic E_PT2 in standard errors. N2/STO-3G, eps1 = 1e-2 (87 selected), eps_d = 2e-3, 600 samples, deterministic E_PT2 -0.004574722, E_D -0.004281885: 1 / -0.000267394 / 3.94e-5 / +0.65; 2 / -0.000304814 / 4.24e-5 / -0.28; 3 / -0.000257469 / 3.97e-5 / +0.89; 5 / -0.000265420 / 4.02e-5 / +0.68; 8 / -0.000368856 / 4.29e-5 / -1.77. H2O/6-31G, eps1 = 3e-2 (134 selected), eps_d = 3e-3, 100 samples, deterministic E_PT2 -0.024919517, E_D -0.021582806: 1 / -0.003032662 / 3.00e-4 / +1.01; 2 / -0.003217791 / 2.99e-4 / +0.40. A longer exploratory run (eight seeds each, 1000 and 400 samples) stayed within 2.02 standard errors. No timing or efficiency against the deterministic sum has been measured, and none is claimed.",
+      "Extrapolation through four rungs, eps2 = 0, against full CI by casci's direct solver (electronic energy with core, Eh); E_FCI / extrapolated / its error / best rung's E_var error / best rung's E_var+PT2 error / rms residual / distance. H2O/STO-3G, all 10 electrons in 7 orbitals (441 determinants), eps1 = 1e-1, 5e-2, 3e-2, 2e-2: -83.015347287 / -83.015071815 / +2.75e-4 / +2.35e-3 / -5.12e-5 / 1.78e-4 / +3.27e-4. N2/STO-3G, two frozen core orbitals, 10 electrons in 8 orbitals (3136), eps1 = 5e-2, 2e-2, 1e-2, 5e-3: -131.278269544 / -131.278379826 / -1.10e-4 / +1.52e-3 / -2.83e-6 / 4.03e-4 / -1.07e-4. On both the intercept recovers about nine tenths of the best variational error and is worse than the best corrected energy.",
+      "Spin closure, residual tolerance 1e-10; selected / <S^2> without closure, then selected / <S^2> with it, and E_var(unclosed) - E_var(closed). H2O/6-31G frozen core, eps1 = 1e-2: 256 / 1.001e-3, 304 / 5e-19, 9.47e-4 Eh. N2/STO-3G with two frozen core orbitals, eps1 = 1e-2: 67 / 7.20e-4, 83 / 2e-18 in magnitude, 5.14e-4 Eh. Random Hamiltonians at eps1 = 5e-2: (3,2) in 6 orbitals 134 / 0.7541, 170 / 0.7500; (4,2) in 6 orbitals 106 / 2.006, 134 / 2.000; (2,2) in 5 orbitals from an open-shell start 66 / 6.9e-4, 78 / 1e-17.",
+      "Two-particle density against casscf::two_particle_density, largest element difference: 0 for the dense solver's own vector on H2O/STO-3G frozen core (225 determinants) and two random open-shell sectors; 4.2e-12, 1.2e-12 and 5.2e-13 for the vector selected CI finds at eps1 = 0 (125 of 225 determinants for water, the ground state's symmetry block; whole sectors otherwise). Energy from the densities less E_var on selected spaces: -7e-14 (H2O/STO-3G, 23 of 225), 4e-13 (N2/STO-3G, 87 of 14400), 1e-12 (the same with spin closure, 111)."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/tests/sci_exact.rs: Slater-Condon elements equal, for every determinant pair of six sectors and with both signs present, a matrix assembled in the test from operator strings with no rule in it; at eps1 = 0 the energy equals casci full CI to 1e-10 and the wavefunction and one-particle density agree, for H4, LiH, H2O and BeH2 (frozen core) in STO-3G and three random Hamiltonians, under both criteria; E_var falls and the selected spaces nest as eps1 falls, E_PT2 <= 0 and E_var+PT2 is closer to full CI than E_var at every threshold tested; E_var, E_PT2 at eps2 = 0 and the closure of the space under its own criterion recomputed from the operator-algebra matrix; a two-level system with second-order energy -t^2/Delta; invariance to the order and repetition of starting determinants; <S^2> reaching zero; a closed-shell start returning the lowest singlet below which a triplet lies, and passing the quintet in the pi space of stretched N2; N2/STO-3G (14400) and H2O/6-31G (245025) beyond the dense ceiling with monotone E_var and |E_PT2| and E_var+PT2 converged four times tighter than E_var.",
+      "crates/qemicore-corr/tests/sci_contract.rs: refusals by name for malformed Hamiltonians, sectors, starts and settings; max_determinants and max_external as errors one below what a run needs and bitwise-identical success at exactly what it needs; non-closure and solver non-convergence as errors with history; the degenerate-denominator refusal; cancellation before and during; memory refusal and release; bitwise identity on 1, 2 and 8 threads for both criteria.",
+      "crates/qemicore-corr/tests/sci_admission.rs: workspace_bytes where it is attained - a dense random Hamiltonian selected to the last determinant of its sector at a ceiling equal to the sector, with 400 determinants (matrix alone accounted) and 3136 (the subspace passes a mebibyte): success at a budget of exactly the bound, MEM_EXCEEDED one byte short, and the bound equal to 16 bytes times the stored entries the run reports plus 32 a row plus 53 vectors; as an upper bound for selections that stop early under both criteria; monotone in each ceiling, capped by the sector, with the tables counted from twelve orbitals; the refusals of run for the same settings and shapes.",
+      "crates/qemicore-corr/tests/sci_upgrades.rs: the batched second-order sum against the unbatched one - E_PT2, the external count and the smallest denominator equal to the bit for batches of 1, 7, 100, an eighth of the external space, one less than it, exactly it and more, under both criteria and on 1 and 8 threads, with at least external/batch batches and fewer than two expansions a batch; a run refused whole by max_external and by the memory budget completing in batches to the same bits with the budget released; workspace_bytes_with against workspace_bytes; a batch of zero refused. The sampled tail: its deterministic part equal to the bit to a run screened at eps_d; E_PT2 within three reported standard errors of the deterministic sum at eps2 for five seeds on N2/STO-3G and two on H2O/6-31G, where the tail is more than five standard errors large; the seed, counts and screen reported and the error carried as a second budget term naming the seed; bitwise identity for one seed on 1, 2 and 8 threads and with the deterministic part batched; a different tail for other seeds; exactness for a one-determinant space and a tail of exactly zero between equal screens; no tail on a whole sector; refusals by name. The extrapolation: each rung of a ladder equal to the bit to a separate run at its threshold and never below full CI; the intercept within a fifth of the best rung's variational error of full CI and within three of the fit's root-mean-square residuals, on H2O/STO-3G and frozen-core N2/STO-3G, with the best rung's corrected energy asserted to be closer still; refusals of a sampled ladder, a single rung and a ladder with no correction. Spin closure: <S^2> within 1e-9 of 0, 3/4 and 2 for singlet, doublet and triplet cases (H2O/6-31G, frozen-core N2/STO-3G, random Hamiltonians, an open-shell start) where the unclosed selection is off by more than 1e-5; every configuration of the final space present in full, counted by the binomial coefficient; E_var not below full CI; the history accounting for the determinants closure adds; nothing added on a whole sector; an open-shell start closed before the first diagonalisation; the ceiling refused one determinant short and bitwise-identical success at exactly the count needed. The two-particle density: equal to casscf::two_particle_density for the dense solver's vector (to 1e-14) and for the selected-CI vector at eps1 = 0 (to 1e-10) on water and two open-shell random sectors, including a list that omits the symmetry blocks the state has no weight in; on selected spaces the energy contracted from the one- and two-particle densities equal to E_var to 1e-10 and different from E_var + E_PT2, the pair symmetries, and the partial trace (N-1) D; refusals of malformed lists.",
+      "crates/qemicore-corr/src/sci/ (unit): closed forms of every Slater-Condon rule for two electrons in two orbitals; heat-bath connections against the element function; incremental sparse build equal to a one-shot build; the string index against a scan of every pair on an incomplete scrambled space (same partners, each once) and the matrix build against a scan of every pair row for row to the bit on 20000 scattered determinants; Davidson against a dense eigensolve; the solver following the state its guess overlaps past a lower triplet; the generator against the published SplitMix64 vector and the seed derivation against its definition; refusals of malformed sampling plans; a line recovered exactly from two and from four rungs in any order and a three-point closed form with its residuals; refusals of what determines no line; the spin closure of single determinants and of two configurations against a search of every bit string, idempotent and with an exact limit; <S^2> closed forms; determinant densities; the two-particle density of a closed shell, of a pair-excited superposition and of an open shell whose flip is absent, in closed form."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set has been run. Validation is against the operator algebra, native full CI and closed forms; no statistical accuracy claim is made."
+    },
+    "deviations": {
+      "not_yet": "No published selected-CI or full-CI energy is asserted: none was available to the author with geometry and basis to the digits a test needs. The large-sector energies under scaling.measured are this code's own and are not validated against an external value."
+    }
+  },
+  "reference_deviations": [
+    "By default the second-order energy is deterministic and complete over the eps2-screened external space, held in memory or evaluated in batches; Dice evaluates it semistochastically. The batches are consecutive windows of determinant value found by bisection, where the published algorithm assigns determinants to batches by a hash and needs no search; the windows keep the order of the sum, so batching changes no bit. The opt-in sampled tail follows the published estimator but draws through a cumulative table instead of the alias method, uses the selection screen >= where the paper writes >, and evaluates samples serially from per-sample seeded streams.",
+    "The variational stage stops when a diagonalisation adds no determinant at all; the published heat-bath algorithm stops when the number added falls below a fraction of the space.",
+    "The eigensolver targets the lowest Ritz vector overlapping the start and uses a configuration-averaged diagonal preconditioner; determinant-based codes usually target the lowest Ritz value with the bare diagonal, optionally with a spin penalty, or work in a spin-adapted or time-reversal-symmetrised basis. Spin purity is offered here by closing the determinant space over each spatial configuration; no time-reversal symmetrisation halves the space.",
+    "The perturbative criterion is applied as a fixed energy threshold on each external determinant; CIPSI implementations such as Quantum Package usually add a fixed number or fraction of the best-ranked determinants per iteration.",
+    "The extrapolation is an unweighted linear least-squares fit over whatever rungs are given, reported with its residuals; published practice varies between linear fits through two or more points and weighted quadratic fits, and usually changes eps1 by a fixed ratio with natural orbitals."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Each selection iteration diagonalises with the Davidson solver, selects through the external expansion, and stops when nothing is added; the input Hamiltonian is validated by the dense solver's own check.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci.rs",
+          "function": "stages",
+          "literal": "let pair = sparse::lowest("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci.rs",
+          "function": "stages",
+          "literal": "Criterion::HeatBath => external::couplings("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci.rs",
+          "function": "stages",
+          "literal": "if additions.is_empty() {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci.rs",
+          "function": "stages",
+          "literal": "casci::validate(&ctx, h)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The perturbative criterion compares the squared coupling with eps1 times the denominator's magnitude, and the second-order energy sums squared couplings over signed denominators.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci.rs",
+          "function": "stages",
+          "literal": "coupling != 0.0 && coupling * coupling >= settings.epsilon_variational * gap"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/pt2.rs",
+          "function": "add",
+          "literal": "self.energy += coupling * coupling / denominator;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Double excitations are read from lists sorted by descending magnitude and the scan stops at the first element under the threshold.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/slater.rs",
+          "function": "new",
+          "literal": "list.sort_by(|x, y| y.value.abs().total_cmp(&x.value.abs()));"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/slater.rs",
+          "function": "connections",
+          "literal": "if candidate.value.abs() * weight < threshold {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The solver's target is the lowest Ritz vector overlapping the start, and it preconditions with the configuration-averaged diagonal.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/sparse.rs",
+          "function": "lowest",
+          "literal": "let Some(target) = (0..k).find(|&root| overlaps(root).abs() >= OVERLAP_FLOOR) else {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/sparse.rs",
+          "function": "lowest",
+          "literal": "expansion(&basis, &residual, &matrix.preconditioner, theta)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/sparse.rs",
+          "function": "extend",
+          "literal": "self.preconditioner = configuration_average(states, &self.diagonal);"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "Sparse rows are admitted against the budget directly, chunk by chunk; the partners of a row come from the string index, sorted by column.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/sparse.rs",
+          "function": "extend",
+          "literal": "ctx.memory().reserve(bytes)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/sparse.rs",
+          "function": "extend",
+          "literal": "index.earlier(states, integrals.n, i, |j| partners.push(j));"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/sparse.rs",
+          "function": "extend",
+          "literal": "partners.sort_unstable();"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "External couplings are folded serially into a map and read out sorted by determinant, so sums have a fixed order.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/external.rs",
+          "function": "couplings_within",
+          "literal": "*sums.entry(state).or_insert(0.0) += value;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/external.rs",
+          "function": "couplings_within",
+          "literal": "out.sort_unstable_by_key(|&(state, _)| state);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The string index reads the row's own beta group and alpha group, then the groups of every single excitation of its alpha string, where a partner must differ in exactly four spin orbitals.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/strings.rs",
+          "function": "earlier",
+          "literal": "for j in Self::group(&self.by_beta, states, !ALPHA, beta, i) {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/strings.rs",
+          "function": "earlier",
+          "literal": "let excited = alpha ^ hole ^ particle;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/strings.rs",
+          "function": "earlier",
+          "literal": "if (state ^ states[j]).count_ones() == 4 {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A batched second-order sum takes its windows lowest first and cuts one that overflowed at the median of the determinants met; the expansion keeps only the determinants inside the window.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/pt2.rs",
+          "function": "deterministic",
+          "literal": "pending.push((low, pivot - 1));"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/external.rs",
+          "function": "couplings_within",
+          "literal": "pivot: met[met.len() / 2],"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/external.rs",
+          "function": "couplings_within",
+          "literal": "if state >= window.0"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A sample is drawn from its own stream derived from the seed and its ordinal; the estimator weights a term by w/p linearly and by w(N-1)/p - (w/p)^2 quadratically, and the tail is added to the deterministic part screened at the plan's eps_d.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/pt2.rs",
+          "function": "tail",
+          "literal": "let mut rng = SplitMix64::new(derive_seed(plan.seed, TAIL_STREAM, ordinal as u64));"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/pt2.rs",
+          "function": "sample",
+          "literal": "let quadratic = count * (draws - 1.0) / probability - linear * linear;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/pt2.rs",
+          "function": "sample",
+          "literal": "Ok((difference / pairs, reached))"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci.rs",
+          "function": "stages",
+          "literal": "energy_pt2 = tail.deterministic + tail.correction;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The extrapolation fits the total against the correction by centred least squares, reads the intercept at zero correction, and measures the distance from the rung of smallest correction.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/extrapolate.rs",
+          "function": "extrapolate",
+          "literal": ".map(|&(variational, correction)| (correction, variational + correction))"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/extrapolate.rs",
+          "function": "extrapolate",
+          "literal": "let energy = mean_y - slope * mean_x;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/extrapolate.rs",
+          "function": "extrapolate",
+          "literal": "distance: energy - nearest.1,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "With spin closure on, the starting space and the additions of every iteration are replaced by their closure over spatial configurations, which generates each way of placing the alpha electrons among the singly occupied orbitals.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci.rs",
+          "function": "stages",
+          "literal": "let closed = closure::closed(&additions, room).ok_or_else(|| QError::Unsupported {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/closure.rs",
+          "function": "closed",
+          "literal": "let beta = doubly | (singly ^ (alpha & singly));"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/closure.rs",
+          "function": "configuration",
+          "literal": "(alpha & beta, alpha ^ beta)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The two-particle density applies two annihilations and two spin-matched creations to every listed determinant and keeps a term only when the result is in the list.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/state.rs",
+          "function": "two_particle_density",
+          "literal": "if let Ok(row) = states.binary_search(&out) {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/state.rs",
+          "function": "two_particle_density",
+          "literal": "gamma[((p / 2 * m + q / 2) * m + r / 2) * m + s / 2] +="
+        }
+      ]
+    }
+  ]
+}

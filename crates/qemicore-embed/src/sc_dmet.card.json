@@ -1,0 +1,245 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Self-consistent density-matrix embedding theory for molecules",
+    "aliases": [
+      "SC-DMET",
+      "self-consistent DMET",
+      "DMET with a correlation potential"
+    ],
+    "module_path": "qemicore_embed::sc_dmet",
+    "entry_points": [
+      "run()",
+      "run_with()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "For a closed-shell Hartree-Fock reference and fragments that partition the molecule's atoms, in Löwdin or intrinsic local orbitals L. The low-level Hamiltonian is the reference's Fock operator f = L^T (h + 2J[P] - K[P]) L, held fixed, plus a correlation potential u that is block-diagonal over fragments (full symmetric blocks or their diagonals). The reference must be the aufbau ground state of f within AUFBAU_TOLERANCE or it is refused. Each iteration builds qemicore_embed::dmet's clusters (Schmidt bath, interacting-bath Hamiltonian with the core's Coulomb and exchange, no u in the cluster Hamiltonian) from the aufbau determinant of f + u, solves them with the exact or mean-field solver, fits the global chemical potential and assembles the democratic energy; the first iteration uses the reference determinant itself and is one-shot DMET bit for bit. Then u is refitted by Levenberg-Marquardt with the analytic Jacobian of first-order perturbation theory to minimise the weighted squared difference between the low-level density projected on each cluster's fixed orbitals (fragment block only, or fragment and bath) and half the solver's spin-summed density, and made traceless. The loop stops when the fitted u differs from the one the bath was read from by less than potential_convergence in every element; a fit that does not converge within fit_steps and a loop that does not converge within max_iterations are refused, never returned.",
+    "equations": [
+      {
+        "latex": "D(u)=\\sum_{i\\le N/2}c_ic_i^{T},\\qquad (f+u)c_i=\\epsilon_ic_i",
+        "cites": "wouters2016"
+      },
+      {
+        "latex": "\\min_u\\sum_x\\sum_{p\\le q\\in S_x}w_{pq}\\Big[(W_x^{T}D(u)W_x)_{pq}-\\tfrac12\\gamma^{x}_{pq}\\Big]^2",
+        "cites": "knizia2012"
+      },
+      {
+        "latex": "\\frac{\\partial D}{\\partial u_{pq}}=\\sum_{i\\,occ,\\,a\\,virt}\\frac{c_ac_a^{T}Vc_ic_i^{T}+c_ic_i^{T}Vc_ac_a^{T}}{\\epsilon_i-\\epsilon_a},\\qquad V=e_pe_q^{T}+e_qe_p^{T}",
+        "cites": "wouters2016"
+      }
+    ],
+    "equation_source": "Written from the cited formulations in this repository's conventions: the density-matching condition from Knizia and Chan, the molecular low level (initial RHF Fock operator plus u) and the absence of u from the interacting-bath Hamiltonian from Wouters et al.; the derivative is ordinary first-order perturbation theory. No external code is transcribed."
+  },
+  "citations": [
+    {
+      "key": "knizia2012",
+      "reference": "G. Knizia and G. K.-L. Chan, Density Matrix Embedding: A Simple Alternative to Dynamical Mean-Field Theory, Physical Review Letters 109, 186404 (2012), doi:10.1103/PhysRevLett.109.186404.",
+      "covers": "The correlation potential fitted so that the mean-field density reproduces the cluster's correlated density, iterated to self-consistency."
+    },
+    {
+      "key": "wouters2016",
+      "reference": "S. Wouters, C. A. Jiménez-Hoyos, Q. Sun and G. K.-L. Chan, A Practical Guide to Density Matrix Embedding Theory in Quantum Chemistry, Journal of Chemical Theory and Computation 12, 2706-2719 (2016).",
+      "covers": "The molecular self-consistency: the initial RHF Fock operator plus the correlation potential as the low level, fragment-only or fragment-and-bath fitting, and no correlation potential in the interacting-bath embedding Hamiltonian."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "potential_convergence",
+      "summary": "Largest change of an element of the correlation potential between the potential a bath was read from and the one fitted after it, at convergence.",
+      "default": "1e-6",
+      "units": "Hartree",
+      "allowed_range": "positive finite",
+      "effect": "Tighter values cost iterations; the energy changes at second order in the potential change.",
+      "code": {
+        "file": "crates/qemicore-embed/src/sc_dmet.rs",
+        "literal": "potential_convergence: 1e-6,"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Cluster solves allowed before the loop is refused with SCF_NO_CONV.",
+      "default": "40",
+      "units": "iterations",
+      "allowed_range": "at least 1",
+      "effect": "A full-potential fragment fit of two-atom H6 fragments needed 21 to 35 solves; the fragment-and-bath fit of the 1.8 bohr chain oscillates and is refused at 40.",
+      "code": {
+        "file": "crates/qemicore-embed/src/sc_dmet.rs",
+        "literal": "max_iterations: 40,"
+      }
+    },
+    {
+      "name": "damping",
+      "summary": "Fraction of the fitted change of u taken at each iteration.",
+      "default": "1.0",
+      "units": "dimensionless",
+      "allowed_range": "(0, 1]",
+      "effect": "Below one slows the loop and can damp an oscillation; it does not change a converged result.",
+      "code": {
+        "file": "crates/qemicore-embed/src/sc_dmet.rs",
+        "literal": "damping: 1.0,"
+      }
+    },
+    {
+      "name": "fit_steps",
+      "summary": "Jacobians one correlation-potential fit may take before it is refused.",
+      "default": "200",
+      "units": "steps",
+      "allowed_range": "at least 1",
+      "effect": "Raising it allows slower fits before the refusal.",
+      "code": {
+        "file": "crates/qemicore-embed/src/sc_dmet.rs",
+        "literal": "fit_steps: 200,"
+      }
+    },
+    {
+      "name": "fit_step_tolerance",
+      "summary": "Largest parameter change of an accepted Levenberg-Marquardt step at which a fit stops.",
+      "default": "1e-10",
+      "units": "Hartree",
+      "allowed_range": "positive finite",
+      "effect": "Looser values stop the fit earlier and leave the potential less converged than potential_convergence asks.",
+      "code": {
+        "file": "crates/qemicore-embed/src/sc_dmet.rs",
+        "literal": "fit_step_tolerance: 1e-10,"
+      }
+    },
+    {
+      "name": "MIN_GAP",
+      "summary": "Smallest gap of f + u at the Fermi level for which the low-level determinant is defined; trial points below it are rejected and a loop that reaches one is refused.",
+      "default": "1e-8",
+      "units": "Hartree",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Guards the perturbative Jacobian, whose denominators are orbital-energy differences.",
+      "code": {
+        "file": "crates/qemicore-embed/src/sc_dmet.rs",
+        "literal": "pub const MIN_GAP: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "AUFBAU_TOLERANCE",
+      "summary": "Largest difference between the reference density and the aufbau occupation of its own Fock operator that is accepted.",
+      "default": "1e-6",
+      "units": "dimensionless (density matrix element)",
+      "allowed_range": "fixed implementation constant",
+      "effect": "A Kohn-Sham or unconverged reference fails it and is refused.",
+      "code": {
+        "file": "crates/qemicore-embed/src/sc_dmet.rs",
+        "literal": "pub const AUFBAU_TOLERANCE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "MAX_PARAMETERS",
+      "summary": "Most correlation-potential parameters a fit is admitted for; the normal equations are dense.",
+      "default": "2048",
+      "units": "parameters",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Larger fragments with a full potential are refused; a diagonal potential needs one parameter per orbital.",
+      "code": {
+        "file": "crates/qemicore-embed/src/sc_dmet.rs",
+        "literal": "pub const MAX_PARAMETERS: usize = 2048;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units; electron counts in electrons; the correlation potential in Hartree over the local orbitals.",
+    "signs": "u is added to the low-level one-electron operator, so a positive diagonal element empties that orbital. Residuals compare per-spin densities: the low-level D with half the solver's spin-summed gamma; off-diagonal pairs carry weight 2 in the squared residual (sqrt 2 in each residual element).",
+    "orbital_phase_and_ordering": "Parameters run fragment by fragment, and within a fragment over p <= q of its orbitals in ascending order. Cluster orbitals as in qemicore_embed::dmet. The reported potential is traceless.",
+    "normalization": "The low-level orbitals are the orthonormal eigenvectors of f + u in the local orbitals; the local orbitals satisfy L^T S L = 1.",
+    "frozen_core": "Each cluster's core is frozen by construction as in qemicore_embed::dmet; nothing else is frozen."
+  },
+  "error_term": {
+    "budget_terms": [
+      "embedding"
+    ],
+    "estimation": "As qemicore_embed::dmet, at the last solve: zero with ConfidenceBasis::Bound for the mean-field solver without truncation and for one fragment holding the molecule, nothing otherwise. The fit residual and the last potential change are reported on the result, not converted into an energy error."
+  },
+  "validity": {
+    "domain": [
+      "Closed-shell Hartree-Fock references that are the aufbau ground state of their own Fock operator, dense integrals, fragments that partition the molecule, the exact or mean-field cluster solver within the exact solver's ceiling, and at most 2048 potential parameters."
+    ],
+    "limitations": [
+      "Not an improvement over one-shot in general, measured against full CI on H6 in STO-3G: with one-atom fragments it moves the energy away from full CI (chain 1.4 bohr: +5.60e-3 one-shot, +6.55e-3 self-consistent), and with two-atom fragments only the full potential fitted on the fragment block improves (by factors of 1.3 to 25), overshooting below full CI in four of five geometries.",
+      "With one fragment holding the molecule the energy is exact but the potential does not vanish: the fit drives D(u) to the nearest reachable determinant (|u| 6.0e-3 Eh for H4).",
+      "The low level is the fixed reference Fock operator plus u, not a Hartree-Fock re-solved with u. Linear convergence only, no extrapolation; the fragment-and-bath fit can oscillate and is then refused.",
+      "The coupled-cluster solvers and MP2 are refused: the fit needs a one-particle density. Closed shells only; dense four-index integrals."
+    ],
+    "failure_modes": [
+      "Everything qemicore_embed::dmet::run_with refuses. UNSUPPORTED for CCSD, CCSD(T) and MP2 and above MAX_PARAMETERS. INVALID_INPUT for settings out of range and a reference that is not the aufbau ground state of its Fock operator or has no gap. NUMERIC for a fit that does not converge within fit_steps and for a potential that closes the low-level gap. SCF_NO_CONV when the potential has not converged within max_iterations, with the last change. MEM_EXCEEDED on admission; CANCELLED propagates without a partial result."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per iteration: one-shot DMET's cost, plus per fit step an O(nbf^3) eigendecomposition per residual evaluation and an analytic Jacobian of O(p (o v s + s^2 o)) per cluster for p parameters and s fitted cluster orbitals, plus the O(p^3) normal equations.",
+    "formal_memory": "qemicore_embed::dmet's workspace plus twelve nbf x nbf matrices and the fit's m x p Jacobian and two p x p matrices for the largest admissible residual, admitted before any work.",
+    "measured": {
+      "not_yet": "No performance benchmark is claimed; the test suite's self-consistent runs on H6 in STO-3G take a few seconds in an unoptimised build."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-embed/tests/sc_dmet.rs: the first solve equals one-shot DMET bit for bit (exact and mean-field solvers); one fragment holding H4 returns full CI computed by casci in canonical orbitals at every solve, with a non-vanishing potential recorded; a Hamiltonian without two-electron integrals is embedded exactly (2 sum of the generalized eigenvalues of h, computed independently) in one solve with the potential at zero to 1e-8; the mean-field solver stops after one solve at Hartree-Fock; measured errors against full CI with the one-atom and two-atom chain cases asserted in their measured direction and the symmetric ring's potential zero; the iteration limit and a one-step fit are refused; CCSD, CCSD(T), MP2, bad settings and an orbital-rotated (non-aufbau) reference are refused; memory admission, cancellation and bitwise identity for 1, 2 and 8 workers.",
+      "crates/qemicore-embed/src/sc_dmet.rs: the analytic Jacobian matches central differences to 1e-8 for full and diagonal potentials; a closed gap gives no determinant. crates/qemicore-embed/src/fit.rs: the analytic-Jacobian minimiser reaches the normal-equations solution and refuses a Jacobian of the wrong size."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published molecular SC-DMET number is reproduced. Wouters et al. 2016 report H10 and H90 rings in STO-6G and Knizia and Chan 2013 an H10 ring in a minimal basis contracted from cc-pVTZ, in figures only; STO-6G is not vendored, full CI of H10 exceeds the native solver's 4096-determinant ceiling, and no tabulated values exist to compare with."
+    },
+    "deviations": [
+      "Measured SC-DMET (full u, fragment fit) minus full CI, STO-3G, exact solver, Eh, against one-shot in brackets: H6 chain 1.4 bohr one atom +6.55e-3 (+5.60e-3), two atoms -6.91e-4 (+3.40e-3); chain 1.8 two atoms -2.55e-3 (+4.18e-3); chain 2.4 two atoms -3.19e-3 (+5.50e-3); ring 1.8 two atoms +2.65e-4 (+6.59e-3); ring 2.4 two atoms -4.42e-3 (+6.01e-3); one-atom fragments of a ring are unchanged by symmetry."
+    ]
+  },
+  "reference_deviations": [
+    "Wouters et al. use Löwdin orbitals and fragment-only fitting on rings; this module offers that and also fragment-and-bath fitting and intrinsic orbitals. Codes that re-solve Hartree-Fock with u, or fit u with a different cost weighting, reach different potentials and energies."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The potential is fitted by Levenberg-Marquardt with an analytic Jacobian, and a fit that does not converge is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/sc_dmet.rs",
+          "function": "refit",
+          "literal": "fit::minimise_analytic("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/sc_dmet.rs",
+          "function": "refit",
+          "literal": "if !fitted.converged {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The Jacobian is first-order perturbation theory with orbital-energy denominators.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/sc_dmet.rs",
+          "function": "jacobian",
+          "literal": "coupling[a * o + i] = element / (det.energies[i] - det.energies[o + a]);"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A loop that reaches its iteration limit is refused and a non-aufbau reference is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/sc_dmet.rs",
+          "function": "run_with",
+          "literal": "Err(QError::ScfNoConvergence {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/sc_dmet.rs",
+          "function": "run_with",
+          "literal": "if mismatch.is_nan() || mismatch > AUFBAU_TOLERANCE {"
+        }
+      ]
+    }
+  ]
+}

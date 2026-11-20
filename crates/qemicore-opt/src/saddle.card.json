@@ -1,0 +1,223 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "P-RFO transition-state search",
+    "aliases": [
+      "partitioned rational function optimization",
+      "P-RFO",
+      "transition state search",
+      "saddle point optimization",
+      "eigenvector following"
+    ],
+    "module_path": "qemicore_opt::saddle",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Partitioned rational function optimization toward a first-order saddle. The Hessian is COMPUTED at the starting geometry by finite differences of the gradient and refined by Bofill updates. Each cycle: project out rigid-body motion, diagonalize, pick a mode to follow, and solve the RFO step twice - the larger root of the followed mode's own two-by-two problem, which steps along the gradient and therefore uphill, and the lowest root of the augmented problem over every remaining mode, which steps downhill exactly as a minimization does. The two halves are recombined into a Cartesian step, capped by a trust radius whose acceptance test is the ratio of actual to predicted energy change rather than its sign.",
+    "equations": [
+      {
+        "latex": "\\lambda_p = \\tfrac{1}{2}\\left(b_k + \\sqrt{b_k^{2} + 4F_k^{2}}\\right), \\quad h_k = \\frac{-F_k}{b_k - \\lambda_p}",
+        "cites": "banerjee1985"
+      },
+      {
+        "latex": "\\lambda_n = \\min \\mathrm{eig} \\begin{pmatrix} \\mathrm{diag}(b_{i \\neq k}) & F_{i \\neq k} \\\\ F_{i \\neq k}^{T} & 0 \\end{pmatrix}, \\quad h_i = \\frac{-F_i}{b_i - \\lambda_n}",
+        "cites": "baker1986"
+      },
+      {
+        "latex": "H \\leftarrow H + \\phi \\frac{E E^{T}}{E^{T}s} + (1-\\phi)\\left[\\frac{E s^{T} + s E^{T}}{s^{T}s} - \\frac{(s^{T}E)\\, s s^{T}}{(s^{T}s)^{2}}\\right], \\quad \\phi = \\frac{(E^{T}s)^{2}}{(E^{T}E)(s^{T}s)}",
+        "cites": "bofill1994"
+      }
+    ],
+    "equation_source": "The partitioned step and the Bofill update are the standard forms and are written here from those forms rather than transcribed. The one implementation choice worth naming is that the minimizing half is solved by handing the reduced augmented matrix to the same eigensolver the minimizer uses, rather than by iterating the secular equation. That is not laziness: the secular iteration has a pole between every pair of eigenvalues and needs bracketing to stay in the right interval, while an eigendecomposition of a matrix with as many rows as the molecule has coordinates has neither problem nor noticeable cost beside the gradient it is nested in."
+  },
+  "citations": [
+    {
+      "key": "banerjee1985",
+      "reference": "A. Banerjee, N. Adams, J. Simons and R. Shepard, \"Search for stationary points on surfaces\", J. Phys. Chem. 89, 52 (1985).",
+      "covers": "The rational-function step and its augmented eigenvalue formulation, and the observation that taking a root other than the lowest gives a step toward a saddle rather than a minimum."
+    },
+    {
+      "key": "baker1986",
+      "reference": "J. Baker, \"An algorithm for the location of transition states\", J. Comput. Chem. 7, 385 (1986).",
+      "covers": "The partitioning itself: one mode maximized against the rest minimized, with separate RFO shift parameters for each half. Only the form is taken; no numerical parameter comes from this reference."
+    },
+    {
+      "key": "bofill1994",
+      "reference": "J. M. Bofill, \"Updated Hessian matrix and the restricted step method for locating transition structures\", J. Comput. Chem. 15, 1 (1994).",
+      "covers": "The Hessian update: a weighted mix of symmetric-rank-one and Powell's symmetric Broyden, with the weight taken from the overlap of the error vector with the step. The weight formula is the whole content and is implemented as written."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "follow",
+      "summary": "Which mode is followed uphill, counting the non-rigid modes from lowest curvature.",
+      "default": "Lowest",
+      "units": "mode index",
+      "allowed_range": "the lowest mode, or an explicit index; an index past the last non-rigid mode is refused",
+      "effect": "The lowest mode is the reaction coordinate when the starting structure is a good guess, which is what a transition-state guess is supposed to be. It is NOT when the guess is poor and some other mode is softer - the search then walks up the wrong coordinate and converges cleanly to a saddle nobody wanted, with no symptom. Mode following by overlap with the previously followed eigenvector is the standard remedy and is not implemented; naming the index is the escape hatch for a caller who knows the coordinate. Inside the job's identity, because it decides which saddle is found.",
+      "code": {
+        "file": "crates/qemicore-opt/src/saddle.rs",
+        "literal": "Lowest,"
+      }
+    },
+    {
+      "name": "hessian_step",
+      "summary": "Displacement used for the finite-difference Hessian computed at the starting geometry, in Bohr.",
+      "default": "5e-3",
+      "units": "Bohr",
+      "allowed_range": "any positive finite value",
+      "effect": "Sets the accuracy of the initial Hessian, and through it which mode the search identifies as the reaction coordinate on its first step. Inside the job's identity for that reason. It is also the whole of the search's up-front cost: 6N gradient evaluations before the first step, against one per cycle afterwards.",
+      "code": {
+        "file": "crates/qemicore-opt/src/hessian.rs",
+        "literal": "pub const DEFAULT_STEP: f64 = 5e-3;"
+      }
+    },
+    {
+      "name": "flat_mode",
+      "summary": "Curvature below which a mode is too flat to be followed uphill, in Hartree per Bohr squared.",
+      "default": "1e-8",
+      "units": "Hartree per Bohr squared",
+      "allowed_range": "compiled in; not exposed as a job setting",
+      "effect": "The partitioned step divides by b_k minus lambda_p, and for a mode with neither curvature nor a gradient component both go to zero together. Such a mode is passed over when choosing which to follow rather than divided by; it carries no information about a reaction coordinate.",
+      "code": {
+        "file": "crates/qemicore-opt/src/saddle.rs",
+        "literal": "const FLAT_MODE: f64 = 1e-8;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units throughout: coordinates and displacements in Bohr, gradients in Hartree per Bohr, Hessian entries and curvatures in Hartree per Bohr squared. Atom order is the input order and the flattened index of atom i axis a is 3i + a, as everywhere else in this crate.",
+    "signs": "The gradient is dE/dR and not the force. The followed mode takes the LARGER root of its two-by-two RFO, which is at least its curvature, so the denominator b_k minus lambda_p is non-positive and the step runs along the gradient - uphill. Every other mode takes the LOWEST root of the augmented problem, which is at most zero and below every remaining curvature, so those steps run against the gradient exactly as a minimization's do. One sign flip anywhere in that paragraph turns the search into a minimization that reports itself as a saddle search, and the only thing that would show it is the curvature at the answer.",
+    "orbital_phase_and_ordering": "Not applicable - no orbital enters. The mode index used by `follow` counts non-rigid modes in ascending curvature, which is the order the eigensolver returns and is deterministic because the eigenvectors are phase-fixed.",
+    "normalization": "Eigenvectors arrive orthonormal from the tensor layer. The RFO eigenvector is scaled so its last component is one, which is what turns an eigenvector into a step. Rigid-body modes are given a positive stiffness so they sort above every real mode and are never chosen to follow; their gradient component is zero after projection, so they contribute no step either way.",
+    "frozen_core": "Not applicable. No coordinate is frozen and no atom is held fixed."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "No term reaches the section 14.1 budget, and for a reason specific to a saddle. The minimizer emits a one-sided numeric term - how far the reported energy sits ABOVE the minimum, estimated as half g-transpose H-inverse g - and that quantity is meaningful only because the quadratic form is positive definite there. At a saddle it is indefinite by construction: the energy is above along some directions and below along others, the quadratic form takes both signs, and there is no interval for the residual to be. The field is NaN rather than zero for exactly that reason, and the workflow's budget skips a non-finite term rather than pushing one.",
+    "estimation": "What is reported instead are the same four convergence measures the minimizer reports - maximum and RMS force, maximum and RMS displacement - which say how close to stationary the structure is. Whether it is the RIGHT kind of stationary point is a question only a frequency calculation answers, and the module documentation says so rather than implying the convergence record settles it."
+  },
+  "validity": {
+    "domain": [
+      "First-order saddles reachable from a reasonable guess. The search converges to the saddle whose basin it starts in, exactly as the minimizer converges to the minimum whose basin it starts in.",
+      "Molecules with at least two atoms. A single atom has no internal coordinate and therefore no transition state; it is refused rather than converged trivially the way a minimization is.",
+      "Any method whose energy and gradient this engine can produce, since the search takes a closure. The cost differs enormously: with an analytic gradient the initial Hessian is 6N SCF runs, and with a finite-difference gradient underneath it is 6N(6N+1) energy evaluations."
+    ],
+    "limitations": [
+      "No chain-of-states method. NEB, growing string and the like are what produce a transition-state guess from a reactant and a product; none exists here, so a caller must supply a structure already near the saddle.",
+      "No IRC. Nothing confirms that the saddle found connects the two minima anyone cared about, so a structure this returns is A transition state and not yet THE transition state for a named reaction. That is the single largest gap and it is not a small one: a barrier height is only a barrier for a reaction somebody has verified.",
+      "No mode following. The mode chosen at each cycle is the lowest, or a fixed index; tracking the followed eigenvector by its overlap with the previous one is the standard way to keep a search on the intended coordinate and is not implemented.",
+      "No Hessian recomputation. The initial Hessian is refined by Bofill updates for the whole search; codes commonly recompute it every several cycles when the updates have drifted.",
+      "No constraints, and no coordinate freezing. A scan along a reaction coordinate is the usual way to produce a guess and is not available.",
+      "Cartesian coordinates, with the same trade the minimizer records: no internal-coordinate generator, no B matrix, and no back-transformation that can fail."
+    ],
+    "failure_modes": [
+      "Converging to the wrong saddle. Following the lowest mode from a poor guess walks up a coordinate nobody meant, and the result is a clean convergence to a genuine first-order saddle of the wrong reaction. There is no symptom in the convergence record; the frequencies confirm it is a saddle and say nothing about which.",
+      "Converging to a minimum or a higher-order saddle. The partitioning maximizes exactly one mode, but the Hessian is an update rather than a recomputation and can drift; only a frequency calculation at the answer settles what was found.",
+      "Reaching the cycle ceiling. Reported like a minimization's, with the geometry and trajectory kept so a caller can restart from where it got to.",
+      "A collapsed trust radius. Repeated steps the quadratic model failed to predict halve the radius toward its floor. The displacement criteria are what catch a search stuck this way, which is why all four convergence criteria are required rather than the forces alone."
+    ]
+  },
+  "scaling": {
+    "formal_time": "6N gradient evaluations up front for the Hessian, then one per cycle, plus O(N^3) per cycle for the projector, the eigendecomposition and the augmented solve. The initial Hessian dominates for a short search and the cycles dominate for a long one; the linear algebra never does.",
+    "formal_memory": "O(N^2) for the Hessian, the projector and the eigenvectors, all 3N by 3N.",
+    "measured": [
+      "H + H2 -> H2 + H at UHF/STO-3G, from a guess with bonds of 0.90 and 1.05 Angstrom: converged in 5 cycles to a symmetric linear H3 with r(H-H) = 0.9132 Angstrom on both sides and a largest force of 1.3e-6 Hartree per Bohr. Total wall time under a second on this machine.",
+      "A frequency calculation at that structure gives 4 modes - it is linear, so 3N - 5 - with exactly one imaginary at -3025.9 cm-1 and the two bends degenerate at 1369.1. That is what confirms the search found a first-order saddle rather than converging cleanly to something else."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/src/saddle.rs: a_saddle_is_found_at_the_symmetric_arrangement, on a double-well surface whose saddle is written down in advance. The first version of that fixture had NO saddle - curvatures of 0.5 and 0.1, both positive - and P-RFO did the correct thing on it, following the softest mode up a paraboloid that never turns over until the energy reached 375. The failure was the fixture's and the quartic term is what fixed it.",
+      "crates/qemicore-opt/src/saddle.rs: the_structure_found_has_exactly_one_negative_curvature, which is the check a convergence record cannot make.",
+      "crates/qemicore-opt/src/saddle.rs: bofill_preserves_a_negative_eigenvalue. The reason Bofill is used rather than BFGS, stated as a property: BFGS is constructed to keep the Hessian positive definite, which would drive the reaction coordinate out of existence.",
+      "crates/qemicore-opt/src/saddle.rs: an_exact_hessian_is_not_updated, a_lone_atom_is_refused, a_mode_index_out_of_range_is_refused.",
+      "tests/tests/saddle.rs: the_hydrogen_transfer_saddle_is_symmetric. Nothing imposes the symmetry - the guess has unequal bonds and the search never sees a point group - so two bonds coming out equal is a statement about the gradient and the step.",
+      "tests/tests/saddle.rs: the_structure_found_is_a_first_order_saddle, which runs a frequency calculation at the answer and requires exactly one imaginary mode and two degenerate bends.",
+      "tests/tests/saddle.rs: the_saddle_lies_above_the_minimum, and a_saddle_jobs_settings_are_inside_its_identity."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. A barrier-height benchmark - the natural one is a reaction-barrier set from the GMTKN55 family - would test the whole chain from guess to free energy, and needs the calibration machinery as well as a chain-of-states method to produce guesses without hand-built structures."
+    },
+    "deviations": [
+      "No comparison against ORCA, Gaussian or PySCF transition states. The H3 fixture is validated by its own symmetry and by having exactly one imaginary mode, neither of which needs a reference value; the bond length is reported rather than compared, because the published UHF/STO-3G number was not available to check against.",
+      "No test on a molecule where the reaction coordinate is not the lowest mode, which is exactly where following the lowest fails."
+    ]
+  },
+  "reference_deviations": [
+    "Mature codes pair a transition-state search with a chain-of-states method to produce the guess and an IRC to confirm the answer. Neither exists here, which makes this a saddle FINDER rather than a transition-state workflow.",
+    "Mature codes track the followed mode by overlap between cycles and recompute the Hessian periodically. This follows the lowest mode and updates the Hessian for the whole search.",
+    "Codes differ in the trust-region acceptance test for a saddle search. This one accepts on the ratio of actual to predicted energy change and never on the sign, which is the only defensible choice when the step is meant to go uphill."
+  ],
+  "claims": [
+    {
+      "field": "conventions.signs",
+      "statement": "The followed mode takes the larger root of its two-by-two RFO, which is what makes its step run uphill rather than down.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/saddle.rs",
+          "function": "partitioned_step",
+          "literal": "let lambda_p = 0.5 * (b_k + (b_k * b_k + 4.0 * f_k * f_k).sqrt());"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The Hessian is computed by finite differences rather than taken from the model, because a model Hessian has no negative eigenvalue and cannot identify a reaction coordinate.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/saddle.rs",
+          "function": "run",
+          "literal": "crate::hessian::build(ctx, start, hessian_step, &energy_gradient)?"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-opt/src/saddle.rs",
+          "literal": "model::hessian"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A step is judged by how well the quadratic model predicted the energy change, never by the sign of that change.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/saddle.rs",
+          "function": "backtrack",
+          "literal": "if !(0.0..4.0).contains(&ratio)"
+        }
+      ]
+    },
+    {
+      "field": "error_term.no_budget_term",
+      "statement": "The residual energy is not a number for a saddle, because the quadratic form is indefinite there.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/saddle.rs",
+          "function": "finished",
+          "literal": "residual_energy: f64::NAN"
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "A single atom is refused rather than converged trivially, unlike a minimization which reports it converged in no cycles.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/saddle.rs",
+          "function": "run",
+          "literal": "no internal coordinate and therefore no"
+        }
+      ]
+    }
+  ]
+}

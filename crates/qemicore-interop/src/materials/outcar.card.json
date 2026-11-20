@@ -1,0 +1,191 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "VASP OUTCAR reader",
+    "aliases": [
+      "OUTCAR",
+      "VASP output log",
+      "final energies, forces and stress"
+    ],
+    "module_path": "qemicore_interop::materials::outcar",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "One pass over the lines. Four kinds of block are found by the words of their heading, however spaced, and nothing else is read: the energy block headed `FREE ENERGIE OF THE ION-ELECTRON SYSTEM (eV)` with its `free energy TOTEN` line and its `energy without entropy ... energy(sigma->0)` line; the table headed `POSITION ... TOTAL-FORCE (eV/Angst)` between its two rules, with the `total drift:` line beneath it; the block headed `FORCE on cell =-STRESS in cart. coord. units (eV):`, whose column heading is checked and whose `Total` and `in kB` rows are read while the rows between are passed over; and the `external pressure = ... kB` line. The last block of each kind is kept with the line of its heading, and the blocks of each kind are counted. A recognised line whose payload does not parse is an error at its line. Conditions that change what the numbers mean are appended to `flags` once the whole file has been seen.",
+    "equations": [
+      {
+        "latex": "\\sigma_{ij} = -\\frac{\\delta E}{\\delta \\eta_{ji}}",
+        "cites": "vaspwiki_outcar"
+      }
+    ],
+    "equation_source": "The reader has no working equation. The one given is the definition of the stress tensor on the wiki's ISIF page, read on 2026-10-14, quoted because the block read is headed `FORCE on cell =-STRESS` and the reader returns its rows as printed without deciding their sign. The line layouts are those the wiki prints in its tutorials and tag pages; which page shows which block is listed in the module documentation."
+  },
+  "citations": [
+    {
+      "key": "vaspwiki_outcar",
+      "reference": "The VASP Manual (wiki), https://vasp.at/wiki/, pages OUTCAR, NWRITE, ISIF, PSTRESS, EFOR, VCAIMAGES, Energy cutoff and FFT meshes, Volume relaxation, Molecular-dynamics calculations, Thermodynamic integration between a machine-learned force field and a density functional, and the tutorials O atom, Cd Si relaxation, Cd Si volume relaxation and Ni 100 surface relaxation, as read on 2026-10-14: program documentation, not a paper.",
+      "covers": "Every line layout the reader relies on, each shown as printed on one of those pages; the NWRITE table of what is written at each ionic step; the definition and unit of the stress; and the heading of the machine-learned force-field energy block."
+    },
+    {
+      "key": "kresse1996",
+      "reference": "G. Kresse and J. Furthmueller, \"Efficient iterative schemes for ab initio total-energy calculations using a plane-wave basis set\", Phys. Rev. B 54, 11169 (1996).",
+      "covers": "The program whose log this is; cited for the program, not for the layout of its output, which the paper does not describe."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_SOURCE_BYTES",
+      "summary": "Largest source text the reader accepts. The log of a long molecular-dynamics run exceeds it and is refused by size before a line is read.",
+      "default": "64 * 1024 * 1024",
+      "units": "bytes",
+      "allowed_range": "a compile-time constant shared by every reader of the crate",
+      "effect": "Raising it admits longer logs at a proportionally larger admitted memory footprint; it changes no result for an input under it.",
+      "code": {
+        "file": "crates/qemicore-interop/src/text.rs",
+        "literal": "pub const MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "As printed, and named in each field: energies in eV, positions in angstrom, forces and the drift in eV per angstrom, the `Total` stress row in eV and the `in kB` row and both pressures in kilobar. Nothing is converted.",
+    "signs": "As printed. The stress block is headed `FORCE on cell =-STRESS`, and the wiki's ISIF page defines the stress as minus the strain derivative of the energy, positive on the diagonal for a system that wants to expand; the reader returns the rows as they stand and asserts nothing about their sign beyond quoting those two statements.",
+    "normalization": "None. Where a block occurs more than once the last is kept; nothing is averaged, scaled or filtered, and the drift is not added to or removed from the forces.",
+    "frozen_core": "Not applicable to what is read. The energies are those of the valence electrons under the potentials of the run, on that program's energy zero; the reader reads neither the potentials nor the zero and cannot say what either is.",
+    "orbital_phase_and_ordering": "No orbitals. Ions are in the order of the rows of the force table. Stress components are in the order of the block's column heading, XX YY ZZ XY YZ ZX, which is checked on every block. The three energies are returned under the file's names for them and none is singled out."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Reading a log computes nothing. The numbers are another program's, with that program's error and the rounding of its printed digits and none added; what a reader could add is a number from the wrong block or the wrong step, which is what the heading checks, the line numbers kept with each block and the flags are for.",
+    "estimation": "Nothing is estimated. Numbers are read with a correctly rounded parser and stored as read; there is no arithmetic."
+  },
+  "validity": {
+    "domain": [
+      "The OUTCAR of a static calculation or a relaxation, for the energies, forces, stress and pressure of the last ionic step it records, where the blocks are printed as the wiki shows them."
+    ],
+    "limitations": [
+      "Whether the run finished is not read: the wiki shows no line that closes an OUTCAR, so none is looked for. A file cut off after a whole ionic step reads exactly like a finished one.",
+      "Convergence, electronic or ionic, is not read: the wiki prints the message that ends a relaxation only in listings of the terminal output.",
+      "The contributions to the energy and to the stress are not read, nor the thermostat block of a molecular-dynamics run, the lattice, the Fermi energy, eigenvalues, charges, magnetic moments or the number of ions. A force table is delimited by its two rules and not checked against a count from elsewhere.",
+      "At ISIF = 1 the wiki says only the trace of the stress is computed and the components must be disregarded; ISIF is not among the lines read, so the reader cannot say so.",
+      "Machine-learned force-field energy blocks are passed over with a flag; a heading that begins like the force or stress heading and differs from the documented one is passed over, with its table, and flagged.",
+      "The layouts are those of the wiki's tutorials, one of which says its output is of VASP 5.4.1; a version that prints a block differently is refused at the line that differs or, if its heading differs, flagged or not seen.",
+      "Validated on a fixture written by hand to the documentation. No file written by VASP was read."
+    ],
+    "failure_modes": [
+      "A recognised line whose payload does not parse (a field overflowed to asterisks, two numbers run together, a missing column): QError::InvalidInput at its line, never a skipped value.",
+      "A block cut short by the end of the file: QError::InvalidInput at the line of its heading.",
+      "A file that stops between the blocks of a step, or one written at NWRITE = 0: reads successfully with differing block counts and a flag saying that the kept energies, forces and stress may be of different steps. A caller that reads the numbers without the flags may pair the forces of one step with the energy of another.",
+      "A file that is not an OUTCAR: reads as an empty record with two flags, not as an error, because no single line is required."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n) in the length of the log.",
+    "formal_memory": "O(ions) for the one force table held, 48 bytes a row; admitted at 8 bytes per source byte. The table before is dropped before the next is read.",
+    "measured": {
+      "not_yet": "Never timed. The cost is one pass over the text, and nothing in a calculation waits on it; a measurement would be made if a multi-gigabyte input ever made it matter, which the source-size ceiling currently rules out."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-interop/tests/vasp_text.rs: an_outcar_gives_its_last_step_under_the_files_own_names, a hand-written log of two ionic steps after an electronic-step block, against every field written by hand, and the_first_step_alone_reads_as_the_first_step.",
+      "crates/qemicore-interop/tests/vasp_text.rs: conditions_that_change_what_the_numbers_mean_are_flagged: a cut between the force table and the energy block, a file with no block, a run without stress, machine-learned energy blocks, an unknown heading, a table with a different number of rows.",
+      "crates/qemicore-interop/tests/vasp_text.rs: the_documented_lines_read_however_they_are_spaced.",
+      "crates/qemicore-interop/tests/vasp_text.rs: energy_blocks_that_do_not_parse_are_errors_with_their_line (8 files), force_tables_that_do_not_parse_are_errors_with_their_line (10) and stress_blocks_that_do_not_parse_are_errors_with_their_line (12).",
+      "crates/qemicore-interop/tests/vasp_text.rs: both_readers_honour_cancellation_and_the_source_ceiling and mutated_outcars_return_and_never_panic (3000 fixed-seed mutations).",
+      "crates/qemicore-interop/src/materials/outcar.rs: lines_are_taken_for_what_their_words_say, including that the electronic-step block headed in lower case is not taken for the ionic-step block."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for a file format. The validation that would take its place is a corpus of files written by VASP, and none is checked in: nothing here was run against a real file."
+    },
+    "deviations": {
+      "not_yet": "No OUTCAR produced by VASP has been read. The fixture is hand-written and its numbers are illustrative; reading real logs of several program versions and comparing with the vasprun.xml of the same runs is the validation this reader lacks."
+    }
+  },
+  "reference_deviations": [
+    "Far narrower than pymatgen's reader of this file: three energies, one force table, two stress rows and the pressure line of the last step. The library was not used or consulted.",
+    "Stricter where a recognised line is malformed: it is an error here, with its line."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The ionic-step energy block is found by the words of its upper-case heading, which the lower-case heading of the electronic-step block does not match.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/outcar.rs",
+          "function": "classify",
+          "literal": "Some(\"FREE\") if reads_as(raw, &ENERGY_HEADING) => Line::Energy,"
+        }
+      ]
+    },
+    {
+      "field": "conventions.units",
+      "statement": "TOTEN is read from a line that names it and ends in its unit.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/outcar.rs",
+          "function": "energies",
+          "literal": "let Some([\"free\", \"energy\", \"TOTEN\", \"=\", toten, \"eV\"]) = exactly::<6>(&spaced) else {"
+        }
+      ]
+    },
+    {
+      "field": "conventions.orbital_phase_and_ordering",
+      "statement": "The order of the stress components is checked against the block's column heading on every block.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/outcar.rs",
+          "function": "stress",
+          "literal": "if !reads_as(columns, &STRESS_COLUMNS) {"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-interop/src/materials/outcar.rs",
+          "literal": "const STRESS_COLUMNS: [&str; 7] = [\"Direction\", \"XX\", \"YY\", \"ZZ\", \"XY\", \"YZ\", \"ZX\"];"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Differing counts of force tables and energy blocks raise a flag.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/outcar.rs",
+          "function": "summarise",
+          "literal": "ionic_steps > 0 && force_tables > 0 && ionic_steps != force_tables"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Machine-learned force-field energy blocks are counted and not read.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/outcar.rs",
+          "function": "run",
+          "literal": "Line::MlEnergy => reader.ml_blocks += 1,"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The force table kept from the step before is released before the next is read.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/outcar.rs",
+          "function": "forces",
+          "literal": ".map(|table| table.positions_angstrom.len())"
+        }
+      ]
+    }
+  ]
+}

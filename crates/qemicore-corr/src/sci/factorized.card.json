@@ -1,0 +1,197 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Selected CI with the active Hamiltonian from three-index integral factors",
+    "aliases": [
+      "DF-SCI",
+      "Cholesky SCI",
+      "density-fitted selected CI",
+      "factorised heat-bath CI"
+    ],
+    "module_path": "qemicore_corr::sci::factorized",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Selected configuration interaction (the sci module's run, called unchanged) on an active Hamiltonian assembled from three-index factors B^Q_{mu nu} (pivoted Cholesky vectors, or a density fit over a named auxiliary basis) instead of from the nbf^4 array. The core and active columns of the coefficient matrix (k = c + m orbitals) are checked orthonormal in the supplied overlap; the factors are checked (finite, symmetric, matching the basis and their stated origin) and transformed to those k orbitals one vector at a time, B^Q_pq, and made exactly symmetric in p, q by copying one triangle over the other. The core energy and the core's mean field in the active one-body operator are built from the core Coulomb weights J^Q = sum_c B^Q_cc and the exchange sums sum_c B^Q_tc B^Q_cu; the active two-electron integrals (tu|vw) are the Gram matrix of the active block of the factors, m^4 numbers. Neither the nbf^4 array, nor (c + m)^4, nor nmo^4 integrals are formed. The selected-CI result's budget gains the factorisation term.",
+    "equations": [
+      {
+        "latex": "(pq|rs) \\approx \\sum_Q B^Q_{pq} B^Q_{rs}, \\qquad B^Q_{pq} = \\sum_{\\mu\\nu} C_{\\mu p} B^Q_{\\mu\\nu} C_{\\nu q}",
+        "cites": "vahtras1993"
+      },
+      {
+        "latex": "E_{\\mathrm{core}} = \\sum_c 2h_{cc} + \\sum_Q\\Big[2 (J^Q)^2 - \\sum_{cd} B^Q_{cd} B^Q_{dc}\\Big], \\qquad J^Q = \\sum_c B^Q_{cc}",
+        "cites": "aquilante2008"
+      },
+      {
+        "latex": "h'_{tu} = h_{tu} + \\sum_Q\\Big[2 B^Q_{tu} J^Q - \\sum_c B^Q_{tc} B^Q_{cu}\\Big], \\qquad (tu|vw) = \\sum_Q B^Q_{tu} B^Q_{vw}",
+        "cites": "aquilante2008"
+      }
+    ],
+    "equation_source": "The selection, diagonalisation and perturbative stage are the sci module's and their provenance is on its card (Holmes, Tubman and Umrigar 2016; Huron, Malrieu and Rancurel 1973). Folding a closed core into an active Hamiltonian from three-index factors is the standard construction of density-fitted and Cholesky multiconfigurational methods (Aquilante et al. 2008); the expressions above were written for this implementation from the definitions (pq|rs) = sum_Q B^Q_pq B^Q_rs and the dense fold of active::hamiltonian, and are established numerically against that dense fold element by element."
+  },
+  "citations": [
+    {
+      "key": "aquilante2008",
+      "reference": "F. Aquilante, T. B. Pedersen, R. Lindh, B. O. Roos, A. Sanchez de Meras and H. Koch, \"Accurate ab initio density fitting for multiconfigurational self-consistent field methods\", J. Chem. Phys. 129, 024113 (2008).",
+      "covers": "Multiconfigurational wavefunctions whose inactive Fock operator and active integrals are built from three-index (density-fitted or Cholesky) factors."
+    },
+    {
+      "key": "holmes2016",
+      "reference": "A. A. Holmes, N. M. Tubman and C. J. Umrigar, \"Heat-Bath Configuration Interaction: An Efficient Selected Configuration Interaction Algorithm Inspired by Heat-Bath Sampling\", J. Chem. Theory Comput. 12, 3674 (2016).",
+      "covers": "The selected-CI algorithm run on the assembled Hamiltonian (by the sci module, unchanged)."
+    },
+    {
+      "key": "beebe1977",
+      "reference": "N. H. F. Beebe and J. Linderberg, \"Simplifications in the generation and transformation of two-electron integrals in molecular calculations\", Int. J. Quantum Chem. 12, 683 (1977).",
+      "covers": "The Cholesky factorisation of the two-electron integral supermatrix that one kind of accepted factors comes from."
+    },
+    {
+      "key": "vahtras1993",
+      "reference": "O. Vahtras, J. Almlöf and M. W. Feyereisen, \"Integral approximations for LCAO-SCF calculations\", Chem. Phys. Lett. 213, 514 (1993).",
+      "covers": "The symmetric three-index form B = (mu nu|Q) J^{-1/2} of a density fit, the other kind of accepted factors."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "ORTHONORMALITY_TOLERANCE",
+      "summary": "Largest deviation of C^T S C from the identity over the core and active orbitals for which they are accepted as orthonormal.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Orbitals further from orthonormal are refused as invalid input; they are never orthonormalised.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci/factorized.rs",
+        "literal": "pub const ORTHONORMALITY_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "MAX_ORBITALS",
+      "summary": "Largest active space: a determinant is one 64-bit word, two bits per orbital (the sci module's ceiling).",
+      "default": "32",
+      "units": "active spatial orbitals",
+      "allowed_range": "fixed",
+      "effect": "A wider space is refused as unsupported from the sizes alone, before any factor is read.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci.rs",
+        "literal": "pub const MAX_ORBITALS: usize = 32;"
+      }
+    },
+    {
+      "name": "epsilon_variational",
+      "summary": "The sci module's selection threshold, passed through unchanged.",
+      "default": "1e-4",
+      "units": "Hartree",
+      "allowed_range": "finite, zero or positive",
+      "effect": "As on the sci module's card: the assembled Hamiltonian changes nothing about selection.",
+      "code": {
+        "file": "crates/qemicore-corr/src/sci.rs",
+        "literal": "epsilon_variational: 1e-4,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units: energies in Hartree, storage in bytes. The core energy is electronic; nuclear repulsion is the caller's to add.",
+    "signs": "Chemists' notation (tu|vw), flat m^4 at ((t*m+u)*m+v)*m+w, as ActiveHamiltonian. Factors are vector-major, B^Q_{mu nu} at Q*nbf^2 + mu*nbf + nu, each vector symmetric, as cc::factorized::Factors states.",
+    "orbital_phase_and_ordering": "The space names columns of the coefficient matrix: core orbitals are doubly occupied and folded in, active orbitals carry the sector's electrons in the order listed, every other column is discarded. Determinant bits follow the sci module: bit 2p is active orbital p with alpha spin.",
+    "normalization": "The orbitals must be orthonormal in the supplied overlap (checked to 1e-8 over the core and active columns). The assembled two-electron integrals have all eight permutation images bit for bit and the one-body operator is symmetric bit for bit, by construction.",
+    "frozen_core": "The core of the space is frozen by definition: doubly occupied, in the core energy and the mean field, never excited."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method",
+      "factorization"
+    ],
+    "estimation": "Method: the sci module's term, unchanged (the magnitude of E_PT2, heuristic). Factorization, ConfidenceBasis::Heuristic, from casscf::factorized's measure with every core and active orbital counted: Cholesky, CHOLESKY_ERROR_PER_OCCUPIED (1.0) times the largest remaining diagonal times (c + m); a fit, RI_ERROR_PER_ATOM (1e-4 Eh) per atom. A scale, not a bound. Measured: water/aug-cc-pVDZ over def2-universal-JKFIT, window of one core and six active orbitals, error of E_var + E_PT2 against the dense assembly 2.6e-5 Eh against 3e-4 budgeted; with exact Cholesky vectors (1e-12) the error is below 1e-13 Eh."
+  },
+  "validity": {
+    "domain": [
+      "Any active space of at most 32 orbitals over real orbitals orthonormal in the supplied overlap, with a closed core, and the two-electron integrals as symmetric three-index factors: Cholesky vectors at a stated threshold of at most 1e-2 Eh, or a density fit (a set made for Coulomb and exchange, JKFIT, for the core's mean field)."
+    ],
+    "limitations": [
+      "The factorisation error of a fit is whatever the auxiliary set gives; a correlation-fitting (RIFIT) set builds the core's mean field badly and this module cannot tell the sets apart.",
+      "The selected-CI stage keeps every limit of the sci module: 32 active orbitals, the selected-space and external-determinant ceilings, a state that is not an S^2 eigenfunction.",
+      "The assembled active Hamiltonian (m^4, at most 8 MiB at 32 orbitals) is held but not counted in the selected-CI stage's admission, as the dense entry point does not count the caller's Hamiltonian.",
+      "Rust API only at the time of writing: not reachable from a JobSpec method string."
+    ],
+    "failure_modes": [
+      "INVALID_INPUT for a sector whose electron count is not the space's, a space that names an orbital twice or one that does not exist or has no active orbital, matrices that disagree in shape or are not finite or symmetric, core and active orbitals that are not orthonormal, factors of the wrong basis size or length, non-finite or non-symmetric vectors, and a Cholesky threshold out of range or not reached. UNSUPPORTED above 32 active orbitals (from the sizes alone) and for factors with more vectors than nbf(nbf+1)/2. MEM_EXCEEDED when hamiltonian_workspace_bytes does not fit the budget. CANCELLED propagates. Every error of sci::run."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N nbf^2 k + N nbf k^2) for the transformation, O(N c^2 + N m^2 c) for the core fold and O(N m^4) for the active integrals, N vectors, k = c + m; then the selected-CI stage.",
+    "formal_memory": "hamiltonian_workspace_bytes: nbf k + N (k^2 + m^2) + t nbf k + 2 k^2 + m^2 + m^4 doubles for t threads, rounded up to a mebibyte and reserved before the assembly; released before the selected-CI stage, which admits its own. No nbf^4, k^4 or nmo^4 term. The caller's factors (N nbf^2) are additional.",
+    "measured": [
+      "Water/aug-cc-pVDZ (41 functions) over def2-universal-JKFIT (113 functions), one core and six active orbitals: the fit, the assembly (1 MiB admitted) and heat-bath selected CI run under a memory limit of 3,859,575 bytes, one below the dense assembly's first quarter-transformation, which is refused; the nbf^4 array is 22.6 MB.",
+      "Methane/cc-pVTZ (86 functions) over cc-pVTZ-RIFIT (201 vectors; a correlation set, so a storage and time measurement and not an accuracy one), one core and eight active orbitals, one release run: assembly 1 MiB admitted, heat-bath selected CI over 1150 determinants in under 0.1 s; the nbf^4 array would be 417 MiB."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/tests/sci_factorized.rs: with Cholesky vectors at 1e-12 the assembled core energy, one-body operator and two-electron integrals equal active::hamiltonian_symmetric element by element, and the selected determinants, E_var, E_PT2, E_total, <S^2> and amplitudes equal the dense calculation under heat-bath selection, perturbative selection and eps1 = 0, on water/6-31G with one core and eight active orbitals; the eight images are equal bit for bit; water/aug-cc-pVDZ under a limit the dense assembly is refused by; memory admitted at exactly hamiltonian_workspace_bytes and refused one byte below; refusals of malformed spaces, sectors, orbitals and factors; cancellation; bitwise identity on 1, 2 and 8 threads."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set has been run. The reference is the dense assembly in this crate."
+    },
+    "deviations": [
+      "Exact factors (Cholesky 1e-12) against the dense assembly, water/6-31G window (1 core, 8 active): core energy within 1.4e-14 Eh, one-body within 3.6e-15, two-electron integrals within 7.2e-16; every selected-CI energy within 1.4e-14 Eh.",
+      "Water/aug-cc-pVDZ over def2-universal-JKFIT, window (1 core, 6 active): E_total error 2.6e-5 Eh."
+    ]
+  },
+  "reference_deviations": [
+    "The Hamiltonian is assembled from factors and then handed to the same selected-CI code as the dense path; other codes with density-fitted selected CI (e.g. those built on a DF-CASSCF integral layer) use the same construction, but no comparison with any of them has been made.",
+    "The factorisation error is budgeted on the result and labelled heuristic; other codes report none."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The selected-CI stage is the sci module's run, called on the assembled Hamiltonian.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/factorized.rs",
+          "function": "run",
+          "literal": "let mut sci = super::run(&ctx, &hamiltonian, sector, start, settings)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The active integrals are the Gram matrix of the active block of the factors, and no dense transformation is called.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/factorized.rs",
+          "function": "assemble",
+          "literal": "let two_body = factors::gram(ctx, n, &pairs, m * m, &pairs, m * m)?;"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-corr/src/sci/factorized.rs",
+          "literal": "ao2mo::full"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The factorisation term is pushed onto the selected-CI budget and is labelled heuristic.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/sci/factorized.rs",
+          "function": "run",
+          "literal": "sci.budget.push(factorization.error_term());"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/factorized.rs",
+          "function": "error_term",
+          "literal": "basis: ConfidenceBasis::Heuristic,"
+        }
+      ]
+    }
+  ]
+}

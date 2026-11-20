@@ -1,0 +1,207 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Fragments in Löwdin, intrinsic atomic or meta-Löwdin orbitals",
+    "aliases": [
+      "Löwdin fragment orbitals",
+      "intrinsic atomic orbitals",
+      "IAO",
+      "atom-to-orbital fragmentation",
+      "meta-Löwdin orbitals"
+    ],
+    "module_path": "qemicore_embed::fragment",
+    "entry_points": [
+      "run()",
+      "run_with()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Validate the closed-shell reference, then the atom lists: each fragment non-empty, every atom in range, no atom named twice within or across fragments. Diagonalise the overlap matrix and form its symmetric powers S^{1/2} and S^{-1/2}; refuse a basis whose smallest overlap eigenvalue is below OVERLAP_THRESHOLD and a reference whose SCF kept fewer orbitals than basis functions. The columns of S^{-1/2} are the orthogonalised functions, each carrying the atom of the atomic-orbital function with the same index; a fragment is the set of orthogonalised functions on its atoms. Transform the determinant's per-spin density to that basis, where it is a projector, and report each fragment's electron count as twice the trace of the density over the fragment's functions. Atoms in no fragment are reported, not refused: fragments need not cover the molecule here. run_with() with LocalOrbitals::Intrinsic builds intrinsic atomic orbitals instead (Knizia 2013): with P12 = S1^-1 S12 and the occupied orbitals C, the depolarised orbitals C~ = orth(P12 S2^-1 S21 C), O = C C^T S1 and O~ = C~ C~^T S1, the orbitals A = orth([1 - O - O~ + 2 O O~] P12) in the S1 metric, one per minimal-basis function and carrying its atom. The minimal basis is the vendored STO-3G (no MINAO table is vendored); its overlaps come from one native overlap matrix over the union of the two shell lists. When the computational basis is larger, the space is completed atom by atom: each atom's functions with the intrinsic space projected out, the n_a - m_a directions of largest S1 norm kept, refused unless the last kept and first dropped squared norms are separated by COMPLETION_SEPARATION and above OVERLAP_THRESHOLD, and all kept directions orthonormalised symmetrically. The density in the local orbitals is L^T S P S L. run() is run_with() with Löwdin orbitals, bit for bit. run_with() with LocalOrbitals::MetaLowdin builds meta-Löwdin orbitals (Sun and Chan 2014): every basis function is classed core, valence or outer by ShellPartition::sto3g — on an atom where the vendored STO-3G has k_l shells of angular momentum l, the first k_l shells of that l in the computational basis's order are minimal, the last of them valence and the earlier ones core, any further shell outer; a basis with fewer shells than STO-3G on some atom and l is refused. The core functions of all atoms are orthonormalised symmetrically in the S metric; the valence functions with the core projected out (x - Q Q^T S x) likewise; the outer functions with core and valence projected out last; a stage whose metric has an eigenvalue below OVERLAP_THRESHOLD is refused. Orbital i is the one made from function i and keeps its atom. The published construction pre-orthogonalises each atom's functions against a reference atomic natural-orbital basis first; none is vendored and that step is omitted.",
+    "equations": [
+      {
+        "latex": "\\phi'_i=\\sum_\\mu \\phi_\\mu\\,(S^{-1/2})_{\\mu i}",
+        "cites": "lowdin1950"
+      },
+      {
+        "latex": "D=S^{1/2}\\,C_{occ}C_{occ}^{T}\\,S^{1/2},\\qquad N_x=2\\sum_{i\\in x}D_{ii}",
+        "cites": "lowdin1950"
+      },
+      {
+        "latex": "A=\\mathrm{orth}\\big([OO'+(1-O)(1-O')]P_{12}\\big),\\quad P_{12}=S_1^{-1}S_{12},\\quad O=CC^{T}S_1,\\quad O'=\\tilde C\\tilde C^{T}S_1,\\quad \\tilde C=\\mathrm{orth}(P_{12}S_2^{-1}S_{21}C)",
+        "cites": "knizia2013"
+      },
+      {
+        "latex": "L_{c}=\\mathrm{orth}(X_{c}),\\quad L_{v}=\\mathrm{orth}\\big((1-L_cL_c^{T}S)X_{v}\\big),\\quad L_{o}=\\mathrm{orth}\\big((1-L_cL_c^{T}S-L_vL_v^{T}S)X_{o}\\big)",
+        "cites": "sun2014"
+      }
+    ],
+    "equation_source": "Written from the definition of symmetric orthogonalisation and from the intrinsic-atomic-orbital construction of the cited paper; the atom-by-atom completion of the space beyond the minimal basis is this module's own construction. No external code or tabulated data is used. The meta-Löwdin stages are written from the cited construction; the core/valence/outer division by STO-3G shell counts and the omission of the atomic-natural-orbital pre-orthogonalisation are this module's."
+  },
+  "citations": [
+    {
+      "key": "lowdin1950",
+      "reference": "P.-O. Lowdin, \"On the non-orthogonality problem connected with the use of atomic wave functions in the theory of molecules and crystals\", J. Chem. Phys. 18, 365 (1950).",
+      "covers": "Symmetric orthogonalisation of an atomic-orbital basis and the populations defined in the orthogonalised basis."
+    },
+    {
+      "key": "knizia2013",
+      "reference": "G. Knizia, Intrinsic Atomic Orbitals: An Unbiased Bridge between Quantum Theory and Chemical Concepts, Journal of Chemical Theory and Computation 9, 4834-4843 (2013), doi:10.1021/ct400687b.",
+      "covers": "The intrinsic atomic orbitals: depolarised occupied orbitals from the projection through a minimal basis, the projector construction and the symmetric orthonormalisation."
+    },
+    {
+      "key": "sun2014",
+      "reference": "Q. Sun and G. K.-L. Chan, Journal of Chemical Theory and Computation 10, 3784 (2014).",
+      "covers": "Meta-Löwdin orbitals: symmetric orthogonalisation carried out separately within the core, valence and remaining spaces, each with the earlier spaces projected out."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "OVERLAP_THRESHOLD",
+      "summary": "Smallest overlap eigenvalue a basis may have and still be orthogonalised symmetrically; below it the calculation is refused, not regularised.",
+      "default": "1e-6",
+      "units": "dimensionless (eigenvalue of the overlap matrix)",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Raising it refuses more near-linear-dependent bases; lowering it would admit orthogonalised functions that no longer resemble the atomic functions they are named after. It does not change any admitted result.",
+      "code": {
+        "file": "crates/qemicore-embed/src/fragment.rs",
+        "literal": "pub const OVERLAP_THRESHOLD: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "COMPLETION_SEPARATION",
+      "summary": "Smallest ratio between the last kept and the first discarded squared norm of an atom's functions projected out of the intrinsic space; below it the completion is refused as not decided by the basis.",
+      "default": "10.0",
+      "units": "dimensionless (ratio of squared norms)",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Raising it refuses more bases whose per-atom completion is nearly ambiguous; it does not change an admitted result.",
+      "code": {
+        "file": "crates/qemicore-embed/src/fragment.rs",
+        "literal": "pub const COMPLETION_SEPARATION: f64 = 10.0;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units throughout; electron counts are dimensionless. Atom indices count from zero in the molecule's own order.",
+    "signs": "Densities are per spin: the orthogonalised density has eigenvalues 0 and 1 and trace equal to the number of electron pairs; reported electron counts are spin-summed.",
+    "orbital_phase_and_ordering": "Orthogonalised function i is the one made from atomic-orbital function i and keeps its index and its atom. Fragment atoms and orbitals are returned ascending; fragments keep the order given. The symmetric square roots are unique, so no phase convention arises. Intrinsic orbitals: the minimal-basis functions' order first, then the completing directions atom by atom; only per-atom spans are fixed, rotations within an atom are not.",
+    "normalization": "S^{-1/2} satisfies X^T S X = 1 and is symmetric. Reference orbitals must satisfy C^T S C = 1 within 1e-8 and are refused otherwise.",
+    "frozen_core": "Not applicable: every occupied orbital of the reference enters the density; no orbital is frozen or excluded at this stage."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A fragmentation is an exact change of basis and a bookkeeping of electrons; it produces no energy and approximates nothing. The embedding error belongs to the methods that use the fragments.",
+    "estimation": "None is made. The smallest overlap eigenvalue is reported as a conditioning diagnostic, not as an uncertainty."
+  },
+  "validity": {
+    "domain": [
+      "Closed-shell determinants over a real atomic-orbital basis with a dense overlap matrix whose smallest eigenvalue is at least 1e-6 and whose SCF retained every basis function, with an atom assigned to each basis function. Intrinsic orbitals additionally need occupied <= minimal <= computational functions overall and per atom, and elements covered by the vendored STO-3G. Meta-Löwdin orbitals need elements covered by the vendored STO-3G (H-Kr) and a basis containing at least STO-3G's shell count of every angular momentum on every atom; they depend on the basis alone and also serve unrestricted determinants (qemicore_embed::udmet)."
+    ],
+    "limitations": [
+      "Löwdin orthogonalisation or intrinsic atomic orbitals against STO-3G (not MINAO, which is not vendored); meta-Löwdin orbitals without the atomic-natural-orbital pre-orthogonalisation of the published construction, with the minimal set taken as the first shells in the basis file's order, so they match meta-Löwdin orbitals elsewhere only where that pre-orthogonalisation would not change the spans. The completion of the intrinsic space beyond the minimal basis is this module's per-atom construction, not the projected-atomic-orbital selection of other codes, so populations in the completing orbitals are not comparable with theirs. In a minimal computational basis the intrinsic orbitals are the Löwdin functions.",
+      "Fragments are whole atoms. A fragment defined by selected shells or orbitals of an atom cannot be expressed.",
+      "Open-shell references are refused by name. Linearly dependent bases are refused, not orthogonalised canonically."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED for an open-shell reference. INVALID_INPUT for inconsistent reference arrays, non-orthonormal orbitals, empty or overlapping fragments, atoms out of range or named twice, and a fragment with no basis function. NUMERIC for an overlap that is not positive definite, a smallest eigenvalue below the threshold, or fewer orbitals than basis functions. MEM_EXCEEDED on admission; CANCELLED propagates without a partial result. For intrinsic orbitals: INVALID_INPUT for a minimal basis whose arrays disagree with the reference or that is larger than the computational basis or one of its atoms or smaller than the occupied space; NUMERIC for a completion that the basis does not decide or a near-singular orthonormalisation. For meta-Löwdin orbitals: INVALID_INPUT for a basis lacking STO-3G's shells on some atom or a partition of the wrong length, the STO-3G builder's refusal for an element it does not cover, and NUMERIC for a near-singular stage."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(nbf^3): one symmetric eigendecomposition and a few matrix products.",
+    "formal_memory": "O(nbf^2): eight nbf x nbf matrices are admitted, rounded up to a mebibyte, and sixteen more for intrinsic orbitals.",
+    "measured": {
+      "not_yet": "No performance benchmark is claimed; the test molecules have at most fourteen basis functions."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-embed/tests/fragment.rs: on water the fragment orbital sets are disjoint and cover the basis, X^T S X = 1, the orthogonalised density is a projector of trace five, the fragment electron counts sum to ten, and the two mirror-image hydrogens hold equal charge; populations agree with an independent evaluation from the overlap eigenvectors; populations are unchanged by a rigid rotation and translation; an incomplete fragment set is reported; a two-function model with overlap 1 - 5e-7 and a rank-reduced reference are refused; malformed fragments, an atom without basis functions, an open-shell reference, a short memory budget and a cancelled context are refused.",
+      "crates/qemicore-embed/tests/intrinsic.rs: in a minimal (STO-3G) computational basis the union-overlap blocks reproduce the overlap to 1e-14 and the intrinsic orbitals equal S^-1/2 to 1e-9, with the same DMET energy; in 6-31G water the local orbitals are orthonormal, the seven intrinsic orbitals contain the occupied orbitals to 1e-10, every atom keeps its function count and the populations sum to ten; DMET in intrinsic orbitals reproduces Hartree-Fock with the mean-field solver and the molecule's CCSD energy with one fragment (H4, 6-31G); inconsistent minimal bases are refused.",
+      "crates/qemicore-embed/tests/meta_lowdin.rs: in 6-31G water L^T S L = 1 and L L^T S = 1 to 1e-10 (orthonormal and spanning the basis) and the populations sum to ten; the 6-31G water partition is O 1s core, 2s/2p valence, 2s'/2p' outer and H 1s valence, 1s' outer; for every element H-Kr in STO-3G and 6-31G twice the core function count is the preceding noble gas's electron count (0, 2, 10, 18); in a hydrogen-only minimal basis the orbitals equal S^-1/2 to 1e-12; restricted DMET with one fragment returns full CI and HF + CCSD to 1e-9 in STO-3G water, restricted and unrestricted mean-field DMET return HF for three fragments, also in 6-31G; a basis without p shells and a short partition are refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set applies to a change of basis; the checks are algebraic identities and symmetry."
+    },
+    "deviations": {
+      "not_yet": "No comparison with another program's populations has been made; no external engine is available. Recorded here: hydrogen in 6-31G water holds 0.798 electrons in intrinsic orbitals against 0.697 in Löwdin functions."
+    }
+  },
+  "reference_deviations": [
+    "PySCF and other DMET codes commonly build intrinsic orbitals against MINAO and complete them with projected atomic orbitals selected by shell; here the minimal basis is STO-3G and the completion is selected per atom by norm, so populations and DMET energies in intrinsic orbitals differ from those codes' in any basis beyond a minimal one. Meta-Löwdin orbitals elsewhere (PySCF's default) pre-orthogonalise against an atomic-natural-orbital reference basis; here that step is omitted, so they agree only where it would not change the spans."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The local orbitals come from the symmetric square roots of the overlap, and a basis below the overlap threshold is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/fragment.rs",
+          "function": "run_with",
+          "literal": "linear::lowdin(&ctx, reference.overlap)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/fragment.rs",
+          "function": "run_with",
+          "literal": "if lowdin.smallest < OVERLAP_THRESHOLD {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Overlapping fragments are refused during validation and unassigned atoms are returned rather than refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/fragment.rs",
+          "function": "validate_atoms",
+          "literal": "fragments must be disjoint"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/fragment.rs",
+          "function": "run_with",
+          "literal": "unassigned_atoms,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The intrinsic orbitals are the orthonormalised projector combination applied to P12.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/fragment.rs",
+          "function": "intrinsic",
+          "literal": ".axpy(2.0, &o_tilde)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/fragment.rs",
+          "function": "intrinsic",
+          "literal": "smallest_kept > COMPLETION_SEPARATION * largest_dropped"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Meta-Löwdin orbitals orthonormalise the core, valence and outer classes in that order, each with the earlier ones projected out.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/fragment.rs",
+          "function": "meta_lowdin",
+          "literal": "for class in [ShellClass::Core, ShellClass::Valence, ShellClass::Outer] {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/fragment.rs",
+          "function": "meta_lowdin",
+          "literal": "orthonormalised(ctx, &x, overlap)"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,284 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Periodic G0W0 quasiparticle energies of insulators in plane waves (research track)",
+    "aliases": [
+      "periodic G0W0",
+      "plane-wave GW",
+      "G0W0@PBE for solids",
+      "G0W0@LDA",
+      "quasiparticle band gap",
+      "GW band structure correction"
+    ],
+    "module_path": "qemicore_wannier::gw",
+    "entry_points": [
+      "run()",
+      "run_with()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "RESEARCH TRACK, not a deliverable. One-shot G0W0 on a converged, unpolarised, fixed-occupation LDA or GGA plane-wave ground state (qemicore_pw::scf). The states are those of qemicore_wannier::bloch::run on a full Gamma-centred mesh (the fixed self-consistent potential diagonalised at every mesh point by block Davidson, one band more than used so that the band count can be checked not to cut a degenerate multiplet). For every requested state (n, k) and every band m at every mesh point k', the product of periodic parts u*_mk' u_nk is transformed once on the ground state's grid; every component gives the exchange self-energy Sigma^x = -(1/(N_k Omega)) sum_k' sum_m^occ sum_K |p(K)|^2 v(|k - k' + K|) at the minimum image, with two kernels from the same pairs: the bare 4 pi/K^2 with the K = 0 term replaced by the Madelung constant xi of the Born-von Karman supercell (the default, consistent with the correlation head) and the Spencer-Alavi truncated kernel of qemicore_pw::exchange; the components on the dielectric sphere of q = k - k' give x_G = <psi_mk'|exp(-i(q+G).r)|psi_nk> = M^{mn}_G(k', q). The Adler-Wiser polarisation chi0_GG'(q, i nu) of the occupied and empty bands (qemicore_wannier::polarisation::imaginary, even part, odd part measured and refused above 1e-6) and its k.p head and wings at q -> 0 with the nonlocal commutator (qemicore_wannier::head::imaginary) are computed at nu = 0 and at Gauss-Legendre nodes nu = x0 (1 + t)/(1 - t) (qemicore_corr::gw::ac::grid). At each node W^c = v^1/2 (eps~^-1 - 1) v^1/2 with eps~ = 1 - v^1/2 chi0 v^1/2 inverted by Cholesky (qemicore_wannier::crpa::inverse_dielectric) inside the dielectric cutoff; at q = 0 the head enters as xi_eps(i nu) - xi times |x_0|^2 = delta_mn, with xi_eps the Madelung constant of the screened kernel 4 pi/(q.eps(i nu).q) for the macroscopic tensor with local fields (xi/eps when isotropic to 1e-8, the Ewald sum of the mapped lattice otherwise), the body is averaged over the direction of approach with the moments <q_a q_b/(q.eps.q)>, and the wings are dropped. W^c_{nk,mk'}(i nu) = (1/(N_k Omega)) x^dagger W^c(q) x (+ the head) gives Sigma^c(eps_F + i omega) = -(1/pi) sum_nodes w sum_k' sum_m W^c (z - eps_mk')/((z - eps_mk')^2 + nu^2) at omega = 0 and every node below the fit cutoff, eps_F midgap over the mesh; the Thiele Pade approximant of qemicore_corr::gw::ac continues it to the real axis over the points PySCF's rule selects, and qemicore_corr::gw::qp::solve gives E = eps + Re Sigma^c(E) + Sigma^x - <v_xc>, linearised by default, with <v_xc> the ground state's own exchange-correlation potential on the grid (nonlinear core correction included). The quasiparticle equation is solved again on the approximant refitted with two fewer points; the change is the frequency term of the budget. Optional ladders: the whole calculation at bands - s and bands - 2s (one polarisation each) and at cutoff - s and cutoff - 2s (leading blocks of the same polarisation).",
+    "equations": [
+      {
+        "latex": "E_{nk} = \\varepsilon_{nk} + \\mathrm{Re}\\,\\Sigma^c_{nk}(E_{nk}) + \\Sigma^x_{nk} - \\langle nk|v_{xc}|nk\\rangle",
+        "cites": "hedin1965"
+      },
+      {
+        "latex": "\\chi^0_{GG'}(q,i\\nu)=\\frac{2}{N_k\\Omega}\\sum_{k}\\sum_{nm}\\frac{f_{nk}-f_{m,k+q}}{\\varepsilon_{nk}-\\varepsilon_{m,k+q}+i\\nu}M^{nm}_{G}(k,q)\\big[M^{nm}_{G'}(k,q)\\big]^*",
+        "cites": "adler1962"
+      },
+      {
+        "latex": "\\Sigma^c_{nk}(z)=-\\frac{1}{\\pi}\\int_0^\\infty d\\nu\\sum_{k'm}\\frac{x^\\dagger W^c(k-k',i\\nu)\\,x}{N_k\\Omega}\\,\\frac{z-\\varepsilon_{mk'}}{(z-\\varepsilon_{mk'})^2+\\nu^2},\\quad W^c=v^{1/2}(\\tilde\\varepsilon^{-1}-1)v^{1/2}",
+        "cites": "hybertsen1987"
+      },
+      {
+        "latex": "\\Sigma^x_{nk}=-\\frac{1}{N_k\\Omega}\\sum_{k'}\\sum_{m}^{occ}\\sum_{K\\neq0}\\frac{4\\pi\\,|\\tilde p(K)|^2}{|k-k'+K|^2}-\\xi\\sum_m^{occ}|\\tilde p_{m}(0)|^2,\\qquad W^c_{00}(q\\to0)\\to\\xi_\\varepsilon-\\xi",
+        "cites": "gygi1986"
+      },
+      {
+        "latex": "v_{SA}(K)=\\frac{4\\pi}{K^2}\\big(1-\\cos KR_c\\big),\\qquad \\tfrac{4\\pi}{3}R_c^3=N_k\\Omega",
+        "cites": "spencer2008"
+      },
+      {
+        "latex": "C(z) = \\frac{a_0}{1 + \\frac{a_1(z-z_0)}{1 + \\frac{a_2(z-z_1)}{1+\\cdots}}}",
+        "cites": "vidberg1977"
+      }
+    ],
+    "equation_source": "The quasiparticle equation and the imaginary-axis self-energy are those of qemicore_corr::gw (implemented there from PySCF 2.13's gw_ac.py, read and not copied), with the auxiliary index replaced by the reciprocal vectors at each momentum transfer as that module's design note describes; the polarisation, its k.p limit and the screened interaction are the existing qemicore_wannier modules (Adler 1962, Wiser 1963, Hybertsen and Louie 1987); the Madelung treatment of the q = 0 term of the bare and the screened kernel is the auxiliary-function convention of qemicore_wannier::interactions and crpa (Gygi and Baldereschi 1986), and the Spencer-Alavi kernel is qemicore_pw::exchange's. The combination, the identification x_G = M^{mn}_G(k', q) and the cancellation of xi between the exchange and the correlation head are derived here and stated in the module docs; no periodic GW code was read."
+  },
+  "citations": [
+    {
+      "key": "hedin1965",
+      "reference": "L. Hedin, \"New Method for Calculating the One-Particle Green's Function with Application to the Electron-Gas Problem\", Phys. Rev. 139, A796 (1965), doi:10.1103/PhysRev.139.A796 (bibliographic record checked 2026-10-18; the paper was not read).",
+      "covers": "The GW approximation to the self-energy and the quasiparticle equation."
+    },
+    {
+      "key": "adler1962",
+      "reference": "S. L. Adler, \"Quantum theory of the dielectric constant in real solids\", Phys. Rev. 126, 413 (1962).",
+      "covers": "The polarisation matrix of a crystal and its long-wavelength limit."
+    },
+    {
+      "key": "wiser1963",
+      "reference": "N. Wiser, \"Dielectric constant with local field effects included\", Phys. Rev. 129, 62 (1963).",
+      "covers": "The macroscopic dielectric constant with and without local fields."
+    },
+    {
+      "key": "hybertsen1987",
+      "reference": "M. S. Hybertsen and S. G. Louie, \"Ab initio static dielectric matrices from the density-functional approach. I. Formulation and application to semiconductors and insulators\", Phys. Rev. B 35, 5585 (1987).",
+      "covers": "The symmetrised plane-wave dielectric matrix, its inverse and its head and wings at q -> 0."
+    },
+    {
+      "key": "gygi1986",
+      "reference": "F. Gygi and A. Baldereschi, \"Self-consistent Hartree-Fock and screened-exchange calculations in solids: Application to silicon\", Phys. Rev. B 34, 4405 (1986).",
+      "covers": "Integration of the Coulomb singularity at q = 0 over the Brillouin zone with an auxiliary function of the same singularity."
+    },
+    {
+      "key": "spencer2008",
+      "reference": "J. Spencer and A. Alavi, \"Efficient calculation of the exact exchange energy in periodic systems using a truncated Coulomb potential\", Phys. Rev. B 77, 193110 (2008).",
+      "covers": "The spherically truncated exchange kernel, used as the second treatment of the exchange singularity (through qemicore_pw::exchange::Kernel)."
+    },
+    {
+      "key": "vidberg1977",
+      "reference": "H. J. Vidberg and J. W. Serene, \"Solving the Eliashberg equations by means of N-point Pade approximants\", J. Low Temp. Phys. 29, 179 (1977), doi:10.1007/BF00655090 (bibliographic record checked 2026-10-18; the paper was not read).",
+      "covers": "The Thiele continued-fraction Pade approximant (qemicore_corr::gw::ac::Pade)."
+    },
+    {
+      "key": "zhu2021",
+      "reference": "T. Zhu and G. K.-L. Chan, \"All-Electron Gaussian-Based G0W0 for Valence and Core Excitation Energies of Periodic Systems\", J. Chem. Theory Comput. 17, 727 (2021), doi:10.1021/acs.jctc.0c00704 (bibliographic record checked 2026-10-18; the paper was not read).",
+      "covers": "The analytic-continuation G0W0 of periodic systems whose imaginary-axis formulation is reused."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "continuation",
+      "summary": "Imaginary-axis quadrature and Pade continuation: 100 Gauss-Legendre nodes, x0 = 0.5, fit cutoff 5 Ha, 18 Pade points, step ratio 2/3 (the molecular module's defaults).",
+      "default": "Continuation::default()",
+      "units": "count and Hartree",
+      "allowed_range": "Positive quadrature, positive scale and cutoff, an even number of at least four Pade points below the evaluation count, a positive step ratio.",
+      "effect": "Silicon (5 Ha, 2^3, 14 bands, 2 Ha): 40, 80 and 120 nodes move the band edges at Gamma and L by at most 9e-4 Ha; the cost is one polarisation per node.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/gw.rs",
+        "literal": "continuation: Continuation::default(), // as qemicore_corr::gw"
+      }
+    },
+    {
+      "name": "solution",
+      "summary": "Linearised (one Newton step from the Kohn-Sham level, with Z) or iterative quasiparticle equation.",
+      "default": "solution: Solution::Linearised,",
+      "units": "none",
+      "allowed_range": "Linearised or Iterative.",
+      "effect": "The usual periodic G0W0 practice; the refit term is computed for the same solution.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/gw.rs",
+        "literal": "solution: Solution::Linearised,"
+      }
+    },
+    {
+      "name": "singularity",
+      "summary": "Kernel of the exchange self-energy: Madelung (bare kernel, K = 0 term xi, consistent with the correlation head) or SpencerAlavi (the plane-wave hybrids' truncated kernel). Both are always computed.",
+      "default": "singularity: Singularity::Madelung,",
+      "units": "none",
+      "allowed_range": "Madelung or SpencerAlavi.",
+      "effect": "Silicon on 2^3: the valence band maximum moves by -9 mHa and the conduction band minimum by +5 mHa from SpencerAlavi to Madelung, opening the G0W0 gap by 0.31 eV more; H2 in an 8 Bohr box: the HOMO shift is -4.65 eV (Madelung) against -4.32 eV.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/gw.rs",
+        "literal": "singularity: Singularity::Madelung, // consistent with the head of W^c"
+      }
+    },
+    {
+      "name": "states",
+      "summary": "States computed: Edges(mesh points) for the highest occupied and lowest empty band at each, or Listed (mesh point, band) pairs.",
+      "default": "states: States::Edges(vec![0]),",
+      "units": "none",
+      "allowed_range": "Between one and MAX_STATES = 64 states inside the mesh and the band count.",
+      "effect": "Cost of the pairs and of the contraction is linear in the number of states; the polarisation does not depend on it.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/gw.rs",
+        "literal": "states: States::Edges(vec![0]),"
+      }
+    },
+    {
+      "name": "self_consistency",
+      "summary": "Only one-shot G0W0; evGW and qsGW are refused by name.",
+      "default": "self_consistency: SelfConsistency::OneShot,",
+      "units": "none",
+      "allowed_range": "OneShot.",
+      "effect": "Anything else is refused before any work.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/gw.rs",
+        "literal": "self_consistency: SelfConsistency::OneShot,"
+      }
+    },
+    {
+      "name": "band_step",
+      "summary": "With Some(s), the whole calculation is repeated with bands - s and bands - 2s bands and the last step budgeted as the empty-band term.",
+      "default": "band_step: None,",
+      "units": "count",
+      "allowed_range": "None, or a step leaving every count above the occupied bands and cutting no multiplet.",
+      "effect": "One extra polarisation per rung; without it the empty-band truncation is listed as omitted.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/gw.rs",
+        "literal": "band_step: None,"
+      }
+    },
+    {
+      "name": "cutoff_step",
+      "summary": "With Some(s), the self-energy is repeated at cutoff - s and cutoff - 2s from the leading blocks of the same polarisation and the last step budgeted as the dielectric-cutoff term.",
+      "default": "cutoff_step: None,",
+      "units": "Hartree",
+      "allowed_range": "None, or a positive step leaving two positive lower cutoffs.",
+      "effect": "No new polarisation; without it the dielectric-cutoff truncation is listed as omitted.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/gw.rs",
+        "literal": "cutoff_step: None,"
+      }
+    },
+    {
+      "name": "max_states",
+      "summary": "Largest number of quasiparticle states of one run.",
+      "default": "64",
+      "units": "count",
+      "allowed_range": "Fixed.",
+      "effect": "Bounds the pair storage, N_states x N_k x bands x N_G complex numbers.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/gw.rs",
+        "literal": "pub const MAX_STATES: usize = 64;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: energies in Hartree, lengths in Bohr; k points in reciprocal fractional coordinates on the crate's mesh order.",
+    "signs": "Sigma^x is negative; W^c is negative semidefinite on the imaginary axis; Z = 1/(1 - dRe Sigma^c/domega). Absolute levels are relative to the cell-average potential of the plane-wave engine: only shifts and gaps are meaningful.",
+    "orbital_phase_and_ordering": "States by mesh point, then band; diagonal self-energy elements do not depend on the phases of the states. Degenerate multiplets are kept whole by refusing a band count that splits one.",
+    "normalization": "Closed shell: occupations one or zero per spin state, the polarisation with the spin factor two, the self-energy over same-spin bands.",
+    "frozen_core": "None: the pseudopotential's valence bands are all included."
+  },
+  "error_term": {
+    "budget_terms": [
+      "Method",
+      "Numeric",
+      "KPoint",
+      "Basis",
+      "PlaneWaveCutoff"
+    ],
+    "estimation": "Per quasiparticle, all heuristic, none calibrated, and the budget is always partial (no total). Method: half the quasiparticle shift (starting point and missing vertex, as the molecular module). Numeric: the change of E when the quasiparticle equation is solved again on the Pade approximant refitted with two fewer points (frequency treatment). KPoint: |Sigma^x(Spencer-Alavi) - Sigma^x(Madelung)|, the size of the q -> 0 treatment on this mesh (9 mHa for silicon's valence band maximum on 2^3). Basis (empty bands) and PlaneWaveCutoff (dielectric cutoff): the last step of the optional ladders, not an extrapolation (the empty-band sum converges as an inverse power and the step understates it). Omitted by name: the k-mesh sampling of the regular part, the q = 0 wings against two different bands and the head against their |x_0|^2 (falling as 1/N_k), the pseudopotentials (no core-valence exchange or correlation), the wavefunction cutoff, and any ladder not run."
+  },
+  "validity": {
+    "domain": [
+      "Insulators (fixed occupations, a gap of at least 1e-6 Ha over the mesh) from an unpolarised LDA or GGA plane-wave ground state periodic in three directions, on a full Gamma-centred mesh.",
+      "Valence and low conduction states near the gap, where the continuation is reliable.",
+      "Tiny systems: dense dielectric matrices up to 2048 plane waves, all states and pairs held in memory, a debug build that takes tens of seconds for two-atom silicon on a 2^3 mesh."
+    ],
+    "limitations": [
+      "Research track: not wired into jobs or reports by this module.",
+      "Metals (smeared ground states, partially filled or overlapping bands), spin-polarised ground states, spin-orbit and non-collinear states (the input is the collinear scf::Ground), hybrid, meta-GGA and DFT+U starting points, slabs and a density grid below the default are refused by name.",
+      "One-shot G0W0 only; diagonal self-energy; no contour deformation, plasmon-pole model, spectral function or symmetry reduction of the mesh.",
+      "The Bethe-Salpeter equation for solids (static screening, q = 0) is qemicore_wannier::bse, which takes this result for its quasiparticle levels; the molecular BSE is qemicore_corr::bse.",
+      "The q = 0 wings and the k-mesh convergence are not estimated; on a 2^3 mesh the result is far from the converged band gap."
+    ],
+    "failure_modes": [
+      "QError::Unsupported for every refusal above, for a band count that splits a degenerate multiplet and for states whose polarisation has an odd part above 1e-6; QError::InvalidInput for an unconverged ground state (from bloch::run), a dielectric cutoff not in (0, wavefunction cutoff], band counts without an empty band or with an invalid ladder step, states outside the set, states from another mesh, cell or grid, too few computed bands, and invalid continuation settings; QError::Numeric for a quasiparticle equation that does not converge or a Pade fit that divides by zero; memory and cancellation errors propagate."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Bloch states: N_k Davidson problems. Pairs: N_states N_k N_bands transforms of N_r log N_r. Polarisation: N_nu N_k^2 N_occ N_empty N_G^2. Per node: N_k N_G^3 for the inverses and N_states N_k N_bands N_G^2 for the contraction.",
+    "formal_memory": "16 N_k N_bands N_r bytes for the periodic parts; 16 N_nu N_k N_G^2 for the polarisation at every node; 16 N_states N_k N_bands N_G for the pairs.",
+    "measured": [
+      "Debug, 2026-10-18, 2 threads: silicon (4 Ha, PBE, 2^3 mesh, 11 bands): ground state 6 s, Bloch states 2 s, G0W0 of six band edges with 10 bands, 2 Ha (40 plane waves) and 100 nodes 6 s. With 19 bands and both ladders (three polarisations) about 40 s. H2 in an 8 Bohr box (6 Ha, Gamma, 21 bands): ground state 7 s, Bloch states 5 s, G0W0 2 s."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-wannier/tests/gw.rs the_exchange_self_energy_is_the_plane_wave_exchange_operator_diagonal: silicon (4 Ha, 2^3), six band edges: the Spencer-Alavi Sigma^x equals <psi|V_x|psi> of qemicore_pw::exchange::Exchange built from the same occupied states, to 8e-16 Ha.",
+      "src/gw/pairs.rs pair_densities_are_the_polarisation_matrix_elements: on random orthonormal states of a 2x2x1 mesh the pair vectors x_G equal qemicore_wannier::polarisation::matrix_elements M^{mn}_G(k', q) at every k, k', m to 1e-14 (the k - q bookkeeping).",
+      "g0w0_opens_the_gap_of_silicon: G0W0@PBE (10 bands, 2 Ha) opens the Gamma -> X gap of the Gamma, L, X edges from 0.903 to 1.297 eV (by 0.40 eV; asserted in (0.2, 1.5) eV); Z in 0.76-0.80; refit spreads below 1e-3 Ha (measured at most 3.5e-4); occupied states pushed up by Sigma^c, empty ones down; the macroscopic tensor isotropic at 39.3 (2^3 mesh); the budget terms and omissions.",
+      "quasiparticle_energies_against_the_dielectric_cutoff: the direct gap at Gamma rises 3.12, 3.20, 3.23 eV for 1, 1.5 and 2 Ha, by a shrinking step; quasiparticle_energies_against_empty_bands_and_dielectric_cutoff (ignored, about 40 s): with 18 bands it falls 3.23, 3.13, 3.09 eV for 10, 14 and 18 bands and rises 2.95, 3.04, 3.09 eV for 1, 1.5 and 2 Ha.",
+      "the_molecular_limit_agrees_in_direction_and_size_with_the_gaussian_g0w0: H2 (1.4 Bohr) in an 8 Bohr box at 6 Ha, Gamma, 20 bands, 2 Ha: HOMO shift -4.65 eV (Madelung) and -4.32 eV (Spencer-Alavi) against -5.58 eV for qemicore_corr::gw in cc-pVTZ over cc-pVTZ-RIFIT (IP 15.96 eV); asserted only as the same sign and a ratio in (0.6, 1.2).",
+      "the_result_does_not_depend_on_the_thread_count (bitwise, 1 and 3 threads, after the states); out_of_scope_requests_are_refused_by_name (qsGW, a split multiplet, cutoff above the wavefunction cutoff, too few computed bands, states outside, an invalid band ladder, a smeared and a spin-polarised ground state)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published reference is compared: converged plane-wave G0W0 gaps need k meshes, cutoffs and band counts far beyond these tests, and no external periodic GW code generated a fixture."
+    },
+    "deviations": [
+      "Molecular limit: the box HOMO shift is 83 % (Madelung) and 77 % (Spencer-Alavi) of the Gaussian cc-pVTZ shift; the difference is the small box (images and the q = 0 term), 20 bands, the 2 Ha dielectric cutoff, the 6 Ha wavefunction cutoff and the pseudopotential, none of which is converged here."
+    ]
+  },
+  "reference_deviations": [
+    "The Pade spread is defined as the change of the quasiparticle energy when the whole equation is solved again on the refitted approximant. qemicore_corr::gw compares the two approximants at the quasiparticle energy instead, which for a linearised solution adds the slope of Sigma^c times the shift (measured 5-7 mHa on silicon before this was changed here).",
+    "The q = 0 wings of W^c are dropped (as in many plane-wave codes at a coarse level of theory); codes that include them in an averaged q = 0 cell differ by a term falling as 1/N_k."
+  ],
+  "claims": [
+    {
+      "field": "validity.limitations",
+      "statement": "Hybrid starting points and spin-polarised ground states are refused by name.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/gw.rs",
+          "function": "check_scope",
+          "literal": "\"periodic G0W0 from a hybrid ground state\","
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/gw.rs",
+          "function": "check_scope",
+          "literal": "\"periodic G0W0 of a spin-polarised ground state\","
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The correlation head at q = 0 is xi_eps - xi.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/gw/screened.rs",
+          "function": "correlation",
+          "literal": "head: screened - madelung,"
+        }
+      ]
+    }
+  ]
+}

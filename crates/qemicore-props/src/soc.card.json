@@ -1,0 +1,213 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Spin-orbit coupling by state interaction (TDA/CIS and CASCI states), phosphorescence rates",
+    "aliases": [
+      "spin-orbit state interaction",
+      "SOC matrix elements",
+      "SOC-TDA",
+      "SOC-CIS",
+      "SOC-CASCI",
+      "quasi-degenerate perturbation theory for spin-orbit coupling",
+      "phosphorescence radiative rate",
+      "intensity borrowing",
+      "X2C-SOMF state interaction"
+    ],
+    "module_path": "qemicore_props::soc",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "Spin-free states computed elsewhere are coupled by an effective one-electron spin-orbit operator H_SO = -i (alpha^2/2) sum_k sum_pq Z^k_pq sum_st (s_k)_st a+_ps a_qt, with Z^k real antisymmetric in the orbitals of the states (the bare one-electron Breit-Pauli operator, the SOMF or the one-centre mean field of qemicore_ints::relativistic::soc::mean_field, or any of the three with the one-electron term picture-changed by the spin-free X2C-1e decoupling of qemicore_ints::relativistic::soc::x2c and the two-electron terms kept at the Breit-Pauli level; soc::ao_operator::build makes any of the six by name, transformed by to_orbitals). Every spin-free state of spin S contributes its 2S+1 components M = S..-S; the matrix E + H_SO over all of them is diagonalised (quasi-degenerate perturbation theory within the supplied states). For a closed-shell reference with spin-adapted TDA/CIS singlets and triplets, elements come in closed form from the single-excitation rule <I->A|F|J->B> = d_IJ f_AB - d_AB f_JI + d_IJ d_AB <0|F|0>, <0|F|J->B> = f_JB, with each state's spin pattern factored out as a 2x2 matrix (triplet components in the Condon-Shortley convention, |T,+1> = -a+_{a alpha} a_{i beta}|0>), so a pair costs O(o v) after O(o v^2 + o^2 v) per state. For determinant-expanded states (CASCI/CASSCF in the occupation strings of qemicore_corr::casci), the spin S is measured as <S^2> = |S+ psi|^2 + M(M+1), the other components are generated with the ladder operators S+- and Condon-Shortley normalisation, and elements are contractions of spin-orbital one-particle transition densities. Every ordered pair is evaluated on its own, so Hermiticity is measured before the matrix is averaged with its adjoint, and the Wigner-Eckart structure <S M|H|S' M'> = <S' M'; 1 q|S M> V_q is measured per pair. Transition dipoles of mu = -r between coupled states, oscillator strengths and Einstein coefficients A = 4 w^3 |mu|^2 / (3 c^3) to the coupled ground state follow; the three sublevels of the lowest triplet give the phosphorescence rates and their Boltzmann average.",
+    "equations": [
+      {
+        "latex": "H_{SO}=-i\\frac{\\alpha^2}{2}\\sum_k\\sum_{pq}Z^k_{pq}\\sum_{\\sigma\\tau}(s_k)_{\\sigma\\tau}a^\\dagger_{p\\sigma}a_{q\\tau},\\qquad Z^k=\\sum_CZ_CP^C_k-J_k+\\tfrac32K_k\\ (\\text{SOMF})",
+        "cites": "neese2005somf"
+      },
+      {
+        "latex": "\\langle\\Phi_I^A|F|\\Phi_J^B\\rangle=\\delta_{IJ}f_{AB}-\\delta_{AB}f_{JI}+\\delta_{IJ}\\delta_{AB}\\langle0|F|0\\rangle,\\qquad\\langle0|F|\\Phi_J^B\\rangle=f_{JB}",
+        "cites": "helgaker2000"
+      },
+      {
+        "latex": "\\langle SM|H_{SO}|S'M'\\rangle=\\langle S'M';1q|SM\\rangle V_q,\\quad q=M-M',\\qquad S_\\pm|S,M\\rangle=\\sqrt{S(S+1)-M(M\\pm1)}\\,|S,M\\pm1\\rangle",
+        "cites": "helgaker2000"
+      }
+    ],
+    "equation_source": "The spin-orbit mean-field operator is the one built by qemicore_ints::relativistic::soc::mean_field (see its card for what was read). The single-excitation matrix-element rule is the standard one for one-electron operators between Slater determinants; here it is not trusted as recalled but tested: the closed-form TDA elements are held to brute-force determinant algebra over occupation strings (a test in soc/tests.rs), and the determinant path is held to PySCF's FCI ladder operators in the fixture. The Clebsch-Gordan coefficients are Racah's closed formula, entered as recalled and verified by orthonormality and the closed form of coupling to zero in a unit test. The Einstein coefficient is the standard spontaneous-emission rate in atomic units (4 pi eps0 = 1, hbar = 1), stated in the module documentation; no paper was read for it."
+  },
+  "citations": [
+    {
+      "key": "neese2005somf",
+      "reference": "F. Neese, \"Efficient and accurate approximations to the molecular spin-orbit coupling operator and their use in molecular g-tensor calculations\", J. Chem. Phys. 122, 034107 (2005), doi:10.1063/1.1829047.",
+      "covers": "The spin-orbit mean-field operator used as the effective one-electron operator here; the paper was not read for this card."
+    },
+    {
+      "key": "helgaker2000",
+      "reference": "T. Helgaker, P. Jorgensen and J. Olsen, \"Molecular Electronic-Structure Theory\", Wiley, 2000.",
+      "covers": "Second quantisation with spin, spin tensor operators and spin-adapted singlet and triplet excitations, and one-electron operator matrix elements between determinants; the closed forms used are verified in tests rather than taken on trust."
+    },
+    {
+      "key": "condon1930ci",
+      "reference": "E. U. Condon, The Theory of Complex Spectra, Physical Review 36, 1121-1133 (1930), doi:10.1103/PhysRev.36.1121.",
+      "covers": "Matrix elements of one-electron operators between determinants of spin orbitals, which the determinant path evaluates by occupation-string algebra."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "DEFAULT_TEMPERATURE",
+      "summary": "Temperature of the Boltzmann average over the lowest triplet's three sublevels.",
+      "default": "298.15",
+      "units": "kelvin",
+      "allowed_range": "Any finite non-negative temperature; zero is the lowest sublevel alone.",
+      "effect": "Sets the weights exp(-dE/kT) of the sublevel emission rates in the thermal phosphorescence rate.",
+      "code": {
+        "file": "crates/qemicore-props/src/soc.rs",
+        "literal": "pub const DEFAULT_TEMPERATURE: f64 = 298.15;"
+      }
+    },
+    {
+      "name": "SPIN_TOLERANCE",
+      "summary": "Largest deviation of <S^2> from S(S+1) for a determinant state to be taken as a spin eigenfunction.",
+      "default": "1e-6",
+      "units": "dimensionless (hbar^2)",
+      "allowed_range": "A fixed guard; a state outside it is refused.",
+      "effect": "A spin-contaminated or degenerate mixture has no Condon-Shortley multiplet and is refused instead of coupled with a wrong spin.",
+      "code": {
+        "file": "crates/qemicore-props/src/soc.rs",
+        "literal": "pub const SPIN_TOLERANCE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "ORTHONORMALITY_TOLERANCE",
+      "summary": "Largest deviation of a squared norm from one, and of an overlap between distinct states of one spin from zero.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "A fixed guard on the input states.",
+      "effect": "The coupled Hamiltonian is assembled in the supplied basis as if it were orthonormal; a non-orthonormal set is refused.",
+      "code": {
+        "file": "crates/qemicore-props/src/soc.rs",
+        "literal": "pub const ORTHONORMALITY_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "HERMITICITY_TOLERANCE",
+      "summary": "Largest relative |H_ab - conj(H_ba)| of the assembled spin-orbit matrix before it is averaged with its adjoint.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "A fixed guard; a larger defect is a numeric error.",
+      "effect": "Each ordered pair is evaluated independently; a defect above this means an operator that is not antisymmetric or inconsistent states, and the run fails rather than diagonalising a symmetrised wrong matrix.",
+      "code": {
+        "file": "crates/qemicore-props/src/soc.rs",
+        "literal": "pub const HERMITICITY_TOLERANCE: f64 = 1e-10;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies and the coupled Hamiltonian in Hartree; matrix elements, reduced elements and sublevel splittings in cm^-1 (WAVENUMBERS_PER_HARTREE); dipoles in atomic units; rates in s^-1 (FS_PER_ATOMIC_TIME); alpha = 1/SPEED_OF_LIGHT_AU.",
+    "signs": "H_SO = -i (alpha^2/2) sum_k Z^k s_k with Z^k real antisymmetric; mu = -r (electronic, length gauge). Elements are complex and carry each spin-free state's solver phase; root sums of squares and moduli are phase-free.",
+    "orbital_phase_and_ordering": "Components M = S, S-1, ..., -S per spin-free state, Condon-Shortley ladders; TDA amplitudes indexed i * n_virtual + a with occupied orbitals first; determinant strings as qemicore_corr::casci (2p = p alpha, 2p+1 = p beta). Levels labelled S0, S1, ... and T1, T2, ... in energy order per multiplicity.",
+    "normalization": "Unit-norm spin-free states (TDA X with <X|X> = 1; a full-TDDFT state enters only as the caller's normalised X, a pseudo-wavefunction approximation the caller names). Wigner-Eckart reduced vector V_q defined by <S M|H|S' M'> = <S' M'; 1 q|S M> V_q with Condon-Shortley Clebsch-Gordan coefficients.",
+    "frozen_core": "A doubly occupied frozen core contributes nothing to a one-electron spin-orbit element (tr s_k = 0) and only a constant to the dipole diagonal, which cannot change a transition dipole between orthogonal states; determinant states are therefore given over the active orbitals only. The mean-field operator itself is built from the whole density."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The state interaction is exact for the supplied states and operator; its errors are those of the spin-free states (method, basis, the size of the state space) and of the operator (mean-field approximation, no picture change), none of which this module can estimate.",
+    "estimation": "Not estimated. The coupled matrix's measured Hermiticity defect and every pair's Wigner-Eckart residual are reported as diagnostics; against PySCF-built references for formaldehyde/STO-3G the largest relative deviation is 1e-8 for elements and 6e-8 for rates."
+  },
+  "validity": {
+    "domain": [
+      "Closed-shell reference with TDA/CIS singlet and triplet excitations (RHF or RKS).",
+      "Spin-eigenfunction determinant expansions over at most 32 active orbitals (CASCI/CASSCF roots of any multiplicity).",
+      "Any effective one-electron spin-orbit operator given as real antisymmetric spatial matrices in the states' orbitals.",
+      "Spin-free X2C-1e states: the X2C RHF reference of qemicore_scf::x2c with CIS singlets and triplets built over its X2C core (qemicore_dft::tddft::Molecular::x2c) or CASCI roots over the same core (Rhf::hamiltonian.hcore into qemicore_corr::active), coupled by the picture-changed operators (ao_operator::Kind::X2c*, built with the X2C RHF density). Point nuclei only: the X2C spin-orbit integrals of a finite nucleus are refused by qemicore_ints."
+    ],
+    "limitations": [
+      "State interaction within the supplied states only: the coupled energies and borrowed intensities converge with the number of states, which is the caller's choice.",
+      "No zero-field-splitting tensor (D, E) and no spin-spin term (OutOfScope::ZeroFieldSplitting); sublevel splittings are the spin-orbit second-order splittings within the state space.",
+      "No quadratic-response SOC for full TDDFT (OutOfScope::QuadraticResponse) and no open-shell TDA reference (OutOfScope::OpenShellReference).",
+      "Picture change of the one-electron spin-orbit term only, with the spin-free X2C decoupling; the two-electron terms stay at the Breit-Pauli level and the position operator of the dipoles is untransformed. No two-component SCF (qemicore_ints refusals); no vibronic (Herzberg-Teller) intensity: rates are vertical, at the supplied geometry.",
+      "Dense coupled Hamiltonian and dense transition densities; intended for tens of states."
+    ],
+    "failure_modes": [
+      "QError::InvalidInput for operators of the wrong shape or symmetry, amplitudes or states that are not orthonormal, determinant states that are not spin eigenfunctions, mix M_S sectors or exceed 32 orbitals, and a negative or non-finite temperature; QError::Numeric for a non-Hermitian assembled matrix; the Hermitian eigensolver's refusals; QError::Cancelled."
+    ]
+  },
+  "scaling": {
+    "formal_time": "TDA: O(n_states (o v^2 + o^2 v)) contractions per operator component, then O(o v) per pair of states and O(d^2) element assembly for d = 1 + n_singlets + 3 n_triplets components, plus a d x d complex Jacobi diagonalisation. Determinants: O(d^2 n_det (2m)^2) for m active orbitals.",
+    "formal_memory": "O(d^2) complex for the coupled Hamiltonian and three dipole matrices, plus the per-state contractions (TDA) or the expanded components (determinants).",
+    "measured": {
+      "not_yet": "Not timed in the performance harness. The formaldehyde/STO-3G integration test, including its SCF, TDA and CASCI, runs in about 2.5 s in a debug build."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-props/tests/soc_states.rs: tda_state_interaction_matches_pyscf and casci_state_interaction_matches_pyscf compare, for the one-electron, SOMF and one-centre operators, every |<S M|H_SO|S' M'>|, every root sum of squares, every coupled energy and the lowest triplet's sublevel splittings, sublevel rates and thermal rate with a PySCF 2.13 reference built from intors, PySCF's TDA vectors and PySCF's FCI ladder operators (fixtures/SOC_STATES.md); spin_free_states_match_pyscf holds the SCF, TDA and CASCI energies; symmetry_forbidden_couplings_vanish checks the C2v selection rules (S0-T1 through M = 0 only, El-Sayed S1-T1 and S0-T2 zero); the_two_electron_terms_screen_the_one_electron_coupling; results_are_the_same_bits_on_any_number_of_threads.",
+      "crates/qemicore-props/src/soc/tests.rs: closed_form_tda_elements_equal_brute_force_determinant_algebra (every element of a synthetic model, phases included, 1e-12), the_matrix_is_hermitian_and_follows_wigner_eckart, ms_components_have_the_condon_shortley_structure, without_spin_orbit_singlets_keep_their_tda_intensity_and_triplets_are_dark (oscillator strength and Einstein A against the closed TDA formula), triplet_sublevels_borrow_intensity_and_average_thermally and malformed_inputs_are_refused; soc/spin.rs checks the Clebsch-Gordan coefficients.",
+      "crates/qemicore-props/tests/soc_x2c.rs: formaldehyde and HCl in STO-3G at fixed RHF/TDA states with all six operator kinds; the Breit-Pauli SOMF S0-T1 coupling of formaldehyde is the PySCF anchor of SOC_STATES.md (51.02 cm^-1), the X2C operators lower every coupling above 1 cm^-1, S0-T1 by 0.10 % (formaldehyde, 0.053 cm^-1) and 0.70 % (HCl, 1.46 cm^-1), the same shift for the bare, SOMF and one-centre operators.",
+      "crates/qemicore-props/tests/soc_x2c_states.rs: spin-orbit coupling fully on top of spin-free X2C-1e for water and HCl in STO-3G against PySCF 2.13 (fixtures/SOC_X2C_STATES.md): the X2C RHF energy, CIS singlets/triplets on the X2C reference and (water) CASCI(4e,4o) roots over the X2C core; for the X2C one-electron, SOMF and one-centre operators, every coupled energy and the root sum of squares of the couplings summed over degenerate groups (HCl's Pi states); the nonrelativistic RHF of the same fixture, HCl's X2C shift of the lowest singlet (above 1e-4 Eh) and 1/3-thread bitwise identity."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published spin-orbit coupling or phosphorescence benchmark has been run; the cases are formaldehyde in STO-3G and a synthetic model, sized for a debug-profile test suite."
+    },
+    "deviations": [
+      "Against the PySCF-built reference for formaldehyde/STO-3G: element magnitudes and root sums of squares within 1e-8 relative, coupled energies within 2e-8 Eh, sublevel splittings within 3e-8 and rates within 6e-8 relative (TDA and CASCI, all three operators).",
+      "Against the PySCF-built spin-free X2C references for water and HCl/STO-3G: group couplings within 2.5e-8 cm^-1 (values up to 366 cm^-1), coupled energies within 4e-10 Eh, CIS energies within 4e-10 Eh and CASCI energies within 3.1e-11 Eh (all three X2C operators)."
+    ]
+  },
+  "reference_deviations": [
+    "PySCF normalises the RHF TDA vector to <X|X> = 1/2; the reference renormalises it to one. PySCF's FCI and TDA vectors carry their own phases, so only phase-free quantities are compared."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The TDA triplet M = +1 component is -a+_{a alpha} a_{i beta}|0>.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/soc/tda.rs",
+          "function": "triplet",
+          "literal": "1 => [[z, z], [Complex::real(-1.0), z]],"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The spin of a determinant state is measured from |S+ psi|^2 + M(M+1).",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/soc/determinant.rs",
+          "function": "spin_squared",
+          "literal": "raised.dot(&raised) + m * (m + 1.0)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Hermiticity is measured before the matrix is averaged with its adjoint, and a defect above the tolerance fails the run.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/soc.rs",
+          "function": "run",
+          "literal": "if hermiticity_error > HERMITICITY_TOLERANCE {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The Einstein coefficient is 4 w^3 |mu|^2 / (3 c^3) in atomic units, converted to s^-1.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/soc.rs",
+          "function": "run",
+          "literal": "4.0 * omega.powi(3) * mu2 / (3.0 * SPEED_OF_LIGHT_AU.powi(3)) * au_per_second,"
+        }
+      ]
+    }
+  ]
+}

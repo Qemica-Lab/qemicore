@@ -1,0 +1,67 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Automatic torsion detection and mode assignment",
+    "aliases": ["rotor detection", "rotatable bond perception", "hindered rotor mode assignment", "torsion mode projection", "internal rotor symmetry number"],
+    "module_path": "qemicore_opt::thermo::rotor::torsions",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "Connectivity from Cordero covalent radii (pairs closer than 1.2 times their radius sum, the bonded fraction of qemicore_mol::validate). A bond is a torsion when cutting it splits the molecule (not a ring), each pivot has another neighbour and each side an atom more than 0.1 bohr off the bond axis (not terminal, not onto a linear chain), and it is not multiple; it is multiple when both pivots have fewer neighbours than their normal valence (H, halogens 1; O, S 2; B, N, P 3; C, Si 4) and it is shorter than 0.93 of the single-bond radius sum. Tops made of one pivot with only terminal hydrogens are methyl-like, one pivot with one terminal hydrogen terminal-hydrogen; both kinds can be switched off. The smaller side rotates and is the second pivot of the reported axis. The existing rigid-fragment geometry module gives the zero-momentum Cartesian tangent of the rotation and the reduced moment of inertia; the existing axial-symmetry module gives each top's cyclic order, and the rotor symmetry number is their LCM. The mass-weighted, normalized tangent is the torsion's unit vector in the space the normal modes are orthonormal in; its squared overlaps with the mass-weighted modes sum to one. Torsions are assigned modes greedily by descending overlap, each mode at most once, when the overlap is at least 0.5 and the mode is real and at most 600 cm-1. Every torsion reports its decision (replace, below overlap, above wavenumber, imaginary, mode taken), its three leading overlaps and the captured sum.",
+    "equations": [
+      {"latex": "\\tilde\\tau = \\frac{M^{1/2} t}{\\|M^{1/2} t\\|},\\quad o_{k} = \\left(\\tilde q_k \\cdot \\tilde\\tau\\right)^2,\\quad \\tilde q_k = \\frac{M^{1/2} d_k}{\\|M^{1/2} d_k\\|},\\quad \\sum_k o_k = 1", "cites": "pitzer1942"},
+      {"latex": "\\sigma_{\\mathrm{rotor}} = \\operatorname{lcm}(n_1, n_2)", "cites": "pitzer1942"}
+    ],
+    "equation_source": "Written here. The projection of normal modes onto an internal coordinate is standard linear algebra in mass-weighted coordinates; the torsion coordinate is the rigid internal rotation of a top whose reduced moment Pitzer and Gwinn defined, computed by the existing geometry module (projected zero-momentum metric). The bond-perception rules are this module's own conventions, stated in the module documentation with the bond-length ratios that motivate the 0.93 threshold."
+  },
+  "citations": [
+    {"key": "pitzer1942", "reference": "K. S. Pitzer and W. D. Gwinn, \"Energy Levels and Thermodynamic Functions for Molecules with Internal Rotation I. Rigid Frame with Attached Tops\", J. Chem. Phys. 10, 428 (1942).", "covers": "The treatment of internal rotation of tops attached to a rigid frame, with n-fold potentials (V/2)(1 - cos n phi) whose n is the number of equivalent positions per turn (read as the AIP abstract, doi:10.1063/1.1723744); the reduced moment itself is computed by the existing geometry module."},
+    {"key": "cordero2008", "reference": "B. Cordero, V. Gomez, A. E. Platero-Prats, M. Reves, J. Echeverria, E. Cremades, F. Barragan and S. Alvarez, \"Covalent radii revisited\", Dalton Trans. 2008, 2832.", "covers": "The covalent radii of the connectivity, as vendored in qemicore_mol::radii."}
+  ],
+  "parameters": [
+    {"name": "bond_fraction", "summary": "Fraction of the covalent-radius sum below which two atoms are bonded.", "default": "1.2", "units": "dimensionless", "allowed_range": "positive", "effect": "The same fraction qemicore_mol::validate counts as bonded; larger values can bond nonbonded contacts and create spurious rings.", "code": {"file": "crates/qemicore-opt/src/thermo/rotor/torsions.rs", "literal": "bond_fraction: 1.2,"}},
+    {"name": "multiple_bond_fraction", "summary": "Length ratio below which a bond between two unsaturated atoms is multiple.", "default": "0.93", "units": "dimensionless", "allowed_range": "positive", "effect": "Keeps conjugated single bonds (butadiene's central bond is 0.96 of the sum) and refuses double bonds (ethylene 0.88); amide C-N (about 0.92) counts as multiple.", "code": {"file": "crates/qemicore-opt/src/thermo/rotor/torsions.rs", "literal": "multiple_bond_fraction: 0.93,"}},
+    {"name": "off_axis_tolerance_bohr", "summary": "Smallest distance from the bond axis that counts as off-axis.", "default": "0.1", "units": "bohr", "allowed_range": "positive", "effect": "A side with no atom farther than this is collinear and its rotation moves nothing (CH3-C triple bond C-H).", "code": {"file": "crates/qemicore-opt/src/thermo/rotor/torsions.rs", "literal": "off_axis_tolerance_bohr: 0.1,"}},
+    {"name": "include_methyl_like", "summary": "Whether CH3/NH2/SiH3-type tops are rotors.", "default": "true", "units": "boolean", "allowed_range": "true or false", "effect": "False reports their bonds as rejected (kind disabled).", "code": {"file": "crates/qemicore-opt/src/thermo/rotor/torsions.rs", "literal": "include_methyl_like: true,"}},
+    {"name": "include_terminal_hydrogen", "summary": "Whether single terminal-hydrogen tops (O-H, S-H, N-H) are rotors.", "default": "true", "units": "boolean", "allowed_range": "true or false", "effect": "False reports their bonds as rejected (kind disabled).", "code": {"file": "crates/qemicore-opt/src/thermo/rotor/torsions.rs", "literal": "include_terminal_hydrogen: true,"}},
+    {"name": "symmetry_tolerance_bohr", "summary": "Position tolerance of each top's cyclic-symmetry search.", "default": "0.3", "units": "bohr", "allowed_range": "positive", "effect": "Methanol's methyl top at RHF/STO-3G misses exact three-fold symmetry about the C-O bond by 0.17 bohr (its axis tilts); 0.3 accepts it and stays an order of magnitude below a wrong permutation (about 3 bohr between methyl hydrogens).", "code": {"file": "crates/qemicore-opt/src/thermo/rotor/torsions.rs", "literal": "symmetry_tolerance_bohr: 0.3,"}},
+    {"name": "max_search_nodes", "summary": "Search ceiling of the symmetry search per torsion.", "default": "100_000", "units": "assignments", "allowed_range": "positive", "effect": "Exhaustion is an error rather than a guessed order.", "code": {"file": "crates/qemicore-opt/src/thermo/rotor/torsions.rs", "literal": "max_search_nodes: 100_000,"}},
+    {"name": "min_overlap", "summary": "Smallest squared overlap that assigns a mode to a torsion.", "default": "0.5", "units": "dimensionless", "allowed_range": "0..=1", "effect": "At 0.5 the mode carries more of the torsion than all other modes together; mixed torsions below it are reported, not replaced.", "code": {"file": "crates/qemicore-opt/src/thermo/rotor/torsions.rs", "literal": "min_overlap: 0.5,"}},
+    {"name": "max_wavenumber", "summary": "Highest wavenumber of a replaced mode.", "default": "600.0", "units": "cm^-1", "allowed_range": "positive", "effect": "Stiff torsions are nearly harmonic and gain little from a rotor; above this the torsion is reported as above the ceiling.", "code": {"file": "crates/qemicore-opt/src/thermo/rotor/torsions.rs", "literal": "max_wavenumber: 600.0,"}}
+  ],
+  "conventions": {
+    "units": "Positions in bohr, masses in u (converted by the geometry module), inertia in electron-mass bohr^2, wavenumbers in cm^-1.",
+    "signs": "The axis is oriented from the fixed to the rotating top; a positive rotation is right-handed about it, as in the geometry module.",
+    "orbital_phase_and_ordering": "No orbitals. Torsions follow the perceived bond order (ascending atom pairs); assignments follow torsions; replaced modes ascend.",
+    "normalization": "Torsion and mode vectors are unit vectors in mass-weighted Cartesian space.",
+    "frozen_core": "Not applicable: no electronic structure is evaluated here."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Detection is a classification and assignment a projection; neither has an error bar. The rotor that replaces a mode carries its own convergence evidence in the scan and rotor modules.",
+    "estimation": "The leading overlaps and the captured sum say how pure each assignment is; a torsion split over modes is reported as below overlap rather than forced."
+  },
+  "validity": {
+    "domain": ["Neutral or charged molecules of 4 to 128 atoms near a minimum, with elements that have covalent radii; one-dimensional, separable rotors."],
+    "limitations": ["No bond-order, aromaticity or charge perception beyond the valence-and-length rule; unusual bonding (metal complexes, hypervalent atoms beyond the valence table) is treated as saturated and so as single.", "Coupled torsions are not combined into a multidimensional rotor.", "No scan is run: the workflow scans each assigned torsion and passes the spectra to the replacement module.", "The symmetry number is geometric (equivalent positions per turn), not nuclear-spin statistics."],
+    "failure_modes": ["Elements without a covalent radius, invalid settings or masses, a vanishing torsion tangent and symmetry-search exhaustion are refused; normal modes whose shape does not match the molecule are refused."]
+  },
+  "scaling": {
+    "formal_time": "O(N^2) connectivity, O(N_bonds x N_bonds) side searches, one geometry and one symmetry search per torsion, and O(N_torsions x N_modes x N) projections.",
+    "formal_memory": "O(N_torsions x N + N_modes x N).",
+    "measured": ["Methanol, RHF/STO-3G finite-difference Hessian: one methyl-like torsion, symmetry number 3, assigned to the lowest mode (398.4 cm-1) with squared overlap 0.99951 and captured sum 1.000000; reduced inertia 4408 m_e bohr^2.", "Ideal staggered ethane: one three-fold methyl torsion whose reduced inertia equals half of one methyl top's axial moment to 1e-10; on a pairwise spring Hessian with weak 1-4 springs the soft mode is assigned with overlap above 0.999."]
+  },
+  "validation": {
+    "tests": ["thermo::rotor::torsions tests: ethane (three-fold, analytic reduced inertia, terminal C-H rejections), methanol (hydroxyl top orientation, orders [3, 1]), hydrogen peroxide (terminal-hydrogen kind, switchable), ethylene/propyne/four-membered ring rejections with their reasons, a charged rotor keeping its symmetry, the spring-model assignment and its wavenumber-ceiling refusal, small molecules and malformed settings.", "crates/qemicore-opt/tests/vib_thermo_rhf.rs: methanol_torsion_is_detected_and_assigned_on_an_rhf_hessian."],
+    "benchmark_sets": {"not_yet": "No published rotor-detection benchmark was run."},
+    "deviations": {"not_yet": "No comparison with another program's rotor perception (Arkane, TAMkinTools) was made."}
+  },
+  "reference_deviations": ["Amide C-N bonds are classified as multiple by the length rule, which is the strict convention; some rotor-perception codes treat them as rotatable."],
+  "claims": [
+    {"field": "theory.algorithm", "statement": "A mode is assigned only when its overlap reaches the minimum and it is real and below the ceiling.", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/thermo/rotor/torsions.rs", "function": "run", "literal": "o >= settings.min_overlap && w > 0.0 && w <= settings.max_wavenumber"}]},
+    {"field": "theory.algorithm", "statement": "The rotor symmetry number is the LCM of the two tops' cyclic orders.", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/thermo/rotor/torsions.rs", "function": "detect", "literal": "[Some(p), Some(q)] => Some(p / gcd(p, q) * q),"}]},
+    {"field": "theory.algorithm", "statement": "A short bond between two unsaturated pivots is refused as multiple.", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/thermo/rotor/torsions.rs", "function": "classify", "literal": "length < settings.multiple_bond_fraction * sum"}]}
+  ]
+}

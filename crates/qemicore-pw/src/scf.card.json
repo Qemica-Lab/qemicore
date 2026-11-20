@@ -1,0 +1,649 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Self-consistent plane-wave Kohn-Sham ground state",
+    "aliases": [
+      "plane-wave DFT",
+      "PW-SCF",
+      "norm-conserving pseudopotential total energy"
+    ],
+    "module_path": "qemicore_pw::scf",
+    "entry_points": [
+      "run()",
+      "run_with()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "From a superposition of the pseudopotentials' atomic valence densities, scaled to the electron count, or from an earlier ground state (`run_from`), with the bundled pseudopotentials or caller-supplied ones matched to the sites by element (`run_with_species`), each cycle builds the local potential V_ion + V_H + V_xc on the grid, diagonalises every k point and spin by block Davidson with the FFT-applied Hamiltonian, fills the bands (fixed, Fermi-Dirac, Gaussian, first-order Methfessel-Paxton or cold smearing, Fermi level by bisection), accumulates an output density and mixes by Pulay with Kerker damping (opt-in: the LDOS preconditioner). Two energy expressions are evaluated every cycle: the direct sum of kinetic, local, nonlocal, Hartree, exchange-correlation and Ewald terms at the output density, and the Harris-Foulkes functional of the input density. Exchange-correlation is evaluated point by point through the molecular functional layer, with spectral gradients for gradient-corrected functionals and the model core density added where the pseudopotential carries one. By default the mesh is reduced by time reversal only, so no density symmetrisation is needed; with the space-group setting it is reduced by the operations the FFT grid shares and the output density and Hubbard occupations are symmetrised every cycle (`qemicore_pw::symmetry`). A crystal with one nonperiodic direction is a slab: it is computed in its periodic cell, with the bulk Ewald sum, plus the dipole correction of `qemicore_pw::dipole`, whose energy and sawtooth potential are rebuilt from every trial density. With Hubbard shells the occupation matrices of `qemicore_pw::hubbard` are a second self-consistent variable, mixed with the density. Collinear spin uses two densities and a spin-polarised functional. A warm start carries the previous deformation density (by Fourier coefficients between grids, as electrons per cell between volumes) onto the new atomic superposition, the Hubbard occupations, and the wavefunctions where k points, band count and basis allow. For a functional of the kinetic-energy density (a meta-GGA) the cycle carries a second field per spin, tau = (1/2) sum w f |grad psi|^2, accumulated on the grid from three more transforms per band, symmetrised with the density on a reduced mesh and mixed with it as further components of the same Pulay-Kerker step. The functional returns the multiplicative potential and v_tau = de/dtau; the Hamiltonian applies both, the second as -(1/2) div(v_tau grad psi). The Harris-Foulkes expression removes the integral of v_tau[in] tau_in with the rest of the double counting, and the density tolerance also bounds the integrated change of tau. The first trial tau is tau_W + tau_unif of the starting density (alpha = 1), or the previous state's tau when it lives on the same grid. Such a run is refused until the caller accepts the mismatch between the functional and the bundled PBE pseudopotentials and, for a species with a nonlinear core correction, chooses a stand-in for the core kinetic-energy density the data does not carry (`qemicore_pw::kinetic`); each acknowledgement is returned as a warning and as an entry of the ground state's `omitted` list. `density_grid_factor` sizes the FFT grid from a multiple of the density cutoff. A hybrid functional (exact exchange) runs as the outer and inner cycles of `qemicore_pw::exchange`: a first density cycle with the semilocal part alone gives starting bands; each outer cycle applies the full exchange operator of the current bands once, compresses it into the adaptively compressed exchange operator (or keeps it whole on request) and runs a warm-started density cycle with that fixed operator added to every Hamiltonian application. The inner direct energy is E_sl[rho] + sum w f <psi|alpha V[Phi]|psi> - E_x[Phi] and its Harris-Foulkes counterpart subtracts the same E_x[Phi]; the reported energy is the hybrid functional of the final bands, E_sl + E_x[Psi], with the exact-exchange energy as its own term.",
+    "equations": [
+      {
+        "latex": "E=\\sum_{nk}w_kf_{nk}\\langle\\psi_{nk}|T+V_{NL}|\\psi_{nk}\\rangle+\\Omega\\sum_G\\rho^*(G)V_{ion}(G)+2\\pi\\Omega\\sum_{G\\ne0}\\frac{|\\rho(G)|^2}{G^2}+E_{xc}[\\rho+\\rho_c]+E_{Ewald}",
+        "cites": "ihm1979"
+      },
+      {
+        "latex": "V_{ion}(G=0)=\\frac1\\Omega\\sum_a\\alpha_a,\\qquad \\alpha_a=\\int\\Bigl[V^{loc}_a(r)+\\frac{Z_a}{r}\\Bigr]d^3r",
+        "cites": "ihm1979"
+      },
+      {
+        "latex": "E_{HF}[\\rho_{in}]=\\sum_{nk}w_kf_{nk}\\varepsilon_{nk}-\\int(V_H+V_{xc})[\\rho_{in}]\\rho_{in}+E_H[\\rho_{in}]+E_{xc}[\\rho_{in}+\\rho_c]+E_{Ewald}",
+        "cites": "harris1985"
+      },
+      {
+        "latex": "F=E-\\sigma\\sum_{nk}w_kS(x_{nk}),\\quad x=\\frac{\\varepsilon-\\mu}{\\sigma},\\quad S_{MP1}(x)=\\frac{(1-2x^2)e^{-x^2}}{4\\sqrt\\pi}",
+        "cites": "methfessel1989"
+      },
+      {
+        "latex": "\\rho_{next}=\\sum_ic_i\\rho_i+K\\sum_ic_iR_i,\\qquad K(G)=\\alpha\\frac{G^2}{G^2+q_0^2}",
+        "cites": "kerker1981"
+      },
+      {
+        "latex": "f_{cold}(x)=\\tfrac12\\mathrm{erfc}(u)+\\frac{e^{-u^2}}{\\sqrt{2\\pi}},\\quad S_{cold}(x)=\\frac{u\\,e^{-u^2}}{\\sqrt{2\\pi}},\\quad u=x+\\tfrac1{\\sqrt2}",
+        "cites": "marzari1999"
+      },
+      {
+        "latex": "\\tau_s(r)=\\tfrac12\\sum_{nk}w_kf_{nks}|\\nabla\\psi_{nks}(r)|^2,\\qquad \\hat v_{xc}\\psi=\\Bigl[\\frac{\\partial e}{\\partial\\rho}-\\nabla\\cdot\\frac{\\partial e}{\\partial\\nabla\\rho}\\Bigr]\\psi-\\tfrac12\\nabla\\cdot\\Bigl(\\frac{\\partial e}{\\partial\\tau}\\nabla\\psi\\Bigr)",
+        "cites": "sun2011"
+      },
+      {
+        "latex": "E_{HF}=\\sum_{nk}w_kf_{nk}\\varepsilon_{nk}-\\int(V_H+V_{xc})[in]\\rho_{in}-\\sum_s\\int v_{\\tau,s}[in]\\,\\tau_{in,s}+E_H[\\rho_{in}]+E_{xc}[\\rho_{in}+\\rho_c,\\tau_{in}]+E_{Ewald}",
+        "cites": "harris1985"
+      },
+      {
+        "latex": "\\rho_{n+1}=\\rho_n+\\alpha(1-\\chi_0v)^{-1}R_n,\\quad\\chi_0\\delta\\rho=-L\\,\\delta\\rho+L\\frac{\\int L\\,\\delta\\rho}{\\int L},\\quad L(r)=\\sum_{nk}w_k\\,\\delta_\\sigma(\\varepsilon_{nk}-\\varepsilon_F)|\\psi_{nk}(r)|^2",
+        "cites": "herbst2021ldos"
+      }
+    ],
+    "equation_source": "The reciprocal-space total energy with the G = 0 cancellation and the alpha-Z term is Ihm, Zunger and Cohen (1979). The input-density functional is Harris (1985) and Foulkes and Haydock (1989). Smearing occupations and entropies are Mermin (1965) for Fermi-Dirac and Methfessel and Paxton (1989) for the Gaussian family; the sigma-to-zero estimates are those of Kresse and Furthmueller (1996). Mixing is Pulay (1980) with the preconditioner of Kerker (1981). The exact-gradient property of the spectral gradient-corrected potential is White and Bird (1994); the core correction is Louie, Froyen and Cohen (1982). Cold smearing is Marzari, Vanderbilt, De Vita and Payne (1999); its entropy function and the (E + 2F)/3 estimate were derived here from the stationarity identity dS/dx = x df/dx and the moments of the broadening, and are checked in tests against a model density of states. The meta-GGA operator, the functional derivative of the energy with respect to the orbitals, is Eq. (5) of Sun et al. (2011), after Neumann, Nobes and Handy (1996). The tau term of the Harris-Foulkes double counting, the tau residual in the convergence criterion, the mixing of tau and the starting tau were derived here; the test Sun et al. describe (the energy change under an orbital rotation against the matrix element of the Hamiltonian) is the one the unit tests make."
+  },
+  "citations": [
+    {
+      "key": "kohn1965",
+      "reference": "W. Kohn and L. J. Sham, \"Self-Consistent Equations Including Exchange and Correlation Effects\", Phys. Rev. 140, A1133 (1965).",
+      "covers": "The self-consistent single-particle equations and the density-functional total energy."
+    },
+    {
+      "key": "ihm1979",
+      "reference": "J. Ihm, A. Zunger and M. L. Cohen, \"Momentum-space formalism for the total energy of solids\", J. Phys. C: Solid State Phys. 12, 4409 (1979).",
+      "covers": "The reciprocal-space total energy: cancellation of the G = 0 divergences and the remaining alpha-Z term."
+    },
+    {
+      "key": "harris1985",
+      "reference": "J. Harris, \"Simplified method for calculating the energy of weakly interacting fragments\", Phys. Rev. B 31, 1770 (1985).",
+      "covers": "The energy functional of an input density evaluated from band energies."
+    },
+    {
+      "key": "foulkes1989",
+      "reference": "W. M. C. Foulkes and R. Haydock, \"Tight-binding models and density-functional theory\", Phys. Rev. B 39, 12520 (1989).",
+      "covers": "The same input-density functional and its stationarity."
+    },
+    {
+      "key": "mermin1965",
+      "reference": "N. D. Mermin, \"Thermal Properties of the Inhomogeneous Electron Gas\", Phys. Rev. 137, A1441 (1965).",
+      "covers": "The finite-temperature (free-energy) functional behind Fermi-Dirac occupations."
+    },
+    {
+      "key": "methfessel1989",
+      "reference": "M. Methfessel and A. T. Paxton, \"High-precision sampling for Brillouin-zone integration in metals\", Phys. Rev. B 40, 3616 (1989).",
+      "covers": "Hermite-polynomial smearing, its occupation function and generalised entropy."
+    },
+    {
+      "key": "kresse1996",
+      "reference": "G. Kresse and J. Furthmueller, \"Efficient iterative schemes for ab initio total-energy calculations using a plane-wave basis set\", Phys. Rev. B 54, 11169 (1996).",
+      "covers": "Block iterative diagonalisation inside a self-consistency cycle, Pulay mixing with Kerker preconditioning and the sigma-to-zero energy estimate under smearing."
+    },
+    {
+      "key": "pulay1980",
+      "reference": "P. Pulay, \"Convergence acceleration of iterative sequences. The case of SCF iteration\", Chem. Phys. Lett. 73, 393 (1980).",
+      "covers": "Residual minimisation over an iteration history."
+    },
+    {
+      "key": "kerker1981",
+      "reference": "G. P. Kerker, \"Efficient iteration scheme for self-consistent pseudopotential calculations\", Phys. Rev. B 23, 3082 (1981).",
+      "covers": "Wavevector-dependent damping of the density residual."
+    },
+    {
+      "key": "white1994",
+      "reference": "J. A. White and D. M. Bird, \"Implementation of gradient-corrected exchange-correlation potentials in Car-Parrinello total-energy calculations\", Phys. Rev. B 50, 4954 (1994).",
+      "covers": "Gradient-corrected potentials on an FFT grid that are the exact derivative of the discretised energy."
+    },
+    {
+      "key": "louie1982",
+      "reference": "S. G. Louie, S. Froyen and M. L. Cohen, \"Nonlinear ionic pseudopotentials in spin-density-functional calculations\", Phys. Rev. B 26, 1738 (1982).",
+      "covers": "The nonlinear core correction: a model core density inside the exchange-correlation functional."
+    },
+    {
+      "key": "monkhorst1976",
+      "reference": "H. J. Monkhorst and J. D. Pack, \"Special points for Brillouin-zone integrations\", Phys. Rev. B 13, 5188 (1976).",
+      "covers": "Regular reciprocal meshes for Brillouin-zone sums."
+    },
+    {
+      "key": "vansetten2018",
+      "reference": "M. J. van Setten, M. Giantomassi, E. Bousquet, M. J. Verstraete, D. R. Hamann, X. Gonze and G.-M. Rignanese, \"The PseudoDojo: Training and grading a 85 element optimized norm-conserving pseudopotential table\", Comput. Phys. Commun. 226, 39 (2018).",
+      "covers": "The bundled pseudopotential table and its kinetic-cutoff hints."
+    },
+    {
+      "key": "marzari1999",
+      "reference": "N. Marzari, D. Vanderbilt, A. De Vita and M. C. Payne, \"Thermal Contraction and Disordering of the Al(110) Surface\", Phys. Rev. Lett. 82, 3296 (1999).",
+      "covers": "Cold smearing: a broadening with vanishing second moment and non-negative occupations."
+    },
+    {
+      "key": "chadi1973",
+      "reference": "D. J. Chadi and M. L. Cohen, \"Special Points in the Brillouin Zone\", Phys. Rev. B 8, 5747 (1973).",
+      "covers": "Brillouin-zone averages from points of the irreducible wedge weighted by the size of their stars, and the symmetrisation of the summed quantity over the point group."
+    },
+    {
+      "key": "sun2015",
+      "reference": "J. Sun, A. Ruzsinszky and J. P. Perdew, \"Strongly Constrained and Appropriately Normed Semilocal Density Functional\", Phys. Rev. Lett. 115, 036402 (2015).",
+      "covers": "The SCAN meta-GGA: the functional of the kinetic-energy density the tests and measurements use."
+    },
+    {
+      "key": "sun2011",
+      "reference": "J. Sun, M. Marsman, G. I. Csonka, A. Ruzsinszky, P. Hao, Y.-S. Kim, G. Kresse and J. P. Perdew, \"Self-consistent meta-generalized gradient approximation within the projector-augmented-wave method\", Phys. Rev. B 84, 035117 (2011).",
+      "covers": "The self-consistent meta-GGA operator in plane waves, the partial core kinetic-energy density of a PAW dataset, the violation of the iso-orbital bound by independently built core fields, and the orbital-rotation test of the potential."
+    },
+    {
+      "key": "neumann1996",
+      "reference": "R. Neumann, R. H. Nobes and N. C. Handy, \"Exchange functionals and potentials\", Mol. Phys. 87, 1 (1996).",
+      "covers": "The orbital-dependent (generalised Kohn-Sham) potential of a functional of the kinetic-energy density."
+    },
+    {
+      "key": "bartok2019rscan",
+      "reference": "A. P. Bartók and J. R. Yates, \"Regularized SCAN functional\", J. Chem. Phys. 150, 161101 (2019).",
+      "covers": "Read as arXiv:1903.01007v2: the statement that PBE pseudopotentials in SCAN calculations are at best an uncontrolled approximation, the sensitivity of SCAN's potential to a Fourier grid, and Table III with the SCAN lattice constant of silicon (5.424 Angstrom, quoted from the supplementary material of the SCAN letter)."
+    },
+    {
+      "key": "bartok2019uspp",
+      "reference": "A. P. Bartók and J. R. Yates, \"Ultrasoft pseudopotentials with kinetic energy density support: Implementing the Tran-Blaha potential\", Phys. Rev. B 99, 235103 (2019).",
+      "covers": "Read as arXiv:1901.11301v2: a nonlinear core correction for the kinetic-energy density needs a pseudised core kinetic-energy density generated with the pseudopotential; the norm-conserving implementation of Yao and Kanai has none."
+    },
+    {
+      "key": "yao2017",
+      "reference": "Y. Yao and Y. Kanai, \"Plane-wave pseudopotential implementation and performance of SCAN meta-GGA exchange-correlation functional for extended systems\", J. Chem. Phys. 146, 224105 (2017).",
+      "covers": "The norm-conserving plane-wave implementation of SCAN. Not read in full (paywalled on 2026-10-14); cited for its existence and for what Bartók and Yates say of it."
+    },
+    {
+      "key": "herbst2021ldos",
+      "reference": "M. F. Herbst and A. Levitt, \"Black-box inhomogeneous preconditioning for self-consistent field iterations in density functional theory\", J. Phys.: Condens. Matter 33, 085503 (2021).",
+      "covers": "The LDOS preconditioner (1 - chi0 v)^-1 with the local, charge-conserving model of chi0 from the Fermi-level local density of states (mixing.preconditioner = Ldos)."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "energy_tolerance",
+      "summary": "Convergence threshold on the change of the direct total energy between cycles.",
+      "default": "1e-8",
+      "units": "Hartree",
+      "allowed_range": "Positive and finite.",
+      "effect": "One of three criteria that must hold in the same cycle.",
+      "code": {
+        "file": "crates/qemicore-pw/src/scf.rs",
+        "literal": "energy_tolerance: 1e-8,"
+      }
+    },
+    {
+      "name": "density_tolerance",
+      "summary": "Convergence threshold on the integrated absolute density residual (and the magnetisation residual when polarised).",
+      "default": "1e-6",
+      "units": "electrons",
+      "allowed_range": "Positive and finite.",
+      "effect": "Bounds how far the output density is from the input density when the run stops.",
+      "code": {
+        "file": "crates/qemicore-pw/src/scf.rs",
+        "literal": "density_tolerance: 1e-6,"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Largest number of self-consistency cycles.",
+      "default": "60",
+      "units": "cycles",
+      "allowed_range": "At least 1.",
+      "effect": "Reaching it returns the state with converged = false, its history and a warning; later stages refuse it.",
+      "code": {
+        "file": "crates/qemicore-pw/src/scf.rs",
+        "literal": "max_iterations: 60,"
+      }
+    },
+    {
+      "name": "extra_bands",
+      "summary": "Bands beyond those needed to hold the electrons.",
+      "default": "4",
+      "units": "bands",
+      "allowed_range": "Zero or more; the total must not exceed the smallest basis.",
+      "effect": "Under smearing the highest band must stay essentially empty; more bands also speed the eigensolver's convergence for the highest occupied one.",
+      "code": {
+        "file": "crates/qemicore-pw/src/scf.rs",
+        "literal": "extra_bands: 4,"
+      }
+    },
+    {
+      "name": "top_band_occupation",
+      "summary": "Largest occupation tolerated in the highest band under smearing.",
+      "default": "1e-4",
+      "units": "electrons per state",
+      "allowed_range": "Fixed.",
+      "effect": "A larger value means the band set truncates the Fermi distribution, and the run is refused with a request for more bands.",
+      "code": {
+        "file": "crates/qemicore-pw/src/scf.rs",
+        "literal": "pub const TOP_BAND_OCCUPATION: f64 = 1e-4;"
+      }
+    },
+    {
+      "name": "mixing_alpha",
+      "summary": "Linear mixing fraction of the preconditioned Pulay step.",
+      "default": "0.7",
+      "units": "dimensionless",
+      "allowed_range": "Greater than 0, at most 1.",
+      "effect": "Scales every Fourier component of the residual added to the optimal input density.",
+      "code": {
+        "file": "crates/qemicore-pw/src/mixing.rs",
+        "literal": "alpha: 0.7,"
+      }
+    },
+    {
+      "name": "kerker_wavevector",
+      "summary": "Kerker damping wavevector q0.",
+      "default": "0.8",
+      "units": "inverse Bohr",
+      "allowed_range": "Zero or more; zero disables the damping.",
+      "effect": "Components with G well below q0 are mixed slowly, which suppresses charge sloshing.",
+      "code": {
+        "file": "crates/qemicore-pw/src/mixing.rs",
+        "literal": "kerker: 0.8,"
+      }
+    },
+    {
+      "name": "mixing_history",
+      "summary": "Number of earlier cycles the Pulay step uses.",
+      "default": "8",
+      "units": "cycles",
+      "allowed_range": "At least 1.",
+      "effect": "A singular Pulay system drops the history to the latest cycle.",
+      "code": {
+        "file": "crates/qemicore-pw/src/mixing.rs",
+        "literal": "history: 8,"
+      }
+    },
+    {
+      "name": "eigensolver_schedule",
+      "summary": "Eigensolver tolerance of a cycle as a fraction of the previous density residual, clamped to [1e-12, 1e-3] and never larger than in the cycle before.",
+      "default": "1e-3",
+      "units": "Hartree per electron of residual",
+      "allowed_range": "Fixed.",
+      "effect": "Early cycles are solved loosely; the cycle that declares convergence must have used the final tolerance or a tighter one. Eigenvector error is amplified into the density by the inverse gap, so a larger fraction stalls small-gap systems on their own noise.",
+      "code": {
+        "file": "crates/qemicore-pw/src/scf.rs",
+        "literal": "(1e-3 * density_residual).clamp(1e-12, 1e-3)"
+      }
+    },
+    {
+      "name": "ewald_bound",
+      "summary": "Largest accepted rigorous bound on the energy the Ewald cutoffs omit.",
+      "default": "1e-9",
+      "units": "Hartree",
+      "allowed_range": "Fixed.",
+      "effect": "A sum whose bound is larger is refused rather than used.",
+      "code": {
+        "file": "crates/qemicore-pw/src/system.rs",
+        "literal": "pub const EWALD_BOUND: f64 = 1e-9;"
+      }
+    },
+    {
+      "name": "mesh_centering",
+      "summary": "Default centring of the regular k mesh.",
+      "default": "Gamma",
+      "units": "not applicable",
+      "allowed_range": "Gamma or Monkhorst-Pack, set on the mesh specification.",
+      "effect": "A shifted even mesh lacks the point symmetry of fcc and hexagonal reciprocal lattices; without density symmetrisation it produces forces the crystal symmetry forbids, so the default is Gamma-centred.",
+      "code": {
+        "file": "crates/qemicore-pw/src/scf.rs",
+        "literal": "centering: Centering::Gamma,"
+      }
+    },
+    {
+      "name": "symmetry",
+      "summary": "What reduces the k mesh and whether the density is symmetrised.",
+      "default": "TimeReversal",
+      "units": "not applicable",
+      "allowed_range": "TimeReversal or SpaceGroup.",
+      "effect": "SpaceGroup shrinks the mesh to its irreducible points under the operations the FFT grid shares and symmetrises density, forces and stress; the default changes nothing about earlier results.",
+      "code": {
+        "file": "crates/qemicore-pw/src/scf.rs",
+        "literal": "symmetry: Symmetry::TimeReversal,"
+      }
+    },
+    {
+      "name": "dipole_correction",
+      "summary": "Whether a slab cell gets the sawtooth dipole correction.",
+      "default": "true",
+      "units": "not applicable",
+      "allowed_range": "true or false; without effect on a bulk cell.",
+      "effect": "Without it a slab's electrostatics is periodic along the open direction and the run carries a warning.",
+      "code": {
+        "file": "crates/qemicore-pw/src/scf.rs",
+        "literal": "dipole_correction: true,"
+      }
+    },
+    {
+      "name": "density_grid_factor",
+      "summary": "Multiple of the density cutoff (four times the wavefunction cutoff) the FFT grid and the density sphere are sized from.",
+      "default": "1.0",
+      "units": "dimensionless",
+      "allowed_range": "1 to 16.",
+      "effect": "One is the grid that holds the density of the plane waves exactly. A larger factor integrates the exchange-correlation energy on a finer grid and keeps more Fourier components of the pseudopotential form factors, at the same basis. Measured (silicon at 18 Ha, lithium hydride at 37 Ha, factors 1 to 3): PBE energies do not move in the eighth decimal; SCAN energies and energy differences per cell move by 3e-6 Hartree (silicon, no core kinetic-energy density), 2e-5 to 3e-5 (lithium hydride) and 1e-4 (silicon with the von Weizsaecker core model), not monotonically.",
+      "code": {
+        "file": "crates/qemicore-pw/src/scf.rs",
+        "literal": "density_grid_factor: 1.0,"
+      }
+    },
+    {
+      "name": "allow_functional_mismatch",
+      "summary": "Accept a functional of the kinetic-energy density on pseudopotentials generated with another functional.",
+      "default": "false",
+      "units": "not applicable",
+      "allowed_range": "true or false.",
+      "effect": "Every bundled pseudopotential was generated with PBE, so no meta-GGA runs without it. With it the run carries a warning and an omitted error term; the size of the approximation is not estimated.",
+      "code": {
+        "file": "crates/qemicore-pw/src/scf.rs",
+        "literal": "allow_functional_mismatch: false,"
+      }
+    },
+    {
+      "name": "core_kinetic",
+      "summary": "What stands for the core kinetic-energy density when a meta-GGA meets a species with a nonlinear core correction.",
+      "default": "None",
+      "units": "not applicable",
+      "allowed_range": "None (refuse), Weizsaecker or ValenceOnly.",
+      "effect": "Weizsaecker adds the von Weizsaecker kinetic-energy density of each atom's model core density; ValenceOnly adds nothing. Measured for silicon at 18 Ha: the two differ by 88 mHartree per cell in the total energy and by 0.018 Angstrom in the lattice constant; the lowest value of SCAN's alpha on the grid is 0.16 and 0.14, so neither leaves the functional's domain there.",
+      "code": {
+        "file": "crates/qemicore-pw/src/scf.rs",
+        "literal": "core_kinetic: None,"
+      }
+    },
+    {
+      "name": "minimum_grid_factor",
+      "summary": "Smallest density_grid_factor at which a functional of the kinetic-energy density is run.",
+      "default": "1.0",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "A smaller factor is refused for a meta-GGA (and for every functional by the grid itself). It is the grid of the density cutoff because no factor up to three brought SCAN within 1e-5 Hartree per cell for lithium hydride or for silicon with the core model, so a larger floor would not deliver what it promised; a run with a functional that states a molecular grid floor carries a warning with the measured sensitivity instead.",
+      "code": {
+        "file": "crates/qemicore-pw/src/kinetic.rs",
+        "literal": "pub const MINIMUM_GRID_FACTOR: f64 = 1.0;"
+      }
+    },
+    {
+      "name": "mixing_preconditioner",
+      "summary": "The step preconditioner: Kerker, or the LDOS preconditioner of Herbst and Levitt.",
+      "default": "Kerker",
+      "units": "choice",
+      "allowed_range": "Kerker or Ldos; Ldos is refused on spin-polarised and noncollinear runs.",
+      "effect": "Ldos solves (1 - chi0 v) x = R by restarted GMRES each step; it is Kerker with the Thomas-Fermi wavevector in a uniform metal and plain mixing where there are no Fermi-level states. Measured (mixing_bench): Al(100) slab with 12 A vacuum 22 -> 13 cycles, Si(100) slab 20 -> 16, but bulk Al 7 -> 10 and a 16-layer Al cell 9 -> 19; kept opt-in, for slabs and vacuum.",
+      "code": {
+        "file": "crates/qemicore-pw/src/mixing.rs",
+        "literal": "preconditioner: Preconditioner::Kerker,"
+      }
+    },
+    {
+      "name": "ldos_gmres",
+      "summary": "Relative tolerance, Krylov dimension and restarts of the LDOS preconditioner's GMRES solve.",
+      "default": "1e-4",
+      "units": "relative residual",
+      "allowed_range": "Fixed: (1e-4, 30, 4).",
+      "effect": "Each LDOS step costs up to 120 FFT pairs; the tolerance only shapes the step, never the converged density.",
+      "code": {
+        "file": "crates/qemicore-pw/src/mixing.rs",
+        "literal": "const GMRES: (f64, usize, usize) = (1e-4, 30, 4);"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: energies in Hartree, lengths in Bohr, wavevectors in inverse Bohr, densities in electrons per cubic Bohr. k points are reciprocal fractional coordinates of the supplied cell. Smearing widths are in Hartree. The cell charge is in elementary charges and is subtracted from the valence electron count.",
+    "signs": "Energies are negative for bound systems. The entropy term -sigma S is negative or zero for Fermi-Dirac and Gaussian smearing. The G = 0 components of the Hartree potential and of the Ewald sum are those of a uniform neutralising background.",
+    "orbital_phase_and_ordering": "Bands ascend in energy at each k point and spin. k points are those of `qemicore_pbc::kpoints` after time-reversal reduction, or the irreducible points of `qemicore_pw::symmetry`, in mesh order. Spin channel 0 is up (majority for a positive moment). Wavefunction phases are whatever the eigensolver returns.",
+    "normalization": "Occupations are per state in [0, 1] (outside it only for Methfessel-Paxton and, above one, cold smearing); an unpolarised band holds two electrons. k weights sum to one. The density integrates to the electron count; the starting guess is scaled to it.",
+    "frozen_core": "Not applicable in the molecular sense: core electrons are not frozen orbitals but are replaced by the norm-conserving pseudopotential, and only the valence electrons its header declares are treated. Where a file carries a nonlinear core correction, its model core density enters the exchange-correlation functional only."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The engine returns energies, not intervals. The cutoff and k-point errors are measured by `qemicore_pw::ladder`; the pseudopotential error is not calibrated here; a charged cell carries no finite-size correction inside the run (the monopole term is in `qemicore_pw::corrections`). Until the job layer types these terms the result carries none.",
+    "estimation": "The difference between the direct and Harris-Foulkes energies and the final density residual are returned with every cycle and measure self-consistency error only. Basis-set and Brillouin-zone errors are not estimated inside a single run."
+  },
+  "validity": {
+    "domain": [
+      "Fully periodic cells and slabs (one nonperiodic direction, neutral) of H to Ar with the bundled PseudoDojo 0.4 PBE scalar-relativistic norm-conserving set; LDA and GGA functionals of the molecular functional layer, and its meta-GGA (SCAN) for fully periodic cells without a Hubbard U, once the caller has accepted the functional mismatch with the pseudopotentials and chosen a core kinetic-energy model where one is needed; insulators with fixed filling and metals with smearing; unpolarised or collinear spin, with a free or fixed moment; Hubbard U on s and p shells. Global hybrids (PBE0, B3LYP) and short-range screened hybrids through `qemicore_pw::exchange`, on fully periodic cells with time-reversal reduction, once the caller has accepted the functional mismatch with the PBE pseudopotentials.",
+      "Net cell charge with a uniform compensating background, for fully periodic cells."
+    ],
+    "limitations": [
+      "Space-group reduction is a setting, off by default, and uses only the operations the FFT grid shares.",
+      "Hybrids only within the domain of `qemicore_pw::exchange` (no long-range exact exchange, slabs, Hubbard U, space-group reduction or Methfessel-Paxton smearing with them, and no band structures, forces or stress of a hybrid state); no spinors here (they run through `qemicore_pw::noncollinear`) and no spin-orbit coupling, which runs there with the bundled fully relativistic set (fully relativistic species given to this cycle enter through the exact j-average of their operator); no Hubbard U on d or f shells, no wires or isolated cells.",
+      "A meta-GGA runs only on pseudopotentials of another functional (none generated with a meta-GGA is bundled) and, for B to F and Al to Ar, with a modelled or absent core kinetic-energy density: both are uncontrolled approximations, acknowledged by the caller and listed as omitted error terms, not estimated. Measured for silicon (18 Ha, 4x4x4): SCAN gives a lattice constant of 5.458 Angstrom with the von Weizsaecker core model and 5.477 with no core kinetic-energy density, against 5.480 for PBE here and 5.424 tabulated for SCAN by Bartók and Yates; that distance is the size of the two approximations for one crystal, not an error bar.",
+      "A meta-GGA is refused for slabs and with a Hubbard U, which have not been validated with it. SCAN converges more slowly with the cutoff than PBE on the bundled files, whose hints are for PBE: for silicon the energy at the normal hint (18 Ha) is 1.9e-4 Hartree per cell above its 48 Ha value without the core model and 3.9e-4 with it, against 4e-5 for PBE.",
+      "The cutoff hints of the pseudopotential source are enforced only as a lower limit; nothing certifies convergence at the hint.",
+      "Exchange-correlation is evaluated on a real-space grid, so the energy is translation-invariant only to grid aliasing (7e-6 Hartree for silicon at 3 Ha, 2e-6 at 4 Ha).",
+      "Using a functional other than the one the pseudopotential was generated with is allowed and flagged in the warnings.",
+      "A warm start saves cycles in proportion to the logarithm of the starting residual: 2 cycles instead of 10 for an unchanged problem, 8 instead of 10 for an atom moved by 0.03 Bohr, none for a change of k mesh alone at the sizes tested.",
+      "With SCAN the cycle converges slowly for an atom or molecule in a box (30 cycles for a hydrogen atom at 10 Bohr against 10 with PBE); no remedy is applied."
+    ],
+    "failure_modes": [
+      "Hybrids outside the domain of `qemicore_pw::exchange` (each refused by name there), non-collinear spin (which `qemicore_pw::noncollinear` serves), a wire or isolated cell, a charged slab, a slab whose density reaches the dipole plane, an element outside H to Ar, a Hubbard shell with l above 1 and a cutoff below the source's low hint (unless explicitly allowed), a meta-GGA whose mismatch with the pseudopotentials has not been accepted, a meta-GGA on a core-corrected species with no core kinetic-energy model chosen, and a meta-GGA for a slab or with a Hubbard U return UNSUPPORTED.",
+      "Inconsistent electron counts, fixed filling of a fractional band count, more bands than plane waves, an over-occupied top band, a Hubbard shell the pseudopotential does not carry, a warm start with another number of spin channels, a density-grid factor outside 1 to 16, a prepared system on another grid than the settings name and malformed controls return INVALID_INPUT.",
+      "Wavefunction workspace beyond the context budget returns MEM_EXCEEDED before any projector is built; cancellation is honoured inside the cycle and the eigensolver.",
+      "Non-convergence is not an error: the state is returned with converged = false and its full history."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per cycle: (bands x k points x spins) x (Davidson applications) x two FFTs, plus O(m^3) subspace work per k point and a handful of FFTs for the potentials.",
+    "formal_memory": "Wavefunctions: k points x spins x bands x N_pw complex, times the Davidson workspace factor; a few dozen real grid arrays.",
+    "measured": [
+      "Unoptimised debug build on an Apple-silicon laptop, 2026-10-13: one native transform takes 5 ms at 12^3 points, 17 ms at 20^3, 41 ms at 24^3 and 92 ms at 30^3, which dominates every figure below.",
+      "Debug: silicon, 2 atoms, PBE, 3 Ha, 4 k points, 15^3 grid converges in 10 cycles in a few seconds; a hydrogen atom in a 9 Bohr box at 8 Ha (25^3 grid, 751 plane waves) in about 10 s.",
+      "Optimised build on the same laptop while it was heavily loaded by other jobs, 2026-10-13: silicon at 18 Ha with a 4x4x4 Gamma-centred mesh (36 k points, 941 plane waves) in 9 cycles and 23 s; fcc aluminium at 20 Ha with an 8x8x8 mesh (260 k points) and first-order Methfessel-Paxton smearing in 7 cycles and 38 s; NaCl at 44 Ha with a 2x2x2 mesh (4279 plane waves, 48^3 grid) in 10 cycles and 33 s; a hydrogen atom in a 14 Bohr box at 36 Ha (80^3 grid, 28353 plane waves) in 12 cycles and 41 s.",
+      "Debug, 2026-10-14, silicon at 2.2 Ha with 2 k points: 299 Hamiltonian applications in 10 cycles cold; started from its own result, 16 in 2 cycles; from the state of an atom displaced by 0.03 Bohr, 231 in 8 cycles against 296 in 10; across a change of cutoff from 2.2 to 3 Ha, 270 in 9 cycles against 320 in 10; under a strain at a fixed reference lattice, 206 in 8 cycles against 294 in 10.",
+      "Optimised build, 2026-10-14, the laptop heavily loaded by other jobs: silicon at 18 Ha with a 4x4x4 Gamma-centred mesh reduced by the space group, PBE in 9 cycles and 4 to 6 s, SCAN in 11 cycles and 25 to 40 s; a Hamiltonian application with the kinetic-potential term is four transform pairs instead of one. Debug: silicon, 2 atoms, SCAN, 2.2 Ha at Gamma (12^3 grid) converges in about 15 cycles."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-pw/tests/scf.rs: a hydrogen pseudo-atom in a box reproduces the total energy and eigenvalue the generator wrote into the pseudopotential file (measured 0.15 mHa from the reference energy in a 14 Bohr box at 36 Ha in an optimised build; asserted to 6 mHa at the debug-sized 9 Bohr, 8 Ha); spin polarisation gives a moment of exactly one and a lower energy, with fixed and with free moment.",
+      "crates/qemicore-pw/tests/scf.rs: the silicon energy falls monotonically with cutoff; direct and Harris-Foulkes energies agree to 1e-8 at convergence; the terms sum to the total; the density integrates to eight electrons; rigid translation and an equivalent choice of primitive vectors change the energy by 7e-6 and 5e-6 Hartree at 3 Ha; a zero-moment polarised run reproduces the unpolarised energy, forces and stress; a charged cell changes the electron count and the alpha-Z term and nothing else.",
+      "crates/qemicore-pw/tests/scf.rs: aluminium with three smearing schemes has fractional occupations, conserves three electrons and orders free energy, sigma-to-zero estimate and internal energy as the entropy dictates; 1-, 2- and 8-thread runs agree bit for bit in energy, density, eigenvalues, forces and stress.",
+      "crates/qemicore-pw/tests/scf.rs: refusals of hybrids on unaccepted mismatched pseudopotentials, meta-GGAs without their acknowledgements, spinors, wires, a slab without vacuum, low cutoffs, PAW, ultrasoft, a spin-orbit flag on scalar-relativistic data and f-projector data, malformed controls, memory, cancellation before and inside the cycle, and non-convergence returned with history.",
+      "crates/qemicore-pw/tests/pseudopotential.rs: local, core and atomic form factors and the alpha term against closed forms; the Poisson solver against the Ewald identity for a Gaussian charge lattice. crates/qemicore-pw/src/occupations.rs and mixing.rs: the stationarity identity dS/dx = x df/dx and the moments of every broadening, cold smearing included (zero second moment, third moment 1/sqrt 2); for a model with a linear density of states the free energy of Gaussian and of cold smearing departs from the exact zero-width energy by the coefficient the moment expansion predicts and each sigma-to-zero estimate is at least twenty times closer; Pulay coefficients solving a linear fixed point exactly.",
+      "crates/qemicore-pw/tests/scf.rs: a run started from an earlier ground state reaches the cold result to 1e-7 Hartree in fewer cycles and fewer Hamiltonian applications, from the same geometry, a displaced atom, a lower cutoff (another grid) and a strained cell at a fixed reference lattice; a start with another number of spin channels is refused.",
+      "crates/qemicore-pw/tests/symmetry.rs, slab.rs and hubbard.rs: the space-group reduction, the slab dipole correction and DFT+U, each against references described in its own card.",
+      "crates/qemicore-pw/src/kinetic/tests.rs: rotating an occupied band into an empty one changes the SCAN energy at the rate the matrix element of the Hamiltonian states, dE/dtheta = 2 w f Re<a|H|i>, to 2e-9 against a fourth-order difference, restricted at two k points and with two spin channels of different filling, with both core models and for real and imaginary admixtures, and not without the tau term; a Fermi sea of plane waves on a 6x6x6 mesh has tau within 2e-2 of the uniform gas value (observed 1.4e-4) and SCAN is the local spin-density approximation there to a relative 1e-8.",
+      "crates/qemicore-pw/tests/metagga.rs: PBE routed through the kinetic channel gives PBE (one evaluation bit for bit, the self-consistent energy to 1e-9); a functional e = e_SVWN + c tau gives E_xc = E_SVWN[rho] + c T to 1e-11, eigenvalues equal to <T + V> + c <T> to 1e-8 and agreeing energy expressions; SCAN on silicon converges with direct and Harris-Foulkes energies equal to 1e-7, every cycle above the converged energy, a Harris-Foulkes error bounded by 0.3 times the squared residual, the same energy from a PBE start, and the integral of tau equal to the kinetic energy.",
+      "crates/qemicore-pw/tests/metagga.rs: with two spin channels and no moment SCAN equals the unpolarised run to 1e-8; SCAN correlation of the spin-polarised hydrogen pseudo-atom vanishes (observed 1e-18 Hartree), the exact one-electron property; the irreducible wedge equals the full mesh to 1e-8 with tau symmetrised; 1-, 2- and 8-thread runs agree bit for bit in energy, density, tau, v_tau, forces and stress; the ladder, a warm start and a doubled density grid work; the extra memory reservation equals the stated count of fields; refusals, omitted terms and cancellation before and inside the cycle.",
+      "crates/qemicore-pw/tests/hybrid.rs: hybrid ground states (PBE0 and a screened test hybrid) with ACE and with the full operator, against the Gaussian-basis fixture and across thread counts, as described in the card of `qemicore_pw::exchange`."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published equation-of-state or Delta set is run. The only external numbers are the generator's own atomic energy and eigenvalue stored in the bundled hydrogen file."
+    },
+    "deviations": [
+      "Measured in tests at debug-sized cutoffs, recorded as observations and not as accuracy claims: silicon at 5 Ha with a 2x2x2 mesh has its energy minimum at 5.48 Angstrom and an indirect gap of 0.63 eV with the conduction minimum at 5/6 of Gamma-X.",
+      "Measured once in an optimised build, outside the test suite, at the pseudopotential source's normal cutoffs: silicon (18 Ha, 4x4x4) has its PBE energy minimum at 5.482 Angstrom with a bulk modulus of 94 GPa, an indirect gap of 0.552 eV with the conduction minimum at 0.85 of Gamma-X, and at 5.43 Angstrom a pressure of 2.6 GPa, consistent with that minimum and modulus; fcc aluminium at 4.038 Angstrom (20 Ha, 8x8x8) is at 0.05 GPa; NaCl at 5.64 Angstrom (44 Ha, 2x2x2) has a gap of 5.03 eV on the mesh. No tolerance is asserted on these and no literature value is imported; they are single measurements, not a benchmark.",
+      "Measured once in an optimised build, outside the test suite, 2026-10-14, silicon at the source's normal cutoff (18 Ha, 4x4x4 Gamma-centred mesh, space-group reduction, density_grid_factor 1), cubic fit to five lattice constants from 9.96 to 10.56 Bohr: PBE 5.480 Angstrom, 89 GPa, indirect gap 0.60 eV; SCAN with the von Weizsaecker core model 5.458 Angstrom, 94 GPa, 0.71 eV; SCAN with no core kinetic-energy density 5.477 Angstrom, 94 GPa, 0.73 eV (gaps along Gamma-X at the fitted constant, conduction minimum at 0.85 of the way). Read from a table, not computed here: 5.424 Angstrom for SCAN and 5.422 for experiment corrected for zero-point expansion (Bartók and Yates 2019, Table III, the SCAN value quoted from the supplementary material of Sun, Ruzsinszky and Perdew 2015), obtained with potentials consistent with SCAN. With the bundled PBE pseudopotentials SCAN recovers about half of that contraction from PBE with the first core model and a tenth with the second. No published SCAN bulk modulus or gap was read, so none is compared.",
+      "Measured once, same build: sensitivity of the energy per cell to density_grid_factor and to the cutoff for silicon and lithium hydride; the tables are in the module documentation of qemicore_pw::kinetic.",
+      "Measured once, same build, 2026-10-14: H2 at 1.40 Bohr and the spin-polarised H atom in a cubic box at Gamma, against the molecular code of this repository (cc-pVQZ on a (400, 41) grid: binding energy 0.166826 Hartree with PBE and 0.171569 with SCAN, a difference of 4.74 mHartree; 4.58 in cc-pVTZ). Plane waves at 12 Bohr and 36 Ha give 0.166419 with PBE, 0.41 mHartree below the Gaussian value; the SCAN run at that size was stopped unfinished after 70 minutes on the loaded machine. The SCAN minus PBE difference of the binding energy is 5.70 mHartree at 9 Bohr and 14 Ha and 5.53 at 10 Bohr and 24 Ha: within 1 mHartree of the Gaussian value at sizes that are not converged, with hydrogen's PBE pseudopotential under SCAN. The SCAN hydrogen atom took 30 cycles at 10 Bohr where PBE took 10: self-consistency is slow where the density is a single orbital's tail in vacuum."
+    ]
+  },
+  "reference_deviations": [
+    "Quantum ESPRESSO, ABINIT and VASP reduce the mesh by the crystal's space group and symmetrise the density by default; here that is a setting and the default is time reversal only, so by default meshes are larger and a symmetry-breaking mesh shows up as symmetry-breaking forces.",
+    "Those codes default to shifted Monkhorst-Pack meshes in several settings; the default here is Gamma-centred.",
+    "A cutoff below the pseudopotential source's low hint is refused by default rather than accepted silently.",
+    "The PAW implementation of Sun et al. (2011) and the ultrasoft one of Bartók and Yates (2019) read a pseudised core kinetic-energy density from the dataset. The bundled norm-conserving files carry a core density only, so here a core-corrected species is refused with a meta-GGA unless the caller chooses a stand-in, and neither stand-in is a published scheme.",
+    "Running a meta-GGA on pseudopotentials generated with a GGA is accepted silently by the plane-wave codes; here it needs an explicit setting and is reported as an omitted error term."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "By default the mesh is reduced by time reversal alone: no spatial operation is passed to the mesh builder.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "function": "mesh",
+          "literal": "kpoints::build(ctx, crystal, settings.kmesh, &[], true, Length::bohr(1e-6))?"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "With the space-group setting the mesh and the operations come from the symmetry module, sized for the run's own FFT grid.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "function": "mesh",
+          "literal": "symmetry::run(ctx, crystal, system.grid.dims(), settings.kmesh)?"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Functionals whose exact exchange this engine cannot apply are refused before any work is done.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "function": "begin",
+          "literal": "exchange::check(functional)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Occupations come from the shared occupation module for every group of channels that shares a Fermi level.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "function": "solve_inner",
+          "literal": "occupations::occupy(settings.occupations, &levels, &weights, *count)?"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The next trial density comes from the Pulay-Kerker mixer acting on total density and magnetisation, with the Hubbard occupations carried along.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "function": "solve_inner",
+          "literal": "mixer.next_with("
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A smeared top band occupied beyond the limit stops the run.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "function": "solve_inner",
+          "literal": "x.abs() > TOP_BAND_OCCUPATION"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A charged slab is refused when the settings are checked.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "function": "check_settings",
+          "literal": "\"a charged slab\","
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A warm start builds its first trial density from the previous state.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "function": "solve_inner",
+          "literal": "carried_density(ctx, &system, previous, spins, plan.electrons)?"
+        }
+      ]
+    },
+    {
+      "field": "parameters.mesh_centering",
+      "statement": "The default mesh is Gamma-centred.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "literal": "centering: Centering::Gamma,"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A meta-GGA on pseudopotentials of another functional is refused unless the caller accepts the mismatch.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "function": "check_kinetic",
+          "literal": "if !settings.allow_functional_mismatch {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A meta-GGA on a core-corrected species is refused when no core kinetic-energy model is chosen.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "function": "check_kinetic",
+          "literal": "match settings.core_kinetic {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The kinetic-energy densities are mixed with the density as further components of the same step.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "function": "solve_inner",
+          "literal": "packed_in.extend(pack(tau_in));"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The Harris-Foulkes energy removes the integral of v_tau of the inputs over the input tau.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "function": "solve_inner",
+          "literal": "harris_foulkes - fields_in.kinetic_integral"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The Hamiltonian of every cycle applies v_tau of the trial fields beside the local potential.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "function": "solve_inner",
+          "literal": "hamiltonian::apply("
+        }
+      ]
+    }
+  ]
+}

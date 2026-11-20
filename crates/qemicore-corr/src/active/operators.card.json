@@ -1,0 +1,86 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Shared-operator active Hamiltonian projection",
+    "aliases": ["finite-basis active Hamiltonian"],
+    "module_path": "qemicore_corr::active::operators",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Validate a real metric-orthonormal orbital frame and disjoint core/active indices. Fold the doubly occupied core through the shared restricted G contraction. Probe shared J with symmetric active orbital-pair densities and project each resulting covariant matrix into active orbitals. Materialize only the active four-index tensor, check its real chemists' symmetries, and retain electronic core and supplied constant energies separately.",
+    "equations": [
+      {"latex": "P_c=2C_c C_c^T,\\quad h'=C_a^T[h+G(P_c)]C_a", "cites": "szabo1996"},
+      {"latex": "E_c=\\tfrac12\\operatorname{Tr}[P_c(2h+G(P_c))]", "cites": "szabo1996"},
+      {"latex": "D_{rs}=\\tfrac12(C_r C_s^T+C_s C_r^T),\\quad (pq|rs)=[C_a^T J(D_{rs})C_a]_{pq}", "cites": "szabo1996"}
+    ],
+    "equation_source": "The existing real Hartree-Fock contraction convention and frozen-core normal ordering, written as orbital-pair probes of a linear two-electron map. The last identity follows directly from real within-pair integral symmetry; it is not a fitted approximation or a new physical interaction."
+  },
+  "citations": [{
+    "key": "szabo1996",
+    "reference": "A. Szabo and N. S. Ostlund, \"Modern Quantum Chemistry: Introduction to Advanced Electronic Structure Theory\" (Dover, 1996).",
+    "covers": "The energy expression used here, and the H2/STO-3G worked example that is the golden value in tests/tests/golden.rs."
+  }],
+  "parameters": [{
+    "name": "provider_workspace_bytes",
+    "summary": "Extra transient provider workspace beyond the conservative projection matrix allowance; derived u64 default zero is pinned by a unit test.",
+    "default": "0",
+    "units": "bytes",
+    "allowed_range": "nonnegative u64 subject to checked size and parent memory budget",
+    "effect": "Enlarges only the provider's fixed region, separately from solver buffers, without changing arithmetic or consulting free memory. Input/provider-owned data remain additional.",
+    "code": {"file": "crates/qemicore-corr/src/active/operators.rs", "literal": "assert_eq!(Settings::default().provider_workspace_bytes, 0);"}
+  }],
+  "conventions": {
+    "units": "Atomic-unit covariant matrices and typed Energy for the supplied density-independent constant. Add active electronic energy, electronic core_energy and energy_constant exactly once.",
+    "signs": "Shared real TwoElectron J/K/G convention. The core density is spin-summed and G=J-K/2. Active two_body is chemists' (pq|rs), flat at ((p*m+q)*m+r)*m+s.",
+    "orbital_phase_and_ordering": "Supplied orbital phases and order are retained; no localization, canonicalization or SCF solve is performed. Core/active indices must be strictly ascending and disjoint. Integral symmetries are checked, not repaired by averaging.",
+    "normalization": "C^T S C agrees with identity to 1e-8. Input symmetry and overlap negative-eigenvalue tolerance are 1e-12 times max(1,max_abs(matrix)); provider/projected symmetry and tensor reciprocity use 1e-10 times the corresponding scale. Rectangular retained frames are accepted.",
+    "frozen_core": "Caller-selected doubly occupied core only; discarded virtuals are omitted. Active electron count may be odd, from zero through twice the active dimension. An empty active space returns only the folded core and constant. No molecular occupation or physical suitability is inferred."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "This algebraic projection does not estimate a numerical or physical error term. All unestimated provider/model/active-space/roundoff contributions remain explicit omissions.",
+    "estimation": "No numerical error bound is invented. Provider approximation/screening, finite-basis/model, frozen-core/active-space and projection floating-point errors are explicitly omitted, so the budget has no numerical total. Symmetry/orthonormality gates are consistency checks, not physical accuracy certificates."
+  },
+  "validity": {
+    "domain": ["Real spin-independent finite-basis Hamiltonians satisfying the shared linear Coulomb/exchange contract, with metric-orthonormal orbitals and a doubly occupied frozen core."],
+    "limitations": [
+      "No input-basis ERI tensor or factorization is required, but the active m^4 tensor is explicitly materialized. This is not a factor-preserving or matrix-free output.",
+      "Complex/spin-dependent interactions, spin-polarized frozen cores, periodic Coulomb/pseudopotential providers and general production job/cache/export dispatch are not implemented here.",
+      "Provider/basis/Hamiltonian identity and physical symmetry/linearity remain caller assertions. Consistency checks do not establish a ground-state reference, transferability or controlled active-space error.",
+      "Existing dense/factorized molecular paths remain unchanged; agreement with a different contraction algorithm is within tolerance, not a cross-algorithm bitwise guarantee. Returned arrays follow admission-only ownership."
+    ],
+    "failure_modes": ["INVALID_INPUT for incompatible/nonfinite matrices, invalid frames/spaces, indefinite overlap or provider symmetry defects; MEM_EXCEEDED for exhausted parent/nested budgets; CANCELLED and provider errors propagate without a partial result."]
+  },
+  "scaling": {
+    "formal_time": "One optional core G call, m(m+1)/2 J calls, O(m^2*(n^2*m+n*m^2)) projection algebra and O(m^4) output/symmetry checks, plus O(n^3) metric validation.",
+    "formal_memory": "Separately round up solver bytes 32*n^2*8 + m^4*8 + 4096 and provider bytes 8*n^2*8 + 4096 + provider_workspace_bytes to MiB classes. Reserve their sum once in the parent; distinct child budgets prevent provider callbacks from spending solver-buffer capacity. Input/provider-owned data and caller-retained outputs are additional.",
+    "measured": {"not_yet": "No speedup or scalable periodic-engine performance claim is made; provider contraction costs remain implementation-specific."}
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/representation_hamiltonians.rs compares native dense/direct/fitted providers against independent AO-array transformation, including frozen core, active FCI energy, coefficient one-norm and 1/2/8-thread bits.",
+      "Non-Gaussian separable interactions check rotated/scaled metric covariance and analytic constant-interaction energies through standalone SCF, projection and existing quantum/resource consumers.",
+      "Projected/empty spaces, odd active counts, malformed frames/matrices/spaces/providers, reciprocal-symmetry failures, exact/short budgets, overflow and nested cancellation are covered."
+    ],
+    "benchmark_sets": {"not_yet": "Native molecular comparisons and exact algebraic models are numerical checks, not external-engine or physical periodic benchmarks."},
+    "deviations": {"not_yet": "Predeclared comparison tolerance is 1e-9 absolute; same-path thread comparisons require exact bits."}
+  },
+  "reference_deviations": ["No external chemistry runtime, new dependency, downloaded data or automation script is used. Fitted providers are compared to their own reconstructed interaction, not to unfitted physical integrals."],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Core folding and active pair probes use shared contractions without inspecting native interaction storage.",
+      "evidence": [
+        {"kind": "within", "file": "crates/qemicore-corr/src/active/operators.rs", "function": "fold_core", "literal": "h.interaction.build_g(provider, &p)?"},
+        {"kind": "within", "file": "crates/qemicore-corr/src/active/operators.rs", "function": "transform", "literal": "h.interaction.build_j(provider, &density)?"}
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "Missing approximation terms remain explicit instead of reporting a zero error interval.",
+      "evidence": [{"kind": "within", "file": "crates/qemicore-corr/src/active/operators.rs", "function": "run", "literal": "budget.omitted.extend("}]
+    }
+  ]
+}

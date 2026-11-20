@@ -1,0 +1,329 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Density-based (SCCS) continuum solvation for Gaussian-basis molecules, shared with the plane-wave engine, on a free-space grid",
+    "aliases": [
+      "SCCS",
+      "density-based PCM",
+      "self-consistent continuum solvation",
+      "generalised Poisson equation with free-space boundaries",
+      "one continuum for both engines"
+    ],
+    "module_path": "qemicore_solv::sccs::molecular",
+    "entry_points": [
+      "Continuum",
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The SCF drivers gain one Fock contribution, G_solv[rho] = E_el[rho] + gamma S[rho] + beta V[rho], with eps(rho) the SCCS switch of qemicore_solv::sccs::dielectric (the same function, re-exported, that qemicore_pw::solvation evaluates on its pseudo-density) applied to the all-electron density. The density and its gradient are evaluated pointwise from the basis on a uniform box around the nuclei (spacing 0.25 Bohr, margin 7 Bohr); the box must reach bulk solvent on its faces, which is checked. The vacuum potential phi_0 and its gradient are computed exactly (nuclei and electrons, batched potential integrals) at the points where eps varies or the electron tail reaches the solvent; nothing with a nuclear cusp is put on the grid. The reaction potential solves -div(eps grad psi) = b, b = eps'(rho) grad rho . grad phi_0 + 4 pi (eps - 1) rho s(rho) (s drops the tail below 1e-7 electrons/Bohr^3 smoothly), in free space: the unknown is carried as a localised source t with psi = (G t)/sqrt(eps), G the free-space Coulomb operator applied by FFT on a doubled grid with a Martyna-Tuckerman kernel (erfc part analytic in reciprocal space, erf part sampled at the minimum image and transformed numerically), so no potential is ever differentiated across the box boundary and a charged solute carries no Madelung term. With the identity div(eps grad (u/w)) = w Lap u - u Lap w (w = sqrt(eps), u = G t, -Lap u = 4 pi t) the operator is applied as 4 pi w t + u Lap w with Lap w the spectral Laplacian of w, and preconditioned conjugate gradients with w^-1 (G/4 pi) w^-1 cost one doubled-grid convolution per iteration (Fisicaro et al. 2016). The energy is evaluated as (1/8 pi)[<b, phi_0> + <psi, b + r>], using c = -<b, phi_0> for the integral of (eps - 1)|grad phi_0|^2 that reaches beyond the box. The Fock matrix is the exact derivative of that grid energy (envelope theorem at the converged psi): scalar and vector potentials on the grid contracted with basis-function products and their gradients, potential integrals at the support points for the dependence on phi_0, and field integrals as central differences of potential integrals at two displaced sites for the dependence on grad phi_0. The quantum surface and volume are those of the plane-wave module. Unit permittivity with no surface or volume term returns no Fock term, so the gas phase is reproduced to the bit.",
+    "equations": [
+      {
+        "latex": "G_{solv}[\\rho]=E^{el}[\\rho]+\\gamma S[\\rho]+\\beta V[\\rho],\\qquad \\epsilon(\\rho)=\\exp\\Big(\\frac{\\ln\\epsilon_0}{2\\pi}[\\theta-\\sin\\theta]\\Big),\\ \\theta=2\\pi\\frac{\\ln\\rho_{max}-\\ln\\rho}{\\ln\\rho_{max}-\\ln\\rho_{min}}",
+        "cites": "andreussi2012"
+      },
+      {
+        "latex": "\\nabla\\cdot\\epsilon\\nabla\\Big(\\frac{u}{\\sqrt\\epsilon}\\Big)=\\sqrt\\epsilon\\,\\nabla^2u-u\\,\\nabla^2\\sqrt\\epsilon,\\qquad P^{-1}=\\epsilon^{-1/2}(-\\nabla^2)^{-1}\\epsilon^{-1/2}",
+        "cites": "fisicaro2016"
+      },
+      {
+        "latex": "\\frac1{|\\mathbf r|}=\\frac{\\mathrm{erfc}(\\alpha r)}{r}+\\frac{\\mathrm{erf}(\\alpha r)}{r},\\quad \\widehat{\\frac{\\mathrm{erfc}(\\alpha r)}{r}}(G)=\\frac{4\\pi}{G^2}\\big(1-e^{-G^2/4\\alpha^2}\\big),\\ \\alpha L\\ge 6,\\ \\text{cell }2L",
+        "cites": "martyna1999"
+      },
+      {
+        "latex": "E^{el}(\\psi)=\\frac1{8\\pi}\\big[\\langle b,\\phi_0\\rangle+\\langle\\psi,b+r\\rangle\\big],\\quad b=\\nabla\\cdot((\\epsilon-1)\\nabla\\phi_0),\\quad \\int(\\epsilon-1)|\\nabla\\phi_0|^2=-\\langle b,\\phi_0\\rangle",
+        "cites": "qemicore_sccs_molecular_derivation"
+      }
+    ],
+    "equation_source": "The switch, the generalised Poisson energy, the quantum surface and volume and the fitg03+beta parameters are those of Andreussi, Dabo and Marzari (2012), read on arXiv (1112.5332) for qemicore_pw::solvation and reused unchanged. The square-root change of variables, the operator applied as a multiplication and the preconditioner are those of Fisicaro, Genovese, Andreussi, Marzari and Goedecker (2016), read on arXiv (1509.00680). The free-space kernel on a doubled cell with the long-range part computed numerically by FFT is the Martyna-Tuckerman construction, read as its bibliographic record and abstract and as described by Andreussi and Marzari (2014, arXiv:1410.7948: a cell twice the system, the long-range correction computed numerically by FFT); the erf/erfc split written here is this module's. The source representation of the reaction potential, the c = -<b, phi_0> identity, the exact grid derivative used as the Fock matrix and its field integrals by displaced sites were derived in this module."
+  },
+  "citations": [
+    {
+      "key": "andreussi2012",
+      "reference": "O. Andreussi, I. Dabo and N. Marzari, \"Revised self-consistent continuum solvation in electronic-structure calculations\", J. Chem. Phys. 136, 064102 (2012); arXiv:1112.5332.",
+      "covers": "The density-dependent dielectric switch, the generalised Poisson equation and its energy, the Kohn-Sham potential terms, the Gaussian ionic charges, the quantum surface and volume, and the fitg03+beta water parameters with its computed water-in-water value of -6.29 kcal/mol."
+    },
+    {
+      "key": "fisicaro2016",
+      "reference": "G. Fisicaro, L. Genovese, O. Andreussi, N. Marzari and S. Goedecker, \"A generalized Poisson and Poisson-Boltzmann solver for electrostatic environments\", J. Chem. Phys. 144, 014103 (2016); arXiv:1509.00680.",
+      "covers": "Preconditioned conjugate gradients for the generalised Poisson equation with the sqrt(eps) change of variables, the operator applied as a multiplication by sqrt(eps) Lap sqrt(eps) without finite differences, the preconditioner sqrt(eps)^-1 Lap^-1 sqrt(eps)^-1 through an ordinary Poisson solver, and boundary conditions entering only through that solver (free, surface, periodic)."
+    },
+    {
+      "key": "martyna1999",
+      "reference": "G. J. Martyna and M. E. Tuckerman, \"A reciprocal space based method for treating long range interactions in ab initio and force-field-based calculations in clusters\", J. Chem. Phys. 110, 2810 (1999).",
+      "covers": "A reciprocal-space screening formalism that removes periodic-image interactions for clusters in plane-wave and Ewald calculations. Read as its bibliographic record and abstract, with the construction (a cell twice the system, the long-range correction computed numerically by FFT) as described in O. Andreussi and N. Marzari, arXiv:1410.7948 (2014)."
+    },
+    {
+      "key": "qemicore_sccs_molecular_derivation",
+      "reference": "Qemicore native derivation, module documentation of crates/qemicore-solv/src/sccs/free_space.rs and crates/qemicore-solv/src/sccs/molecular.rs, 2026-11-10.",
+      "covers": "The localised source representation of the free-space reaction potential, the energy expression that needs the vacuum potential only where the source is nonzero, its error estimate, and the exact grid derivative of the energy used as the Fock matrix."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "permittivity",
+      "summary": "Bulk static permittivity eps_0 of the water set, the plane-wave engine's value.",
+      "default": "78.3",
+      "units": "dimensionless",
+      "allowed_range": "Finite and at least 1; 1 switches the electrostatics off exactly.",
+      "effect": "Sets the strength of the reaction field.",
+      "code": {
+        "file": "crates/qemicore-solv/src/sccs/molecular.rs",
+        "literal": "permittivity: 78.3,"
+      }
+    },
+    {
+      "name": "rho_min",
+      "summary": "Electron density at and below which the medium is bulk solvent (fitg03+beta).",
+      "default": "1e-4",
+      "units": "electrons per cubic Bohr",
+      "allowed_range": "Positive and below rho_max.",
+      "effect": "Moves the outer edge of the dielectric transition; with rho_max it sets the cavity.",
+      "code": {
+        "file": "crates/qemicore-solv/src/sccs/molecular.rs",
+        "literal": "rho_min: 1e-4,"
+      }
+    },
+    {
+      "name": "rho_max",
+      "summary": "Electron density at and above which the medium is vacuum (fitg03+beta).",
+      "default": "5e-3",
+      "units": "electrons per cubic Bohr",
+      "allowed_range": "Finite and above rho_min.",
+      "effect": "Moves the inner edge of the transition; a larger value deepens the electrostatic stabilisation.",
+      "code": {
+        "file": "crates/qemicore-solv/src/sccs/molecular.rs",
+        "literal": "rho_max: 5e-3,"
+      }
+    },
+    {
+      "name": "surface_tension",
+      "summary": "alpha + gamma of fitg03+beta, multiplying the quantum surface, in dyn/cm converted to Hartree per square Bohr.",
+      "default": "50.0",
+      "units": "dyn/cm (stored as Hartree per square Bohr)",
+      "allowed_range": "Finite; zero switches the surface term off.",
+      "effect": "Adds gamma S; strongly coupled to the thresholds in a fit.",
+      "code": {
+        "file": "crates/qemicore-solv/src/sccs/molecular.rs",
+        "literal": "surface_tension: 50.0 * HARTREE_PER_BOHR2_PER_DYN_CM,"
+      }
+    },
+    {
+      "name": "pressure",
+      "summary": "beta of fitg03+beta, multiplying the quantum volume, in GPa converted to Hartree per cubic Bohr.",
+      "default": "-0.35",
+      "units": "GPa (stored as Hartree per cubic Bohr)",
+      "allowed_range": "Finite; zero switches the volume term off.",
+      "effect": "Adds beta V, negative for water.",
+      "code": {
+        "file": "crates/qemicore-solv/src/sccs/molecular.rs",
+        "literal": "pressure: -0.35 * HARTREE_PER_BOHR3_PER_GPA,"
+      }
+    },
+    {
+      "name": "surface_delta",
+      "summary": "Finite-difference width of the quantum surface.",
+      "default": "1e-4",
+      "units": "electrons per cubic Bohr",
+      "allowed_range": "Positive and of the order of rho_min or smaller.",
+      "effect": "Smooths the surface integrand over a density shell of this width, as in the plane-wave module.",
+      "code": {
+        "file": "crates/qemicore-solv/src/sccs/molecular.rs",
+        "literal": "pub const DEFAULT_SURFACE_DELTA: f64 = 1e-4;"
+      }
+    },
+    {
+      "name": "spacing",
+      "summary": "Spacing of the uniform box.",
+      "default": "0.25",
+      "units": "Bohr",
+      "allowed_range": "Positive; the egg-box error of the switching layer is below 0.05 kcal/mol for water at 0.3 Bohr and finer, and 0.5 kcal/mol at 0.35.",
+      "effect": "Resolves the thin switching layer near rho_min; cost grows as the inverse cube (the doubled-grid FFT as its log too).",
+      "code": {
+        "file": "crates/qemicore-solv/src/sccs/molecular.rs",
+        "literal": "pub const DEFAULT_SPACING: f64 = 0.25;"
+      }
+    },
+    {
+      "name": "margin",
+      "summary": "Distance between the outermost nucleus and the faces of the box.",
+      "default": "7.0",
+      "units": "Bohr",
+      "allowed_range": "Large enough that the density on the faces is below rho_min (refused otherwise); every report carries the face density.",
+      "effect": "A larger box costs more and changes nothing once the faces are bulk solvent and the tail switch has cut the density.",
+      "code": {
+        "file": "crates/qemicore-solv/src/sccs/molecular.rs",
+        "literal": "pub const DEFAULT_MARGIN: f64 = 7.0;"
+      }
+    },
+    {
+      "name": "tolerance",
+      "summary": "Estimate of the electrostatic energy the conjugate-gradient iterate may miss.",
+      "default": "1e-13",
+      "units": "Hartree",
+      "allowed_range": "Positive.",
+      "effect": "The solve's residual enters the Fock matrix to first order: at 1e-10 Hartree the SCF of water stalled near a DIIS residual of 3e-6.",
+      "code": {
+        "file": "crates/qemicore-solv/src/sccs/molecular.rs",
+        "literal": "pub const DEFAULT_TOLERANCE: f64 = 1e-13;"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Largest number of conjugate-gradient iterations of one solve.",
+      "default": "300",
+      "units": "iterations",
+      "allowed_range": "At least 1.",
+      "effect": "A solve that does not reach its target returns NUMERIC; cold solves of water take 20 to 30 iterations, warm-started ones 5 to 25.",
+      "code": {
+        "file": "crates/qemicore-solv/src/sccs/molecular.rs",
+        "literal": "pub const DEFAULT_MAX_ITERATIONS: u32 = 300;"
+      }
+    },
+    {
+      "name": "cycle_reduction",
+      "summary": "Inside the SCF a warm-started solve also stops once its estimate has fallen by this factor.",
+      "default": "1e-4",
+      "units": "dimensionless",
+      "allowed_range": "Zero (always solve to the tolerance) or positive below one.",
+      "effect": "Early SCF cycles solve loosely; the last, whose warm start is close, reach the tolerance.",
+      "code": {
+        "file": "crates/qemicore-solv/src/sccs/molecular.rs",
+        "literal": "pub const CYCLE_REDUCTION: f64 = 1e-4;"
+      }
+    },
+    {
+      "name": "tail_density",
+      "summary": "Electron density below which the tail's polarisation of the bulk solvent is switched off (smoothly, over a decade).",
+      "default": "1e-7",
+      "units": "electrons per cubic Bohr",
+      "allowed_range": "Fixed.",
+      "effect": "Limits the points where the vacuum potential is needed; the electron charge so treated as inside the cavity is of order 1e-4 for water. A hard cutoff made the energy discontinuous as grid points crossed it, and the solvated SCF settled into a two-cycle.",
+      "code": {
+        "file": "crates/qemicore-solv/src/sccs/molecular.rs",
+        "literal": "pub const TAIL_DENSITY: f64 = 1e-7;"
+      }
+    },
+    {
+      "name": "field_step",
+      "summary": "Displacement of the two sites whose potential integrals give the field integrals of the Fock matrix by a central difference.",
+      "default": "1e-3",
+      "units": "Bohr",
+      "allowed_range": "Fixed.",
+      "effect": "Truncation error of relative order 1e-7 at sites a Bohr or more from any nucleus; the Fock matrix matches finite differences of the energy to 1e-6 relative.",
+      "code": {
+        "file": "crates/qemicore-solv/src/sccs/molecular.rs",
+        "literal": "pub const FIELD_STEP: f64 = 1e-3;"
+      }
+    },
+    {
+      "name": "split_range",
+      "summary": "alpha L of the erf/erfc split of the free-space kernel for the shortest box side L.",
+      "default": "6.0",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "The short-range part's periodic images in the doubled cell are below erfc(6), about 2e-17; the long-range part is resolved while every axis has at least 16 points.",
+      "code": {
+        "file": "crates/qemicore-solv/src/sccs/free_space.rs",
+        "literal": "pub const SPLIT_RANGE: f64 = 6.0;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: energies in Hartree, densities in electrons per cubic Bohr, surface in square Bohr, volume in cubic Bohr, surface tension in Hartree per square Bohr and pressure in Hartree per cubic Bohr (Parameters::water converts from dyn/cm and GPa).",
+    "signs": "The solute charge is positive for nuclei and negative for electrons; phi is the electrostatic potential and the electron's potential energy is -phi. A negative electrostatic term stabilises the solute. The solvation free energy is the difference of the solvated and gas-phase SCF energies.",
+    "orbital_phase_and_ordering": "Fock matrices in the basis set's AO order; grid fields with the third axis contiguous.",
+    "normalization": "The reaction potential is fully determined (free space): it decays as the polarisation charge over r, reported as polarisation_charge.",
+    "frozen_core": "Not applicable: all electrons are in the density the switch reads (the plane-wave engine reads a valence pseudo-density; the two agree beyond the core region, which is where the switch acts)."
+  },
+  "error_term": {
+    "budget_terms": [
+      "continuum_poisson_truncation",
+      "continuum_model_form"
+    ],
+    "estimation": "continuum_poisson_truncation: every report carries poisson_error, (1/32 pi^2)<r, G r> of the final residual, a bound on the missed energy in the continuum limit and an estimate on the grid. The grid discretisation error is measured, not attached: on a Gaussian ion in a spherical density cavity the energy is within 9e-3, 3e-4, 1e-3 and 3e-6 relative of Gauss's law at 0.4, 0.32, 0.25 and 0.2 Bohr. continuum_model_form is not estimated here; the parameter part of it is what qemicore_uq::posterior returns from the joint fit (crates/qemicore-uq/examples/sccs_joint_fit.rs)."
+  },
+  "validity": {
+    "domain": [
+      "Molecules of any charge in free space with the restricted or unrestricted SCF drivers (the same matrix serves both spins), Hartree-Fock or any Kohn-Sham functional added through qemicore_solv::sum::Sum; any basis set the engine supports."
+    ],
+    "limitations": [
+      "Local, linear, isotropic dielectric of the electron density: no field-aware or charge-asymmetric cavity; anions are the weakest case of a density-only cavity, as in the plane-wave module.",
+      "The grid must resolve the switching layer: 0.3 Bohr or finer for 0.05 kcal/mol (water at 0.35 Bohr is 0.5 kcal/mol off). The solvated SCF converges in 12 to 17 DIIS iterations to a residual of 1e-6 (the energy is variational, so that is ample), and slowly beyond.",
+      "Ions need much finer grids than neutrals: the field in the thin switching layer is strong, and Li+ (6-31G) is 45, 11, 0.3 and 0.16 percent off Gauss's law at 0.3, 0.2, 0.15 and 0.1 Bohr (1.8 percent at 0.15 in another box placement), F- 22, 2.8 and 0.7 percent at 0.3, 0.2 and 0.15. The default 0.25 Bohr is for neutral solutes.",
+      "The doubled-grid FFT is limited to 2^24 points, so the box has at most 128 points along a side for a cube: 32 Bohr at the default spacing.",
+      "The cost is dominated by the potential integrals at tens of thousands of support points and by the doubled-grid FFTs: minutes per SCF for small molecules, limiting the fit to small molecules.",
+      "No nuclear gradient yet (the Fock matrix is complete, but the position derivative of the grid, the sites and the switch is not implemented); no electrolyte."
+    ],
+    "failure_modes": [
+      "A box whose faces are not bulk solvent returns INVALID_INPUT naming the margin; a solve that does not reach its target returns NUMERIC; parameters outside their domain return INVALID_INPUT."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per SCF evaluation O(N_grid n_local^2) for the density and the grid Fock terms, O(N_sites n_shell^2) for the potential and field integrals, and O(N_iter N_2 log N_2) for the solve on the doubled grid (N_2 = 8 N_grid).",
+    "formal_memory": "About fifteen real box arrays, the doubled-grid kernel and its three gradient kernels (four doubled-grid arrays).",
+    "measured": [
+      "Optimised build, 2026-11-10, 14-core laptop shared with other jobs: water RHF/6-31G* in water, 64,800 grid points at 0.4 Bohr, 10 s; 276,480 at 0.25 Bohr, 49 s; 518,400 at 0.2 Bohr, 79 s for the whole solvated SCF (12 to 16 iterations); PBE/aug-cc-pVTZ at 0.25 Bohr, 592 s.",
+      "Debug build: the three default tests of crates/qemicore-solv/tests/sccs.rs (water and H2 in STO-3G at 0.5 Bohr) take about 50 s."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-solv/src/sccs/free_space.rs: the doubled-grid convolution of a Gaussian charge is its free-space potential (and gradient) everywhere in the box to 1e-7; an ion in a spherical density cavity matches Gauss's law to 1e-3 at 0.32 Bohr (2.7e-4 measured), its polarisation charge is -(1 - 1/eps_0) to 1e-3 and a warm start from the solution needs at most one iteration; a uniform dielectric scales the self-energy by 1/eps_0 - 1 within two iterations; a vacuum medium returns zero energy exactly with no iteration; a dielectric that reaches the faces is refused.",
+      "crates/qemicore-solv/src/sccs/orbitals.rs: basis values equal qemicore_ints::magnetic::values_at to 1e-12 for 6-31G* and cc-pVDZ, and gradients match finite differences.",
+      "crates/qemicore-solv/tests/sccs.rs: unit permittivity without cavity terms reproduces the gas-phase SCF of water bit for bit; the Fock term equals a central difference of the grid energy along a density perturbation to 1e-5 relative (6e-7 measured) for the full water model; H2 converges in water with a small electrostatic stabilisation and a face density below 1e-6.",
+      "crates/qemicore-solv/tests/sccs.rs (ignored, optimised build): the electrostatic solvation energy of Li+ (6-31G, gas-phase density) equals the Gauss's-law radial integral over its own spherical density to 1.6e-3 relative at 0.1 Bohr, and its polarisation charge is -(1 - 1/eps_0) to 1e-3; the full molecular pipeline (exact vacuum potential, source, free-space solve) against an exact result."
+    ],
+    "benchmark_sets": {
+      "not_yet": "The joint fit to FreeSolv (crates/qemicore-uq/examples/sccs_joint_fit.rs) is a calibration run, reported in the final report of the round, not a benchmark of this card."
+    },
+    "deviations": [
+      "Measured in an optimised build, 2026-11-10, ignored test water_in_water_with_pbe_for_the_cross_engine_check: water in water with fitg03+beta and PBE at the plane-wave test's geometry, E(solvated) - E(gas), -5.446 and -5.479 kcal/mol with aug-cc-pVDZ at 0.25 and 0.2 Bohr, and -5.857 with aug-cc-pVTZ at 0.25 Bohr (SCF 16 iterations, 592 s), against -6.059 from qemicore_pw::solvation with the same parameters (PseudoDojo norm-conserving, 30 Ha, 18 Bohr box; re-run 2026-11-10). At the solvated density the aug-cc-pVTZ decomposition is E_el -9.963, cavitation 4.250, pressure-volume -2.149 kcal/mol, S 210.87 Bohr^2 and V 287.86 Bohr^3, against -10.457, 4.257, -2.154, 211.22 and 288.58 in the plane-wave engine: the two cavities agree to 0.2 percent in surface and volume and the non-electrostatic terms to 0.01 kcal/mol; the 0.20 kcal/mol left in the total sits in the electrostatics and the density's response, and shrinks with the basis (0.41 kcal/mol from aug-cc-pVDZ to aug-cc-pVTZ). Its sources: basis incompleteness of the all-electron density, the pseudo-valence against the all-electron density in the region the switch reads, the plane-wave cell's screened periodic images (0.04 kcal/mol between 18 and 22 Bohr), and the grid (0.03 kcal/mol between 0.25 and 0.2 Bohr). The literature value with this set is -6.29 (ultrasoft pseudopotentials), experiment -6.30.",
+      "Measured in an optimised build, 2026-11-10, ignored test water_in_water_grid_convergence: water in water, RHF/6-31G*, -8.503, -8.194, -8.716, -8.676 and -8.665 kcal/mol at 0.4, 0.35, 0.3, 0.25 and 0.2 Bohr (12 to 16 SCF iterations; 10 to 79 s), surface 177.7 to 179.2 Bohr^2: converged to about 0.05 kcal/mol from 0.3 Bohr, with an egg-box excursion of 0.5 kcal/mol at 0.35. Hartree-Fock's compact, over-polarised density solvates more strongly than PBE's (no fit was made to it)."
+    ]
+  },
+  "reference_deviations": [
+    "Environ and BigDFT solve the free-space generalised Poisson equation on the full potential (BigDFT with interpolating-scaling-function Poisson solvers); here the reaction potential is carried as a localised source and only free-space convolutions of localised sources are formed, so the box need not contain the decay of any potential.",
+    "Molecular codes with density-based cavities integrate on atom-centred grids; here a uniform box is used so that the same switch, solver family and parameters serve the plane-wave engine, at the price of a fine grid in the switching layer."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The operator is applied as a multiplication, 4 pi w t + u Lap w.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/sccs/free_space.rs",
+          "function": "solve",
+          "literal": ".map(|j| four_pi * w[j] * s[j] + u[j] * q[j])"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The Fock matrix carries the derivative through the vacuum potential at every support point.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/sccs/molecular.rs",
+          "function": "assemble",
+          "literal": "point_weights.push(-eighth * rhs[j] * dv);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Unit permittivity with no surface or volume term returns no Fock term.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/sccs/molecular.rs",
+          "function": "evaluate",
+          "literal": "if self.settings.parameters.inert() {"
+        }
+      ]
+    }
+  ]
+}

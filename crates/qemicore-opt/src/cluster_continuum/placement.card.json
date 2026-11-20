@@ -1,0 +1,198 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Explicit first-shell water placement from the solute's electrostatic potential",
+    "aliases": [
+      "microsolvation",
+      "explicit shell builder",
+      "ESP water placement",
+      "cluster growth"
+    ],
+    "module_path": "qemicore_opt::cluster_continuum::placement",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Rigid TIP3P waters are posed around every solute atom on a Fibonacci-lattice set of directions (rotated by a seeded uniform random rotation) at several orientations about each direction: a donor pose with one water hydrogen on the axis at the contact distance, and two acceptor poses with the oxygen on the axis, the dipole pointing away or tilted by half the tetrahedral angle so a lone pair points at the host. Contact distance is contact_scale times the Bondi van der Waals sum. A pose is kept only if every water atom keeps a pair-dependent floor from every solute atom: the contact distance for a pair that can hydrogen-bond or coordinate (water H with N, O, F, P, S, Cl, Se, Br, I; water O with H or a metal), nonbonded_scale times the van der Waals sum otherwise. Each pose is scored by the TIP3P charges in the solute's electrostatic potential, supplied by the caller as a closure over points; poses are ranked and suppressed to sites whose oxygens are at least site_separation apart. A beam search grows shells one water at a time, scoring field energies plus water-water Coulomb energy under the same pair floors and a minimum O-O distance, keeps beam_width arrangements distinct up to symmetry (sorted oxygen-distance fingerprints), and returns the best candidates per shell size as molecules to optimise.",
+    "equations": [
+      {
+        "latex": "E_{pose}=\\sum_{k\\in\\{\\mathrm{O,H,H}\\}}q_k\\,V(\\mathbf r_k),\\qquad q_\\mathrm{H}=0.417,\\ q_\\mathrm{O}=-0.834",
+        "cites": "jorgensen1983"
+      },
+      {
+        "latex": "d_{contact}=s_c\\,(R_i+R_j),\\qquad d_{floor}=s_n\\,(R_i+R_j)",
+        "cites": "bondi1964"
+      },
+      {
+        "latex": "\\mathbf u_i=(\\rho_i\\cos i\\varphi,\\ \\rho_i\\sin i\\varphi,\\ z_i),\\quad z_i=1-\\frac{2i+1}{M},\\ \\rho_i=\\sqrt{1-z_i^2},\\ \\varphi=\\pi(3-\\sqrt5)",
+        "cites": "gonzalez2010"
+      },
+      {
+        "latex": "E_{shell}=\\sum_a E_{pose,a}+\\sum_{a<b}\\sum_{k\\in a,l\\in b}\\frac{q_kq_l}{r_{kl}}",
+        "cites": "qemicore_placement_derivation"
+      }
+    ],
+    "equation_source": "The water model's charges and geometry are TIP3P's; the radii are Bondi's as vendored in qemicore_mol::radii; the direction set is the Fibonacci lattice; the pose construction, pair floors, suppression and beam search are qemicore choices documented in the module."
+  },
+  "citations": [
+    {
+      "key": "jorgensen1983",
+      "reference": "W. L. Jorgensen, J. Chandrasekhar, J. D. Madura, R. W. Impey and M. L. Klein, Comparison of simple potential functions for simulating liquid water, J. Chem. Phys. 79, 926 (1983).",
+      "covers": "The TIP3P point charges (H +0.417, O -0.834) on the rigid 0.9572 A, 104.52 degree monomer, used here as an electrostatic probe."
+    },
+    {
+      "key": "bondi1964",
+      "reference": "A. Bondi, \"van der Waals Volumes and Radii\", J. Phys. Chem. 68, 441 (1964).",
+      "covers": "The van der Waals radii of the molecular volumes, as vendored in qemicore_mol::radii."
+    },
+    {
+      "key": "gonzalez2010",
+      "reference": "A. Gonzalez, Measurement of areas on a sphere using Fibonacci and latitude-longitude lattices, Math. Geosci. 42, 49 (2010).",
+      "covers": "The Fibonacci lattice of nearly uniform points on a sphere used for the pose directions."
+    },
+    {
+      "key": "qemicore_placement_derivation",
+      "reference": "Qemicore native derivation, module documentation of crates/qemicore-opt/src/cluster_continuum/placement.rs, 2026-11-09.",
+      "covers": "The donor and acceptor poses, the pair-dependent floors, site suppression, the symmetry-blind fingerprint and the beam search over shells."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "CONTACT_SCALE",
+      "summary": "Contact distance of a bonding pair as a fraction of the van der Waals sum.",
+      "default": "0.70",
+      "units": "dimensionless",
+      "allowed_range": "Positive and not above nonbonded_scale.",
+      "effect": "Sets the H-bond or coordination distance of the poses: 1.90 A for O-H...O.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cluster_continuum/placement.rs",
+        "literal": "pub const CONTACT_SCALE: f64 = 0.70;"
+      }
+    },
+    {
+      "name": "NONBONDED_SCALE",
+      "summary": "Floor of every pair that cannot bond, as a fraction of the van der Waals sum.",
+      "default": "0.85",
+      "units": "dimensionless",
+      "allowed_range": "At least contact_scale.",
+      "effect": "Refuses poses that slide into crevices between atoms, where a point-charge score would reward closeness to everything.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cluster_continuum/placement.rs",
+        "literal": "pub const NONBONDED_SCALE: f64 = 0.85;"
+      }
+    },
+    {
+      "name": "DIRECTIONS",
+      "summary": "Directions per solute atom.",
+      "default": "64",
+      "units": "count",
+      "allowed_range": "At least 4.",
+      "effect": "Resolution of the angular search; the caller's optimisation refines the site.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cluster_continuum/placement.rs",
+        "literal": "pub const DIRECTIONS: usize = 64;"
+      }
+    },
+    {
+      "name": "ROTATIONS",
+      "summary": "Orientations about each direction.",
+      "default": "6",
+      "units": "count",
+      "allowed_range": "At least 1.",
+      "effect": "Resolution of the orientation search about the contact axis.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cluster_continuum/placement.rs",
+        "literal": "pub const ROTATIONS: usize = 6;"
+      }
+    },
+    {
+      "name": "TIP3P_HYDROGEN_CHARGE",
+      "summary": "Probe hydrogen charge; the oxygen carries minus twice it.",
+      "default": "0.417",
+      "units": "elementary charge",
+      "allowed_range": "Fixed by the water model.",
+      "effect": "Scales every pose score equally with the oxygen's; changes ranking only through the water-water term.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cluster_continuum/placement.rs",
+        "literal": "pub const TIP3P_HYDROGEN_CHARGE: f64 = 0.417;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Positions in Bohr; potential in Hartree per elementary charge for a unit positive probe; scores in Hartree; radii from qemicore_mol::radii in Bohr.",
+    "signs": "A negative score is a favourable site. The potential closure returns nuclear minus electronic potential.",
+    "orbital_phase_and_ordering": "No orbitals. Poses in the order atom, direction, rotation, kind; ranking by score with ties to the earlier pose; each arrangement's waters ordered by their own field energy; molecule atoms are the solute's followed by O, H, H per water.",
+    "normalization": "One call to the potential closure with every surviving pose point; the seed fixes the grid rotation, so one seed gives one result bit for bit.",
+    "frozen_core": "Not applicable: no electronic structure is evaluated here."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Placement produces starting geometries, not energies; the error of the explicit shell is carried by the cycle module's n-convergence and model-form terms after the caller optimises and ranks the candidates.",
+    "estimation": "None: the score ranks electrostatic sites and is not a binding energy."
+  },
+  "validity": {
+    "domain": [
+      "Ions and polar solutes with elements that have a vendored van der Waals radius, in water."
+    ],
+    "limitations": [
+      "Rigid probe waters at fixed contact distances; no optimisation, polarisation, dispersion or exchange repulsion beyond the pair floors.",
+      "Bondi radii of neutral atoms overestimate cation-oxygen distances (Li+ about 2.3 A against about 1.95 A); the optimisation corrects it.",
+      "Point-charge potentials reward bifurcated positions near the floors; the SCF potential is the intended input.",
+      "Water as the only explicit solvent molecule."
+    ],
+    "failure_modes": [
+      "Settings out of range, an element without a radius, or a potential closure returning the wrong count or non-finite values return errors; a solute with no allowed site returns no shells."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(atoms x directions x rotations x atoms) for poses and floors, one potential call on 9 points per pose, O(max_waters x beam_width x sites x shell size) for the search.",
+    "formal_memory": "O(atoms x directions x rotations + sites^2).",
+    "measured": [
+      "F- in its RHF/STO-3G potential with 32 directions: 576 potential points, placement of up to two waters well under one second in a debug build (crates/qemicore-opt/tests/cluster_continuum_fluoride.rs)."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/src/cluster_continuum/placement.rs unit tests with point-charge potentials: rigid-water geometry; OH- waters donate to the oxygen at the 1.90 A contact; NH4+ waters accept from three different hydrogens; acetate waters donate to the carboxylate oxygens with distinct candidates in score order; Li+ waters coordinate oxygen-first at the contact distance and spread apart; a water as the solute gives the hydrogen-bonded dimer (O...O between 2.6 and 3.0 A); every arrangement respects the pair floors; one seed gives the same result bit for bit; malformed settings and closures are refused.",
+      "crates/qemicore-opt/tests/cluster_continuum_fluoride.rs: waters placed in the RHF/STO-3G potential of F- bind at RHF/STO-3G (F-.H2O -41.8 kcal/mol rigid and unoptimised, F-.(H2O)2 -74.9), and the same water turned round is unbound (+12.9)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No comparison with literature cluster structures after optimisation; the workflow's optimisation step is needed."
+    },
+    "deviations": {
+      "not_yet": "Placed geometries are starting points and are not compared with reference minima."
+    }
+  },
+  "reference_deviations": [
+    "Automated microsolvation in the literature (CREST quantum cluster growth) grows clusters on GFN2-xTB or GFN-FF; here sites are chosen by the solute's own electrostatic potential with no solute force field."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Every surviving pose point goes to the potential closure in one call.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/cluster_continuum/placement.rs",
+          "function": "run",
+          "literal": "potential(&points)?"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The pair floor is the contact distance only for pairs that can bond.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/cluster_continuum/placement.rs",
+          "function": "floor_scale",
+          "literal": "ACCEPTORS.contains(&other)"
+        }
+      ]
+    }
+  ]
+}

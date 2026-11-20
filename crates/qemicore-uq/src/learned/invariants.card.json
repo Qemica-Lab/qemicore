@@ -1,0 +1,159 @@
+{
+ "schema": "qemicore.method-card/1",
+ "identity": {
+  "name": "Pair-power-mean descriptor",
+  "aliases": [
+   "pair-power-means",
+   "inverse-distance power means by element pair",
+   "smooth bag-of-bonds"
+  ],
+  "module_path": "qemicore_uq::learned::invariants",
+  "entry_points": [
+   "run()"
+  ],
+  "version_introduced": "0.1.0",
+  "phase": 2
+ },
+ "theory": {
+  "algorithm": "Atoms are grouped by element and pairs of atoms by the elements they join: one bag per unordered element pair, holding the inverse distances of its m pairs. A bag is summarised by its first m power means M_k = ((1/m) sum v_i^k)^(1/k), computed against the bag's largest member so that no power underflows. The power means are symmetric in a bag's members, so renumbering atoms of one element leaves the features unchanged; only distances enter, so translation and rotation do too. For positive v_i the first m power means determine the power sums and these, by Newton's identities, the multiset of a bag's distances. Every power mean is smooth while the nuclei are distinct, so the Jacobian exists at every geometry, including those where two distances in a bag are equal and a sorted list would have a kink; there the features vary only at second order along the antisymmetric displacement, as the energy does. The composition is part of the contract's name, and a molecule of another stoichiometry is refused.",
+  "equations": [
+   {
+    "latex": "M_k=\\Big(\\frac1m\\sum_{i=1}^m v_i^k\\Big)^{1/k},\\quad v_i=\\frac1{r_i},\\quad k=1,\\dots,m",
+    "cites": "qemicore_learned_forces_derivation"
+   },
+   {
+    "latex": "\\frac{\\partial M_k}{\\partial v_i}=\\frac1m\\Big(\\frac{v_i}{M_k}\\Big)^{k-1},\\qquad \\frac{\\partial v_i}{\\partial R_A}=-(R_A-R_B)\\,v_i^3",
+    "cites": "qemicore_learned_forces_derivation"
+   }
+  ],
+  "equation_source": "Grouping inverse distances into bags by element pair follows the bag-of-bonds representation of Hansen et al. (2015), which sorts each bag; summarising a bag by symmetric functions of its members instead is the idea of permutationally invariant polynomials surveyed by Braams and Bowman (2009). The power-mean form, the scaling by the largest member and the Jacobian are this module's and are derived in its documentation."
+ },
+ "citations": [
+  {
+   "key": "hansen2015bob",
+   "reference": "K. Hansen, F. Biegler, R. Ramakrishnan, W. Pronobis, O. A. von Lilienfeld, K.-R. Mueller and A. Tkatchenko, \"Machine Learning Predictions of Molecular Properties: Accurate Many-Body Potentials and Nonlocality in Chemical Space\", J. Phys. Chem. Lett. 6, 2326 (2015).",
+   "covers": "Bags of pairwise terms grouped by element pair as a molecular representation (bag of bonds). Not the power-mean summary used here, which replaces their sorting."
+  },
+  {
+   "key": "braams2009pip",
+   "reference": "B. J. Braams and J. M. Bowman, \"Permutationally invariant potential energy surfaces in high dimensionality\", Int. Rev. Phys. Chem. 28, 577 (2009).",
+   "covers": "Functions of internuclear distances made invariant to permutations of like atoms by symmetric polynomials. Not the specific power means or their use as a kernel descriptor."
+  },
+  {
+   "key": "qemicore_learned_forces_derivation",
+   "reference": "Qemicore native derivation, module documentation of crates/qemicore-uq/src/learned/forces.rs, exchange.rs and invariants.rs, 2026-10-15.",
+   "covers": "The nuclear gradient of a reported correction through the descriptor Jacobian, the force interval as a split-conformal radius on per-configuration gradient-error norms, the envelope read as a conformal rank test, the nearest-neighbour bag score and its incremental update, and the pair-power-mean descriptor with its Jacobian."
+  }
+ ],
+ "parameters": [
+  {
+   "name": "NAME",
+   "summary": "Name of the descriptor; the composition follows it in a contract.",
+   "default": "pair-power-means",
+   "units": "text",
+   "allowed_range": "Fixed.",
+   "effect": "A rung trained on it is bound to this name, its composition and its version.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/invariants.rs",
+    "literal": "pub const NAME: &str = \"pair-power-means\";"
+   }
+  },
+  {
+   "name": "VERSION",
+   "summary": "Version of the map from a geometry to the feature vector.",
+   "default": "1",
+   "units": "integer",
+   "allowed_range": "Moves whenever run() would return a different number.",
+   "effect": "A rung refuses to load against another version.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/invariants.rs",
+    "literal": "pub const VERSION: u32 = 1;"
+   }
+  },
+  {
+   "name": "MAX_ATOMS",
+   "summary": "Most atoms in a composition.",
+   "default": "16",
+   "units": "atoms",
+   "allowed_range": "2 to 16; at most 120 features.",
+   "effect": "High power means of a large bag crowd towards its largest member and carry information to fewer digits; larger molecules are refused.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/invariants.rs",
+    "literal": "pub const MAX_ATOMS: usize = 16;"
+   }
+  }
+ ],
+ "conventions": {
+  "units": "Positions in Bohr; features in inverse Bohr; the Jacobian in inverse Bohr per Bohr.",
+  "signs": "All features are positive.",
+  "orbital_phase_and_ordering": "No orbitals. Bags in ascending (Z_A, Z_B), A <= B; within a bag k = 1..m; Jacobian rows atoms in input order, x, y, z within an atom.",
+  "normalization": "None beyond the power means themselves, which are all in inverse Bohr and so commensurate.",
+  "frozen_core": "Not applicable: only nuclear positions and element identities enter."
+ },
+ "error_term": {
+  "budget_terms": [],
+  "no_budget_term": "A descriptor is an input representation and computes no energy; the error of a rung built on it is measured by qemicore_uq::learned::calibrate and forces.",
+  "estimation": "None: the features are computed exactly, to rounding."
+ },
+ "validity": {
+  "domain": [
+   "2 to 16 atoms of exactly the declared composition at distinct finite positions."
+  ],
+  "limitations": [
+   "Injective up to rotation, reflection and exchange of like atoms for at most three atoms; beyond three the multisets of distances by element pair can coincide for distinct geometries, and injectivity is not claimed. Enantiomers share a descriptor.",
+   "One stoichiometry per contract: molecules of another composition are refused, not padded, so a rung on it covers one family.",
+   "A whole-molecule descriptor: not size-extensive."
+  ],
+  "failure_modes": [
+   "A malformed composition, mismatched lengths, another composition, a non-finite coordinate or coincident nuclei: InvalidInput. More than 16 atoms: Unsupported. Memory admission and cancellation through the context."
+  ]
+ },
+ "scaling": {
+  "formal_time": "O(N^4) for the power means of the largest bag of an N-atom molecule, and the same for the Jacobian.",
+  "formal_memory": "O(N^2) features and O(N^3) Jacobian entries, admitted against the context budget.",
+  "measured": {
+   "not_yet": "No timing is claimed; the molecules run have at most four atoms."
+  }
+ },
+ "validation": {
+  "tests": [
+   "crates/qemicore-uq/tests/learned_invariants.rs: water's features against the closed forms 1/r_HH, the mean and the root mean square of the O-H inverse distances; both O-H distances reconstructed from the features through Newton's identities at 50 random geometries; invariance under six combined rotations, translations and renumberings of a four-atom molecule; the Jacobian against central differences to 1e-8 at a generic geometry and at one with equal O-H distances, and its annihilation of rigid translation and rotation; the antisymmetric stretch flat at symmetric water; refusals and cancellation.",
+   "crates/qemicore-uq/tests/learned_forces.rs and learned_engine.rs: rungs trained through it on a model chemistry and on engine energies."
+  ],
+  "benchmark_sets": {
+   "not_yet": "No molecular benchmark set has been described with it."
+  },
+  "deviations": {
+   "not_yet": "Not compared with another implementation; the bag-of-bonds sorting it replaces is deliberately not reproduced."
+  }
+ },
+ "reference_deviations": [
+  "PySCF, ORCA and Gaussian ship no learned-correction descriptor; there is no reference behaviour to deviate from. Original native Rust with no added dependency."
+ ],
+ "claims": [
+  {
+   "field": "theory.algorithm",
+   "statement": "Power means are taken against the bag's largest member.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/invariants.rs",
+     "function": "run",
+     "literal": "sum += (v / largest).powi(exponent(k));"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "A molecule of another composition is refused.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/invariants.rs",
+     "function": "run",
+     "literal": "if found != sorted {"
+    }
+   ]
+  }
+ ]
+}

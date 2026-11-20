@@ -1,0 +1,176 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Gaussian log reader",
+    "aliases": [
+      "Gaussian output",
+      "log file parser",
+      "cclib-style extraction"
+    ],
+    "module_path": "qemicore_interop::chem::gaussian_log",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "One pass over the lines. A handful of fixed-layout lines are found by their text - `SCF Done`, the orientation headings and their tables, `Charge = ... Multiplicity = ...`, `Frequencies --`, the optimisation and termination lines - and their payloads parsed; every other line is passed over. The last occurrence of each is kept. A new `Harmonic frequencies` heading replaces an earlier frequency list. Conditions that change what the numbers mean are appended to `flags`.",
+    "equations": [
+      {
+        "latex": "r_{\\mathrm{bohr}} = r_{\\mathrm{\\AA}} / 0.529177210903",
+        "cites": "tiesinga2021"
+      }
+    ],
+    "equation_source": "No working equation beyond the unit conversion. The line layouts are Gaussian's printed output as the author remembers it; no log was open during implementation."
+  },
+  "citations": [
+    {
+      "key": "frisch2016",
+      "reference": "M. J. Frisch et al., Gaussian 16 (Gaussian, Inc., Wallingford CT, 2016): the program whose input and output layouts are read; a program citation, not a paper.",
+      "covers": "The program whose output layout is read."
+    },
+    {
+      "key": "oboyle2008",
+      "reference": "N. M. O'Boyle, A. L. Tenderholt and K. M. Langner, \"cclib: A library for package-independent computational chemistry algorithms\", J. Comput. Chem. 29, 839 (2008).",
+      "covers": "The established library for this job; it is the model for what a log reader extracts. Not used, linked or consulted for patterns."
+    },
+    {
+      "key": "tiesinga2021",
+      "reference": "E. Tiesinga, P. J. Mohr, D. B. Newell and B. N. Taylor, \"CODATA recommended values of the fundamental physical constants: 2018\", Rev. Mod. Phys. 93, 025010 (2021).",
+      "covers": "The bohr radius used to convert angstrom coordinates."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_FLAGS",
+      "summary": "Most flags a log may raise before the rest are counted instead of listed; a long failed optimisation would otherwise repeat one message per step.",
+      "default": "32",
+      "units": "flags",
+      "allowed_range": "a compile-time constant",
+      "effect": "Changes how many flags are spelled out; the count of the rest is always reported.",
+      "code": {
+        "file": "crates/qemicore-interop/src/chem/gaussian_log.rs",
+        "literal": "pub const MAX_FLAGS: usize = 32;"
+      }
+    },
+    {
+      "name": "MAX_SOURCE_BYTES",
+      "summary": "Largest source text the reader accepts. A file handed to the wrong reader is refused by size before it is refused line by line.",
+      "default": "64 * 1024 * 1024",
+      "units": "bytes",
+      "allowed_range": "a compile-time constant shared by every reader of the crate",
+      "effect": "Raising it admits larger inputs at a proportionally larger admitted memory footprint; it changes no result for an input under it.",
+      "code": {
+        "file": "crates/qemicore-interop/src/text.rs",
+        "literal": "pub const MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies in hartree and frequencies in wavenumbers, as printed. Coordinates are printed in angstrom and stored in bohr with the conversion of qemicore_common::units (CODATA 2018).",
+    "signs": "Values keep their printed sign. An imaginary vibrational mode is printed, and kept, as a negative frequency.",
+    "normalization": "None. Where a line occurs more than once the last occurrence is kept; nothing is averaged, scaled or filtered.",
+    "frozen_core": "Not read. The log's statement of its frozen core, if any, is not among the lines this reader recognises.",
+    "orbital_phase_and_ordering": "Not applicable in the sense of the schema: this module holds no orbitals. Atoms are in the order of the orientation table. The standard and input orientations are different frames of one structure and are returned separately; `Z-Matrix orientation` is stored as the input orientation."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Reading a deck or a log computes nothing. A deck reader's failure mode is a job that differs from the deck, which is what `unmapped` and the refusals exist to expose; a log reader reports numbers another program computed, with that program's error and none added.",
+    "estimation": "Nothing is estimated. Numbers are read with a correctly rounded parser; the only arithmetic is the angstrom-to-bohr conversion, one multiplication per coordinate."
+  },
+  "validity": {
+    "domain": [
+      "Logs of single-point, optimisation and frequency jobs, for the final SCF energy, the final geometry in either frame, the frequencies and whether the run finished."
+    ],
+    "limitations": [
+      "Validated on fixtures written by hand in the program's layout, not on a corpus of real files; none of these programs can be run here.",
+      "Only the SCF energy is read; MP2, coupled-cluster, excited-state and thermochemistry values are not.",
+      "Layouts differ between program versions; the patterns are from memory and the first thing to check against real logs.",
+      "Elements beyond Kr are refused; dummy and ghost centres are refused.",
+      "High-precision (HPModes) frequency lines are passed over with a flag.",
+      "Unrecognised lines are not flagged: nearly every line of a log is one."
+    ],
+    "failure_modes": [
+      "A recognised line whose payload does not parse (a field overflowed to asterisks, a truncated table): QError::InvalidInput with its line, never a skipped value.",
+      "A failed run: reads successfully, with normal_termination false and the failure in `flags`. A caller that reads the energy without reading those two fields takes the energy of a failed calculation.",
+      "A file that is not this program's output: reads as an empty record, not as an error, because no single line is required.",
+      "A compound job (Opt Freq) holds two job steps; each field is the last printed and a flag says so."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n) in the length of the log.",
+    "formal_memory": "O(atoms + frequencies + flags); admitted at 2 bytes per source byte.",
+    "measured": {
+      "not_yet": "Never timed. The cost is one pass over the text, and nothing in a calculation waits on it; a measurement would be made if a multi-gigabyte input ever made it matter, which the source-size ceiling currently rules out."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-interop/tests/migration.rs: a_gaussian_log_gives_its_last_energy_geometry_and_frequencies, a fixture log of an optimisation followed by frequencies against every field written by hand.",
+      "crates/qemicore-interop/tests/migration.rs: logs_of_failed_or_truncated_runs_say_so: truncation before each termination line, an SCF and optimisation failure with error termination, HPModes lines.",
+      "crates/qemicore-interop/tests/migration.rs: recognised_log_lines_that_do_not_parse_are_errors_with_their_line, 13 malformed excerpts and the older five-column orientation table.",
+      "crates/qemicore-interop/tests/migration.rs: every_reader_honours_its_context and mutated_decks_and_logs_return_and_never_panic."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for a file format. The validation that would take its place is a corpus of files written by the other programs, and none is checked in: nothing here was run against a real third-party file."
+    },
+    "deviations": {
+      "not_yet": "No log produced by Gaussian has been read. The fixture is hand-written and its numbers are illustrative; comparison with cclib on a corpus of real logs is the validation this reader lacks."
+    }
+  },
+  "reference_deviations": [
+    "Far narrower than cclib: a few quantities from the common job types.",
+    "Stricter than cclib where a recognised line is malformed: it is an error here."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The standard orientation is found by its heading and kept separately from the input orientation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/gaussian_log.rs",
+          "function": "run",
+          "literal": "trimmed == \"Standard orientation:\""
+        }
+      ]
+    },
+    {
+      "field": "conventions.units",
+      "statement": "Orientation tables are in angstrom and are converted where they are read.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/gaussian_log.rs",
+          "function": "orientation",
+          "literal": "Point::angstrom(x, y, z)"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "High-precision frequency lines are recognised and passed over with a flag.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/gaussian_log.rs",
+          "function": "frequencies",
+          "literal": "[\"Frequencies\", \"---\", ..] => {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Normal termination requires the last termination line to be normal and no error termination anywhere.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/gaussian_log.rs",
+          "function": "run",
+          "literal": "reader.last_termination_normal && reader.errors == 0;"
+        }
+      ]
+    }
+  ]
+}

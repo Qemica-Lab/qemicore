@@ -1,0 +1,415 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Tamm-Dancoff approximation (TDA) and CIS",
+    "aliases": [
+      "TDA",
+      "TDA-TDDFT",
+      "CIS",
+      "configuration interaction singles",
+      "Tamm-Dancoff TDDFT"
+    ],
+    "module_path": "qemicore_dft::tddft::tda",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Solve A X = omega X for the lowest roots of a closed-shell RHF/RKS reference in one spin symmetry by block Davidson: unit starting vectors on the softest orbital-energy differences with a degenerate shell completed, Rayleigh-Ritz in an orthonormal subspace, diagonal (epsilon_a - epsilon_i) preconditioned residual corrections for every unconverged followed root, and a collapse onto the Ritz vectors with recombined images when the subspace is full. Each product A kappa = (1/2)[(A+B) kappa + (A-B) kappa] is assembled matrix-free: (A+B) from J and K of the symmetric trial density plus the semilocal kernel response, (A-B) from the exchange of the antisymmetric trial density (the bare orbital-energy differences for a pure functional). A is never formed. With no functional and full exchange the same code is CIS and the result is labelled so. A space that fits the subspace is diagonalized exactly. Singlet states carry length-gauge transition dipoles and oscillator strengths; the Thomas-Reiche-Kuhn total is reported from its closed form (4/3) sum_k d_k^T A d_k beside the sum over the returned states. A non-positive root is returned with a warning that the reference is unstable.",
+    "equations": [
+      {
+        "latex": "A_{ia,jb}^{S}=\\delta_{ij}\\delta_{ab}(\\varepsilon_a-\\varepsilon_i)+2(ia|jb)-c_x(ij|ab)+(ia|f_{\\alpha\\alpha}+f_{\\alpha\\beta}|jb)",
+        "cites": "hirata1999tda"
+      },
+      {
+        "latex": "A_{ia,jb}^{T}=\\delta_{ij}\\delta_{ab}(\\varepsilon_a-\\varepsilon_i)-c_x(ij|ab)+(ia|f_{\\alpha\\alpha}-f_{\\alpha\\beta}|jb)",
+        "cites": "bauernschmitt1996"
+      },
+      {
+        "latex": "A X=\\omega X,\\qquad \\langle X|X\\rangle=1",
+        "cites": "hirata1999tda"
+      },
+      {
+        "latex": "f=\\tfrac{2}{3}\\,\\omega\\,|\\mu|^2,\\qquad \\mu_k=-\\sqrt{2}\\sum_{ia}\\langle a|r_k|i\\rangle X_{ia}",
+        "cites": "foresman1992cis"
+      }
+    ],
+    "equation_source": "Spin-adapted matrix elements as in Hirata and Head-Gordon (1999) and, for the triplet kernel, Bauernschmitt and Ahlrichs (1996), rewritten as density-driven products: with D = C_v kappa C_o^T + transpose, singlet (A+B) kappa = Delta kappa + C_v^T [2 J(D) - c_x K(D) + dV_alpha(D, D)] C_o, triplet the same without J and with dV_alpha(D, -D), and (A-B) kappa = Delta kappa - c_x C_v^T K(C_v kappa C_o^T - transpose) C_o. The CIS limit is Foresman et al. (1992). The eigensolver follows Davidson (1975) in block form."
+  },
+  "citations": [
+    {
+      "key": "hirata1999tda",
+      "reference": "S. Hirata and M. Head-Gordon, Time-dependent density functional theory within the Tamm-Dancoff approximation, Chemical Physics Letters 314, 291-299 (1999).",
+      "covers": "The Tamm-Dancoff approximation to linear-response TDDFT: A X = omega X with B dropped, and its behaviour on references with a triplet instability."
+    },
+    {
+      "key": "foresman1992cis",
+      "reference": "J. B. Foresman, M. Head-Gordon, J. A. Pople and M. J. Frisch, Toward a systematic molecular orbital theory for excited states, The Journal of Physical Chemistry 96, 135-149 (1992).",
+      "covers": "Configuration interaction singles as the Hartree-Fock limit: the singlet and triplet matrix elements in spatial orbitals and the direct, matrix-free formulation."
+    },
+    {
+      "key": "bauernschmitt1996",
+      "reference": "R. Bauernschmitt and R. Ahlrichs, Treatment of electronic excitations within the adiabatic approximation of time dependent density functional theory, Chemical Physics Letters 256, 454-464 (1996).",
+      "covers": "Spin-adapted singlet and triplet kernels for a closed shell, and the reduction to a Hermitian problem of half the dimension when A-B is diagonal."
+    },
+    {
+      "key": "davidson1975",
+      "reference": "E. R. Davidson, \"The iterative calculation of a few of the lowest eigenvalues and corresponding eigenvectors of large real-symmetric matrices\", J. Comput. Phys. 17, 87 (1975).",
+      "covers": "The subspace iteration with a diagonal preconditioner used for the symmetric problems."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "roots",
+      "summary": "Number of lowest states requested in one spin symmetry.",
+      "default": "3",
+      "units": "count of states",
+      "allowed_range": "1 to the number of occupied-virtual pairs; zero and more than the space holds are refused.",
+      "effect": "More roots follow more Ritz vectors and enlarge the automatic subspace; the cost per iteration is one operator application per unconverged followed root (two in the paired solve).",
+      "code": {
+        "file": "crates/qemicore-dft/src/tddft.rs",
+        "literal": "roots: 3,"
+      }
+    },
+    {
+      "name": "tolerance",
+      "summary": "Residual norm at which a requested state is converged.",
+      "default": "1e-6",
+      "units": "Hartree",
+      "allowed_range": "finite and positive",
+      "effect": "Tightening it costs iterations; the error of an excitation energy is second order in the residual, so 1e-6 resolves energies far below any method error.",
+      "code": {
+        "file": "crates/qemicore-dft/src/tddft.rs",
+        "literal": "tolerance: 1e-6,"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Davidson iterations allowed before the solve is reported as not converged.",
+      "default": "100",
+      "units": "iterations",
+      "allowed_range": "at least 1",
+      "effect": "Raising it only delays the non-convergence error; a solve that needs more is usually short of subspace.",
+      "code": {
+        "file": "crates/qemicore-dft/src/tddft.rs",
+        "literal": "max_iterations: 100,"
+      }
+    },
+    {
+      "name": "max_subspace",
+      "summary": "Largest subspace before a restart; 0 selects max(AUTOMATIC_SUBSPACE, 16 * (roots + guard_roots)), capped at the excitation space.",
+      "default": "0",
+      "units": "vectors",
+      "allowed_range": "0, or at least 4 * (roots + guard_roots) and at most SUBSPACE_CEILING; a value at or above the number of pairs makes the solve an exact diagonalization.",
+      "effect": "A larger subspace restarts less often and converges in fewer products at 3 * max_subspace vectors of memory; a smaller one restarts more.",
+      "code": {
+        "file": "crates/qemicore-dft/src/tddft.rs",
+        "literal": "max_subspace: 0,"
+      }
+    },
+    {
+      "name": "guard_roots",
+      "summary": "Roots followed above the requested ones so that a lower root the starting vectors missed can surface before convergence is declared.",
+      "default": "2",
+      "units": "count of states",
+      "allowed_range": "0 upward, bounded by the excitation space",
+      "effect": "More guards make a missed root less likely and cost one product per guard and iteration until each meets GUARD_TOLERANCE.",
+      "code": {
+        "file": "crates/qemicore-dft/src/tddft.rs",
+        "literal": "guard_roots: 2,"
+      }
+    },
+    {
+      "name": "GUARD_TOLERANCE",
+      "summary": "Residual at which a guard root counts as resolved: the looser of this and the requested tolerance.",
+      "default": "1e-3",
+      "units": "Hartree",
+      "allowed_range": "fixed constant",
+      "effect": "Guards are not reported, so holding them to the requested tolerance would spend products on roots nobody reads.",
+      "code": {
+        "file": "crates/qemicore-dft/src/tddft.rs",
+        "literal": "pub const GUARD_TOLERANCE: f64 = 1e-3;"
+      }
+    },
+    {
+      "name": "AUTOMATIC_SUBSPACE",
+      "summary": "Smallest automatic subspace; an excitation space of at most this many pairs is diagonalized outright.",
+      "default": "48",
+      "units": "vectors",
+      "allowed_range": "fixed constant",
+      "effect": "Spaces at or below it are solved exactly at one operator application per pair.",
+      "code": {
+        "file": "crates/qemicore-dft/src/tddft.rs",
+        "literal": "pub const AUTOMATIC_SUBSPACE: usize = 48;"
+      }
+    },
+    {
+      "name": "SUBSPACE_CEILING",
+      "summary": "Largest subspace any solve may hold, and so the largest space whose complete spectrum can be requested.",
+      "default": "1024",
+      "units": "vectors",
+      "allowed_range": "fixed constant",
+      "effect": "Bounds the dense projected eigenproblem; a request needing more is refused, not truncated.",
+      "code": {
+        "file": "crates/qemicore-dft/src/tddft.rs",
+        "literal": "pub const SUBSPACE_CEILING: usize = 1024;"
+      }
+    },
+    {
+      "name": "STATIONARITY_TOLERANCE",
+      "summary": "Largest Frobenius norm of the virtual-occupied Fock block, relative to max(1, norm of F), accepted as a converged reference.",
+      "default": "1e-6",
+      "units": "dimensionless ratio",
+      "allowed_range": "fixed constant",
+      "effect": "A reference above it is refused as not converged; excitation energies inherit an error of the order of the residual that is admitted.",
+      "code": {
+        "file": "crates/qemicore-dft/src/tddft/reference.rs",
+        "literal": "pub const STATIONARITY_TOLERANCE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "DOMINANT_WEIGHT",
+      "summary": "Smallest weight X_ia^2 - Y_ia^2 for an orbital pair to be listed among a state's contributions; the heaviest pair is always listed.",
+      "default": "0.01",
+      "units": "dimensionless",
+      "allowed_range": "fixed constant",
+      "effect": "Reporting only; it does not enter any energy or intensity.",
+      "code": {
+        "file": "crates/qemicore-dft/src/tddft/properties.rs",
+        "literal": "pub const DOMINANT_WEIGHT: f64 = 0.01;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units throughout: excitation energies and residuals in Hartree, transition dipoles in e*a0, oscillator strengths dimensionless. State::energy_ev divides by HARTREE_PER_EV and State::wavelength_nm uses hc = 1239.841984332 eV nm. Broadened spectra are oscillator-strength density per eV with the width a full width at half maximum in eV.",
+    "signs": "Chemists' integrals (pq|rs). The transition dipole is <0|mu|n> = -sqrt(2) sum_ia <a|r|i> (X+Y)_ia in the length gauge, the minus sign being the electron charge; its overall sign follows the state's phase and only its direction and magnitude are physical.",
+    "orbital_phase_and_ordering": "Amplitudes are flat vectors indexed i * n_virtual + a over the canonical orbitals of Reference::coefficients: the occupied and the virtual Fock blocks are diagonalized on entry, so results do not depend on how the caller rotated orbitals within either block. Within a degenerate shell the canonical orbitals are the eigensolver's choice and single-pair amplitudes there are not unique. Each state's sign makes its largest excitation amplitude positive, lowest pair first on a tie. States are returned in ascending energy.",
+    "frozen_core": "None. Every occupied orbital is excited from; there is no frozen-core or restricted-window option.",
+    "normalization": "Unit eigenvectors, <X|X> = 1, reported per state as x_norm with y_norm = 0. Contribution weights X_ia^2 sum to one. The singlet transition dipole carries sqrt(2) for the two spin components."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "Numeric: the largest eigensolver residual norm among the returned states, ConfidenceBasis::Heuristic; the excitation-energy error is second order in it, so this overstates the numerical error and bounds nothing else. No method term is emitted: the error of a TDA/TDDFT/CIS/TDHF excitation energy against the exact one depends on the functional and on the character of the state (valence, Rydberg, charge transfer, double excitation) and no calibration for it exists in this engine, so Excitations::method_error carries the statement \"not estimated\" in place of a number. Basis-set, grid and SCF-convergence errors of the reference are not propagated."
+  },
+  "validity": {
+    "domain": [
+      "Closed-shell RHF or RKS references with LDA, GGA or global-hybrid functionals (any exact-exchange fraction in [0, 1]) over dense, integral-direct or density-fitted two-electron integrals, singlet or triplet excitations, 1 to o*v roots.",
+      "A closed-shell reference optimised with another one-electron Hamiltonian, handed over as a core-Hamiltonian override (tddft::Determinant::with_core_hamiltonian, Molecular::from_determinant): the spin-free X2C-1e RHF of qemicore_scf::x2c through Molecular::x2c, whose Fock matrix is h_X2C + J - K/2 with ordinary two-electron integrals. The excitation operators read only the orbital energies and the two-electron interaction, so the states are the CIS states of the X2C reference; a core that does not belong to the orbitals is refused by the stationarity check."
+    ],
+    "limitations": [
+      "Closed-shell RHF/RKS references only. Open-shell references, spin-flip excitations, excited-state gradients, range-separated and meta-GGA kernels and the velocity gauge are refused by name through OutOfScope; no such functional exists in the functional layer.",
+      "A converged root is an eigenpair to its residual, but a root that no starting vector spanned and that lies behind every guard is not found. Only a solve whose subspace reached the whole space (Excitations::exhaustive) is guaranteed complete.",
+      "The exchange-correlation kernel is the adiabatic semilocal one of the reference functional on the reference grid; quadrature and density-cutoff conventions are inherited from the response integrator, including its rotational variance (measured for water/STO-3G PBE: 3.6e-4 Eh on the coarse grid, 8e-7 Eh on the medium grid).",
+      "The response callback assembles both spin potentials although a closed shell needs one, so the grid part of a singlet product costs about twice what a dedicated closed-shell path would.",
+      "Length gauge only: the integral engine has no momentum integrals, so no velocity-gauge dipole and no gauge diagnostic is reported.",
+      "Rust API only: no JobSpec task, result block or CLI entry exists yet.",
+      "A positive Tamm-Dancoff spectrum does not certify a stable reference: a triplet-unstable reference usually has one (H2 at 1.4 A in STO-3G: RHF spin-class Hessian eigenvalue -0.31, CIS triplet +0.066 Eh). Only a non-positive root is reported, as a warning; the full problem in tddft::casida is what refuses.",
+      "On an X2C reference only the one-electron Hamiltonian is relativistic: two-electron integrals, the overlap and the position operator of the transition dipoles are the untransformed ones (no two-electron or property picture change), as in the X2C SCF. An override is accepted only at zero field and replaces the whole one-electron Hamiltonian; X2C-KS references (a kernel with an override) are not wired to a constructor."
+    ],
+    "failure_modes": [
+      "INVALID_INPUT for zero roots, more roots than occupied-virtual pairs, a non-positive tolerance, zero iterations, a subspace below four per followed root or above SUBSPACE_CEILING, and for a reference that is malformed, not orthonormal in the overlap or not stationary (a non-converged SCF).",
+      "UNSUPPORTED from the functional when it implements no analytic kernel, naming the functional; UNSUPPORTED from OutOfScope::refusal for capabilities outside the module.",
+      "MEM_EXCEEDED when the solver workspace plus one kernel response does not fit the budget, before any product; CANCELLED from the check before every operator application.",
+      "NUMERIC from tddft/davidson when the roots do not converge in max_iterations or no independent correction is left, with iteration, subspace and largest residual of every step in the message. Unconverged states are never returned."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per product: one J and K build over a symmetric trial density, one exchange build over an antisymmetric one (none for a pure functional) and one grid pass of the kernel, so O(N^4) dense or the provider's own scaling, plus O(N^3) matrix products. Per iteration: one product per unconverged followed root and O(m^2 d + m^3) subspace algebra for subspace m and d = o*v pairs.",
+    "formal_memory": "workspace_bytes: (3 * capacity + 8 * followed + 8) vectors of length o*v, 8 * capacity^2 reduced-matrix entries and 12 AO-square matrices, reserved for the solve; the provider's and the kernel's scratch are additional and the kernel's is included in the admission check.",
+    "measured": [
+      "Debug build, exact dense integrals, coarse grid, tolerance 1e-6 unless stated. Water/6-31G (40 pairs, subspace 16, 2 roots + 1 guard): CIS singlet 6 iterations / 22 products, triplet 10 / 28; PBE TDA 6 / 20 and 5 / 19; B3LYP TDA 4 / 19 and 6 / 21. Formaldehyde/6-31G (112 pairs, 1 root + 1 guard, subspace 48): CIS 6 / 19 singlet, 6 / 18 triplet; PBE TDA 3 / 14 and 4 / 15. LiH/6-31G (18 pairs, subspace 12, tolerance 1e-7): 4 to 7 iterations, 17 to 22 products with 1 or 2 restarts.",
+      "A product is one application of A; with exact exchange it is two provider traversals. No wall-time or scaling exponent is claimed."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dft/tests/tddft_dense.rs: every root of TDA and of the full problem, singlets and triplets, against A and B assembled independently from explicitly transformed MO integrals and a five-point finite difference of the Kohn-Sham potential matrix in the density matrix (no shared code with the operators or the analytic kernel): H2 and HeH+ in 6-31G for HF, SVWN, PBE and B3LYP in both spins, LiH and H2O in STO-3G for each functional in one spin and HF in both, all within 1e-8 Eh (largest observed 2.6e-9); iterative solves with restarts on LiH/6-31G against the dense spectrum within 1e-8.",
+      "crates/qemicore-dft/tests/tddft_model.rs: separable-interaction model with closed-form independent-particle limit, 120-pair iterative solves against matrices written from the definition, complete-spectrum sum rules, an indefinite A+B, a non-Aufbau reference, request and ceiling refusals, malformed references, block-rotation invariance, memory admission, cancellation inside the Davidson loop, and non-convergence with its history.",
+      "crates/qemicore-dft/tests/tddft_exact.rs: H2/STO-3G closed forms for CIS and TDHF energies, amplitudes and oscillator strengths; operators against soscf::Rhf, RhfTriplet and RhfComplex; lowest eigenvalues against the SCF stability report; TDA above the full problem root by root; stretched H2 refused by name.",
+      "crates/qemicore-dft/tests/tddft_response.rs: sum-over-states polarizability over the complete spectrum against cpks::solve_rks and cphf::solve (largest tensor difference 5e-14 on the cases run); Thomas-Reiche-Kuhn sum against its finite-basis closed form from the independent matrices.",
+      "crates/qemicore-dft/tests/tddft_physics.rs: water and formaldehyde in 6-31G, orderings only (triplet below singlet, semilocal below CIS, a dark n->pi* state); the triplet-unstable RHF formaldehyde reference refused consistently with the SCF stability analysis.",
+      "crates/qemicore-dft/tests/tddft_guards.rs: degenerate and occupied orbital rotations, rotation and translation of the molecule, 1/2/8-thread bitwise identity, dense/direct/density-fitted integrals, a kernel-less functional, a non-converged reference, memory and cancellation with a real kernel.",
+      "crates/qemicore-dft/src/tddft/davidson.rs, spectrum.rs and tddft.rs unit tests: a secular-equation spectrum, the paired solve against its Hermitian form, floor and indefiniteness certificates, collapse recombination, line-shape closed forms, request validation.",
+      "crates/qemicore-dft/tests/tddft_x2c.rs: Molecular::from_determinant without an override is Molecular::new bit for bit (Fock matrix and CIS energies), T + V handed in explicitly reproduces it within 1e-10 Eh; HCl/STO-3G X2C orbitals with T + V and nonrelativistic orbitals with the X2C core are both refused by the stationarity check; X2C moves the CIS energies; wrong-shape, asymmetric, nonfinite and in-field overrides are refused by name.",
+      "crates/qemicore-props/tests/soc_x2c_states.rs: CIS singlets and triplets of the spin-free X2C-1e RHF reference of water and HCl in STO-3G against PySCF 2.13 (scf.RHF(mol).sfx2c1e() and its own TDA operator diagonalised outright, fixtures/SOC_X2C_STATES.md) within 1e-8 Eh (largest observed 3.7e-10)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No excitation-energy benchmark set (for example a vertical-excitation database) is vendored or run; validation is against independent matrices, closed forms and the existing response code, not against reference chemistry."
+    },
+    "deviations": [
+      "No deviation from a reference implementation is recorded because none was run. Measured against the independent matrices of tddft_dense.rs the largest difference in any Tamm-Dancoff root is 1.0e-9 Eh (HeH+/6-31G SVWN singlet), set by the finite-difference kernel of the test and by the response integrator's density cutoff, not by the solver (Hartree-Fock cases agree to 1e-13).",
+      "Against PySCF 2.13 on spin-free X2C-1e references (water and HCl in STO-3G, the same functions): CIS energies within 4e-10 Eh; the X2C RHF energies within 1e-11 Eh."
+    ]
+  },
+  "reference_deviations": [
+    "Original implementation with no external engine, dependency or upstream code. Cross-checks against another program: PySCF 2.13 CIS energies on nonrelativistic (qemicore-props tests/soc_states.rs) and spin-free X2C-1e (tests/soc_x2c_states.rs) Hartree-Fock references; literature values printed by the physics tests are recalled and labelled so, never asserted.",
+    "Starting vectors are unit vectors on the softest orbital-energy differences with a degenerate shell completed, and guard roots are followed above the requested ones; other codes differ in both, which changes iteration counts and, for a root no start spans, which roots are found."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Trial-density Coulomb and exchange matrices come from the caller's TwoElectron provider: build_jk or build_j for the symmetric density of A+B, build_exchange_general for the triplet, and build_exchange_antisymmetric for A-B.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/tddft/operator.rs",
+          "function": "plus",
+          "literal": "let (j, k) = interaction.build_jk(ctx, &density)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/tddft/operator.rs",
+          "function": "plus",
+          "literal": "scaled(&interaction.build_j(ctx, &density)?, 2.0)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/tddft/operator.rs",
+          "function": "plus",
+          "literal": "&interaction.build_exchange_general(ctx, &density)?,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/tddft/operator.rs",
+          "function": "minus",
+          "literal": ".build_exchange_antisymmetric(ctx, &density)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The exchange-correlation kernel is applied through the FockResponse callback with the reference spin density in both channels and equal (singlet) or opposite (triplet) density changes.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/tddft/operator.rs",
+          "function": "plus",
+          "literal": "let response = kernel.response(ctx, [half, half], [&density, beta])?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A reference whose virtual-occupied Fock block is above the stationarity tolerance is refused.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/tddft/reference.rs",
+          "literal": "if !gradient.is_finite() || gradient > STATIONARITY_TOLERANCE * scale {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A solve that runs out of iterations returns the non-convergence error and no states.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/tddft/davidson.rs",
+          "function": "symmetric",
+          "literal": "Err(not_converged("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/tddft/davidson.rs",
+          "function": "paired",
+          "literal": "Err(not_converged("
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "A triplet transition dipole is an exact zero, not a computed one.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/tddft/properties.rs",
+          "function": "transition_dipole",
+          "literal": "Spin::Triplet => [0.0; 3],"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Cancellation is checked before every operator application of a solve.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/tddft/davidson.rs",
+          "function": "apply_pending",
+          "literal": "ctx.check_cancelled()?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The Tamm-Dancoff solve is the symmetric block Davidson on A with no floor: a non-positive root is returned, not refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/tddft/tda.rs",
+          "function": "run",
+          "literal": "Reading::Energy,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/tddft/tda.rs",
+          "function": "run",
+          "literal": "&mut |amplitudes| operator.tamm_dancoff(ctx, amplitudes),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/tddft/tda.rs",
+          "function": "run",
+          "literal": "warnings.push(format!("
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The workspace is admitted before the first product.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/tddft/tda.rs",
+          "function": "run",
+          "literal": "let _memory = admit(ctx, reference, capacity, followed)?;"
+        }
+      ]
+    },
+    {
+      "field": "identity.aliases",
+      "statement": "CIS is the same entry point on a Hartree-Fock reference and the named wrapper refuses a Kohn-Sham one.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/tddft/tda.rs",
+          "function": "cis",
+          "literal": "if !reference.is_hartree_fock() {"
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "A core-Hamiltonian override replaces T + V in the Fock matrix the reference is validated against; without one the prepared core is used unchanged.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/tddft/reference.rs",
+          "function": "build",
+          "literal": ".unwrap_or(&prepared.h_core)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/tddft/reference.rs",
+          "function": "from",
+          "literal": "core_hamiltonian: Some(&scf.hamiltonian.hcore),"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,180 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Space-group reduction of the k mesh with symmetrisation",
+    "aliases": [
+      "irreducible Brillouin zone",
+      "irreducible wedge",
+      "density symmetrisation",
+      "force and stress symmetrisation"
+    ],
+    "module_path": "qemicore_pw::symmetry",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The affine operations f' = W f + w that `qemicore_pbc::spacegroup` detects for the crystal are filtered to those that map the real-space FFT grid onto itself (W_ij N_i / N_j an integer for every entry, N_i w_i an integer for every axis); the rest are dropped and counted, because the exchange-correlation energy is evaluated on the grid and the Hamiltonian has exactly the grid's symmetry. The points of the regular mesh are grouped into classes under these operations and time reversal, compared in integer arithmetic with reciprocal coordinates transformed by the inverse transpose of W; each class keeps its lowest-index point with weight class size over mesh size. A mesh the group does not map onto itself is not refused: its classes are the intersections of the orbits with the mesh, and the symmetrised result is the sum over the union of the mesh's images. Each cycle the output density of every spin is averaged over the group through its Fourier coefficients, with the phase of each operation's fractional translation; forces are averaged as vectors carried to the image atom, the stress as a tensor, and the occupation matrices of s and p Hubbard shells with the Cartesian rotation.",
+    "equations": [
+      {
+        "latex": "\\rho_{sym}(\\mathbf n)=\\frac1{|G|}\\sum_{g=\\{W|w\\}}\\rho(W^T\\mathbf n)\\,e^{-2\\pi i\\,\\mathbf n\\cdot\\mathbf w}",
+        "cites": "chadi1973"
+      },
+      {
+        "latex": "\\mathbf F_{sym}(g\\,a)=\\frac1{|G|}\\sum_gR_g\\mathbf F(a),\\qquad \\sigma_{sym}=\\frac1{|G|}\\sum_gR_g\\,\\sigma\\,R_g^T,\\qquad w_k=\\frac{|\\text{class of }k|}{N}",
+        "cites": "monkhorst1976"
+      }
+    ],
+    "equation_source": "Sums over the irreducible wedge weighted by star sizes, with the summed quantity symmetrised over the group, are Chadi and Cohen (1973) and Monkhorst and Pack (1976). The reciprocal-space form of the average with the translation phase, the grid-commensurability condition and the treatment of a mesh that is not invariant were derived in this module; the first is checked in tests against a real-space average over permuted grid points."
+  },
+  "citations": [
+    {
+      "key": "chadi1973",
+      "reference": "D. J. Chadi and M. L. Cohen, \"Special Points in the Brillouin Zone\", Phys. Rev. B 8, 5747 (1973).",
+      "covers": "Brillouin-zone averages from points of the irreducible wedge weighted by the size of their stars, and the symmetrisation of the summed quantity over the point group."
+    },
+    {
+      "key": "monkhorst1976",
+      "reference": "H. J. Monkhorst and J. D. Pack, \"Special points for Brillouin-zone integrations\", Phys. Rev. B 13, 5188 (1976).",
+      "covers": "Regular reciprocal meshes for Brillouin-zone sums."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "structure_tolerance",
+      "summary": "Distance within which an operation must map the structure onto itself.",
+      "default": "1e-6",
+      "units": "Bohr",
+      "allowed_range": "Fixed.",
+      "effect": "Passed to the symmetry search and the mesh builder; a structure symmetric only to a looser tolerance is treated as less symmetric.",
+      "code": {
+        "file": "crates/qemicore-pw/src/symmetry.rs",
+        "literal": "pub const TOLERANCE_BOHR: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "grid_tolerance",
+      "summary": "Largest departure of N_i w_i from an integer for a translation accepted as a grid translation.",
+      "default": "1e-6",
+      "units": "grid steps",
+      "allowed_range": "Fixed.",
+      "effect": "An accepted translation is rounded onto the grid, so the symmetrisation is an exact permutation average.",
+      "code": {
+        "file": "crates/qemicore-pw/src/symmetry.rs",
+        "literal": "pub const GRID_TOLERANCE: f64 = 1e-6;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Operations act on fractional coordinates; k points are reciprocal fractional coordinates in [0, 1); weights sum to one; rotations of forces and stress are Cartesian.",
+    "signs": "(g rho)(r) = rho(g^-1 r). Reciprocal fractional vectors transform by the inverse transpose of W. Time reversal maps k to -k.",
+    "orbital_phase_and_ordering": "Irreducible points are ordered by their lowest index in the full mesh, the third direction varying fastest. Operations are in the canonical order of `qemicore_pbc::spacegroup`.",
+    "normalization": "Every average divides by the number of operations in use. The weight of a class is its size over the full mesh size.",
+    "frozen_core": "Not applicable in the molecular sense: core electrons are not frozen orbitals but are replaced by the norm-conserving pseudopotential, and only the valence electrons its header declares are treated. Where a file carries a nonlinear core correction, its model core density enters the exchange-correlation functional only."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "With a mesh the group maps onto itself the reduction is exact: the wedge reproduces the full mesh to the convergence of the cycle. With a mesh that is not invariant the result is that of a different, more symmetric quadrature; the difference from the bare mesh is a Brillouin-zone sampling difference, measured by `qemicore_pw::ladder`, not an error of this module.",
+    "estimation": "The number of detected operations and the number in use are returned, and a run that drops operations says so in its warnings."
+  },
+  "validity": {
+    "domain": [
+      "Any crystal or slab the symmetry search accepts and any regular mesh; unpolarised and collinear spin with a starting moment that respects the structure's symmetry; Hubbard shells with l up to 1."
+    ],
+    "limitations": [
+      "Operations the FFT grid does not share are not used: for diamond silicon the 24 operations with quarter translations are dropped unless the grid dimension is a multiple of four (12 at 2.2 Ha, 20 at 6 Ha; 15 at 3 to 4 Ha is not). The grid is not adjusted to keep them.",
+      "Only the structure decides the group. An antiferromagnetic arrangement that distinguishes atoms the structure does not would be symmetrised away.",
+      "Off by default: `Settings::new` keeps time-reversal reduction, and the reduction is not available for caller-supplied k points.",
+      "Wavefunctions at the images of an irreducible point are not reconstructed; bands and densities of states are reported on the irreducible points with their weights."
+    ],
+    "failure_modes": [
+      "The refusals of the symmetry search (work limits, unresolved coordinates) and of the mesh builder are passed on.",
+      "`scf::run_with` with explicit k points and the space-group setting returns UNSUPPORTED.",
+      "A Hubbard shell with l above 1 returns INVALID_INPUT from the occupation symmetrisation."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Mesh reduction: mesh points times operations. Density symmetrisation: grid points times operations plus two transforms, per spin and cycle. The self-consistent cycle shrinks in proportion to the number of k points.",
+    "formal_memory": "The operations, their site maps and Cartesian rotations; no per-grid-point tables.",
+    "measured": [
+      "Debug, 14 cores, 2026-10-13, diamond silicon at 2.2 Ha with a 4x4x4 Gamma-centred mesh: 36 time-reversal points become 8, Hamiltonian applications fall from 4403 to 978 (4.5 times), the self-consistent wall time from 4.2 s to 1.6 s (2.7 times, the 36 points having filled the cores better), and energy and pressure agree to all printed digits.",
+      "Same build, 2x2x2 Gamma-centred meshes: silicon 8 to 3 points (2.4 times fewer applications), fcc aluminium 8 to 3 (2.7 times), silicon displaced along the bond 8 to 4 (1.9 times)."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-pw/tests/symmetry.rs: for diamond silicon on a 12^3 grid, where all 48 operations including the 24 with quarter translations are in use, the irreducible wedge (3 points) reproduces the full mesh (8 points) in energy to 1e-9 Hartree, in density to 1e-7, in forces to 1e-7 and in every part of the stress to 1e-8.",
+      "crates/qemicore-pw/tests/symmetry.rs: the reciprocal-space average with translation phases equals, to 1e-13, a real-space average over the permuted grid points computed in the test from the public operations; it is idempotent and bitwise independent of the thread count.",
+      "crates/qemicore-pw/tests/symmetry.rs: the same equality for fcc aluminium with cold smearing (free energy, entropy and Fermi level too) and for silicon displaced along the bond (6 of 12 operations on the grid, nonzero forces along the threefold axis), with and without a Hubbard shell.",
+      "crates/qemicore-pw/tests/symmetry.rs: on a shifted 2x2x2 mesh ideal diamond feels 2.1e-4 Hartree per Bohr along the bond without symmetrisation and less than 1e-12 with it, the shear stress vanishes, and the run reports that 24 of 48 operations are not on its 15^3 grid.",
+      "crates/qemicore-pw/src/symmetry.rs: the reciprocal action is the inverse transpose; the two commensurability conditions."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published special-point set or irreducible-point count is reproduced beyond the counts asserted in the tests."
+    },
+    "deviations": {
+      "not_yet": "No comparison with another code's symmetrised density is recorded."
+    }
+  },
+  "reference_deviations": [
+    "Quantum ESPRESSO, ABINIT and VASP reduce by the space group by default; here the reduction is a setting and the default is time reversal only.",
+    "Quantum ESPRESSO also discards operations whose fractional translations are not commensurate with the FFT grid; ABINIT and VASP can instead adjust the grid, which is not done here.",
+    "Those codes complete a mesh that is not invariant in the same way, by symmetrising the summed density."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "An operation is kept only if its rotation maps the grid lattice into itself.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/symmetry.rs",
+          "function": "on_grid",
+          "literal": "if (i64::from(operation.rotation[i][j]) * n[i]) % n[j] != 0 {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The operations come from the periodic layer's native search, and the full mesh from its builder with no operation and no time reversal.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/symmetry.rs",
+          "function": "run",
+          "literal": "spacegroup::detect(ctx, crystal, tolerance, SearchLimits::default())?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/symmetry.rs",
+          "function": "run",
+          "literal": "kpoints::build(ctx, crystal, mesh, &[], false, tolerance)?"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The average reads each coefficient at the transposed rotation of its integer vector.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-pw/src/symmetry.rs",
+          "literal": "let z = coefficients[grid.index_of(source)];"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The cycle symmetrises the output density of every spin channel.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "literal": "*channel = reduction.symmetrise(ctx, grid, channel)?;"
+        }
+      ]
+    }
+  ]
+}

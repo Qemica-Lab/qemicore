@@ -1,0 +1,163 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Retained native molecular valence KS nuclear response",
+    "aliases": [
+      "valence RKS response",
+      "valence UKS response",
+      "valence KS analytic Hessian"
+    ],
+    "module_path": "qemicore_dft::ecp::response::contribution",
+    "entry_points": [
+      "Contribution"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Own one actual functional, physical-nucleus molecular grid and atom-attached Gaussian table set through finest-mesh native valence RKS/UKS construction. The same integrator supplies XC values, fixed-density basis/point/Becke nuclear derivatives and density-kernel actions. Compose with native moving-metric CPKS, hybrid integral derivatives and the physical PFP Pulay tangent, without another SCF per nuclear direction. Explicit second-order preparation retains spatial Hessians/third derivatives on that same functional/grid and supplies all four fixed-density mixed energy channels to native model KS Hessian composition. Complete first CPKS responses and physical Pulay tangents are combined once; both ordered XC/relaxation contractions enter the asymmetry diagnostic.",
+    "equations": [
+      {
+        "latex": "dF_\\sigma=dF^{\\mathrm{explicit}}_\\sigma+\\sum_\\tau K_{\\sigma\\tau}[dP_\\tau]",
+        "cites": "qemicore_molecular_gradient_contract"
+      }
+    ],
+    "equation_source": "Original in-tree composition of existing native XC geometry response and density kernels with retained model KS response. No imported implementation, new fitted parameters or external chemistry runtime."
+  },
+  "citations": [
+    {
+      "key": "qemicore_molecular_gradient_contract",
+      "reference": "Qemicore contributors, native molecular XC/ECP gradient design note (2026-10-09).",
+      "covers": "Original integration contract, existing first-derivative product rule, moving quadrature and owned resource boundary; not physical ECP transferability validation."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "DENSITY_CUTOFF",
+      "summary": "Inherited native piecewise XC density cutoff.",
+      "default": "1e-12",
+      "units": "electron/Bohr^3",
+      "allowed_range": "fixed inherited convention",
+      "effect": "A local kernel differentiates the retained active branch, not a discontinuous finite displacement across this threshold.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/mod.rs",
+        "literal": "pub const DENSITY_CUTOFF: f64 = 1e-12;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Coordinates in Bohr, energy in Hartree and Cartesian gradients in Ha/Bohr.",
+    "signs": "Nuclear directions are coordinate derivatives; energy_derivative is dE, not a force. The explicit XC term is included once before coupled relaxation; weighted_density is the derivative of sum_s P_s F_s P_s using physical unshifted Focks.",
+    "orbital_phase_and_ordering": "Actual owned functional and immutable physical grid/basis tables are retained, never reconstructed from a display name. Complete metric frames, fixed occupations and the actual native finest-mesh model are required.",
+    "normalization": "Physical nuclear identities determine the grid; actual one-spin valence densities determine XC. Restricted channels are exactly equal. Electron diagnostics are not renormalized. LDA receives zero sigma invariants despite retained spatial AO gradients.",
+    "frozen_core": "Only explicit ECP cores are removed. No core-density reconstruction, nonlinear core correction or all-electron absolute energy is implied."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "Native radial comparisons and stationarity checks are inherited, not certified physical error bounds. Grid/functional/basis/ECP transferability, omitted core corrections, spin-orbit, stability and supplied-functional consistency remain unestimated."
+  },
+  "validity": {
+    "domain": [
+      "Inherited extended-envelope native Cartesian/pure s/p/d model domain, at most 32 atoms/shells/AOs, valid valence occupations and reviewed physical grid metadata. Grid radial count 1-90 and angular degree 5-41.",
+      "Native or variationally consistent custom LDA/GGA/hybrid Functional implementations supplying analytic linearize; full overlap rank, fixed occupations, smooth stationary branches and inherited tight stationarity controls. Existing piecewise density and gradient cutoff conventions apply."
+    ],
+    "limitations": [
+      "Native Rust directional response and explicitly prepared KS Hessian APIs. Public paired ECP-RKS/UKS frequency jobs compose the actual second-order owner with physical-mass mode analysis, distinct family identities, actual functional/grid and ordered-XC reporting, complete admission and mandatory native cache replay. The library admits paired Fe; public KS frequency jobs refuse it by name (paired KS on iron is validated for energy, gradient, dipole and quadrupole only). No finite differences, core reconstruction, nonlinear core correction, spin-orbit, spectroscopy, stability proof or physical accuracy certification. The opt-in thermochemistry of a paired frequency job and the opt-in harmonic verification of a paired optimization consume these Hessians unchanged for ECP-RKS/UKS; they are described with the paired Hartree-Fock model and add no accuracy claim.",
+      "Retained functional persistent data and caller inputs are separately funded. Custom functional consistency/immutability is an implementor obligation. Cutoff, pruning, rank and root discontinuities are not differentiated; finite-displacement comparisons crossing a cutoff do not test a local derivative.",
+      "Scoped agreement and existing permissive source/data licenses are not a universal patent-clearance claim."
+    ],
+    "failure_modes": [
+      "Invalid model/grid/functional metadata, nonfinite values, unsupported kernels, malformed directions, inconsistent physical reconstruction, radial/SCF/CPKS failure and cancellation return typed errors without partial output.",
+      "Complete grid/table/native construction is admitted before grid creation; live directional calls independently admit their full peak. Retained XC/reference and response outputs release their own quotas on drop."
+    ]
+  },
+  "scaling": {
+    "formal_time": "One finest-mesh native KS SCF, followed by explicit integral/XC nuclear response and CPKS density-kernel actions per direction. XC contractions scale O(points*n^2); existing bounded dense native integral and response costs apply.",
+    "formal_memory": "Maximum of complete grid/table/native construction and retained XC/reference plus native directional admission. GGA values, gradients and Hessian storage are conservatively priced for LDA too, with every possible sampling task included. Returned response owns its output quota independently of the reference. Second-order preplanning conservatively adds the larger LDA Hessian or GGA third-derivative table peak; native Hessian admission funds all raw radial reports, compact first responses, mixed integrals and isolated mixed-XC callback workspace.",
+    "measured": {
+      "not_yet": "No throughput or large-system scaling claim."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dft/tests/ecp_response.rs and modules: paired NaH actual LDA/GGA/hybrid/custom RKS and open/empty-beta UKS two-step reconvergence; independent existing gradient parity; all-electron/native molecular and exact-exchange/native UHF limits; worker bits, seed linearity and translation; exact/short/live/output memory and staged cancellation; one SCF per reference and missing-kernel refusal.",
+      "The SVWN cutoff regression independently assembles crossed-point contributions explaining the original coarse-step mismatch and retains local two-step checks at unchanged numerical gates.",
+      "Existing DFT unit, native ECP energy/gradient and model KS response regressions.",
+      "tests/tests/ecp_frequency_jobs/ks.rs, ks_guards.rs and ks_cache.rs: public actual-native Hessian/mode/raw-report parity, custom same-label curvature, mass/worker limits, canonical controls, pre-SCF admission, memory and cancellation, full native replay and KS metadata/cross-family cache tampering.",
+      "crates/qemicore-dft/tests/ecp_response/hessian.rs, limits.rs and cancellation.rs: independent two-step paired RKS/UKS LDA/GGA/hybrid/custom gradient columns; all-electron and pure-exchange limits, worker bits, first-order refusal, exact/short/live/output budgets, one SCF and staged Hessian cancellation."
+    ],
+    "benchmark_sets": {
+      "not_yet": "Licensed paired NaH fixtures establish numerical identities, not physical transferability benchmarks."
+    },
+    "deviations": {
+      "not_yet": "No external-engine deviation claim."
+    }
+  },
+  "reference_deviations": [
+    "Original Apache-2.0 native code composition; BSD-3-Clause paired data notices retained. No new dependency, script, numerical resource, imported implementation or external chemistry runtime."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "One owned geometry-prepared XC integrator supplies actual values, kernel and nuclear terms to the retained native KS reference.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/ecp/response.rs",
+          "function": "build",
+          "literal": "Prepared::First(geometry::Integrator::new"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/ecp/response/contribution.rs",
+          "function": "nuclear_terms",
+          "literal": "let r = self.xc.first_order().response(ctx, p, &displacement)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/ecp/response/contribution.rs",
+          "function": "response",
+          "literal": "FockResponse::response(self.xc.first_order().integrator(), ctx, p, d)"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "Construction is admitted before building the physical grid and retained owners are included in the complete response peak.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/ecp/response.rs",
+          "function": "build",
+          "literal": "ctx.memory().check(plan.construction_bytes)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/ecp/response.rs",
+          "function": "work_plan",
+          "literal": "let response_bytes = add(retained, native.directional_bytes)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Explicit second-order preparation retains the same functional/grid for first response and mixed XC curvature.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/ecp/response.rs",
+          "function": "build",
+          "literal": "Prepared::Second(geometry::second::Integrator::new("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/ecp/response/contribution.rs",
+          "function": "mixed_energy",
+          "literal": "self.xc.second_order()?.energy(ctx, p, &u, &v)"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Pseudopotential error term calibrated on the ACWF all-electron equations of state",
+    "aliases": ["pseudopotential term", "epsilon_pseudopotential", "Delta-calibrated pseudopotential error", "ACWF calibration"],
+    "module_path": "qemicore_resource::materials::pseudopotential",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Reads a measured calibration table embedded in the binary, after checking its BLAKE3 hash against data/acwf/manifest.json. The table was produced once by crates/qemicore-resource/examples/acwf_calibration.rs: this repository's plane-wave engine with the bundled PseudoDojo 0.4 potentials ran nine elemental crystals of the ACWF unaries set (silicon diamond, fcc, bcc and simple cubic; aluminium fcc, bcc and simple cubic; simple-cubic phosphorus and sulphur) at the seven volumes of the ACWF Quantum ESPRESSO PseudoDojo-0.4 run, each equation of state was fitted and compared with the ACWF all-electron average by Delta, epsilon and nu, and the same fit was compared with Quantum ESPRESSO with the same potentials to measure this engine's own numerical error. The term for a cell is the k-th smallest of the n measured Delta values, k = ceil((n+1) q) for a level q (0.9 unless stated), times the cell's atom count, in Hartree, symmetric and heuristic. A level whose rank exceeds n is refused, and so is any element the calibration does not contain.",
+    "equations": [
+      {"latex": "\\Delta = 1000 \\sqrt{\\frac{1}{V_f - V_i}\\int_{V_i}^{V_f} (E_{\\mathrm{pw}} - E_{\\mathrm{AE}})^2\\, dV}\\ \\ \\text{meV/atom}", "cites": "lejaeghere2016"},
+      {"latex": "\\varepsilon_{\\mathrm{pp}} = N_{\\mathrm{atoms}}\\, \\Delta_{(k)} / (1000\\, E_h/\\mathrm{eV}),\\qquad k = \\lceil (n+1)\\, q \\rceil \\le n", "cites": "shafer2008conformal"}
+    ],
+    "equation_source": "Delta is Lejaeghere's gauge as evaluated by qemicore_resource::materials::eos; the reference equations of state are the ACWF all-electron average (Bosoni et al. 2024) as published in the acwf-verification-scripts repository; the order statistic is the split-conformal rank that would cover a new exchangeable draw with probability at least q. Exchangeability of a user's crystal with nine elemental crystals of four light elements is not established, which is why the term is labelled heuristic and claims no coverage."
+  },
+  "citations": [
+    {"key": "lejaeghere2016", "reference": "K. Lejaeghere et al., \"Reproducibility in density functional theory calculations of solids\", Science 351, aad3000 (2016).", "covers": "The Delta gauge in which the calibration set's errors are measured."},
+    {"key": "bosoni2024", "reference": "E. Bosoni et al., \"How to verify the precision of density-functional-theory implementations via reproducible and universal workflows\", Nat. Rev. Phys. 6, 45 (2024).", "covers": "The ACWF verification study: its unaries crystal set, its seven-volume protocol and its all-electron average of WIEN2k and FLEUR, which are the reference here."},
+    {"key": "acwfscripts", "reference": "AiiDA common workflows verification scripts, github.com/aiidateam/acwf-verification-scripts, commit 8eb1e9a35b512780c4462ceb8f3db815096c25cf (MIT licence, 2021 AiiDA team and individual contributors).", "covers": "The vendored all-electron average and Quantum ESPRESSO PseudoDojo-0.4 equation-of-state data (acwf_paper_plots/code-data), subset under data/acwf with its licence and hashes."},
+    {"key": "vansetten2018", "reference": "M. J. van Setten, M. Giantomassi, E. Bousquet, M. J. Verstraete, D. R. Hamann, X. Gonze and G.-M. Rignanese, \"The PseudoDojo: Training and grading a 85 element optimized norm-conserving pseudopotential table\", Comput. Phys. Commun. 226, 39 (2018).", "covers": "The PseudoDojo potentials whose error the term calibrates, bundled under data/pseudo."},
+    {"key": "shafer2008conformal", "reference": "G. Shafer and V. Vovk, A Tutorial on Conformal Prediction, Journal of Machine Learning Research 9(12), 371-421 (2008), https://www.jmlr.org/papers/v9/shafer08a.html.", "covers": "The order-statistic rank ceil((n+1) q) and the exchangeability it needs, which this calibration does not have, so no coverage is claimed."}
+  ],
+  "parameters": [
+    {"name": "quantile", "summary": "Level q of the order statistic of the measured Delta values.", "default": "0.9", "units": "dimensionless", "allowed_range": "Strictly between 0 and 1, and with ceil((n+1) q) at most n; with nine systems every level above 0.9 is refused.", "effect": "Raising it moves the term to a larger measured Delta, up to the largest; the term never exceeds the largest value measured.", "code": {"file": "crates/qemicore-resource/src/materials/pseudopotential.rs", "literal": "pub const DEFAULT_QUANTILE: f64 = 0.9;"}},
+    {"name": "max_atoms", "summary": "Largest atom count a term is scaled to: the size ceiling.", "default": "1_000_000", "units": "atoms", "allowed_range": "1 to 1000000.", "effect": "The term grows linearly with the atom count of the cell whose energy it is about.", "code": {"file": "crates/qemicore-resource/src/materials/pseudopotential.rs", "literal": "pub const MAX_ATOMS: usize = 1_000_000;"}}
+  ],
+  "conventions": {
+    "units": "The term is in Hartree for the cell; the table's Delta values are meV per atom, converted with 27.211386245988 eV per Hartree.",
+    "signs": "Symmetric: the pseudopotential error of an energy difference has no known sign.",
+    "orbital_phase_and_ordering": "Not applicable: no orbitals. Calibration systems keep the table's order; the order statistic sorts their Delta values.",
+    "normalization": "Delta is per atom with each curve's minimum aligned at zero: the term is for energy differences between nearby volumes and structures, not for an absolute total energy, which a pseudopotential calculation does not aim to reproduce.",
+    "frozen_core": "The frozen core of the PseudoDojo potentials is part of what is calibrated; the calibrated elements are silicon, aluminium, phosphorus and sulphur only."
+  },
+  "error_term": {"budget_terms": ["pseudopotential"], "estimation": "An empirical order statistic of measured Delta values of this engine against the ACWF all-electron equations of state, scaled by the atom count; heuristic, no coverage claimed. The measured Delta includes this engine's own k-point and cutoff error at the calibration's settings, which the table records separately against Quantum ESPRESSO with the same potentials and against tighter reruns."},
+  "validity": {
+    "domain": ["Cells containing only silicon, aluminium, phosphorus and sulphur, computed with the bundled PseudoDojo 0.4 potentials and PBE, for energy differences between nearby volumes and structures."],
+    "limitations": ["Nine elemental crystals of four light elements; nothing about compounds, oxides, magnetic or heavy elements, other functionals or other potentials is measured.", "The calibration's own numerical settings (normal cutoff hints, k spacing 0.22 per angstrom for metals, cold width 0.01 Hartree) contribute to the measured Delta; a job at other settings carries its own cutoff and k-point terms, which may double-count or under-count against this one.", "Delta weights the window of plus and minus six per cent of the equilibrium volume; larger strains are not covered."],
+    "failure_modes": ["An element outside the calibration is refused as Unsupported naming it; no elements, zero or too many atoms, a level outside (0, 1) or one whose rank exceeds the sample are refused as InvalidInput.", "A table that fails its manifest hash is an Internal error: the binary would be carrying data it cannot vouch for. A cancelled context returns Cancelled."]
+  },
+  "scaling": {"formal_time": "O(n log n) for n calibration systems, plus hashing and parsing the embedded table once per call.", "formal_memory": "O(size of the table), tens of kilobytes; nothing is reserved.", "measured": ["The calibration itself: nine equations of state of seven self-consistent runs each and two tighter reruns, in release on fourteen cores; its wall time is recorded in the table (wall_seconds)."]},
+  "validation": {
+    "tests": [
+      "crates/qemicore-resource/tests/materials_pseudopotential.rs: the_calibration_table_matches_its_manifest_and_every_vendored_file_its_hash. BLAKE3 of every file under data/acwf recomputed from disk against the manifest, and the embedded table equal to the file.",
+      "crates/qemicore-resource/tests/materials_pseudopotential.rs: the_term_is_the_order_statistic_of_the_table_read_independently. The rank and value recomputed from the table parsed in the test, scaled to atoms and Hartree.",
+      "crates/qemicore-resource/tests/materials_pseudopotential.rs: the_measured_table_is_consistent_with_its_own_points. Each recorded Delta recomputed from the recorded points by a fresh fit against the vendored reference.",
+      "crates/qemicore-resource/tests/materials_pseudopotential.rs: the_acwf_reference_subset_reproduces_pseudodojos_own_scale, elements_outside_the_calibration_and_malformed_requests_are_refused."
+    ],
+    "benchmark_sets": ["ACWF unaries, PBE: nine systems against the all-electron average (WIEN2k and FLEUR), recorded in data/acwf/calibration/pw-pd04-unaries.json with per-system Delta, epsilon and nu and the engine-only Delta against Quantum ESPRESSO PseudoDojo-0.4."],
+    "deviations": ["The engine's numerical error at the calibration settings is part of each measured Delta and is reported beside it rather than subtracted: subtracting one estimated error from another would itself be a guess."]
+  },
+  "reference_deviations": ["The ACWF study reports per-code epsilon and nu over the whole periodic table at dense k meshes; this calibration uses nine light-element systems at coarser meshes, so its Delta values carry more numerical error than the published Quantum ESPRESSO ones for the same potentials."],
+  "claims": [
+    {"field": "theory.algorithm", "statement": "The table's hash is checked against the manifest before it is read.", "evidence": [{"kind": "within", "file": "crates/qemicore-resource/src/materials/pseudopotential.rs", "function": "calibration", "literal": "let hash = blake3::hash(TABLE.as_bytes()).to_hex().to_string();"}]},
+    {"field": "theory.algorithm", "statement": "A level whose rank exceeds the sample is refused.", "evidence": [{"kind": "within", "file": "crates/qemicore-resource/src/materials/pseudopotential.rs", "function": "run", "literal": "if rank > n {"}]},
+    {"field": "error_term.estimation", "statement": "The term is heuristic and symmetric.", "evidence": [{"kind": "within", "file": "crates/qemicore-resource/src/materials/pseudopotential.rs", "function": "run", "literal": "ConfidenceBasis::Heuristic"}, {"kind": "within", "file": "crates/qemicore-resource/src/materials/pseudopotential.rs", "function": "run", "literal": "TermKind::Pseudopotential,"}]}
+  ]
+}

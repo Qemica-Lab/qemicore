@@ -1,0 +1,62 @@
+name: golden
+on: [push, pull_request]
+
+# Reference values are generated OFFLINE by PySCF/Psi4 and checked in
+# as data — those frameworks never run in CI and never enter the
+# dependency tree.
+#
+# First anchor: H2 / STO-3G RHF = -1.116684 Ha, the value Qemica's own suite
+# already pins. Agreeing with it gives a free cross-implementation check and
+# keeps the two projects numerically consistent where the front-end contract makes them
+# interoperate.
+# A newer push to the same ref supersedes the run in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  golden:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: Swatinem/rust-cache@v2
+      # Named test binaries, not a name filter. The previous form —
+      # `cargo test --workspace --release -- --ignored golden` — intersected
+      # "only #[ignore]d tests" with "names containing golden", and both sets
+      # are empty: no golden test is ignored and none has the word in its
+      # name. The workflow was green from its first run to this commit while
+      # executing zero tests, which is the exact failure mode a release-mode
+      # numerical gate exists to prevent.
+      # `shell: bash` is what turns pipefail on. The default shell is
+      # `bash -e {0}`, under which the status of `cargo test | tee` is tee's,
+      # and a failing golden test left this step green.
+      - name: golden values, release mode
+        shell: bash
+        run: |
+          cargo test -p qemicore-tests --release \
+            --test golden --test golden_open_shell --test golden_polyatomic \
+            --test golden_third_row --test golden_pople --test golden_spherical \
+            --test golden_mp2 --test golden_cbs \
+            --test basis_sets \
+            2>&1 | tee golden-run.log
+      # The cc-pVQZ anchor is #[ignore]d because 85 basis functions against a
+      # dense n^4 array is ten minutes unoptimized. Optimized it is twelve
+      # seconds, and it is the only test in the suite that exercises the
+      # Cartesian-to-pure transform at f and g simultaneously — so it runs here
+      # rather than not at all.
+      - name: expensive anchors, release mode
+        shell: bash
+        run: |
+          cargo test -p qemicore-tests --release \
+            --test golden_spherical --test golden_cbs \
+            -- --ignored 2>&1 | tee -a golden-run.log
+      # A gate that can silently select nothing needs a meter. Thirty-eight
+      # golden tests exist today; the floor is lower so removing one test is not
+      # a CI incident, but a filter regression back to zero is.
+      - name: refuse a vacuous run
+        run: |
+          ran=$(grep -Eo '[0-9]+ passed' golden-run.log | awk '{s+=$1} END{print s+0}')
+          echo "golden assertions passed: $ran"
+          test "$ran" -ge 33

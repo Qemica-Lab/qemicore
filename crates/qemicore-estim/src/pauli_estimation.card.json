@@ -1,0 +1,278 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Grouped Pauli estimation",
+    "aliases": [
+      "grouped Pauli measurement",
+      "Pauli grouping estimator",
+      "shot-based expectation estimation",
+      "RDM estimation by Pauli measurement"
+    ],
+    "module_path": "qemicore_estim::pauli_estimation",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Observables are real combinations of Pauli strings. Their distinct strings are grouped (qemicore_estim::grouping); group g is measured n_g times on the statevector simulator by applying the group's basis change to a copy of the state and sampling every qubit. The part of observable o in group g is evaluated shot by shot, v_og(b) = sum over its strings of c_k s_k (-1)^(|b AND m_k|); the estimate is the constant plus the sum over groups of the sample means, and its variance estimate the sum over groups of the unbiased sample variance of v_og divided by n_g. Evaluating the whole part on each shot includes the covariance between strings read together exactly. Shots are divided uniformly, in proportion to the largest half-range max_o lambda_og of each group, or by explicit fractions; the integer split is the floor of each share plus the remainder by largest fractional part. sample_complexity reports, for a target epsilon on every observable at failure probability delta, a Hoeffding bound with a union bound over observables (needs only coefficients) and, given measured or exact variances, a central-limit estimate with Bonferroni correction. The two are labelled Bound and Estimate. exact_variances is an oracle for a state known classically. A reduced density matrix is estimated by passing rdm::ObservableSet's observables and assembling the estimates.",
+    "equations": [
+      {
+        "latex": "\\hat O_o = c_{o0} + \\sum_g \\frac{1}{n_g}\\sum_{s=1}^{n_g} v_{og}(b_{gs}),\\qquad \\mathrm{Var}(\\hat O_o) = \\sum_g \\frac{\\sigma_{og}^2}{n_g}",
+        "cites": "crawford2021"
+      },
+      {
+        "latex": "\\sum_g \\frac{\\sigma_g^2}{f_g} \\ \\ge\\ \\Big(\\sum_g \\sigma_g\\Big)^2 \\ \\text{with equality at } f_g \\propto \\sigma_g;\\qquad \\sigma_{og} \\le \\lambda_{og} = \\sum_{k\\in g} |c_{ok}|",
+        "cites": "wecker2015"
+      },
+      {
+        "latex": "P\\big(\\exists o: |\\hat O_o - \\langle O_o\\rangle| \\ge \\epsilon\\big) \\le \\delta \\quad\\text{if}\\quad \\max_o \\sum_g \\frac{\\lambda_{og}^2}{n_g} \\le \\frac{\\epsilon^2}{2\\ln(2L/\\delta)}",
+        "cites": "hoeffding1963"
+      },
+      {
+        "latex": "N_{\\mathrm{CLT}} = z_{\\delta/L}^2 \\, \\max_o \\sum_g \\frac{\\sigma_{og}^2}{f_g} \\Big/ \\epsilon^2",
+        "cites": "hoeffding1963"
+      }
+    ],
+    "equation_source": "The estimator and its variance are elementary. The Hoeffding count follows from Hoeffding's inequality for a sum of independent bounded terms: one shot of group g enters the estimate with range 2 lambda_og / n_g, so the sum of squared ranges is 4 sum_g lambda_og^2 / n_g; the derivation is written out in crates/qemicore-estim/src/stats.rs and in this module's documentation. For one observable under weight-proportional allocation it reduces to N = 2 ln(2/delta) lambda^2 / epsilon^2. The fourth equation is the normal approximation, not a theorem, and is attached to hoeffding1963 only because the schema requires a key: it is this module's own statement and is labelled an estimate in code."
+  },
+  "citations": [
+    {
+      "key": "crawford2021",
+      "reference": "O. Crawford, B. van Straaten, D. Wang, T. Parks, E. Campbell and S. Brierley, \"Efficient quantum measurement of Pauli operators in the presence of finite sampling error\", Quantum 5, 385 (2021).",
+      "covers": "The sorted-insertion heuristic: strings taken in descending coefficient magnitude, each placed in the first compatible group. No figure of merit from the paper is reproduced or asserted here."
+    },
+    {
+      "key": "wecker2015",
+      "reference": "D. Wecker, M. B. Hastings and M. Troyer, \"Progress towards practical quantum variational algorithms\", Phys. Rev. A 92, 042303 (2015).",
+      "covers": "The observation that the number of measurements for an energy to precision epsilon scales as the square of the coefficient one-norm over epsilon squared. The explicit Hoeffding constant here is derived on this card."
+    },
+    {
+      "key": "hoeffding1963",
+      "reference": "W. Hoeffding, \"Probability inequalities for sums of bounded random variables\", J. Am. Stat. Assoc. 58, 13 (1963).",
+      "covers": "The inequality behind every count labelled a bound for grouped measurement, and the second step of the median-of-means argument."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "allocation",
+      "summary": "How the shot budget is divided among groups.",
+      "default": "Allocation::WeightProportional",
+      "units": "enumeration",
+      "allowed_range": "Uniform, WeightProportional, or explicit positive fractions summing to one",
+      "effect": "Weight-proportional minimises the worst-case variance bound of a single observable. Uniform is the neutral choice for a reduced density matrix. Explicit fractions admit a variance-optimal allocation from a pilot run.",
+      "code": {
+        "file": "crates/qemicore-estim/src/pauli_estimation.rs",
+        "literal": "allocation: Allocation::WeightProportional,"
+      }
+    },
+    {
+      "name": "seed",
+      "summary": "Seed of the outcome streams; absent, the seed of the execution context.",
+      "default": "None",
+      "units": "dimensionless",
+      "allowed_range": "any u64",
+      "effect": "Selects the sample. Each group draws from its own stream derived from the seed and the group's ordinal through the generator's mixer.",
+      "code": {
+        "file": "crates/qemicore-estim/src/pauli_estimation.rs",
+        "literal": "seed: None,"
+      }
+    },
+    {
+      "name": "min_group_shots",
+      "summary": "Fewest shots a group may receive.",
+      "default": "2",
+      "units": "shots",
+      "allowed_range": "not adjustable",
+      "effect": "The unbiased sample variance divides by n - 1. A budget that leaves a group with fewer is refused, never silently topped up.",
+      "code": {
+        "file": "crates/qemicore-estim/src/pauli_estimation.rs",
+        "literal": "pub const MIN_GROUP_SHOTS: usize = 2;"
+      }
+    },
+    {
+      "name": "fraction_tolerance",
+      "summary": "How far explicit allocation fractions may sum from one.",
+      "default": "1e-9",
+      "units": "dimensionless",
+      "allowed_range": "not adjustable",
+      "effect": "Fractions further from one are refused, not renormalised.",
+      "code": {
+        "file": "crates/qemicore-estim/src/pauli_estimation.rs",
+        "literal": "pub const FRACTION_TOLERANCE: f64 = 1e-9;"
+      }
+    },
+    {
+      "name": "max_qubits",
+      "summary": "Largest register the estimators sample from.",
+      "default": "20",
+      "units": "qubits",
+      "allowed_range": "0 to 20",
+      "effect": "Every setting sampled concurrently holds a rotated copy of the state and its cumulative distribution, 24 bytes an amplitude.",
+      "code": {
+        "file": "crates/qemicore-estim/src/measure.rs",
+        "literal": "pub const MAX_QUBITS: usize = 20;"
+      }
+    },
+    {
+      "name": "max_shots",
+      "summary": "Most shots one run draws.",
+      "default": "1 << 32",
+      "units": "shots",
+      "allowed_range": "1 to 4294967296",
+      "effect": "Outcomes are held eight bytes each while a group is reduced; the memory budget usually refuses first.",
+      "code": {
+        "file": "crates/qemicore-estim/src/measure.rs",
+        "literal": "pub const MAX_SHOTS: usize = 1 << 32;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Occupations, expectation values and probabilities are dimensionless. Energies are in whatever unit the supplied integrals are in, Hartree throughout this workspace. Shot counts are numbers of state preparations. One shot is one preparation of the state followed by one basis change and one readout of every qubit.",
+    "signs": "A measurement outcome bit 1 is the eigenvalue -1 of Z. A string whose image under its group's circuit is s Z_m reads s (-1)^(popcount(b AND m)). The standard error is non-negative and is one standard deviation of the estimator.",
+    "orbital_phase_and_ordering": "Spin orbital 2p is the alpha spin of spatial orbital p and 2p+1 its beta spin; spin orbital j is qubit j of the Jordan-Wigner register and qubit j is bit j of a basis-state index, least significant first - the conventions of qemicore_ops and qemicore_sim. No orbital phase is fixed here: the matrices are those of the state in whatever orbitals the register encodes. Estimates are returned in the order of the observables supplied; per-group quantities in the order the groups were opened.",
+    "normalization": "The reported standard error is the square root of sum_g s_og^2 / n_g with s_og^2 the UNBIASED sample variance (divisor n_g - 1). GroupVariances hold single-shot variances, not variances of means. Hoeffding and central-limit counts are totals over groups after rounding each group up, so the bound holds for the integer allocation returned.",
+    "frozen_core": "Not applicable as a choice made here. Frozen core is decided when the active-space Hamiltonian is built; this module sees a qubit register and treats every spin orbital of it alike. A frozen-core constant or frozen-core density is not added to anything it returns."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The estimator returns a standard error with every value, in the units of the observable, but does not emit a typed budget term: the workspace's statistical term kind and its composition with the algorithmic terms of a quantum energy are decided where the job is assembled, which this crate does not own.",
+    "estimation": "Each estimate carries one standard deviation of its sampling distribution, from the unbiased sample variance of the per-shot values group by group. It is validated against the exact variance: over 400 runs the empirical variance matches the predicted one within 25 percent, the mean reported variance within 5 percent, and two-sigma coverage is between 91 and 99 percent."
+  },
+  "validity": {
+    "domain": [
+      "Hermitian observables with real Pauli coefficients on a statevector of at most 20 qubits: energies, force components, spin operators and reduced-density-matrix components.",
+      "Sizing a measurement campaign a priori: a rigorous shot count from coefficients alone, and an estimate from pilot or exact variances."
+    ],
+    "limitations": [
+      "A noiseless simulator samples the exact Born distribution. No readout error, gate error or state-preparation error is modelled, and no error mitigation is applied.",
+      "The Hoeffding count is loose, because it uses the range of a shot and not its variance. How loose depends on the state. For the minimal-basis H2 energy at 1.6 mHa and delta = 0.05 it is about 1.0e7 shots against a central-limit estimate of about 5.4e5, a factor near nineteen, which the test suite asserts; nothing is claimed for other systems.",
+      "The central-limit estimate is approximate at any finite shot count and uses variances that were measured or supplied; it is labelled an estimate and is not a bound.",
+      "For several observables the weight-proportional allocation is a heuristic. The allocation minimising the largest variance over a set of observables is a convex programme that is not solved.",
+      "Derandomised, adaptive and overlapping-group measurement schemes are not implemented.",
+      "Whether a budget that fits one setting is admitted can depend on the thread count, because the settings sampled concurrently each hold a copy of the state. The numbers returned never do."
+    ],
+    "failure_modes": [
+      "A state on a different register from the observables, no observables, or zero shots: InvalidInput.",
+      "A budget that leaves a group with fewer than two shots: InvalidInput naming the group.",
+      "More than 20 qubits, more than 2^32 shots or more than 65536 distinct strings: Unsupported.",
+      "A group whose sampled outcomes happened to be identical reports zero variance for that part; with few shots and a rare outcome the standard error is then too small. The exact-variance oracle and the Hoeffding count do not have this failure.",
+      "Settings over the memory budget: MemoryExceeded; cancellation: Cancelled."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per group O(n 2^n) to rotate the state, O(2^n + n_g log 2^n) to sample, and O(distinct outcomes times terms) to reduce. Total O(G n 2^n + N n).",
+    "formal_memory": "24 * 2^n bytes plus 8 n_g per setting sampled concurrently, at most one setting per thread.",
+    "measured": {
+      "not_yet": "No timings have been taken in either profile. The test suite runs in the debug profile on four to eight qubits (sixteen for refusals and one one-body run) and says nothing about throughput."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-estim/tests/pauli_estimation.rs: exact_variances_are_the_covariance_formula - single-shot variances against sum_kl c_k c_l (<P_k P_l> - <P_k><P_l>) from qemicore_ops string products, for qubit-wise and fully commuting groups of a six-qubit two-particle matrix.",
+      "crates/qemicore-estim/tests/pauli_estimation.rs: the_energy_estimate_is_unbiased_and_its_error_bar_is_honest - the H2 energy from 4000 shots, 400 seeds, both groupings: mean error within 4 sigma of zero, empirical over predicted variance in [0.75, 1.25], mean reported variance within 5 percent, every error within five reported standard errors, two-sigma coverage in [0.91, 0.99].",
+      "crates/qemicore-estim/tests/pauli_estimation.rs: the_error_falls_as_the_inverse_square_root_of_the_shots - 500, 5000 and 50000 shots, 100 seeds each: RMS error over predicted in [0.75, 1.25] and a tenfold fall over the hundredfold range.",
+      "crates/qemicore-estim/tests/pauli_estimation.rs: every_element_of_both_matrices_lies_within_its_error_bar, an_eight_qubit_two_particle_matrix_lies_within_its_error_bars and fully_commuting_groups_estimate_within_their_error_bars - both matrices of six- and eight-qubit states, every component within five exact standard deviations, mean squared z-score in [0.7, 1.4], the readout layouts and the spin-summed matrix.",
+      "crates/qemicore-estim/tests/pauli_estimation.rs: the_sample_complexity_account_predicts_the_shots_to_precision - the Hoeffding and central-limit counts by hand; at the central-limit count 16 to 64 failures in 400 runs for delta = 0.1; none in 40 at the Hoeffding count; a pilot run reproduces the estimate within 15 percent. the_max_norm_account_holds_for_a_density_matrix - 31 components, union bound.",
+      "crates/qemicore-estim/tests/pauli_estimation.rs: allocations_are_exact_reproducible_and_optimal_where_claimed, a_run_is_bitwise_identical_at_one_two_and_eight_threads_and_seeded, deterministic_outcomes_have_no_error_bar_and_constants_cost_nothing, refusals_ceilings_cancellation_and_memory.",
+      "crates/qemicore-estim/tests/read_counts.rs: a_bell_histogram_reads_as_its_parities - Z0 Z1 exactly one with no error bar, Z0 the sample mean with sqrt((1 - m^2)/(N - 1)), a constant added unmeasured; correlated_terms_carry_their_covariance - a weighted sum of correlated Z strings on 5000 sampled shots equal to the per-shot sample mean and sqrt(s^2/N) to 1e-12, distinct from the independent-terms figure; too_few_shots_a_repeated_outcome_and_a_non_finite_term_are_refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no external benchmark set for measurement estimators in this repository. Every reference is exact: expectation values and variances from the statevector, closed forms, and enumeration over the whole measurement ensemble."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external package (OpenFermion, Qiskit, PennyLane) has been run, by design: nothing external is available at build or test time. Agreement is established against qemicore_ops and closed forms only."
+    }
+  },
+  "reference_deviations": [
+    "The union bound counts every measured real component of a reduced density matrix, real and imaginary parts separately, so the L in ln(2L/delta) is larger than the number of matrix elements.",
+    "Shot counts are rounded up group by group and each group is given at least two shots, so a reported total can exceed the real-valued formula by up to one shot a group."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The standard error uses the unbiased sample variance of the whole part evaluated shot by shot, which includes the covariance of strings read together.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/pauli_estimation.rs",
+          "function": "moments",
+          "literal": "(mean, squares / (shots - 1.0))"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/pauli_estimation.rs",
+          "function": "value",
+          "literal": "acc + coefficient * measure::character(outcome, mask)"
+        }
+      ]
+    },
+    {
+      "field": "parameters.seed",
+      "statement": "Each group draws from a stream derived from the seed and its ordinal, and the results are folded serially in group order.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/pauli_estimation.rs",
+          "function": "estimate",
+          "literal": "measure::derive_seed(seed, STREAM, g as u64),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/pauli_estimation.rs",
+          "function": "fold",
+          "literal": "for (g, result) in results.into_iter().enumerate() {"
+        }
+      ]
+    },
+    {
+      "field": "parameters.fraction_tolerance",
+      "statement": "Explicit fractions that do not sum to one are refused, not renormalised.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/pauli_estimation.rs",
+          "function": "fractions",
+          "literal": "if (total - 1.0).abs() > FRACTION_TOLERANCE {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The Hoeffding count is labelled a bound and the central-limit count an estimate, and the latter exists only when variances are supplied.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/pauli_estimation.rs",
+          "function": "sample_complexity",
+          "literal": "Confidence::Bound,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/pauli_estimation.rs",
+          "function": "sample_complexity",
+          "literal": "Confidence::Estimate,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/pauli_estimation.rs",
+          "function": "sample_complexity",
+          "literal": "None => (None, None),"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A group left with fewer than two shots refuses the run.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/pauli_estimation.rs",
+          "function": "allocate",
+          "literal": "find(|(_, n)| **n < MIN_GROUP_SHOTS)"
+        }
+      ]
+    }
+  ]
+}

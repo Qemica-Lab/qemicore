@@ -1,0 +1,306 @@
+{
+ "schema": "qemicore.method-card/1",
+ "identity": {
+  "name": "Gaussian-process regression on energies and gradients",
+  "aliases": [
+   "kernel ridge regression",
+   "GP with derivative observations",
+   "Delta-learning model",
+   "native-delta-gp/1"
+  ],
+  "module_path": "qemicore_uq::learned::gp",
+  "entry_points": [
+   "run()"
+  ],
+  "version_introduced": "0.1.0",
+  "phase": 2
+ },
+ "theory": {
+  "algorithm": "The learned quantity is modelled as a constant mean, the mean of the value targets, plus a zero-mean Gaussian process with covariance sigma^2 rho(|x-x'|^2), rho the squared-exponential or the Matern-5/2 correlation with one length scale for all features. Observations are values and, optionally, values of linear functionals u.grad f of the gradient, u a row of the caller's descriptor Jacobian; their joint correlation matrix C is assembled from the kernel and its first and second derivatives, taken in closed form through the squared distance. Every observation carries noise in proportion to its own prior variance, C~ = C + eta diag(C), so the nugget eta is one noise-to-signal ratio for energies and gradient components alike. At fixed (length scale, eta) the signal variance has the closed-form maximiser r^T C~^-1 r / N, and the profiled log marginal likelihood is maximised over the two remaining parameters by a nested log-spaced grid narrowed around its best point for a fixed number of rounds; a candidate whose matrix is not positive definite to working precision is rejected and never repaired with jitter. With fixed hyperparameters a singular matrix is retried along a recorded ladder of relative jitter and refused past its last rung. The fit stores the regression weights and the packed Cholesky factor; a prediction returns the posterior mean and the share of the prior variance left unexplained, 1 - c*^T C~^-1 c*. Leave-one-configuration-out errors, a configuration's gradient observations left out with its value, come from blocks of the inverse matrix without refitting.",
+  "equations": [
+   {
+    "latex": "\\rho_{\\mathrm{SE}}(s)=e^{-s/2\\ell^2},\\qquad \\rho_{5/2}(s)=\\left(1+t+\\tfrac{t^2}{3}\\right)e^{-t},\\ t=\\sqrt{5s}/\\ell,\\qquad s=|x-x'|^2",
+    "cites": "rasmussen_williams_2006"
+   },
+   {
+    "latex": "\\mathrm{cov}(u\\!\\cdot\\!\\nabla f(x),f(x'))=2\\rho'(u\\!\\cdot\\!\\Delta),\\quad \\mathrm{cov}(u\\!\\cdot\\!\\nabla f(x),w\\!\\cdot\\!\\nabla f(x'))=-4\\rho''(u\\!\\cdot\\!\\Delta)(w\\!\\cdot\\!\\Delta)-2\\rho'(u\\!\\cdot\\!w),\\quad \\Delta=x-x'",
+    "cites": "qemicore_delta_derivation"
+   },
+   {
+    "latex": "\\tilde C=C+\\eta\\,\\mathrm{diag}(C),\\quad \\hat\\sigma^2=\\frac{r^{\\mathsf T}\\tilde C^{-1}r}{N},\\quad L(\\ell,\\eta)=-\\tfrac N2\\ln(2\\pi\\hat\\sigma^2)-\\tfrac12\\ln\\det\\tilde C-\\tfrac N2",
+    "cites": "rasmussen_williams_2006"
+   },
+   {
+    "latex": "m(x_*)=\\mu+c_*^{\\mathsf T}\\tilde C^{-1}r,\\qquad v(x_*)=1-c_*^{\\mathsf T}\\tilde C^{-1}c_*",
+    "cites": "rasmussen_williams_2006"
+   },
+   {
+    "latex": "e_B^{\\mathrm{LOO}}=\\left[(\\tilde C^{-1})_{BB}\\right]^{-1}(\\tilde C^{-1}r)_B",
+    "cites": "qemicore_delta_derivation"
+   }
+  ],
+  "equation_source": "Posterior, marginal likelihood, covariance functions and the leave-one-out identity follow Rasmussen and Williams (2006), chapters 2, 4 and 5; no equation number is quoted, the forms here being rearranged (correlation in the squared distance, signal variance profiled out, noise relative to the prior diagonal). The derivative blocks are the chain rule through s, derived in the module documentation of delta/kernel.rs and checked there against dual numbers and finite differences. The block leave-one-out form is the partitioned-inverse identity applied to the observations of one configuration."
+ },
+ "citations": [
+  {
+   "key": "rasmussen_williams_2006",
+   "reference": "C. E. Rasmussen and C. K. I. Williams, Gaussian Processes for Machine Learning, MIT Press, Cambridge MA, 2006.",
+   "covers": "Gaussian-process regression: the posterior mean and variance through a Cholesky factor, the log marginal likelihood and its use for hyperparameters, the squared-exponential and Matern covariance functions, leave-one-out prediction from the inverse covariance, and conditioning on derivative observations. The noise proportional to each observation's prior variance, the profiled signal variance on a nested grid and the leave-one-configuration-out block form are this module's arrangement of that material."
+  },
+  {
+   "key": "qemicore_delta_derivation",
+   "reference": "Qemicore native derivation, module documentation of crates/qemicore-uq/src/learned.rs and its submodules, 2026-10-14.",
+   "covers": "The directional derivative blocks written through the squared distance, the noise-to-signal nugget, the nested-grid search, the leave-one-configuration-out block formula, the envelope statistic and its conformal threshold, the record-hash split and the rung file."
+  }
+ ],
+ "parameters": [
+  {
+   "name": "MAX_OBSERVATIONS",
+   "summary": "Most observations, energies plus derivative observations, one fit conditions on.",
+   "default": "2048",
+   "units": "integer",
+   "allowed_range": "1..=2048 observations; n configurations with m gradient components each count n(1+m).",
+   "effect": "The kernel matrix is this number squared; a larger problem is refused before any work, never subsampled.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned.rs",
+    "literal": "pub const MAX_OBSERVATIONS: usize = 2048;"
+   }
+  },
+  {
+   "name": "MAX_FEATURES",
+   "summary": "Longest descriptor a model can be fitted on.",
+   "default": "512",
+   "units": "integer",
+   "allowed_range": "1..=512 features.",
+   "effect": "Bounds the cost of one kernel evaluation; a longer descriptor is refused.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned.rs",
+    "literal": "pub const MAX_FEATURES: usize = 512;"
+   }
+  },
+  {
+   "name": "JITTER_LADDER",
+   "summary": "Relative jitter tried in order when fixed hyperparameters give a matrix singular to working precision.",
+   "default": "[0.0, 1e-14, 1e-12, 1e-10, 1e-8]",
+   "units": "dimensionless, relative to each diagonal entry",
+   "allowed_range": "Fixed ladder; the rung used is recorded in the fit.",
+   "effect": "A larger last rung would rescue more ill-conditioned matrices at the price of a regularisation the caller did not ask for; past the last rung the fit is refused.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/gp.rs",
+    "literal": "pub const JITTER_LADDER: [f64; 5] = [0.0, 1e-14, 1e-12, 1e-10, 1e-8];"
+   }
+  },
+  {
+   "name": "LENGTH_SCALE_FACTORS",
+   "summary": "Default bounds of the length-scale search, as factors of the largest distance between two training configurations.",
+   "default": "(1e-2, 1e1)",
+   "units": "dimensionless factors",
+   "allowed_range": "Positive, ordered; absolute bounds can be given instead.",
+   "effect": "A wider range costs nothing per candidate but coarsens the first grid; a chosen length scale on a bound is reported.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/gp.rs",
+    "literal": "pub const LENGTH_SCALE_FACTORS: (f64, f64) = (1e-2, 1e1);"
+   }
+  },
+  {
+   "name": "NUGGET_BOUNDS",
+   "summary": "Default bounds of the nugget search.",
+   "default": "(1e-10, 1e-1)",
+   "units": "noise-to-signal ratio",
+   "allowed_range": "Positive, ordered.",
+   "effect": "The lower bound is how nearly noise-free deterministic data may be fitted; lowering it invites singular candidates, which are rejected.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/gp.rs",
+    "literal": "pub const NUGGET_BOUNDS: (f64, f64) = (1e-10, 1e-1);"
+   }
+  },
+  {
+   "name": "GRID",
+   "summary": "Default grid points per round, in the length scale and in the nugget.",
+   "default": "(7, 5)",
+   "units": "integers",
+   "allowed_range": "3..=64 length scales, 1..=64 nuggets.",
+   "effect": "Each candidate is one O(N^3) factorisation; a finer grid is less likely to miss a narrow maximum.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/gp.rs",
+    "literal": "pub const GRID: (usize, usize) = (7, 5);"
+   }
+  },
+  {
+   "name": "ROUNDS",
+   "summary": "Default number of rounds of the nested grid.",
+   "default": "5",
+   "units": "integer",
+   "allowed_range": "1..=16.",
+   "effect": "Each round narrows the range to the cells around the best point; five rounds of seven points resolve the length scale to a few per cent.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/gp.rs",
+    "literal": "pub const ROUNDS: usize = 5;"
+   }
+  },
+  {
+   "name": "MIN_SEARCH_POINTS",
+   "summary": "Fewest configurations a hyperparameter search is run on.",
+   "default": "3",
+   "units": "integer",
+   "allowed_range": "Fixed.",
+   "effect": "Below it a two-parameter likelihood has nothing to be maximised over; fixed hyperparameters are still accepted.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/gp.rs",
+    "literal": "pub const MIN_SEARCH_POINTS: usize = 3;"
+   }
+  }
+ ],
+ "conventions": {
+  "units": "Targets in the caller's unit, Hartree for an energy correction; derivative observations in that unit per unit of the coordinate the Jacobian row differentiates with respect to; the length scale in descriptor units; the nugget and the variance fraction dimensionless.",
+  "signs": "Leave-one-out residuals are predicted minus observed. A derivative observation is the value of u.grad f, not of a force, so a gradient is passed with its own sign.",
+  "orbital_phase_and_ordering": "No orbitals. Observations are ordered values first, in input order, then derivative observations in input order; weights and factor follow that order.",
+  "normalization": "The kernel is a correlation, rho(0) = 1; the signal variance multiplies it. The factor is the lower Cholesky factor of C~, packed by rows.",
+  "frozen_core": "Not applicable: no electronic structure is evaluated here."
+ },
+ "error_term": {
+  "budget_terms": [],
+  "no_budget_term": "The fit emits no error term. Its posterior variance is conditional on the kernel being the truth and is deliberately not offered as an uncertainty; the interval a learned rung reports is measured on held-out data by qemicore_uq::learned::calibrate.",
+  "estimation": "None here. The unexplained-variance fraction is used downstream only as a distance from the training set."
+ },
+ "validity": {
+  "domain": [
+   "1 to 2048 observations on 1 to 512 finite features, with distinct descriptors and at least one target different from the mean; a hyperparameter search needs at least three configurations."
+  ],
+  "limitations": [
+   "One length scale for every feature: a descriptor whose features vary on different scales must be scaled by the caller.",
+   "A constant mean and a stationary kernel: no extensivity across molecule sizes, and far from the data the prediction returns to the mean of the training targets.",
+   "The posterior variance is model-conditional. In the seeded replications of tests/learned_coverage.rs its two-sigma interval covered 98.0% under one misspecification and 91.7% under another against a nominal 95.45%.",
+   "Dense algebra: O(N^2) memory and O(N^3) time, with gradients counted in N; no sparse or inducing-point approximation.",
+   "The grid search can miss a maximum narrower than a grid cell; the leave-one-out errors hold the mean and hyperparameters fixed and are optimistic.",
+   "Serial: no rayon is used, so results are bitwise independent of the thread count by construction and large fits use one core."
+  ],
+  "failure_modes": [
+   "Ragged or non-finite input, a zero derivative direction, two configurations with one descriptor, constant targets, malformed settings: InvalidInput. Past a ceiling: Unsupported. No positive-definite candidate, or none within the jitter ladder: Numeric. Memory admission and cancellation are refused through the context with nothing left reserved.",
+   "A chosen length scale on a search bound, a nugget on either bound and any jitter used are recorded in the fit rather than raised; the model card reports them."
+  ]
+ },
+ "scaling": {
+  "formal_time": "O(N^2 d) assembly and O(N^3/3) factorisation per candidate, times grid.0 * grid.1 * rounds candidates in a search; O(N^3/2) for leave-one-out; O(N d + N^2/2) per prediction.",
+  "formal_memory": "workspace_bytes: two packed N(N+1)/2 matrices of f64 plus 8 N (d + block + 8) bytes, admitted against the context budget; 33.6 MB at the ceiling. The returned fit owns one packed factor.",
+  "measured": [
+   "Release build, one thread, 8 features, 2026-10-14, a laptop under other load: fixed-hyperparameter fit 0.063 s at N = 512, 0.63 s at 1024, 4.6 s at 2048; the default 175-candidate search 3.0 s at N = 512 and 164 s at N = 2048 (128 configurations with 15 gradient components each); one prediction 1.5 ms at N = 2048."
+  ]
+ },
+ "validation": {
+  "tests": [
+   "crates/qemicore-uq/tests/learned_gp.rs: posterior mean and variance fraction against dense formulas solved through an eigendecomposition in one and two dimensions for both kernels; noise-free interpolation; log marginal likelihood against a direct evaluation; recovery of the generating length scale on eight seeded draws per kernel within 0.25 in the logarithm (measured: at most 0.03 for the squared exponential, 0.13 for Matern-5/2); derivative-observation posterior against the Cartesian derivative formulas of the squared exponential; observed gradients reproduced by the posterior mean; leave-one-configuration-out against refitting; jitter, refusals, ceiling, memory and cancellation.",
+   "crates/qemicore-uq/src/learned/kernel.rs unit tests: closed-form radial derivatives against qemicore_tensor dual numbers, derivative blocks against finite differences, the coincident-point limit, and the loss of digits of the automatic Matern second derivative near coincidence.",
+   "crates/qemicore-uq/tests/learned_chemistry.rs: Morse against harmonic diatomic with a closed-form correction; largest error 2.5e-2, 3.8e-3, 5.0e-4, 6.3e-5 Hartree on 4, 8, 16, 32 energies, and 4.3e-3, 4.3e-4, 4.8e-5 with gradients on 4, 8, 16."
+  ],
+  "benchmark_sets": {
+   "not_yet": "No chemical benchmark set: the model has been run on analytic model potentials only, never on energies computed by the engine."
+  },
+  "deviations": {
+   "not_yet": "No comparison with another Gaussian-process implementation has been run; every reference is a dense formula evaluated in the tests."
+  }
+ },
+ "reference_deviations": [
+  "PySCF, ORCA and Gaussian ship no learned correction with a calibrated interval and an out-of-distribution refusal; there is no reference behaviour to deviate from. Original native Rust; no candle, burn, safetensors or any other added dependency, and no external program or data at build, test or run time."
+ ],
+ "claims": [
+  {
+   "field": "theory.algorithm",
+   "statement": "A candidate that is not positive definite is rejected by the search, not repaired.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/gp.rs",
+     "function": "maximise",
+     "literal": "rejected += 1;"
+    },
+    {
+     "kind": "absent",
+     "file": "crates/qemicore-uq/src/learned/gp.rs",
+     "literal": "evaluate(ctx, data, kernel, length_scale, nugget + jitter)"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "Jitter is applied only after the hyperparameters are fixed, along the recorded ladder.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/gp.rs",
+     "function": "run",
+     "literal": "for jitter in JITTER_LADDER {"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "Noise is proportional to each observation's own prior variance.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/gp.rs",
+     "function": "evaluate",
+     "literal": "kernel::covariance(kernel, length_scale, a, a) * (1.0 + noise)"
+    }
+   ]
+  },
+  {
+   "field": "scaling.formal_memory",
+   "statement": "The workspace is admitted against the context budget before the fit.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/gp.rs",
+     "function": "run",
+     "literal": "Reservation::new("
+    }
+   ]
+  },
+  {
+   "field": "validity.failure_modes",
+   "statement": "Two configurations with one descriptor are refused.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/gp.rs",
+     "function": "span",
+     "literal": "if s == 0.0 {"
+    }
+   ]
+  },
+  {
+   "field": "validity.limitations",
+   "statement": "No rayon: the fit is serial.",
+   "evidence": [
+    {
+     "kind": "absent",
+     "file": "crates/qemicore-uq/src/learned/gp.rs",
+     "literal": "rayon"
+    },
+    {
+     "kind": "absent",
+     "file": "crates/qemicore-uq/src/learned/cholesky.rs",
+     "literal": "rayon"
+    },
+    {
+     "kind": "absent",
+     "file": "crates/qemicore-uq/src/learned/kernel.rs",
+     "literal": "rayon"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "A pivot is accepted only above n*epsilon times its diagonal entry.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/cholesky.rs",
+     "function": "factor",
+     "literal": "pivot > tolerance * diagonal"
+    }
+   ]
+  }
+ ]
+}

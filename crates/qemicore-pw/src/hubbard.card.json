@@ -1,0 +1,201 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "DFT+U, rotationally invariant with an effective U",
+    "aliases": [
+      "DFT+U",
+      "LDA+U",
+      "GGA+U",
+      "Dudarev functional",
+      "Hubbard correction"
+    ],
+    "module_path": "qemicore_pw::hubbard",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "For every chosen shell of every atom of the chosen element and for each spin, the occupation matrix is the projection of the occupied Kohn-Sham states on the shell's pseudo-atomic orbitals, expanded in plane waves exactly like a pseudopotential projector with the radial function of the pseudopotential file. The orbitals are neither orthogonalised nor renormalised; in a periodic cell the plane-wave column of an orbital is its Bloch sum. The energy (U/2) tr[n(1 - n)] is added to the density functional, with U the effective U - J; it contains its own double counting. Its derivative gives the nonlocal potential U(1/2 - n) applied through the orbital columns. The occupation matrices are a second self-consistent variable: they are mixed with the density by the same Pulay coefficients and their residual enters the convergence test. The force is the Hellmann-Feynman-like derivative of the projections with respect to the atom's position. `run` recomputes the occupation matrices, traces and energies of a converged state from its bands.",
+    "equations": [
+      {
+        "latex": "n^{a\\sigma}_{mm'}=\\sum_{k,b}w_kf_{kb\\sigma}\\langle\\phi^a_m|\\psi_{kb\\sigma}\\rangle\\langle\\psi_{kb\\sigma}|\\phi^a_{m'}\\rangle",
+        "cites": "liechtenstein1995"
+      },
+      {
+        "latex": "E_U=\\frac U2\\sum_{a,\\sigma}\\mathrm{tr}\\bigl[n^{a\\sigma}(1-n^{a\\sigma})\\bigr],\\qquad V_U^\\sigma=\\sum_{a,mm'}|\\phi^a_m\\rangle\\,U\\bigl(\\tfrac12\\delta_{mm'}-n^{a\\sigma}_{mm'}\\bigr)\\langle\\phi^a_{m'}|",
+        "cites": "dudarev1998"
+      },
+      {
+        "latex": "E_{HF}\\ni-U\\sum_{a,\\sigma}\\mathrm{tr}\\bigl[(\\tfrac12-n_{in})\\,n_{in}\\bigr]+E_U[n_{in}],\\qquad \\mathbf F_a=-\\sum w f\\,2\\,\\mathrm{Re}\\sum_{mm'}V_{mm'}\\bigl(\\partial_{\\tau_a}\\langle\\phi_m|\\psi\\rangle\\bigr)^*\\langle\\phi_{m'}|\\psi\\rangle",
+        "cites": "cococcioni2005"
+      }
+    ],
+    "equation_source": "The Hubbard correction to the density functional is Anisimov, Zaanen and Andersen (1991); the rotationally invariant form in the occupation matrix is Liechtenstein, Anisimov and Zaanen (1995); the single-parameter functional and its potential are Dudarev et al. (1998). Occupations from projections on atomic orbitals in a plane-wave pseudopotential code follow Cococcioni and de Gironcoli (2005). The Harris-Foulkes double-counting term and the force were derived here as exact derivatives of the discrete functional, which is why they agree with finite differences."
+  },
+  "citations": [
+    {
+      "key": "anisimov1991",
+      "reference": "V. I. Anisimov, J. Zaanen and O. K. Andersen, \"Band theory and Mott insulators: Hubbard U instead of Stoner I\", Phys. Rev. B 44, 943 (1991).",
+      "covers": "The addition of a Hubbard term for localised shells to the density functional."
+    },
+    {
+      "key": "liechtenstein1995",
+      "reference": "A. I. Liechtenstein, V. I. Anisimov and J. Zaanen, \"Density-functional theory and strong interactions: Orbital ordering in Mott-Hubbard insulators\", Phys. Rev. B 52, R5467 (1995).",
+      "covers": "The rotationally invariant formulation in terms of the occupation matrix."
+    },
+    {
+      "key": "dudarev1998",
+      "reference": "S. L. Dudarev, G. A. Botton, S. Y. Savrasov, C. J. Humphreys and A. P. Sutton, \"Electron-energy-loss spectra and the structural stability of nickel oxide: An LSDA+U study\", Phys. Rev. B 57, 1505 (1998).",
+      "covers": "The rotationally invariant functional with one effective parameter U - J and its potential."
+    },
+    {
+      "key": "cococcioni2005",
+      "reference": "M. Cococcioni and S. de Gironcoli, \"Linear response approach to the calculation of the effective interaction parameters in the LDA+U method\", Phys. Rev. B 71, 035105 (2005).",
+      "covers": "The plane-wave pseudopotential implementation with occupations from projections on atomic orbitals, and the linear-response determination of U that is not implemented here."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_shells",
+      "summary": "Largest number of distinct (element, shell) entries in one run.",
+      "default": "4",
+      "units": "shells",
+      "allowed_range": "Fixed.",
+      "effect": "Every atom of a listed element carries the shell; the settings stay a plain copyable value.",
+      "code": {
+        "file": "crates/qemicore-pw/src/hubbard.rs",
+        "literal": "pub const MAX_SHELLS: usize = 4;"
+      }
+    },
+    {
+      "name": "max_l",
+      "summary": "Highest angular momentum of a Hubbard shell.",
+      "default": "1",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "A d or f shell is refused: no bundled pseudopotential (H to Ar) carries a d or f orbital to validate one against.",
+      "code": {
+        "file": "crates/qemicore-pw/src/hubbard.rs",
+        "literal": "pub const MAX_L: usize = 1;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "U and energies in Hartree; occupations dimensionless, per spin state.",
+    "signs": "U is the effective U - J. A positive U lowers a filled orbital by U/2 and raises an empty one by U/2. A negative effective U is accepted as given.",
+    "orbital_phase_and_ordering": "Real harmonics in the order of `qemicore_pw::species::solid_harmonics`: for a p shell x, y, z. Matrices are row-major (2l+1)^2. Shells are listed atom by atom in site order.",
+    "normalization": "Occupations are per spin state: an unpolarised run has one matrix per shell that stands for both spins, and the energy counts it twice. The eigenvalues of a matrix are bounded by the squared norm of the orbital's plane-wave column, not by one.",
+    "frozen_core": "Not applicable in the molecular sense: core electrons are not frozen orbitals but are replaced by the norm-conserving pseudopotential, and only the valence electrons its header declares are treated. Where a file carries a nonlinear core correction, its model core density enters the exchange-correlation functional only."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "U is the caller's number and the functional is a model correction: no error is attached to it. The choice of projector (plain atomic orbitals) is a second uncontrolled choice.",
+    "estimation": "None. The traces and the orbital norms are returned so that the caller can see how far the projectors are from an orthonormal set."
+  },
+  "validity": {
+    "domain": [
+      "s and p shells of the bundled H to Ar pseudopotentials, on shells compact enough that the atomic orbital does not overlap its neighbours and periodic images strongly; any functional, occupation scheme and collinear spin the self-consistent driver accepts; with or without space-group reduction; slabs."
+    ],
+    "limitations": [
+      "No d or f shell, and therefore no transition-metal or rare-earth compound: the embedded element set has none, so nothing here has been or could be compared with the systems DFT+U is mostly used for.",
+      "The projectors are not orthogonalised: charge shared by overlapping orbitals is counted on each, and for a diffuse orbital the occupations exceed one (2.5 per spin for the 3p shell of each atom of silicon, whose orbital has a plane-wave norm of 1.39). The functional is not a meaningful correction for such a shell.",
+      "At a low cutoff the truncated orbital has norm below one and a chemically full shell reads less than full (0.81 for nitrogen 2p at 4.5 Ha).",
+      "No stress, no linear-response determination of U, no intersite V, no separate J.",
+      "Several self-consistent solutions can exist with U; the one reached depends on the start, and no occupation-matrix control is offered."
+    ],
+    "failure_modes": [
+      "A shell with l above 1 returns UNSUPPORTED.",
+      "An element that is not in the cell, an orbital the pseudopotential does not carry, a nonfinite U and the same shell given twice return INVALID_INPUT.",
+      "The stress of a state with a nonzero U returns UNSUPPORTED; `run` on a state without Hubbard shells returns INVALID_INPUT."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per Hamiltonian application, one inner product and one update per orbital column, as for a projector; per cycle, one projection of every occupied band.",
+    "formal_memory": "One complex column per orbital, k point and plane wave.",
+    "measured": [
+      "Debug, 2026-10-13: silicon with U on the 3p shell at 2.2 Ha, 4 k points, converges in 12 cycles against 10 without U; a spin-polarised nitrogen atom in a 6.5 Bohr box at 4.5 Ha in about 4 s."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-pw/src/hubbard.rs: a full and an empty shell give zero energy and potentials of -U/2 and +U/2; a half-filled orbital costs U/8; the potential is the finite-difference derivative of the energy for a general symmetric matrix; the energy is invariant under a rotation of the orbitals.",
+      "crates/qemicore-pw/tests/hubbard.rs: a shell with U = 0 leaves energy, history, eigenvalues, density and forces bitwise equal to the run without it; its occupation matrices equal a projection computed in the test from the public wavefunctions and orbital columns, and the trace is that projected charge.",
+      "crates/qemicore-pw/tests/hubbard.rs: for silicon with U = 0.15 Ha on 3p the energy term equals the functional of the returned matrices, the direct and Harris-Foulkes energies agree to 1e-8, the force equals a fourth-order finite difference of the energy (asserted to 2e-6, observed 2e-9 Hartree per Bohr, with a Hubbard part of 0.011), and bands recomputed at a mesh point reproduce the self-consistent eigenvalues.",
+      "crates/qemicore-pw/tests/hubbard.rs: a spin-polarised nitrogen atom has a minority 2p occupation of zero to 1e-12 and equal majority occupations of 0.81; every eigenvalue equals the expectation value of the Hamiltonian without the Hubbard term plus the term the potential implies, so the 2p levels move by -U(n - 1/2)n and +U/2 times their weight on the shell.",
+      "crates/qemicore-pw/tests/symmetry.rs: with U, the irreducible wedge reproduces the full-mesh energy, Hubbard energy, occupation matrices and forces."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published DFT+U result is reproduced, and none on a transition-metal oxide can be with the embedded element set."
+    },
+    "deviations": {
+      "not_yet": "No comparison with another code's occupations or energies is recorded."
+    }
+  },
+  "reference_deviations": [
+    "Quantum ESPRESSO offers orthogonalised atomic projectors and projectors from the pseudopotential; only plain atomic orbitals are implemented here.",
+    "VASP projects inside PAW spheres; nothing of the kind exists for norm-conserving data.",
+    "Production codes apply U to d and f shells; here only s and p shells are accepted."
+  ],
+  "claims": [
+    {
+      "field": "theory.equations",
+      "statement": "The energy is (U/2)(tr n - tr n^2) and the potential U(1/2 delta - n).",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/hubbard.rs",
+          "function": "energy",
+          "literal": "0.5 * u * (trace - square)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/hubbard.rs",
+          "function": "potential",
+          "literal": "out[a * size + b] = u * (delta - occupation[b * size + a]);"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Shells above the ceiling are refused when the request is resolved.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/hubbard.rs",
+          "function": "resolve",
+          "literal": "if shell.l > MAX_L {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The cycle accumulates the occupation matrices from the bands and applies the Hubbard term through the block's orbital columns.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "literal": "hubbard::accumulate(&blocks[k], &solved[t].vectors, &state_weights)"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "literal": "hamiltonian::apply("
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Occupations are refused for an unconverged state.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/hubbard.rs",
+          "function": "run",
+          "literal": "require_converged(ground, \"Hubbard occupations\")?"
+        }
+      ]
+    }
+  ]
+}

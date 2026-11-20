@@ -1,0 +1,137 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "One budget for a quantum energy difference",
+    "aliases": [
+      "barrier budget",
+      "reaction-level error budget",
+      "correlated error terms"
+    ],
+    "module_path": "qemicore_workflow::stationary::budget",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The budget of E(upper) - E(lower) is composed from the two structures' estimated error terms. A kind of term the caller holds evidence of sharing for, carried by both structures in equal number, enters as one source: one standardized deviation displaces both energies, so the difference moves by the difference of the two signed reaches. Every other term is its structure's own source and the reaches add. Distinct sources are combined by the stated rule through qemicore_uq::propagate::linear. The same composition with nothing shared is computed beside it, and omissions at either structure are carried so that the numbers are not read as an interval.",
+    "equations": [
+      {
+        "latex": "\\Delta E = E_u - E_l,\\quad a_k = \\delta^{+}_{u,k} - \\delta^{+}_{l,k},\\ b_k = \\delta^{-}_{u,k} - \\delta^{-}_{l,k}\\ \\text{(shared)},\\qquad [-m_k, p_k] = [\\min(0,a_k,b_k),\\ \\max(0,a_k,b_k)]",
+        "cites": "qemicore_barrier_budget"
+      }
+    ],
+    "equation_source": "The signed-source model of qemicore_uq::propagate applied to a difference of two quantities; the choice of which kinds are shared and on what evidence is this workflow's and is documented in crates/qemicore-workflow/src/stationary.rs."
+  },
+  "citations": [
+    {
+      "key": "gum_2008",
+      "reference": "Joint Committee for Guides in Metrology, Evaluation of measurement data - Guide to the expression of uncertainty in measurement, JCGM 100:2008 (GUM 1995 with minor corrections), BIPM, 2008.",
+      "covers": "The law of propagation of uncertainty for correlated inputs (clause 5), of which a fully shared source is the limiting case. Qemicore applies it to bounded signed deviations rather than standard uncertainties."
+    },
+    {
+      "key": "qemicore_barrier_budget",
+      "reference": "Qemicore native derivation, module documentation of crates/qemicore-workflow/src/stationary.rs and crates/qemicore-workflow/src/stationary/budget.rs, 2026-10-14.",
+      "covers": "Which terms of a resource estimate are entered as one source across two structures and on what evidence, the pairing rule, and the uncorrelated composition reported beside the shared one."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_TERMS",
+      "summary": "Most error terms one structure's budget may carry.",
+      "default": "256",
+      "units": "terms",
+      "allowed_range": "1 to 256 on each side",
+      "effect": "Bounds the work of one composition; a larger budget is refused, never truncated.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/stationary/budget.rs",
+        "literal": "pub const MAX_TERMS: usize = 256;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree throughout: every term, every reach and both compositions.",
+    "signs": "The difference is upper minus lower; a term's plus is the reach above and its minus the reach below. A one-sided term keeps its side, so two one-sided terms of the same sign on independent sources give an interval from minus the upper's reach to plus the lower's.",
+    "orbital_phase_and_ordering": "Not applicable: the inputs are error terms, not orbitals. Terms of one kind at one structure are numbered in the order the budget lists them and paired by that number.",
+    "normalization": "Nothing is rescaled. The value of the difference is not known to a cost estimate and is carried as zero.",
+    "frozen_core": "Not applicable: the inputs are error terms of two estimates, whatever orbitals those froze."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The composition creates no term of its own: it carries two estimates' terms to their difference.",
+    "estimation": "No term is estimated. The reach is exact for the stated source model: full coherence within one shared identity and the recorded combination across identities. The result is labelled incomplete whenever either structure's budget omits a contribution."
+  },
+  "validity": {
+    "domain": [
+      "Two resource estimates' budgets whose terms are typed, finite and non-negative."
+    ],
+    "limitations": [
+      "Whether two terms are really one source is a scientific statement. This module enters what the caller lists with its evidence and verifies only that the terms can be paired; the barrier workflow lists the basis term for one basis on the same atoms and the active-space term for one space with a measured overlap.",
+      "A shared source assumes the two structures' errors sit at the same fraction of their stated reaches. Where that is not known the term must not be listed.",
+      "A resource budget always omits the logical error, so in practice the numbers are the reach of the estimated sources and not an interval."
+    ],
+    "failure_modes": [
+      "A structure with no estimated term, more terms than the ceiling, a term the propagation refuses, and cancellation are typed errors; nothing is dropped."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Linear in the number of terms, twice: once with the stated sharing and once with none.",
+    "formal_memory": "A few hundred bytes a term; not admitted against the memory budget.",
+    "measured": {
+      "not_yet": "No timing is claimed; the inputs are a handful of terms."
+    }
+  },
+  "validation": {
+    "tests": [
+      "Unit tests against closed forms: a shared symmetric term enters by the difference of its magnitudes, one-sided terms keep their sign, unpaired kinds stay independent, omissions make the budget incomplete.",
+      "tests/tests/stationary_jobs.rs composes each difference again by hand from the three stored estimates' own terms under the stated rule and requires agreement to 1e-15 Hartree, and that the shared composition is never wider than the uncorrelated one."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No measured cancellation of active-space or basis error along a reaction path has been compared against."
+    },
+    "deviations": {
+      "not_yet": "No external reference reports a budget of a quantum energy difference to compare with."
+    }
+  },
+  "reference_deviations": [
+    "Published resource estimates are per molecule; no reference behaviour for a difference exists to deviate from."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The composition is the propagation module's own linear combination with coefficients plus one and minus one, not a second rule.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/stationary/budget.rs",
+          "function": "difference",
+          "literal": "&[(1.0, upper), (-1.0, lower)],"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A listed kind is shared only when both structures carry the same number of terms of it.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/stationary/budget.rs",
+          "function": "quantities",
+          "literal": "let paired = count(side, term.kind) == count(other, term.kind);"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The shared composition is tested never to exceed the uncorrelated one.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "tests/tests/stationary_jobs.rs",
+          "literal": "assert!(budget.minus <= budget.uncorrelated_minus && budget.plus <= budget.uncorrelated_plus);"
+        }
+      ]
+    }
+  ]
+}

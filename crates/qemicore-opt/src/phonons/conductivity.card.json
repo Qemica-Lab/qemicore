@@ -1,0 +1,204 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Three-phonon lattice thermal conductivity",
+    "aliases": [
+      "phonon Boltzmann transport, relaxation-time approximation",
+      "three-phonon scattering rates",
+      "phonon lifetimes",
+      "Wigner coherence conductivity",
+      "RTA kappa"
+    ],
+    "module_path": "qemicore_opt::phonons::conductivity",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "On a uniform Gamma-centred mesh every point is diagonalised and the derivative of the dynamical matrix taken analytically from the Fourier sum, made Hermitian and expressed in the eigenbasis. For every point q and every q' the third-order force constants are Fourier transformed over their second and third atoms at q' and q'' = q - q' with the nearest-image translation of each partner, contracted with the conjugated eigenvector at q and the eigenvectors at q' and q'' divided by the square roots of the masses, and the coupling squared, divided by N and 8 omega omega' omega'', enters the imaginary part of the bubble self-energy at the mode's own frequency with Bose-Einstein occupations and normalised Gaussian deltas. Linewidths are averaged within degenerate sets; zero modes are excluded. The relaxation-time conductivity sums C tau Tr(V_alpha V_beta) / 4 omega^2 over degenerate sets with tau = 1/(2 Gamma), which is basis independent; the optional coherence term of the Wigner transport equation adds the off-diagonal velocity operator between non-degenerate modes of each point with the full linewidths 2 Gamma.",
+    "equations": [
+      {
+        "latex": "V(\\lambda,\\lambda',\\lambda'') = \\frac{1}{\\sqrt{N}}\\frac{1}{\\sqrt{8\\omega\\omega'\\omega''}}\\sum \\tilde\\Phi_{\\kappa\\alpha,\\kappa'\\beta,\\kappa''\\gamma}(q',q'')\\frac{e_\\lambda(\\kappa\\alpha)e_{\\lambda'}(\\kappa'\\beta)e_{\\lambda''}(\\kappa''\\gamma)}{\\sqrt{m_\\kappa m_{\\kappa'} m_{\\kappa''}}}",
+        "cites": "togo2015lifetimes"
+      },
+      {
+        "latex": "\\Gamma_\\lambda = \\frac{\\pi}{2}\\sum_{\\lambda'\\lambda''}|V(-\\lambda,\\lambda',\\lambda'')|^2\\left[(n'+n''+1)\\delta(\\omega-\\omega'-\\omega'') + (n'-n'')\\left(\\delta(\\omega+\\omega'-\\omega'')-\\delta(\\omega-\\omega'+\\omega'')\\right)\\right],\\quad \\tau = \\frac{1}{2\\Gamma}",
+        "cites": "togo2015lifetimes"
+      },
+      {
+        "latex": "\\kappa_{\\alpha\\beta} = \\frac{1}{N\\Omega}\\sum_\\lambda C_\\lambda v_{\\lambda\\alpha} v_{\\lambda\\beta}\\tau_\\lambda",
+        "cites": "togo2015lifetimes"
+      },
+      {
+        "latex": "\\kappa^{C}_{\\alpha\\beta} = \\frac{1}{N\\Omega}\\sum_q\\sum_{s\\neq s'}\\frac{\\omega_s+\\omega_{s'}}{2}\\,\\mathcal V^\\alpha_{ss'}\\mathcal V^\\beta_{s's}\\left(\\frac{C_s}{\\omega_s}+\\frac{C_{s'}}{\\omega_{s'}}\\right)\\frac{\\tilde\\Gamma_s+\\tilde\\Gamma_{s'}}{4(\\omega_s-\\omega_{s'})^2+(\\tilde\\Gamma_s+\\tilde\\Gamma_{s'})^2}",
+        "cites": "simoncelli2019"
+      }
+    ],
+    "equation_source": "The coupling, the imaginary self-energy with its 18 pi / hbar^2 prefactor and 1/3! normalisation (which combine to pi/2 here), the lifetime and the single-mode conductivity are those of Togo, Chaput and Tanaka, rewritten for this module's eigenvectors with the phase on the lattice translation only; the coherence term is equation (12) of Simoncelli, Marzari and Mauri with hbar^2 omega n(n+1)/k_B T^2 written as C/omega. No phono3py code is used."
+  },
+  "citations": [
+    {
+      "key": "togo2015lifetimes",
+      "reference": "A. Togo, L. Chaput and I. Tanaka, \"Distributions of phonon lifetimes in Brillouin zones\", Phys. Rev. B 91, 094306 (2015).",
+      "covers": "The three-phonon coupling, the imaginary part of the self-energy, the lifetime 1/(2 Gamma), the group velocity from the derivative of the dynamical matrix and the single-mode relaxation-time conductivity. Their linear tetrahedron integration is not reproduced; Gaussian smearing is used."
+    },
+    {
+      "key": "simoncelli2019",
+      "reference": "M. Simoncelli, N. Marzari and F. Mauri, \"Unified theory of thermal transport in crystals and glasses\", Nat. Phys. 15, 809 (2019).",
+      "covers": "The coherence term of the Wigner transport equation, its velocity operator and its use of the full linewidth; the populations term is the relaxation-time conductivity."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "GAUSSIAN_CUT",
+      "summary": "Widths beyond which the Gaussian delta is taken as zero.",
+      "default": "6.0",
+      "units": "Gaussian widths",
+      "allowed_range": "fixed",
+      "effect": "Beyond six widths the Gaussian is below 2e-8 of its peak.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/conductivity.rs",
+        "literal": "pub const GAUSSIAN_CUT: f64 = 6.0;"
+      }
+    },
+    {
+      "name": "DEGENERACY",
+      "summary": "Frequencies within this fraction of the largest on the mesh are one degenerate set.",
+      "default": "1e-7",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Linewidths are averaged and velocities traced within a set; a looser value would merge nearly degenerate modes.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/conductivity.rs",
+        "literal": "pub const DEGENERACY: f64 = 1e-7;"
+      }
+    },
+    {
+      "name": "smearing",
+      "summary": "Gaussian width of the energy-conserving delta.",
+      "default": "No default",
+      "units": "Hartree",
+      "allowed_range": "finite and positive; comparable to the frequency spacing of the mesh",
+      "effect": "Too narrow on a coarse mesh and few triplets conserve energy, leaving modes almost unscattered and dominating kappa; too wide and the delta is blurred. Must shrink with the mesh.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/conductivity.rs",
+        "literal": "    /// Gaussian width of the energy-conserving delta, Hartree. No default:"
+      }
+    },
+    {
+      "name": "wigner",
+      "summary": "Whether the coherence term is added.",
+      "default": "false",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "Adds the off-diagonal contribution, small in simple crystals and large in complex ones.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/conductivity.rs",
+        "literal": "            wigner: false,"
+      }
+    },
+    {
+      "name": "MAX_POINTS",
+      "summary": "Largest number of mesh points.",
+      "default": "4_096",
+      "units": "count",
+      "allowed_range": "fixed",
+      "effect": "The triplet sum costs the square of the points.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/conductivity.rs",
+        "literal": "pub const MAX_POINTS: usize = 4_096;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units with hbar = 1 inside; frequencies and linewidths in Hartree, velocities in Bohr per atomic time, conductivity returned in W/(m K), lifetimes in seconds.",
+    "signs": "Gamma is the half width (imaginary part of the self-energy); the full linewidth of the coherence term is 2 Gamma.",
+    "orbital_phase_and_ordering": "Eigenvectors in the phonon module's convention, phase on the lattice translation only, so e(-q) = e(q)*; mesh points first index slowest; modes ascending at each point.",
+    "normalization": "Each mesh point has weight 1/N; the coupling carries 1/sqrt(N).",
+    "frozen_core": "Not applicable: no electrons are treated here."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The result depends on the mesh and the smearing, which are convergence parameters the caller must vary; no term is produced from a single run, and the force constants' own errors belong to the steps that produced them.",
+    "estimation": "Not estimated. Modes left with no scattering channel are counted and excluded, and the mesh dependence must be measured by running two meshes."
+  },
+  "validity": {
+    "domain": [
+      "Dynamically stable crystals with second- and third-order force constants of the same crystal, on meshes up to MAX_POINTS points, at temperatures where three-phonon scattering dominates."
+    ],
+    "limitations": [
+      "Single-mode relaxation times only; no iterative solution of the Boltzmann equation.",
+      "Gaussian smearing on the full mesh, no tetrahedron method and no symmetry reduction.",
+      "No isotope, boundary or four-phonon scattering; no non-analytic term for polar crystals.",
+      "The coherence term uses the averaged linewidths of the relaxation-time step."
+    ],
+    "failure_modes": [
+      "An imaginary mode on the mesh is unsupported with a hint to stabilise the crystal first.",
+      "Force constants of different crystals, a third order of another order, a bad mesh, temperatures or smearing are invalid input.",
+      "The workspace is admitted before the triplet sum; cancellation is checked per mesh point."
+    ]
+  },
+  "scaling": {
+    "formal_time": "N^2 triplets, each a sum over the home-anchored third-order entries and three contractions of (3 N_prim)^4.",
+    "formal_memory": "Modes, velocity matrices and phase tables of every mesh point and the linewidths, reserved before the triplet sum.",
+    "measured": [
+      "Simple-cubic test crystal, 6 by 6 by 6 mesh (46656 triplets), three temperatures with the coherence term: about one second in a debug build."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/tests/phonons_conductivity.rs: the Fourier-transformed third order contracted with plane-wave patterns at q = (1/4,0,0), (1/4,0,0), (1/2,0,0) equals the mixed third derivative of the 64-atom supercell energy by central differences, for stretch, stretch-bend and forbidden polarisations, to round-off (38.4 and 4.096 in the model's units).",
+      "crates/qemicore-opt/tests/phonons_conductivity.rs: an independent loop over triplets (the public fourier and dynamical::solve, contracted by hand) reproduces the linewidths of run at the general point (1/4, 1/2, 0) of a 4 by 4 by 4 mesh to 1e-9 relative (an_independent_triplet_loop_reproduces_the_linewidths); the conductivity of the cubic crystal is isotropic with off-diagonal elements below 1e-16 of the diagonal; doubling the cubic force constants quarters kappa to 1e-10; kappa T is constant to 0.2 per cent between 3000 and 6000 K; the coherence term is positive and small for this monatomic crystal; zero modes are the three acoustic modes at Gamma."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No first-principles crystal has been run; the toy crystal's conductivity (1.3e4 W/(m K) at 300 K on a 6 by 6 by 6 mesh with 60 cm^-1 smearing) reflects its weak cubic coupling and the coarse mesh, not a material."
+    },
+    "deviations": {
+      "not_yet": "No comparison with phono3py, ShengBTE or the Matbench Discovery kappa protocol has been made."
+    }
+  },
+  "reference_deviations": [
+    "Gaussian smearing on the full mesh instead of the linear tetrahedron method on irreducible triplets.",
+    "The populations term traces the velocity operator within degenerate sets instead of diagonalising its projection along each direction."
+  ],
+  "claims": [
+    {
+      "field": "validity.failure_modes",
+      "statement": "An imaginary mode on the mesh is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/conductivity.rs",
+          "literal": "if let Some(bad) = m.frequencies.iter().find(|w| **w < -zero) {",
+          "function": "run"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The coupling squared carries 1/N and 1/(8 omega omega' omega'').",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/conductivity.rs",
+          "literal": "/ (8.0 * w * w1 * w2);",
+          "function": "run"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The workspace is reserved before the triplet sum.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/conductivity.rs",
+          "literal": "let _workspace = Reservation::new(",
+          "function": "run"
+        }
+      ]
+    }
+  ]
+}

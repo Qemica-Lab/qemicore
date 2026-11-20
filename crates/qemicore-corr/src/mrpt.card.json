@@ -1,0 +1,183 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Multireference perturbation baseline",
+    "aliases": [
+      "CASSCF + NEVPT2/CASPT2 baseline",
+      "multireference second-order baseline"
+    ],
+    "module_path": "qemicore_corr::mrpt",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Evaluates the requested multireference second-order theories on one converged CASSCF state and lays the total energies out beside the CASSCF energy. Each theory is run on the CASSCF result's all-orbital integrals, partition and sector; each re-solves the reference, and the energy it finds must equal the CASSCF electronic energy within CASSCF_ENERGY_TOLERANCE, otherwise the lowest state of the sector in those orbitals is not the state the orbitals were optimised for and the run is refused. Entries appear in a fixed order: CASSCF, SC-NEVPT2, PC-NEVPT2, uncontracted NEVPT2, CASPT2 with its shift in the label. Each carries its second-order energy, its total energy with the CASSCF nuclear repulsion, and a budget of the theory's heuristic method term followed by the CASSCF convergence term. The default evaluates strongly contracted NEVPT2 only, which has no parameter. run refuses a state-averaged CASSCF; run_states evaluates the same theories on each state of the average in the averaged orbitals, one baseline per state: state k of the N lowest states of the sector's spin (casci::Root::OfSpin), re-solved and held to that state's CASSCF energy, corrected state-specifically (the theory's zeroth-order Hamiltonian and semicanonical orbitals from that state's own density), with the state's own energy as its CASSCF line; no state is coupled to another.",
+    "equations": [
+      {
+        "latex": "E_{\\mathrm{total}}=E_{\\mathrm{CASSCF}}+E^{(2)}",
+        "cites": "angeli2001"
+      }
+    ],
+    "equation_source": "A driver: the theories are those of the nevpt2 and caspt2 cards. The comparison layout and the consistency check against the CASSCF energy are this implementation's."
+  },
+  "citations": [
+    {
+      "key": "angeli2001",
+      "reference": "C. Angeli, R. Cimiraglia, S. Evangelisti, T. Leininger and J.-P. Malrieu, \"Introduction of n-electron valence states for multireference perturbation theory\", J. Chem. Phys. 114, 10252 (2001).",
+      "covers": "The NEVPT2 model: Dyall's Hamiltonian as zeroth-order operator, the eight classes of perturbers by change in the number of active electrons, and the strongly contracted first-order space with one perturber per set of inactive and external indices."
+    },
+    {
+      "key": "andersson1992",
+      "reference": "K. Andersson, P.-A. Malmqvist and B. O. Roos, \"Second-order perturbation theory with a complete active space self-consistent field reference function\", J. Chem. Phys. 96, 1218 (1992).",
+      "covers": "The full, non-diagonal generalised Fock operator in the zeroth-order Hamiltonian, which couples the excitation classes; this is the operator implemented."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "nevpt2",
+      "summary": "NEVPT2 settings, or none to skip it.",
+      "default": "Some(nevpt2::Settings::default())",
+      "units": "settings",
+      "allowed_range": "Some or None",
+      "effect": "Selects the NEVPT2 entries: strongly contracted always, partially contracted and uncontracted by its flags.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt.rs",
+        "literal": "nevpt2: Some(nevpt2::Settings::default()),"
+      }
+    },
+    {
+      "name": "caspt2",
+      "summary": "CASPT2 settings, or none to skip it.",
+      "default": "None",
+      "units": "settings",
+      "allowed_range": "Some or None",
+      "effect": "Adds the CASPT2 entry. Off by default: it can meet intruder states and its shift is a choice.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt.rs",
+        "literal": "caspt2: None,"
+      }
+    },
+    {
+      "name": "CASSCF_ENERGY_TOLERANCE",
+      "summary": "Largest difference between the CASSCF energy and the re-solved reference energy.",
+      "default": "1e-8",
+      "units": "relative to max(1 Eh, energy)",
+      "allowed_range": "fixed guard",
+      "effect": "A larger difference is refused: the theories would be correcting another state.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt.rs",
+        "literal": "pub const CASSCF_ENERGY_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "METHOD_ERROR_FRACTION",
+      "summary": "Fraction of each second-order energy budgeted as method error.",
+      "default": "0.25",
+      "units": "dimensionless",
+      "allowed_range": "fixed heuristic",
+      "effect": "Sets the Method term of each entry; uncalibrated.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt.rs",
+        "literal": "pub const METHOD_ERROR_FRACTION: f64 = 0.25;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree. Entry energies are total energies: electronic plus the nuclear repulsion of the CASSCF result. The second-order energy is reported separately on each entry.",
+    "signs": "Real chemists' integrals (pq|rs), flat ((p*n+q)*n+r)*n+s. Determinants are bit strings with alpha (even bit) and beta (odd bit) interleaved by orbital, as in casci. Second-order energies are negative; denominators are zeroth-order excitation energies and positive for a well-defined expansion.",
+    "orbital_phase_and_ordering": "Core and active index lists strictly ascending and disjoint; every other orbital is external. Internally the orbitals are reordered to frozen core, correlated core, active, external; correlated core and external orbitals are rotated to diagonalise their generalised Fock blocks, ascending in energy; frozen and active orbitals are not rotated. The returned rotation has the frame orbitals as columns in the supplied ones.",
+    "normalization": "The reference is the normalised lowest eigenvector of the active sector, solved internally. The first-order function is in intermediate normalisation; reference_weight is 1/(1+<Psi1|Psi1>).",
+    "frozen_core": "frozen_core counts core orbitals, the first of the partition's core list, that stay doubly occupied in every function of the first-order space. Default 0: all core electrons are correlated. Frozen orbitals are not rotated and are excluded from the semicanonicalisation."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method",
+      "numeric"
+    ],
+    "estimation": "Each perturbative entry: a heuristic symmetric Method term of METHOD_ERROR_FRACTION times the magnitude of its second-order energy, uncalibrated, followed by the CASSCF result's own terms (orbital convergence, numeric). The CASSCF entry carries the CASSCF budget unchanged, including its statement that correlation outside the active space is omitted. No entry is a bound, and the basis-set error is in none of them."
+  },
+  "validity": {
+    "domain": [
+      "A converged state-specific CASSCF result of this crate whose state is the lowest of its sector in its own orbitals (run), or a converged state-averaged one (run_states), within the ceilings of the requested theories."
+    ],
+    "limitations": [
+      "The theories inherit the ceilings of their cards. Both are bounded in the active space only by default: the total orbital count is limited by memory admission (nevpt2::orbital_ceiling, caspt2::orbital_ceiling). Asked for the determinant frame, either is bounded by 32 orbitals in total and by its support, and CASPT2 by its function count.",
+      "The entries are not a hierarchy with a known order: CASPT2 and NEVPT2 are different zeroth-order Hamiltonians, neither is variational, and their difference is not an error estimate.",
+      "State-specific by default: run corrects one state and run_states each state of an average separately; run_quasidegenerate couples the states of an average by QD-NEVPT2 (strongly contracted, Van Vleck, in the frame evaluation, compared once offline with ORCA 6.1.1 in the QD shift; ORCA's licence keeps its numbers and the differences out of the repository). No multi-state or extended multi-state CASPT2 couples them, so for CASPT2 near an avoided crossing the corrected states can come out in the wrong order or too close. Within a degenerate level the averaged states are one basis of it among many, and a state-specific correction is invariant to that choice only when the level's states are images of one another under a symmetry of the Hamiltonian."
+    ],
+    "failure_modes": [
+      "Everything the requested theories return, and NUMERIC when a theory's reference energy is not the CASSCF energy."
+    ]
+  },
+  "scaling": {
+    "formal_time": "The sum of the requested theories; each solves the reference and rotates the integrals itself.",
+    "formal_memory": "The larger of the requested theories' workspaces; they run one after the other.",
+    "measured": {
+      "not_yet": "Not measured separately from the theories; see their cards."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/tests/mrpt_contract.rs: entry order and labels, total energies, budgets (kind, heuristic tag, magnitude, CASSCF term appended, CASSCF omission kept), the default selection, and the refusal of a result whose energy is not that of the orbitals' lowest state.",
+      "crates/qemicore-corr/tests/mrpt_physics.rs: the baseline against full CI for stretched water, H6 and the H4 singlet-triplet gap, beside RHF, MP2 and CCSD.",
+      "crates/qemicore-corr/tests/mrpt_states.rs: run_root on excited states (each of three singlets and three triplets of LiH/STO-3G CAS(2,3), core 1s, RHF orbitals) against the independent dense evaluation of mrpt_support with its reference the eigenvector nearest the state energy by inverse iteration and its Fock matrix and Dyall Hamiltonian from that state's density: reference energy, PC and uncontracted NEVPT2 by both evaluations and CASPT2 by both evaluations and its first-order dimension, all to 1e-9; SC factored against frame to 1e-10. run_states on a 2:1 LiH state average equals run_root on each state bitwise, its CASSCF lines are the states' energies, a one-state average is the state-specific baseline to 1e-10, and each entry point refuses the other's input.",
+      "tests/tests/sa_mrpt_jobs.rs: NEVPT2 and ECP-NEVPT2 with method.multireference.states against PySCF 2.13 mrpt.NEVPT(casci, root=k) on its own lowest state-averaged CASSCF point (tests/fixtures/sa-nevpt2): water 6-31G two and three singlets, SrH def2-SVP doublet (sigma and both pi components on ECP-ROHF orbitals; the pi pair corrected alike to the bit), NaH LANL2DZ+6-31G: every state's total and correction and the average within 1.6e-9 Eh. CASPT2 and ECP-CASPT2 on the same averages (no external reference: PySCF has no CASPT2)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set has been run."
+    },
+    "deviations": {
+      "not_yet": "No published number is asserted; see the theory cards for measured errors against full CI."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "A driver with no reference implementation to deviate from."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Each theory's reference energy is checked against the CASSCF energy.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt.rs",
+          "function": "baseline",
+          "literal": "same_state(result.reference_energy)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt.rs",
+          "function": "baseline",
+          "literal": "if (energy - electronic).abs() > CASSCF_ENERGY_TOLERANCE * scale {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "run_states corrects state k of the average as state k of the N lowest states of the sector's spin.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt.rs",
+          "function": "run_states",
+          "literal": "casci::Root::OfSpin { index, count },"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "Entries append the CASSCF budget terms to the theory's own.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt.rs",
+          "function": "entry",
+          "literal": "budget.terms.extend(casscf.budget.terms.iter().cloned());"
+        }
+      ]
+    }
+  ]
+}

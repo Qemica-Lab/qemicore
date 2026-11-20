@@ -1,0 +1,409 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "r2SCAN (regularised-restored SCAN meta-GGA) and its global hybrids",
+    "aliases": [
+      "r2SCAN",
+      "r²SCAN",
+      "r2SCANh",
+      "r2SCAN0",
+      "r2SCAN50",
+      "Furness-Kaplan-Ning-Perdew-Sun 2020 meta-GGA",
+      "r2SCAN exchange",
+      "r2SCAN correlation"
+    ],
+    "module_path": "qemicore_dft::functional::r2scan",
+    "entry_points": [
+      "R2scan",
+      "R2scan0",
+      "R2scan50",
+      "R2scanCorrelation",
+      "R2scanExchange",
+      "R2scanh"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A meta-generalized-gradient approximation built on SCAN's two limits (alpha = 0 and alpha near 1) with three changes that remove SCAN's numerical stiffness while keeping its exact constraints except the fourth-order gradient expansion of exchange. The iso-orbital indicator is regularised, alpha-bar = (tau - tau_W)/(tau_unif + eta tau_W), which stays bounded where the density vanishes at a finite gradient. The switching function is a degree-seven polynomial on 0 <= alpha-bar <= 2.5 (SCAN's exponential below zero and SCAN's extrapolation above 2.5), so nothing vanishes with all derivatives at alpha-bar = 1. The second-order gradient expansion the polynomial would break is restored by a damped term in exchange (C_eta C_2 exp(-p^2/d_p2^4)) and one in correlation (Delta y, which contains the r_s derivatives of the two local correlation energies). R2scanExchange applies the exact spin-scaling relation to the spin-unpolarised form, with alpha-bar of each spin formed from that spin's own doubled density, gradient and tau. R2scanCorrelation depends on the gradient invariants only through the spin-summed |grad n|^2 and on the two tau only through their sum. R2scan is their sum; R2scanh, R2scan0 and R2scan50 keep 90, 75 and 50 per cent of r2SCAN exchange with all of r2SCAN correlation and declare 10, 25 and 50 per cent of exact exchange to the driver. Everything shared with SCAN (the alpha = 0 limits, g_x, the form of h_x^1, beta(r_s), and the four correlation constants that carry libxc's digits) is imported from functional::scan, so the two cannot drift. The energy is written once in forward-mode dual numbers and the first derivatives, including d e/d tau, fall out of the arithmetic; because Delta y contains d eps_c/d r_s, the PW92 local correlation and its r_s slope are written here in dual arithmetic from PW92's own fit constants. There are no second derivatives: linearize keeps its refusing default, so every response kernel refuses the family by name. Evaluation without tau returns NaN in every field.",
+    "equations": [
+      {
+        "latex": "\\bar\\alpha = \\frac{\\tau-\\tau_W}{\\tau_{\\mathrm{unif}}+\\eta\\,\\tau_W},\\quad \\tau_W = \\frac{|\\nabla n|^2}{8n},\\quad \\tau_{\\mathrm{unif}} = \\tfrac{3}{10}(3\\pi^2)^{2/3} n^{5/3} d_s(\\zeta),\\quad \\eta = 0.001",
+        "cites": "furness2020"
+      },
+      {
+        "latex": "f(\\bar\\alpha) = \\begin{cases} e^{-c_1\\bar\\alpha/(1-\\bar\\alpha)} & \\bar\\alpha<0\\\\ \\sum_{i=0}^{7} c_i\\bar\\alpha^i & 0\\le\\bar\\alpha\\le 2.5\\\\ -d\\,e^{c_2/(1-\\bar\\alpha)} & \\bar\\alpha>2.5\\end{cases}",
+        "cites": "furness2020"
+      },
+      {
+        "latex": "F_x = \\{h_x^1(p) + f_x(\\bar\\alpha)[h_x^0 - h_x^1(p)]\\}\\,g_x(p),\\quad h_x^1 = 1 + k_1 - \\frac{k_1}{1+x(p)/k_1},\\quad x(p) = \\left(C_\\eta C_2 e^{-p^2/d_{p2}^4} + \\mu\\right)p",
+        "cites": "furness2020"
+      },
+      {
+        "latex": "C_\\eta = \\tfrac{20}{27} + \\tfrac{5}{3}\\eta,\\quad C_2 = -\\sum_{i=1}^{7} i\\,c_{xi}\\,[1-h_x^0] \\approx -0.162742,\\quad d_{p2} = 0.361",
+        "cites": "furness2020"
+      },
+      {
+        "latex": "\\varepsilon_c = \\varepsilon_c^1 + f_c(\\bar\\alpha)(\\varepsilon_c^0 - \\varepsilon_c^1),\\quad \\varepsilon_c^1 = \\varepsilon_c^{\\mathrm{LSDA1}} + \\gamma\\phi^3\\ln\\left[1 + w_1\\left(1 - g(y,\\Delta y)\\right)\\right],\\quad g = [1 + 4(y-\\Delta y)]^{-1/4}",
+        "cites": "furness2020"
+      },
+      {
+        "latex": "\\Delta y = \\frac{\\Delta f_{c2}}{27\\gamma d_s(\\zeta)\\phi^3 w_1}\\left\\{20 r_s\\left[\\frac{\\partial\\varepsilon_c^{\\mathrm{LSDA0}}}{\\partial r_s} - \\frac{\\partial\\varepsilon_c^{\\mathrm{LSDA1}}}{\\partial r_s}\\right] - 45\\eta\\left[\\varepsilon_c^{\\mathrm{LSDA0}} - \\varepsilon_c^{\\mathrm{LSDA1}}\\right]\\right\\} p\\,e^{-p^2/d_{p2}^4},\\quad \\Delta f_{c2} = \\sum_{i=1}^{7} i\\,c_{ci} \\approx -0.711402",
+        "cites": "furness2020"
+      },
+      {
+        "latex": "E_{xc}^{\\mathrm{r^2SCAN}n} = a E_x^{\\mathrm{exact}} + (1-a) E_x^{\\mathrm{r^2SCAN}} + E_c^{\\mathrm{r^2SCAN}},\\quad a = 0.10,\\ 0.25,\\ 0.50",
+        "cites": "bursch2022"
+      }
+    ],
+    "equation_source": "Every formula was typed from arXiv:2008.03374v2 (1 September 2020), the letter and its Supplementary Material in one file, read on 2026-11-15: exchange from Eqs. (S2)-(S21) and correlation from Eqs. (S22)-(S50); each constant carries the equation it was read from in the source. The letter was followed by a correction (J. Phys. Chem. Lett. 11, 9248 (2020)), which is behind a paywall and was not read, so whether the arXiv version already carries it was not checked against the correction itself; what stands in for it is pointwise agreement, to 2e-13, with libxc 7.0.0's MGGA_C_R2SCAN, an independently maintained implementation. libxc 7.0.0's maple sources (mgga_x_r2scan.mpl, mgga_c_r2scan.mpl, mgga_x_rscan.mpl, mgga_c_rscan.mpl) and parameter tables were read on the same day to confirm eta, d_p2, both coefficient vectors and the edges of the polynomial; no code was copied. Three readings the text does not settle: eps_c^LSDA0 in Delta y is eps_c^LDA0(r_s) G_c(zeta) and eps_c^LSDA1 is PW92 (libxc's reading, attributed there to the first author, and it reproduces libxc); the polynomial owns both of its edges, 0 and 2.5, as the equations print (at 2.5 the two branches differ by 3e-10 in f, so the energy density steps by 2e-10 of itself and a derivative by 1e-9); and spin-polarised exchange is spin scaling with alpha-bar per spin, as for SCAN. The four correlation constants gamma, beta(0), chi_infinity and the G_c slope are libxc's digits, shared with SCAN (functional::scan), which is what libxc builds MGGA_C_R2SCAN on. alpha-bar < 0, which only rounding produces from a positive-semidefinite density matrix, takes the exponential branch as written; nothing is clamped, so the returned derivatives are those of the returned energy everywhere. The hybrids' exact-exchange fractions are those of libxc 7.0.0's HYB_MGGA_XC_R2SCANH, R2SCAN0 and R2SCAN50, which cite Bursch et al.; that paper is behind a paywall and was not read."
+  },
+  "citations": [
+    {
+      "key": "furness2020",
+      "reference": "J. W. Furness, A. D. Kaplan, J. Ning, J. P. Perdew and J. Sun, \"Accurate and Numerically Efficient r2SCAN Meta-Generalized Gradient Approximation\" (2020).",
+      "covers": "The functional: every formula and every new constant (eta, d_p2, the two interpolation polynomials, C_eta, C_2, Delta f_c2, Delta y), read as arXiv:2008.03374v2 with its Supplementary Material."
+    },
+    {
+      "key": "sun2015",
+      "reference": "J. Sun, A. Ruzsinszky and J. P. Perdew, \"Strongly Constrained and Appropriately Normed Semilocal Density Functional\", Phys. Rev. Lett. 115, 036402 (2015).",
+      "covers": "Everything r2SCAN keeps from SCAN: the alpha = 0 limits of exchange and correlation, g_x, k_1, h_x^0, the extrapolation above alpha-bar = 2.5 and the exponential below zero, with their constants (imported from functional::scan)."
+    },
+    {
+      "key": "bartok2019",
+      "reference": "A. P. Bartok and J. R. Yates, \"Regularized SCAN functional\" (2019).",
+      "covers": "The interpolation polynomials' coefficients, which r2SCAN takes from rSCAN; read as restated in the r2SCAN Supplementary Material (Eqs. S14 and S42) and in libxc 7.0.0, not from this paper."
+    },
+    {
+      "key": "bursch2022",
+      "reference": "M. Bursch, H. Neugebauer, S. Ehlert and S. Grimme, \"Dispersion corrected r2SCAN based global hybrid functionals: r2SCANh, r2SCAN0, and r2SCAN50\", J. Chem. Phys. 156, 134105 (2022).",
+      "covers": "The three global hybrids and their D3(BJ) and D4 damping rows. Not read (paywall): the exact-exchange fractions are libxc 7.0.0's, which cites it, and the damping rows are the simple-dftd3 v1.6.0 and dftd4 v4.3.0 files', which carry its DOI."
+    },
+    {
+      "key": "pw1992",
+      "reference": "J. P. Perdew and Y. Wang, \"Accurate and simple analytic representation of the electron-gas correlation energy\" (1992).",
+      "covers": "The local correlation energy eps_c^LSDA1 and its r_s derivative in Delta y, and the uniform-gas limit the tests compare against."
+    },
+    {
+      "key": "oliver1979",
+      "reference": "G. L. Oliver and J. P. Perdew, \"Spin-density gradient expansion for the kinetic energy\" (1979).",
+      "covers": "The exact spin-scaling relation for exchange, used to make the spin-unpolarised form spin-polarised."
+    },
+    {
+      "key": "libxc2018",
+      "reference": "S. Lehtola, C. Steigemann, M. J. T. Oliveira and M. A. L. Marques, \"Recent developments in libxc - A comprehensive library of functionals for density functional theory\" (2018).",
+      "covers": "The MGGA_X_R2SCAN, MGGA_C_R2SCAN, R2SCANH, R2SCAN0 and R2SCAN50 reference values the family is checked against pointwise (version 7.0.0), the reading of eps_c^LSDA0, and the hybrids' exact-exchange fractions."
+    },
+    {
+      "key": "neumann1996",
+      "reference": "R. Neumann, R. H. Nobes and N. C. Handy, \"Exchange functionals and potentials\", Mol. Phys. 87, 1 (1996).",
+      "covers": "Self-consistency for a functional of the orbital kinetic-energy density by differentiating with respect to the density matrix, which gives the tau term of the Kohn-Sham matrix."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MINIMUM_RADIAL",
+      "summary": "Fewest radial shells per atom at which the family is integrated; XcIntegrator::new refuses fewer.",
+      "default": "150",
+      "units": "shells per atom",
+      "allowed_range": "a floor, not a default: any count at or above it is accepted",
+      "effect": "Measured on Hartree-Fock/cc-pVDZ densities against 400 shells at angular degree 41: 60 shells leave 3.0e-4 Eh in water, 1.0e-5 in N2, 6.1e-5 in the nitrogen atom and 1.6e-5 in the oxygen atom; 90 shells leave 3.8e-5, 4.5e-5, 5.0e-5 and 9.9e-6; 150 leave 9.4e-8, 1.6e-6, 8.2e-6 and 4.1e-6 and is the first count at which every entry is below 1e-5 (the criterion SCAN's floor was set by); 250 leave 1e-7 or less. PBE on the same densities is within 8.4e-6 at 60 and 2.2e-7 at 90. SCAN needs 350. The limit is this crate's radial rule: PySCF's reaches 5.6e-6 for water on (75, 302).",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/r2scan.rs",
+        "literal": "pub const MINIMUM_RADIAL: usize = 150;"
+      }
+    },
+    {
+      "name": "MINIMUM_ANGULAR_DEGREE",
+      "summary": "Lowest angular degree at which the family is integrated; XcIntegrator::new refuses lower.",
+      "default": "29",
+      "units": "polynomial degree",
+      "allowed_range": "a floor, not a default: any degree at or above it is accepted",
+      "effect": "Measured at 150 shells against degree 65: degree 29 leaves 5.1e-7 Eh in water, 2.5e-6 in N2 and 1.0e-5 in the oxygen atom (PBE: 3.6e-7, 7.5e-7, 1.6e-6); degree 17 leaves 2.5e-4 in N2 and is refused. The oxygen atom needs degree 41 for 1.5e-7.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/r2scan.rs",
+        "literal": "pub const MINIMUM_ANGULAR_DEGREE: u32 = 29;"
+      }
+    },
+    {
+      "name": "ETA",
+      "summary": "The regularisation of the iso-orbital indicator, alpha-bar = (tau - tau_W)/(tau_unif + eta tau_W).",
+      "default": "0.001",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "Caps tau_W/(tau_unif + eta tau_W) at 1/eta, so alpha-bar and its logarithmic derivatives stay bounded in the density tail; also enters C_eta and Delta y, where it cancels the regularisation's own second-order contribution.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/r2scan.rs",
+        "literal": "const ETA: f64 = 0.001;"
+      }
+    },
+    {
+      "name": "DP2",
+      "summary": "Damping length of the two gradient-expansion corrections, exp(-p^2/d_p2^4).",
+      "default": "0.361",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "Confines the corrections to small reduced gradients: at s = 0.6 the damping factor is already 5e-4.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/r2scan.rs",
+        "literal": "const DP2: f64 = 0.361;"
+      }
+    },
+    {
+      "name": "CX",
+      "summary": "The eight coefficients of the exchange interpolation polynomial, c_x0 to c_x7.",
+      "default": "-0.444_555_5",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "f_x(0) = 1 with slope -c_1x, f_x(1) = 1e-12 (zero to the printed digits), and f_x meets SCAN's extrapolation at 2.5 to 3e-10. A unit test checks all three and that C_2 rounds to the printed -0.162742.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/r2scan.rs",
+        "literal": "const CX: [f64; 8] = [\n    1.0,\n    -0.667,\n    -0.444_555_5,"
+      }
+    },
+    {
+      "name": "CC",
+      "summary": "The eight coefficients of the correlation interpolation polynomial, c_c0 to c_c7.",
+      "default": "-0.4352",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "As for exchange, with slope -c_1c at zero; a unit test checks that Delta f_c2 rounds to the printed -0.711402.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/r2scan.rs",
+        "literal": "const CC: [f64; 8] = [\n    1.0,\n    -0.64,\n    -0.4352,"
+      }
+    },
+    {
+      "name": "POLYNOMIAL_EDGE",
+      "summary": "Upper edge of the polynomial range of the switching function.",
+      "default": "2.5",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "Above it the switching function is SCAN's extrapolation -d exp[c_2/(1 - alpha-bar)].",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/r2scan.rs",
+        "literal": "const POLYNOMIAL_EDGE: f64 = 2.5;"
+      }
+    },
+    {
+      "name": "R2SCANH_EXACT",
+      "summary": "Fraction of exact exchange in r2SCANh.",
+      "default": "0.10",
+      "units": "fraction",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "The driver keeps this fraction of Hartree-Fock exchange and the functional supplies 0.90 of r2SCAN exchange.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/r2scan.rs",
+        "literal": "const R2SCANH_EXACT: f64 = 0.10;"
+      }
+    },
+    {
+      "name": "R2SCAN0_EXACT",
+      "summary": "Fraction of exact exchange in r2SCAN0.",
+      "default": "0.25",
+      "units": "fraction",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "The driver keeps this fraction of Hartree-Fock exchange and the functional supplies 0.75 of r2SCAN exchange.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/r2scan.rs",
+        "literal": "const R2SCAN0_EXACT: f64 = 0.25;"
+      }
+    },
+    {
+      "name": "R2SCAN50_EXACT",
+      "summary": "Fraction of exact exchange in r2SCAN50.",
+      "default": "0.50",
+      "units": "fraction",
+      "allowed_range": "fixed by the published functional; not a setting",
+      "effect": "The driver keeps this fraction of Hartree-Fock exchange and the functional supplies 0.50 of r2SCAN exchange.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/r2scan.rs",
+        "literal": "const R2SCAN50_EXACT: f64 = 0.50;"
+      }
+    },
+    {
+      "name": "DENSITY_CUTOFF",
+      "summary": "Density below which a spin channel's exchange, or the total's correlation, is not evaluated.",
+      "default": "1e-12",
+      "units": "electrons per cubic Bohr",
+      "allowed_range": "the functional layer's shared cutoff",
+      "effect": "Points below it contribute to the electron count and to nothing else, as for every functional here.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/mod.rs",
+        "literal": "pub const DENSITY_CUTOFF: f64 = 1e-12;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units. Densities in electrons per cubic Bohr, the gradient invariants in electrons squared per Bohr to the eighth, tau in Hartree per cubic Bohr, energy densities in Hartree per cubic Bohr.",
+    "signs": "Exchange and correlation energy densities are non-positive. tau is the positive orbital kinetic-energy density, half the sum of squared orbital gradients, not the Laplacian form. The switching function is one at alpha-bar = 0, zero at one and negative above it.",
+    "orbital_phase_and_ordering": "Not applicable to the functional. The quadrature forms tau from the density matrix and the basis gradients in the integral engine's atomic-orbital order, and nothing depends on orbital phases.",
+    "normalization": "The energy density is per unit volume. tau_sigma is per spin, so a closed shell passes half the spin-summed tau to each channel. Derivatives are with respect to the two spin densities, the three gradient invariants and the two tau; the contribution of d e/d tau_sigma to the Kohn-Sham matrix is one half of its integral against grad phi_mu . grad phi_nu.",
+    "frozen_core": "Not applicable: the functional is evaluated on the total density and total tau at every grid point with no core/valence distinction."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method",
+      "numeric"
+    ],
+    "estimation": "Not estimated by the functional layer, which emits no ErrorTerm. The numeric part is not left to chance: the family states a grid floor and the integrator refuses below it, and the residual at the floor is measured (see the parameters). The method error of r2SCAN and its hybrids is characterised in the literature and nothing here quantifies it."
+  },
+  "validity": {
+    "domain": [
+      "Molecular Kohn-Sham single points, restricted and unrestricted, through qemicore_dft::xc::XcIntegrator and XcContribution on atom-centred grids at or above the stated floor, for H through Kr (the grid's reviewed elements); the hybrids with the driver's exact exchange at the declared fraction.",
+      "Nuclear gradients through XcIntegrator::gradient_terms, including the tau term, the moving grid points and the Becke-weight response.",
+      "Non-self-consistent evaluation on a foreign density (qemicore_dft::density_corrected).",
+      "The full range of the variables: densities over ten decades down to 1e-8, every polarisation including full, reduced gradients from zero to 1e4, alpha-bar from below zero through both edges of the polynomial to the extrapolation. All are covered by tests."
+    ],
+    "limitations": [
+      "No response kernel. Coupled-perturbed Kohn-Sham, analytic Hessians, polarisabilities, TDA and TDDFT, and stability analysis refuse every member of the family by name; the exchange-correlation response has tau terms that are not implemented.",
+      "Not available in the sampled-basis quadrature (so not with effective core potentials), and not as a component of a user mixture (a mixture carries no tau channel).",
+      "The three named grid levels (coarse, medium, fine) are all refused. An r2SCAN calculation costs at least 150 radial shells per atom, 2.5 times the default grid's, against SCAN's 350.",
+      "At the floor a non-spherical open-shell atom is converged to about 1e-5 Eh only; angular degree 41 brings the oxygen atom to 1.5e-7.",
+      "r2SCAN01 (eta = 0.01) and rSCAN are not provided. The 3c composite r2SCAN-3c needs a basis set, a geometrical counterpoise correction and a refitted D4 row that are not here."
+    ],
+    "failure_modes": [
+      "A caller that evaluates the family without tau gets NaN in every field rather than a refusal, because Functional::evaluate cannot return an error. Callers must ask needs_kinetic first.",
+      "The quadrature error does not fall monotonically with the radial count below the floor (N2 is closer at 60 shells than at 90). Convergence studies must not extrapolate from two grids.",
+      "The logarithmic derivatives with respect to tau and the gradient invariants grow like tau_W/(tau_unif + eta tau_W), up to 32 times the LDA exchange energy density on the tested sweep, and cancel in alpha-bar. They are bounded (by 1/eta), where SCAN's are not, but a consumer that perturbs one variable at a time in the density tail sees large numbers.",
+      "The switching function is continuous at alpha-bar = 2.5 only to the digits of the fitted polynomial: the energy density steps by 2e-10 of itself there and a derivative by 1e-9."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(1) per grid point for the functional; the quadrature is the blocked one every functional takes, with three more matrix products per block of points for tau and three more for its term of the potential (eight per spin against a GGA's two), so O(N_grid nbf^2) per SCF iteration as for a GGA at about three times the cost per point, on a grid at least 2.5 times larger in the radial count.",
+    "formal_memory": "O(1) per point in the functional; the SCF quadrature holds block scratch that does not grow with the grid (scf_workspace_bytes_with_kinetic: 4.4 MB for 72 functions) and no basis table. The nuclear gradient still samples value, gradient and second-derivative tables of the whole grid.",
+    "measured": {
+      "not_yet": "Not in the performance harness's recorded set. Measured once on ethanol/cc-pVDZ at the floor (223 014 points), one thread, release build, a lightly loaded laptop: one closed-shell evaluation 2.75 s on the point loop this replaced and 0.58 s blocked, and the retained 490 MB basis table is gone. The whole single point (15 plain iterations) went from 44 s and 592 MB to 9.6 s and 81 MB, and to 4.0 s in 23 iterations with the coarse-grid warm-up."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dft/src/functional/r2scan/tests.rs: the_derived_constants_reproduce_the_published_values - C_2 and Delta f_c2 against the six figures the paper prints, f(0) = 1 with slope -c_1, f(1) = 1e-12, and the step at 2.5 (3e-10).",
+      "crates/qemicore-dft/src/functional/r2scan/tests.rs: the_local_correlation_is_the_shared_pw92 - the dual-arithmetic PW92 and its r_s slope against functional::lda::pw92_energy (below 1e-14) and the slope's own derivative against differences.",
+      "crates/qemicore-dft/src/functional/r2scan/tests.rs: the_uniform_electron_gas_is_the_lsda (1.7e-13, the size of f(1)), the_single_orbital_limit_is_scans (exchange and correlation equal SCAN's at alpha = 0 to 2.7e-15, and a one-electron density has no correlation energy), the_bounds_hold (F_x at most 1.174, correlation non-positive), the_exchange_gradient_expansion_is_restored (the hand-derived slope mu + (20/27) C_2 at alpha = 1 and mu = 10/81 along the slowly varying path).",
+      "crates/qemicore-dft/src/functional/r2scan/tests.rs: derivatives_match_finite_differences - all seven derivatives against fourth-order differences at 2592 points down to n = 1e-8 (exchange 2.0e-9, correlation 6.7e-8; the sums 4.3e-6, limited by rounding of the differenced energy at n = 1e-8).",
+      "crates/qemicore-dft/src/functional/r2scan/tests.rs: the_tau_derivative_is_smooth_through_one, the_edges_of_the_polynomial_are_continuous, the_density_tail_is_finite_and_tame - the regularisation measured against SCAN on the same sweeps, continuity at 2.5, and finiteness and boundedness for n down to 1e-11, s up to 1e4, alpha up to 1e4 and quadrature noise (negative channels, tau below the von Weizsaecker bound, negative gradient invariants).",
+      "crates/qemicore-dft/src/functional/r2scan/tests.rs: the_family_is_built_from_its_two_parts, asking_without_the_kinetic_energy_density_gives_no_number - the hybrids' composition and declared fractions, NaN without tau, and refusal of the response kernel by name.",
+      "crates/qemicore-dft/tests/libxc_points.rs: r2scan_exchange_and_correlation_are_libxcs, r2scan_and_its_hybrids_are_libxcs, r2scan_at_full_polarisation_is_libxcs - against libxc 7.0.0 at thirty-eight points and four fully polarised ones (numbers below).",
+      "crates/qemicore-dft/tests/r2scan_scf.rs: self_consistent_water_is_pyscfs, the_self_consistent_water_cation_is_pyscfs, the_grid_floor_is_enforced_and_delivers, the_gradient_is_the_derivative_of_the_scf_energy - self-consistent energies against PySCF, the floor refused below by name, and restricted and unrestricted SCF gradients against central differences (5.5e-9 and 3.2e-9 Eh per Bohr).",
+      "crates/qemicore-dft/tests/dispersion_override.rs: the_r2scan_family_resolves_by_its_own_names - the four functional names resolve to their D3(BJ) and D4 rows with the upstream decimals."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. No atomisation-energy or reaction-energy set has been run with r2SCAN here; the published GMTKN55 WTMAD-2 values are not reproduced."
+    },
+    "deviations": [
+      "Self-consistent water/6-31G at the grid floor against PySCF 2.13.0 (libxc 7.0.0) on an unpruned (200, 1454) grid: r2SCAN +3.1e-7 Eh, r2SCANh +3.0e-7, r2SCAN0 +2.8e-7, r2SCAN50 +2.6e-7; the water cation (unrestricted): r2SCAN -7.6e-8, r2SCAN0 +1.7e-8. Hartree-Fock in the same basis agrees to 7e-9, and PySCF's own (99, 590) grid stands 1.0e-6 from its (200, 1454)."
+    ]
+  },
+  "reference_deviations": [
+    "Pointwise against libxc 7.0.0 through PySCF 2.13.0 (crates/qemicore-dft/tests/libxc_points.rs), a one-time fixture; nothing external runs in the tests. Each field is measured against its own size or 1e-6 of the point's natural scale for it. Exchange agrees with MGGA_X_R2SCAN to 1.2e-14 in the energy density and 1.6e-12 in the seven derivatives; correlation with MGGA_C_R2SCAN to 1.9e-13 and 4.5e-12; R2SCAN, R2SCANH, R2SCAN0 and R2SCAN50 to 3e-14 and 2.3e-11. The thirty-eight points include eleven in the density tail (n from 1e-4 to 1e-8 with s from 3 to 60) and both edges of the polynomial.",
+    "At exactly full polarisation libxc evaluates the empty channel at a threshold density rather than at zero (it returns the same derivatives at rho_beta = 0 and 1e-16). The fixture's energy density therefore differs by 1e-11/rho of the exchange energy density, and correlation's derivatives, which are not analytic in rho_beta there, by up to 1.5e-7 at rho = 1e-5; exchange's derivatives agree to 2e-13. This implementation evaluates the empty channel as empty and returns zero for the derivative with respect to its density.",
+    "This implementation neither clamps alpha-bar nor enforces tau >= tau_W on its input, where libxc bounds the gradient by 8 rho tau first; the two agree for any positive-semidefinite density matrix up to rounding, and every fixture point has tau above the bound in both channels.",
+    "The paper prints C_2 as -sum_{i=1}^{7} i c_xi [1 - h_x^0]; libxc 7.0.0's maple source sums one index further, which adds f_x(1) (h_x^0 - 1) = 1.7e-13 to C_2. The paper's form is used; the difference is below the agreement quoted above."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The alpha = 0 limit, g_x and the correlation constants that carry libxc's digits are SCAN's own, imported rather than retyped.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/functional/r2scan.rs",
+          "literal": "use super::scan::{"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/functional/r2scan.rs",
+          "literal": "const GAMMA"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/functional/r2scan.rs",
+          "literal": "const CHI_INFINITY"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The family has no response kernel of its own: it keeps the refusing default of Functional::linearize.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/functional/r2scan.rs",
+          "literal": "fn linearize"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/xc/response.rs",
+          "literal": "\"the exchange-correlation response kernel\""
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The polynomial owns both of its edges, and the indicator is regularised with eta in the denominator.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/functional/r2scan.rs",
+          "function": "switching",
+          "literal": "} else if alpha.value <= POLYNOMIAL_EDGE {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/functional/r2scan.rs",
+          "function": "exchange_unpolarised",
+          "literal": "let alpha = (tau - tau_w) / (tau_unif + tau_w * ETA);"
+        }
+      ]
+    },
+    {
+      "field": "theory.equation_source",
+      "statement": "alpha-bar is not clamped.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/functional/r2scan.rs",
+          "literal": "alpha.max("
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/functional/r2scan.rs",
+          "literal": "alpha.clamp("
+        }
+      ]
+    },
+    {
+      "field": "parameters",
+      "statement": "Every member states the grid floor, and it is enforced where the grid meets the functional, before the basis table is built.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/functional/r2scan.rs",
+          "literal": "Some(GRID_FLOOR)"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/xc.rs",
+          "literal": "if let Some(floor) = functional.minimum_grid() {"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The sampled-basis quadrature and the nuclear response of the potential refuse a functional of tau before doing any work.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/xc/sampled.rs",
+          "literal": "\"the sampled-basis exchange-correlation quadrature\""
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/xc/geometry.rs",
+          "literal": "\"the nuclear response of the exchange-correlation potential\""
+        }
+      ]
+    }
+  ]
+}

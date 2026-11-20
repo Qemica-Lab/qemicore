@@ -1,0 +1,457 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Block-encoding Toffoli costs",
+    "aliases": [
+      "single factorization cost",
+      "double factorization cost",
+      "SF qubitization",
+      "DF qubitization",
+      "low-rank qubitization",
+      "Toffoli count"
+    ],
+    "module_path": "qemicore_resource::encoding",
+    "entry_points": [
+      "SingleFactorization",
+      "DoubleFactorization",
+      "energy_offsets()"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Turns a factorized second-quantized Hamiltonian into the Toffoli count and logical qubit count of ground-state phase estimation by qubitization, for two published block encodings. The single factorization writes the two-body operator as a sum over the Cholesky vectors of squared one-body operators; the double factorization diagonalizes each of those one-body operators and keeps the eigenvectors that pass a one-norm-weighted threshold. Each encoding's walk operator is a fixed circuit - state preparation by QROM and alias sampling over the vector index and the orbital indices, SELECT by controlled swaps or Givens rotations, reflections - whose Toffoli cost per step is a sum of about a dozen terms in the register widths, the coefficient-register bits and the rank; the total is that step cost times ceil(pi lambda / 2 epsilon) steps. The one-norm lambda is the encoding's own: writing the two-body term as squares moves part of it into a corrected one-body operator T' = h - 1/2 sum_r (pr|rq) + sum_r (pq|rr), and lambda is then the one-norm of T' (entrywise for SF, over its eigenvalues for DF) plus a quarter of the sum over vectors of the squared one-norm of each vector's coefficients. Nothing is fitted: every term is a count, transcribed from the reference with its name, and the two integer searches inside it - the rotation precision and the QROM space-time trade - are the reference's, exhaustively over the same ranges.",
+    "equations": [
+      {
+        "latex": "E_{\\mathrm{total}} = \\lambda e_{\\mathrm{block}} + \\mathrm{tr}(T') - \\tfrac12\\sum_l\\mathrm{tr}(W_l)^2 + \\lambda_2 + E_{\\mathrm{nuc}} + E_{\\mathrm{core}}",
+        "cites": "lee2021"
+      },
+      {
+        "latex": "T'_{pq} = h_{pq} - \\tfrac{1}{2}\\sum_r (pr|rq) + \\sum_r (pq|rr)",
+        "cites": "lee2021"
+      },
+      {
+        "latex": "\\lambda_{\\mathrm{SF}} = \\sum_{pq}|T'_{pq}| + \\tfrac{1}{4}\\sum_{\\ell}\\Big(\\sum_{pq}|W^{(\\ell)}_{pq}|\\Big)^{2}, \\qquad (pq|rs) \\approx \\sum_{\\ell} W^{(\\ell)}_{pq} W^{(\\ell)}_{rs}",
+        "cites": "berry2019"
+      },
+      {
+        "latex": "\\lambda_{\\mathrm{DF}} = \\sum_{k}|\\mathrm{eig}_k(T')| + \\tfrac{1}{4}\\sum_{\\ell}\\Big(\\sum_{m}|f^{(\\ell)}_{m}|\\Big)^{2}, \\qquad W^{(\\ell)} = \\sum_m f^{(\\ell)}_m u^{(\\ell)}_m u^{(\\ell)\\mathsf{T}}_m",
+        "cites": "vonburg2021"
+      },
+      {
+        "latex": "\\text{discard } m \\text{ when } \\Big(\\sum_p |f^{(\\ell)}_p|\\Big)\\,|f^{(\\ell)}_m| < \\tau",
+        "cites": "lee2021"
+      },
+      {
+        "latex": "N_{\\mathrm{Toffoli}} = \\Big\\lceil \\frac{\\pi\\lambda}{2\\epsilon} \\Big\\rceil \\times C_{\\mathrm{step}}, \\qquad C_{\\mathrm{step}}^{\\mathrm{SF}} \\text{ from Eq. (B16)}, \\; C_{\\mathrm{step}}^{\\mathrm{DF}} \\text{ from Eq. (C39)}",
+        "cites": "lee2021"
+      },
+      {
+        "latex": "\\min_{k \\ge 0}\\; \\Big\\lceil \\frac{L}{2^k} + M(2^k - 1) \\Big\\rceil \\quad \\text{(QROM over } L \\text{ entries of } M \\text{ bits)}",
+        "cites": "lee2021"
+      }
+    ],
+    "equation_source": "The corrected one-body operator is Eq. (B4) of Lee et al. (2021) with Eq. (3) of the same paper for T; the paper's own statement is that it is identical to the one in its Appendix A, Eq. (A10). The single-factorization one-norm is the definition in Berry et al. (2019) as restated in Lee et al. Appendix B, and the double-factorization one-norm the definition in von Burg et al. (2021) as restated in Lee et al. Appendix C, where the one-body part is named as the Schatten norm of T' in the caption of Table XIII. The truncation rule is Eq. (C41). The step costs are Eqs. (B16) and (C39) and the qubit counts Eqs. (B17) and (C40); they were transcribed not from the typeset equations, whose two-page sums are hard to read without error, but from the implementation of exactly those equations by the same authors in OpenFermion's resource_estimates package (sf/compute_cost_sf.py, df/compute_cost_df.py, utils.py, Apache-2.0), term by term under the reference's own names, and held to the four Table III values the reference asserts. The QROM trade-off is the standard one from Low, Kliuchnikov and Schaeffer as used throughout the reference; the form written here is the minimization the reference performs, extended from its floor-and-ceiling candidates to every k >= 0 so that a molecule with fewer entries than output bits is costed instead of refused."
+  },
+  "citations": [
+    {
+      "key": "berry2019",
+      "reference": "D. W. Berry, C. Gidney, M. Motta, J. R. McClean and R. Babbush, \"Qubitization of Arbitrary Basis Quantum Chemistry Leveraging Sparsity and Low Rank Factorization\", Quantum 3, 208 (2019).",
+      "covers": "The single-factorization block encoding and its one-norm: the Cholesky vectors as squared one-body operators, the quarter-sum-of-squares two-body one-norm. Its original cost accounting was corrected in Lee et al., which is why the cost is cited there and only the encoding and its lambda here."
+    },
+    {
+      "key": "vonburg2021",
+      "reference": "V. von Burg, G. H. Low, T. Häner, D. S. Steiger, M. Reiher, M. Roetteler and M. Troyer, \"Quantum computing enhanced computational catalysis\", Phys. Rev. Research 3, 033055 (2021).",
+      "covers": "The double-factorization block encoding: the second eigendecomposition of each vector, the rotation into its eigenbasis by Givens rotations, the single-threshold truncation, and the one-norm over the eigenvalues. As with SF, the cost is cited to Lee et al., which found and corrected errors in the original accounting."
+    },
+    {
+      "key": "lee2021",
+      "reference": "J. Lee, D. W. Berry, C. Gidney, W. J. Huggins, J. R. McClean, N. Wiebe and R. Babbush, \"Even More Efficient Quantum Computations of Chemistry Through Tensor Hypercontraction\", PRX Quantum 2, 030305 (2021).",
+      "covers": "Everything costed: the corrected one-body operator (Eq. B4 with Eq. 3), the step-by-step Toffoli and qubit costs of the SF circuit (Eqs. B16-B17) and the DF circuit (Eqs. C39-C40), the truncation rule (Eq. C41), the bit-width choices (10 coefficient bits; 16 and 20 rotation bits for the two FeMoCo Hamiltonians), and the Table III values the tests reproduce. The OpenFermion implementation that served as the transcription source is the authors' own rendering of these appendices."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "coefficient_bits",
+      "summary": "Bits of the coefficient (keep-probability) register in the alias-sampling state preparation, the aleph of the papers. Sets how finely the Hamiltonian coefficients are represented and therefore the width of every state-preparation QROM output.",
+      "default": "10",
+      "units": "bits",
+      "allowed_range": "1 or more in the cost formula; the job-level task.encoding.coefficient_bits control supports 1 through 64. Lee et al. used 10 for every method in their Table III. The default is not an automatically validated error allocation.",
+      "effect": "Enters the step cost linearly through the inequality tests and the QROM output widths, and the qubit count through the keep register. Ten is the value the published table was computed with, so it is what makes an estimate here comparable with one there; a caller matching von Burg's rule for a large lambda would set it higher and pay a few Toffolis per step.",
+      "code": {
+        "file": "crates/qemicore-resource/src/encoding.rs",
+        "literal": "pub const DEFAULT_COEFFICIENT_BITS: u32 = 10;"
+      }
+    },
+    {
+      "name": "rotation_bits",
+      "summary": "Bits of precision for the Givens-rotation angles in the double factorization's basis change, the beta of the papers. The double factorization only; the single factorization has no rotations.",
+      "default": "16",
+      "units": "bits",
+      "allowed_range": "3 or more in the cost formula, since the controlled-rotation cost is 4N(beta - 2) per step; the job-level task.encoding.rotation_bits control supports 3 through 64. The values 16 and 20 are those Lee et al. used for the Reiher and Li FeMoCo Hamiltonians, not the automatically searched preparation width b_r.",
+      "effect": "The largest single term of the DF step cost at small rank, 4N(beta - 2), and the width of the rotation-angle QROM output, which also sets an ancilla count. Sixteen is the Reiher value; the Li estimate used twenty and its qubit count reflects it.",
+      "code": {
+        "file": "crates/qemicore-resource/src/encoding.rs",
+        "literal": "pub const DEFAULT_ROTATION_BITS: u32 = 16;"
+      }
+    },
+    {
+      "name": "initial_steps",
+      "summary": "The walk-step guess the rotation-precision search starts from. The search weighs the amplitude-amplification failure probability, which scales with the number of steps, against the rotation bits, and the number of steps depends on the step cost the search is part of.",
+      "default": "20_000.0",
+      "units": "walk steps",
+      "allowed_range": "positive; the reference resolves the circularity in two passes from this guess and this code does the same",
+      "effect": "Changes the first pass only. The second pass starts from the step cost the first produced, so the reported cost is insensitive to this guess unless the guess is so far off that the first pass picks a different bit count than the second would - the published cases are held from this exact value, which is the reference's.",
+      "code": {
+        "file": "crates/qemicore-resource/src/encoding.rs",
+        "literal": "const INITIAL_STEPS: f64 = 20_000.0;"
+      }
+    },
+    {
+      "name": "second_rotation_bits",
+      "summary": "Bits of precision for the rotation preparing the double factorization's second register, entered as a fixed typical value by the reference rather than searched for.",
+      "default": "7.0",
+      "units": "bits",
+      "allowed_range": "positive; seven is what Lee et al. say can typically be taken and what the reference hard-codes",
+      "effect": "Enters the DF step cost as 8 b_r inside the four-times-paid second-register preparation and as one bit of the equal-superposition data width. Small either way; fixed so the published values are reproduced.",
+      "code": {
+        "file": "crates/qemicore-resource/src/encoding.rs",
+        "literal": "const SECOND_ROTATION_BITS: f64 = 7.0;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree for the one-norms and the precision; counts for Toffolis, steps and qubits. N is the number of spin orbitals throughout, as in the papers, and is twice the spatial orbital count the integrals arrive over. The vectors are over spatial orbitals in the molecular-orbital basis, which is where the papers' Cholesky vectors live; transforming the AO-basis vectors this engine's Cholesky produces by C^T L C changes neither the rank nor the reconstructed integrals.",
+    "signs": "The corrected one-body operator carries a negative exchange-like correction, -1/2 sum_r (pr|rq), and a positive Coulomb-like one, +sum_r (pq|rr). Both signs are Eq. (B4) of Lee et al. and both are held by a one-orbital test where h - g/2 + g and the two sign slips give three different numbers. Every one-norm is a sum of absolute values and the two-body part a sum of squares, so no sign can cancel anything.",
+    "orbital_phase_and_ordering": "Every quantity is invariant to orbital phases and, for the single factorization, to orbital ordering. The double factorization's rank and eigenvector count depend on the order of the Cholesky vectors only through the reference's early stop, which is not applied here: every vector is examined, which can only keep more. The eigenvalues of each vector are what enter, and those are order- and phase-free.",
+    "normalization": "The two-body one-norm carries the papers' factor of a quarter, which comes from the Jordan-Wigner transformation's half squared and the Hermitian-conjugate pairing; it is not this engine's spin-orbital doubling, which is why lambda_SF and lambda_DF are not comparable with the plain lambda of qemicore_resource::hamiltonian and are reported apart from it. Register widths are ceilings of base-two logarithms; the rank's trailing power of two is factored out of the first-register preparation exactly as the reference does. Every count is computed in floating point as the reference does and converted once, and a non-integral count is refused as a transcription fault rather than rounded.",
+    "frozen_core": "The operator arrives already reduced. Active-space resource jobs fold the core into the one-body operator and recompress the active factors before costing, on dense, direct and fitted paths. Register-width controls apply to the resulting active Hamiltonian, not to the original AO rank."
+  },
+  "error_term": {
+    "budget_terms": ["numeric", "factorization", "qpe_precision"],
+    "estimation": "The cost formulas remain counts rather than energy errors. The companion sf_precision model constructs actual finite root and conditional pair tables and bounds replacement of the ideal amplified SF operator at fixed original scalar restoration. Root coefficient changes and weighted conditional changes are added linearly; squaring contributes 2 eta (r+t) using normalized matrix entrywise norms and their L1 difference. The companion df_precision model applies the same square-difference inequality to signed spectral coefficients at fixed ideal orthogonal rotations: the centered spin-pair occupation operator has norm at most the spectral L1 norm. Each workflow encoding includes its coefficient bound once as a separate Numeric Bound term, outside classical uncertainty. DF uses the actual retained cost spectra and a compact one-body-plus-nonempty-factor root sampler. Input conventions and ordinary f64 arithmetic are explicit; roundoff is not outward enclosed. Uniform-state preparation, gate synthesis, DF rotation errors and THC coefficient errors remain unbounded, so no complete quantum-energy certificate is claimed. Opt-in native SF joint allocation enumerates supplied factor prefixes and shared root/conditional widths, adds inherited bounded factorization, discarded-factor, fixed-T-prime Hermitian one-body shift and nested coefficient bounds, and assigns the positive remaining algorithmic allowance to QPE. It selects the minimum (Toffolis, logical qubits, steps, rank, bits); this derived search is not a published prescription for complete circuit-error allocation. Opt-in native DF joint allocation searches every explicitly ordered C41 threshold/shared-width pair using actual reconstructed-factor replacement and fixed-T-prime one-body bounds plus the same coefficient model and inherited bounded factorization. Positive remaining allowance goes to QPE; minimum logical Toffolis with deterministic ties selects a candidate. Its DF row, factory and ideal scalar restoration are rebuilt together; unsuccessful histories are retained even without a reference DF row. Native/workflow/standalone CLI verification passes in a 314-test checkpoint."
+  },
+  "validity": {
+    "domain": [
+      "Closed-shell restricted references over a full or core-embedded active orbital set with a Cholesky factorization of the two-electron integrals; the circuits assume a spin-free Hamiltonian over N/2 spatial orbitals with two spin orbitals each.",
+      "The SF/DF cost formulas require at least two spatial orbitals, since the orbital register is ceil(log2(N/2)) qubits wide and the p, q contiguous register has N^2/8 + N/4 entries; a one-orbital cost is refused by field. Scalar energy_offsets accounting accepts any positive spatial dimension and does not evaluate those cost formulas.",
+      "Comparison with the published FeMoCo tables and with any estimator that implements the same appendices, at the same bit widths; the model string carries every width used."
+    ],
+    "limitations": [
+      "encoding::joint_allocation::select is an original native composition of complete preparation-aware SF/DF and independent-fit THC rank/width searches against shared Hermitian source matrices, bit-identical targets and inherited bounds. It preserves every history and actual winning THC fit, selects the minimum (Toffolis, logical qubits, steps, SF/DF/THC order), and admits simultaneous work plus exact small-history ownership. Exhaustion has no winner; failure/cancellation cannot publish a partial optimum. Native composition is not joint job/schema/cache adoption, permission to refit an SCF provider, or complete synthesis/catalyst/source/physical/roundoff certification. Existing method licenses and notices apply; no external runtime, new source code or data is imported.",
+      "Explicit DoubleFactorized::transform carries retained columns by C^T U and borrows unchanged source weights; no refitting, eigenpair pruning or normalization is performed. Transformed columns may be dependent/zero or outnumber target orbitals. They are not target-frame spectral rotations or a DF cost summary: reconstruct and diagonalize actual target factors before using spectral cost formulas. The original and transported providers share ordered reconstruction and J/K arithmetic with rank-aware scratch and lifetime-owned view storage. This prerequisite does not enable family-choice workflow dispatch or transfer source-frame bounds into another norm.",
+      "Preparation-aware SF and DF ordinary-job integration passes scoped verification through the respective allocation.uniform_preparation blocks, with four required inclusive root/conditional window endpoints in 3..64. The final post-cleanup 224 workflow and three standalone CLI cases, the current DF helper/capability refresh and scoped lint/docs/workspace gates pass. The selected rows rebuild QPE, widths, uniform-only budget terms, explicit-width costs, factories and ideal scalar restoration; bound/count agreement with native selected candidates is required. DF additionally includes orbital replacement and preserves empty-factor histories with unavailable bounds. Canonical settings, additive result history, conservative memory planning, reports/capabilities and full-family/selected-row cache guards are connected. Unmet searches retain the reference or absence with a warning; other encodings, classical results and absent-window identities are unchanged. The separate top-level fixed preparation block still cannot accompany allocation; complete synthesis/catalyst/routing/physical/numerical-enclosure certification remains open.",
+      "The native encoding::df_allocation::uniform counterpart passes all five native cases at 1/2/8 threads with 49 identical history fingerprints and scoped strict gates. It searches every threshold/alias/orbital/root/conditional-width combination, composes coefficient, orbital and preparation bounds before QPE, and selects matching native logical costs with deterministic ties. One orbital analysis is reused across its preparation-width combinations; compact root labels and actual finite aliases feed the same shared preparation arithmetic as uniform_encoding::double. Empty-factor, exhausted and unrepresentable candidates remain in admitted history. Ordinary SF/DF integration passes its separate recorded job gates; catalyst initialization, synthesis, routing, physical faults and outward numerical enclosures remain open.",
+      "The separate native encoding::allocation::uniform API passes all six native cases at 1/2/8 threads with 74 identical history fingerprints and scoped strict gates. It exhaustively searches explicit prefix-rank, coefficient-width and root/conditional preparation-width windows using actual finite aliases, uniform replacement bounds and matching explicit-width costs. Inherited, discarded-factor, fixed-T-prime, coefficient and uniform terms precede the positive QPE remainder; all exhausted and unrepresentable candidates are retained with admitted history storage. Deterministic minimum-cost selection never assumes monotonic angle errors or picks merely the first feasible row. One-round triangular failure remains even at 64 bits. SF/DF preparation-aware allocator and job integration passes the recorded scoped gates; catalyst initialization, gate synthesis, routing, physical errors and outward-rounded certification remain open.",
+      "Opt-in task.encoding.uniform_preparation requires explicit root_bits and conditional_bits in 3..64 and connects native SF/DF preparation accounting and matching costs to ordinary jobs. Actual retained coefficient weights rebuild the same root alias tables without another eigensolve; compact DF labels and all SF triangular pairs are retained. One uniform-only Numeric bound is added, distinct from coefficients, optional finite orbital rotations and QPE. Logical/physical/serial factory counts are rebuilt before optional parallel scenarios. Reports, canonical settings, memory planning and local-arithmetic cache guards are connected. This top-level fixed-width block intentionally remains incompatible with SF/DF allocation: preparation-aware searches use their respective allocation.uniform_preparation window blocks instead. Selected workflow and standalone CLI tests and final scoped strict gates pass; generated-reference checks are tracked separately. THC and absent-control behavior are unchanged. Synthesis, catalyst initialization, routing, physical faults and outward-rounded certification remain open.",
+      "Native uniform::prepare implements a success-flagged inequality/rotation/reflection model with nearest-dyadic-turn angles (ties even), independently of the legacy cost-only rotation search. For M=2^n, d valid indices and r=d/M, failure is (1-r)(1-4r cos(theta)^2)^2; successful indices are uniform in real arithmetic. Below density 1/4, the optimal zero angle leaves unavoidable one-round failure, explicitly marked by exact_target_reachable. All-valid registers use Hadamards only. Index widths are 0-52 and angle widths 1-64, with constant storage. flag_preserving_lcu_error gives 2 lambda p_fail for flag-preserving preparation/SELECT, ancilla-independent selection and contractive blocks at fixed lambda/scalar restoration; Hermitian blocks permit eigenvalue comparison. All seven native tests pass at 1/2/8 threads with 20 identical fingerprints, alongside 124 existing selected resource regressions and strict gates. This primitive does not compose nested squares or certify synthesis/roundoff; existing costs and job budgets are unchanged.",
+      "The separate uniform_nested::analyze API passes five full-register circuit/spectral/extremizer/resource tests at 1/2/8 threads, with 36 identical fingerprints and strict lint/docs/workspace gates. With Hermitian successful SELECT and identity on failed flags, conditional A becomes B=(1-f)A+f I. The positive reflection 2|0><0|-I produces 2 B^2-I; the sharp Hermitian-contraction replacement envelope is max(8f(1-f),2f/(2-f)), not 2f and not monotonic in f. Root failure leaves identity; root-success probability and actual finite alias counts weight the conditional bounds. Lambda, scalar restoration, finite coefficient tables and orbital rotations remain fixed. The uniform_encoding::single/double adapters pass six native tests at 1/2/8 threads with 36 identical fingerprints: they derive padded triangular SF and compact spectral DF registers from the same coefficient inputs and add the two replacement bounds at fixed normalization and scalar offset. Angle widths are explicit and independent of the legacy cost-only search. Ordinary fixed-width SF/DF integration passes its separate job and strict gates; synthesis, physical errors and floating-point enclosure remain open.",
+      "The distinct uniform_cost::single/double native variant passes all five native cases and scoped lint/docs/workspace gates. It uses exact n(n+1)/2 SF pair counts, explicit root/conditional widths in place of the legacy cost-only search, zero rotation costs for all-valid roots, DF conditional widths in the data QROM, and the maximum active width for the shared phase-gradient register. single_costed/double_costed bind these costs to the matching coefficient/preparation analysis, dimensions, compact rank, normalization and angle widths. Counts assume available catalytic/phase-gradient states and ideal dyadic angle gates; their preparation, synthesis accuracy, compiled routing/depth and physical faults are excluded. The legacy BlockEncoding::cost path is unchanged for literature reproduction; this is not a compiled-circuit or total-accuracy certificate, and ordinary fixed-width job integration passes its recorded scoped gates.",
+      "The separate native encoding::df_allocation::rotations search is implemented under verification. It exhaustively evaluates declared C41 thresholds, shared coefficient widths and orbital angle widths, adds the actual streamed finite-root-weighted rotation bound once after the coefficient bound, and assigns only the positive remaining modeled allowance to QPE. Actual widths enter costs; complete candidate histories and deterministic lexicographic minimization do not assume monotonic angle errors or stop at the first feasible candidate. Opt-in min_rotation_bits/max_rotation_bits in task.encoding.df_allocation now connect the search to jobs, default the other endpoint to 3/64, and require rotation accounting. The selected row rebuilds both widths, QPE remainder, cost, factory and scalar restoration; its streamed rotation bound must match the candidate. Additive metadata, conservative planning, reports/capabilities and full-history/selected-row cache checks are implemented under verification. Existing coefficient-only allocation is unchanged; uniform-state preparation, synthesis, physical errors and outward-rounded arithmetic remain excluded.",
+      "Native givens::prepare and retained/streamed df_rotation analysis pass all eleven selected tests at 1/2/8 threads with matching fingerprints. They use adjacent-plane nearest-dyadic-turn orbital preparation and add a rotation-only contribution to the existing nested coefficient bound at fixed ideal scalar restoration. The finite orbital columns need not be mutually orthogonal: each normalized orbital projector is prepared separately. For projector distances d_i and finite conditional coefficients b_i, eta = 2 sum_i |b_i| d_i bounds the spin-summed operator replacement. Its squared branch contributes finite_root_weight * 4 * sum_i |b_i| * eta. This derived triangle/product-norm model is not a paper-prescribed error tolerance or gate-synthesis certificate. Opt-in task.encoding.df_rotation_precision connects the streamed analyze_vectors API to the actual selected DF row, adding one rotation-only Numeric term and additive metadata with native planning/report/cache checks. This job integration is implemented under verification. Defaults, logical costs and coefficient-only allocator selection stay unchanged; its searched allowance explicitly excludes rotation error. The separate native rotation-width search is implemented under verification; its opt-in ordinary job integration is also implemented under verification; uniform-state preparation, synthesis, eigensolver and floating-point enclosures remain open.",
+      "energy_offsets exports ideal amplified-operator restoration under the fixed-T-prime convention. Define C(M)=sum_(pq,spin) M_pq a†_p a_q - tr(M) I. Completing the square contributes tr(T-prime)-sum_l tr(W_l)^2/2, and the costed 2 A^2-I amplification adds +lambda_two_body. These follow from Appendix B (B3)-(B6) and its following amplification paragraph, and the rotated Appendix C equivalent. DF uses retained eigenvalue traces; SF uses spatial matrix traces. Nuclear and already-folded electronic-core constants are included once. Summary shape/count consistency is checked; callers must supply the corresponding spectral summary. No circuit artifact, phase-unwrapping implementation, finite-register certificate or floating-point enclosure is supplied. The offset is not an uncertainty term and must not be added to an already total classical energy.",
+      "SpectralHamiltonian::ground_state_sector is a bounded native reference over at most six spatial orbitals and 400 determinants in one alpha/beta sector. It constructs H = one_body(h) + 1/2 sum_l (A_l^2 - one_body(W_l^2)) directly in that sector, without a four-index tensor, Pauli pruning or full-Fock matrix. Nuclear/core constants are added after diagonalization. Returned coefficients are sector-only; bit 2p is alpha and bit 2p+1 beta. Its measured electronic residual is not a rounding enclosure or factorization certificate. Scratch is admitted and large reservations release on success/error. Automatic workflow dispatch and scalable spectral solvers remain open.",
+      "The companion hamiltonian::SpectralHamiltonian view borrows normal-ordered h and spectral factors in one orthonormal spatial basis, with separate nuclear and already-folded electronic-core constants. Its restricted mean-field energy is a functional evaluation, not an SCF solve or density-representability certificate. budget::spectral_factorization bounds the second-factorization energy shift by 2 sum_l ||W_l-V_l||_1 (||W_l||_1+||V_l||_1), from actual reconstructed factors, with h and constants fixed. This excludes prior Cholesky, basis/active-space and finite-register errors, does not cover keeping T-prime fixed while h/constants change, and is not an outward-rounded floating-point enclosure. Existing workflow budgets and costs are unchanged.",
+      "DoubleFactorized is an explicit native Rust representation of the truncated two-electron operator, retaining ascending eigenvalues and phase-fixed orbital rotations. It supports factor reconstruction and direct Coulomb/exchange contraction for finite general densities, without a four-index tensor. Its shared TwoElectron adapter uses the same retained kernel for symmetric J/K/G and paired spins, general exchange and ordinary-density orbital-hint fallbacks. A rounded eight-matrix plus 4096-byte admission region funds a separate five-matrix kernel allowance; retained factors remain additional and callback outputs are admission-only. All four callback tests and all four spectral-sector integration tests pass outside the checkout with empty PATH; scoped strict lint and resource documentation with warnings denied also pass (2026-09-25). The cost-only workflow remains unchanged. One-body operators and nuclear/core constants remain caller-owned; truncating the factors does not recompute T-prime or certify a total Hamiltonian error. Large worst-case retained storage is reserved until drop; construction and contraction workspaces are admitted separately.",
+      "The separate encoding::thc module costs the published nonorthogonal THC circuit and analyzes actual factors from the native thc fitter. Native workflow integration and allowance-driven rank selection are implemented; finite-register certification remains open.",
+      "encoding::alias builds native 1-64-bit comparator tables with exact integer outcome counts. sf_precision composes root and symmetry-unique pair tables into the amplified SF operator, with ideal spin/swap averaging and fixed original scalar restoration. Diagonal mass is |M_pp| and off-diagonal mass is |M_pq+M_qp|, split equally between orientations. Matrices are projected to their Hermitian parts within the input symmetry tolerance; no claim is made for arbitrary non-Hermitian input. Coefficient-only SF diagnostics and a separate budget term reach full/active dense/direct/fitted workflows, reports and cache checks. Roundoff, uniform-state/gate synthesis, DF rotation and THC coefficient models and complete circuit-error allocation remain open. The separate native SF allocator searches an explicitly bounded prefix/width family, not all factorizations.",
+      "df_precision uses signed eigenvalue tables at fixed ideal rotations and original scalar restoration. Its native-df-nested-alias/2 root sampler has exactly rank+1 rows: one-body plus nonempty retained factors. root_labels maps these rows to original factor diagnostics; empty factors have zero diagnostics, not sampler rows. The scalar amplification identity changes with finite root weights and remains in the replacement error. Conditional spectra stream one at a time under explicit workspace admission. Workflow metadata is distinct from SF orbital pairs, and cache checks validate the mapping, retained counts and requested widths; independent cache replay is separate from local arithmetic consistency. Rotation synthesis, uniform-state preparation, other circuit errors and eigensolver/floating-point enclosure are excluded. No complete circuit certificate is supplied. The separate opt-in joint DF threshold/width/QPE allocator is verified in its declared scope; it does not bound rotation, uniform-preparation or synthesis errors.",
+      "The default bit widths remain aleph = 10 and beta = 16. Factorized resource jobs may override them through task.encoding; both widths enter canonical identity and typed result metadata. SF and DF coefficient bits also change their respective nested coefficient replacement bounds, not the classical energy, original Hamiltonian, cost normalization, ideal offset or QPE precision. These manual controls do not select widths automatically. Opt-in task.encoding.sf_allocation separately selects SF rank, coefficient bits and QPE precision and updates that SF row; parent reference estimates and other encodings stay unchanged. An unmet search retains the reference row with no selection and an explicit warning.",
+      "The default double factorization uses the first factorization's threshold. Opt-in task.encoding.df_allocation instead searches the explicitly supplied thresholds_ha family, retaining actual replacement bounds rather than treating a C41 threshold as an energy-error bound. The reference factorization, T-prime, classical results, parent QPE target and other encodings remain unchanged; the selected DF row uses its own QPE remainder, widths, retained spectra and scalar restoration. This is bounded family optimization, not a complete circuit-error allocation.",
+      "Magic-state factories, lattice-surgery routing and layout are not modelled; the physical footprint reported beside each cost is the data qubits of the code model and says so in its model string.",
+      "The rotation-precision search excludes rotations that overshoot (reached amplitude above one), where the reference's complex-continued expression is negative and would be chosen. That changes nothing on any published or fixture case; it changes the answer for small ranks, where the reference's one bit of precision is the number nobody would defend."
+    ],
+    "failure_modes": [
+      "A transcription slip anywhere in the dozen-term sums produces a plausible integer with nothing about it saying so. The defence is external: four published Table III values and sixty-four cases from the reference's own arithmetic, each held to the exact Toffoli and qubit.",
+      "Feeding the plain lambda of qemicore_resource::hamiltonian instead of the encoding's own lambda would overstate the Toffoli count by the ratio of the two - a factor of five on water - and the mistake would look like a large but ordinary estimate. Inputs.lambda documents which one it takes and the workflow passes the encoding's.",
+      "A Cholesky threshold coarse enough that no eigenvector survives the second truncation leaves the double factorization with nothing to encode; the workflow then reports the single factorization alone rather than a cost over an empty operator.",
+      "A one-body or two-body array with a non-finite entry, or one whose orbital count disagrees with the other, is refused before any one-norm is summed."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(L n^3) for the basis transform of L vectors of n^2 entries, O(L n^3) for the second factorization's L eigendecompositions, O(n^3) for the corrected one-body operator's contraction and its eigendecomposition; the cost formulas themselves are O(1) apart from a 20-entry and a 256-entry search. For SF allocation, incremental Hermitian prefix corrections cost O(L n^3); B tested widths over ranks r require O(B sum_r(r n^2)) coefficient analysis plus one fixed-size logical-cost search per candidate. No calibrated allocation wall-time estimate is supplied. DF allocation with H thresholds and B widths streams H factor reconstructions/eigensystems and runs HB coefficient/cost analyses, with O(H L n^3 + HB(n^3+Ln)) nominal arithmetic; no allocation timing calibration is claimed.",
+    "formal_memory": "O(L n^2) for transformed vectors. DoubleFactorized retains O(sum_l(n r_l + r_l)) spectral numbers, conservatively reserves the untruncated O(L n^2) output until drop, and uses O(n^2) eigensolver/contraction scratch. Its Coulomb/exchange contraction costs O(sum_l(n^2 r_l + n r_l^2)); it never forms the n^4 tensor. SF allocation streams coefficient analyses and retains O(K) candidate history for K prefix/width combinations, with O(n^2+L+K) extra storage excluding inputs; native and serialized histories are separately admitted. DF allocation streams factor rotations and retains O(Ln+n^2+HB) spectra/workspace/history beyond the original vectors; native and serialized candidate histories coexist under separate reservations.",
+    "measured": {
+      "not_yet": "No separate encoding-stage timing gate. Dense estimates may use the n^4 reference; direct/fitted factorized resource paths and their active-space variants avoid the AO n^4 array. Register-width controls do not change those allocation paths."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/ecp_resource_jobs.rs and ecp_active_resource_jobs.rs (2026-10-09): public paired integration tests cover all five native HF/KS full-valence reference families, both ROHF conventions, and restricted RHF/RKS window/natural/entropy/AVAS valence selection feeding existing SF/DF costs. Additional valence-core and effective-ion offsets remain separate. Coverage includes native norms/costs/core contractions, heuristic outside-window diagnostics, exact/short/parent/cache admission, raw/encoding cache tampering, cancellation and worker identity. No new cost formula, external runtime or physical/circuit accuracy certificate is introduced.",
+      "crates/qemicore-workflow/tests/joint_allocation.rs checks opt-in public cross-family decisions, complete union minima, all enabled subsets and both THC objectives, active spaces, classical/reference invariance, retained/automatic no-refit policy, explicit missing-family refusals, exhaustion, full native cache replay, decision/unselected-history tampering and evidence preservation, bounded reads and exact/short admission, publication cancellation and worker identity. cli/qemicore-cli/tests/thc_allocation.rs adds joint JSON/TOML audited 1/2/8-worker replay. Histories stay in their established SF/DF/THC result locations; no duplicate fitting is introduced. This does not certify complete physical accuracy.",
+      "tests/tests/ecp_enclosed_resource_jobs/joint.rs checks paired original-source joint decisions over complete independent family histories: every enabled subset, fixed/rank THC, both objectives and restricted selectors, common actual paired priors, complete cost minima, failed-family/reference exclusion, canonical controls, summed payload admission, atomic finalization and full native cache replay of decisions and losing histories. No AO Cholesky source is fabricated; no family is refitted by selection.",
+      "crates/qemicore-resource/tests/joint_allocation_record.rs checks owned complete SF/DF/THC records and single-pass full native replay: every new candidate/cost field, unselected rows, controls/indices, nested THC corruption, signed-zero canonical-hash aliases, source changes, all enabled subsets, both fit objectives, empty/exhausted outcomes, lifetime admission and staged cancellation. schema::joint_allocation tests JSON/TOML round trips, additive readers and required feasible costs. These native records are a workflow/cache prerequisite, not source authentication or a complete selected-fit witness.",
+      "crates/qemicore-resource/tests/joint_allocation.rs compares full histories, retained fit identity and the union minimum with independent native searches for both THC objectives; covers every enabled subset, a later-family winner, exhaustion, source projection, malformed and bit-incomparable controls, small/large retained owners, exact/short/occupied admission, staged cancellation and repeated complete-history fingerprints. The private joint_allocation unit test pins cost/qubit/step precedence and the stable representation tie order.",
+      "Spectral transport (2026-09-26, bounded cohort verified): all 62 native/supporting/workflow cases pass: seven new transport, four existing callback, three new SCF/MP2, four existing spectral-sector and 44 retained-job cases. Strict native/consumer lint, warnings-denied resource documentation and the offline workspace check pass. Independent congruence/J/K uses 2e-12, and original-provider bits match the frozen prior kernel. Projected/expanded/dependent/empty/zero maps, all shared callbacks, rank-greater-than-target admission, ownership, nonfinite/overflow refusal and cancellation are covered. SCF/MP2 comparisons use 1e-10 Ha energies and 1e-9 densities with nontrivial truncation, nonorthogonal/projected frames, UHF and both ROHF conventions and full-rank covariance. Cross-process 1/2/8-thread transport fingerprints and consumer thread identity pass. Subsequent family-control and decision helpers have separate verification; this cohort does not enable automatic family dispatch or certify physical accuracy.",
+      "Retained-interaction spectral diagnostics (2026-09-25, bounded adapter verified): interaction_jobs/spectral_jobs.rs and spectral_oracle.rs exercise single/block native replay and independent small-sector Jordan-Wigner eigenvalues at 1e-10 Ha for retained full/active references, actual selected electron counts and folded constants, four selectors, allocation/factory coexistence, empty interactions, incomplete iteration, identity, cache corruption/audit, admission and cancellation. All 28 integration, 31 focused unit, five standalone CLI, nine legacy single-root and six block-root tests pass outside the checkout with empty PATH; strict lint, documentation, workspace and metadata checks pass. Standalone CLI coverage includes JSON/TOML and 1/2/8-thread cases. Zero additional requested factor truncation keeps diagnostics separate from allocated encoded operators and source thresholds. These results predate the retained sparsity extension and do not verify it. This reuses reviewed project code without new methodology, data, dependencies or external runtime; residuals do not certify production-scale convergence, physical accuracy or globally lowest states.",
+      "Retained-interaction SF/DF allocation (2026-09-25, bounded cohort verified): interaction_jobs/allocation_jobs.rs and allocation_oracle.rs compare complete native search histories and selected costs/scalar offsets for full/active spectral and THC references, including alias, orbital and uniform-preparation widths. They exercise failed searches, classical/provider/other-row parity, canonical controls, pre-cache refusal, memory, cache audit/tampering and 1/2/8-thread identity. All 19 integration, 31 focused unit, three standalone CLI and 14 legacy DF allocation/uniform regressions pass, as do strict lint, warnings-denied documentation, workspace and metadata checks. The unit cohort includes four altered omission contracts. Finite-width reference checks use the exact retained representation; independent dense projection and full-Fock tolerances are unchanged. This predates the separate retained parallel-factory extension. It composes reviewed native allocators without new methodology, imported material, dependency or runtime; source/model and physical/active-selection errors remain outside the algorithmic allowance.",
+      "Same-interaction selected resource spaces (2026-09-25, bounded cohort verified): all 15 integration, 30 capability/digest unit and two standalone CLI tests pass, including all four selectors for both providers, independent dense/full-Fock projections, frozen-core/FNO independence, core/scalar restoration, canonical controls, memory admission, cache tampering/audit and thread identity. Scoped strict lint, documentation and workspace checks pass. Open-shell selection and active-space accuracy certification remain open; subsequent allocation work is a separate under-verification adapter.",
+      "Same-interaction full-space resource adapter (2026-09-25, implemented under verification): tests/tests/interaction_jobs.rs and its independent resource_oracle module cover classical/provider parity, actual orbital-frame transport, dense coefficient norms, scalar restoration, SF/DF/THC costs, classical-only frozen/FNO semantics, both ROHF conventions, admission, cache tampering/audit and thread identity. Standalone CLI coverage includes JSON/TOML resource requests. Verification is in progress: the native numerical cases, capability/digest units and standalone CLI suite pass, while the corrected integration rerun and final build gates are pending. Active-space/allocation integration, model-error certification and published compact-rank benchmarks remain open.",
+      "crates/qemicore-resource/tests/spectral_mean_field.rs: four shared-provider regressions compare signed, paired, general and antisymmetric callbacks with independent retained-factor sums and exercise orbital-hint fallbacks, truncation and empty interactions, admission/refusal/release/cancellation. All four pass outside the checkout with empty PATH; scoped strict lint and resource documentation also pass (2026-09-25).",
+      "tests/tests/spectral_sector.rs: shared_contraction_bits_match_one_two_and_eight_threads checks callback determinism in the existing Rayon-enabled integration crate. retained_spectral_scf_and_mp2_match_dense_across_threads compares finite-basis RHF/UHF/both ROHF conventions and shared restricted/unrestricted MP2 against the same reconstructed retained interaction at three truncations and 1/2/8 threads. All four spectral-sector tests pass outside the checkout with empty PATH, including both existing sector checks, and scoped strict lint passes (2026-09-25). This does not verify automatic workflow dispatch or untruncated-model accuracy.",
+      "crates/qemicore-workflow/tests/df_uniform_allocation.rs passes all seven preparation-aware DF integration tests, including the refreshed capability assertions and test-helper lint repair: full/active dense/direct/fitted candidate accounting, strict/default controls, unmet/empty history behavior, 18 cache-tampering variants, additive results and 1/2/8-thread SF/THC/parallel coexistence, coherent-history full replay with evidence preservation, and live cancellation. A component covers an initially absent DF row and 3072-row cache memory/cancellation admission. One schema test checks strict nested windows and unavailable empty-factor bounds. The standalone cli/qemicore-cli/tests/df_uniform_allocation.rs JSON/TOML audited 1/2/8-thread test also passes with empty PATH. These are included in the 227 distinct selected workflow/CLI cases, not additional cases; final strict and metadata gates remain pending.",
+      "crates/qemicore-workflow/tests/sf_uniform_allocation.rs passes all eight preparation-aware SF job tests after the production cost-dispatch/import cleanup: canonical/strict controls, full/active dense/direct/fitted selected bounds/costs/budgets, unmet reference preservation, 15 cache-history/selected-row tampering variants plus seven arithmetically consistent violations of shared representation/coefficient fields, additive results and 1/2/8-thread coexistence with DF/THC/parallel factories, full replay of coherent unselected-history tampering with preserved evidence, and live candidate-stage cancellation. One component checks cache admission/cancellation over a 3072-row history. The standalone cli/qemicore-cli/tests/sf_uniform_allocation.rs JSON/TOML and full audited 1/2/8-thread replay also passes with empty PATH. Final strict and metadata gates remain pending; these numerical results do not certify complete circuit accuracy.",
+      "crates/qemicore-resource/tests/df_uniform_allocation.rs adds five tests under verification: exhaustive threshold/four-width replay and global selection; independent full-Fock operator and eigenvalue bounds with finite aliases, orbitals and uniform preparation; overflow/domain refusal; large retained history, exact/short admission and live cancellation; and complete-history thread/compact-empty-factor invariance. The predeclared numerical gate is bound plus 2e-12 Ha. Existing adapter and DF rotation-allocation regressions are queued alongside both new allocators; no execution success is inferred from source or compilation.",
+      "crates/qemicore-resource/tests/uniform_allocation.rs adds six tests under verification: exhaustive candidate replay and global selection, irreducible triangular failure, cost overflow and invalid windows, retained history admission and live cancellation, complete-history thread-bit stability, and independent full-Fock operator/eigenvalue comparison. The reference gate is bound plus 2e-12 Ha, declared before execution. Native build/execution and strict gates remain pending; ordinary-job combinations are still refused.",
+      "crates/qemicore-resource/tests/uniform.rs: all seven native tests pass at 1/2/8 threads with 20 identical fingerprints. They cover independent gate replay over every small cardinality and triangular predicates, alias/SELECT spectral bounds with both failure-identity signs, exact/complete-failure/unreachable limits, large registers, cancellation, invalid inputs and overflow. Predeclared gates remain 3e-13 on amplitudes/norms and 3e-12 Ha on the modeled LCU bound; no job-level or synthesis certificate is implied.",
+      "crates/qemicore-resource/tests/uniform_nested.rs: five tests pass at 1/2/8 threads with 36 identical fingerprints: full root/conditional Hadamard/rotation/predicate/alias/SELECT/reflection/inverse register simulation against the exact modeled block and Hermitian eigenvalue bounds, sharp squared-branch extrema, actual root counts/zero rows/scaling, malformed inputs and overflow, exact/short memory admission, retained reservation release and live cancellation. Numerical gates remain 3e-12 Ha; independent whole-circuit replay is not replaced by testing the bound formula against itself. tests/uniform_encoding.rs passes all six adapter tests at 1/2/8 threads with 36 identical fingerprints, including independent SF/DF Fock-space operator/eigenvalue bounds, triangular padding, compact-root invariance, zero spectra, malformed inputs, memory and live cancellation.",
+      "crates/qemicore-resource/tests/uniform_cost.rs adds five tests under verification: independent integer QROM minima and complete SF/DF count reconstruction across odd/even dimensions and root powers of two; active-width sensitivity and shared phase-gradient sizing; matched costed-adapter inputs; and invalid widths/counts/overflow/one-step control-register checks. Existing published FeMoCo and 64 legacy transcription fixtures are included in the regression build.",
+      "crates/qemicore-resource/tests/givens.rs and tests/df_rotation.rs contain eleven native tests; the original eight passed at 1/2/8 threads and the three streaming additions remain under verification: independent plane-matrix replay, finite projector/full-Fock operator and eigenvalue bounds, actual finite root weights, nonorthogonal rounded columns, 64-bit limits, scale/sign conventions, empty factors, memory admission/retention, cancellation and repeated fingerprints. Streaming additions check bitwise retained-path equivalence, stale-spectrum rejection, rotation-stage cancellation and admission below all-factor rotation storage. Predeclared numerical gates are the reported bound plus 2e-12, with separate 64-bit replacement below 2e-12; no physical accuracy claim is inferred.",
+      "crates/qemicore-resource/tests/df_precision.rs covers independent noncommuting full-Fock operator/eigenvalue bounds, fixed ideal scalar restoration, compact-root invariance under empty-factor padding, zero spectra, physical scaling, actual native truncation, 64-bit counts, deterministic fingerprints, admission and cancellation. The fresh nine-case compact-root suite and its integration verification are tracked separately, not inferred from pre-correction passes. crates/qemicore-workflow/tests/df_precision.rs covers full/active dense/direct/fitted costs and budgets, 22 stale/tampered cache variants, full replay of internally consistent tampering, planning and live cancellation. Existing SF/DF CLI checks cover standalone JSON/TOML and audited 1/2/8-thread replay; allocation report tests compare each encoding's warning against its own QPE target.",
+      "DF allocation scoped verification complete: crates/qemicore-resource/tests/df_allocation.rs has six candidate replay, independent full-Fock bound, overflow/domain, admission/cancellation, scaling and thread tests. crates/qemicore-workflow/tests/df_allocation.rs adds six full/active backend, coexistence, identity, tamper/replay and cancellation/thread tests; three component tests cover absent reference DF rows and retained-history admission. Five common schema tests and the standalone JSON/TOML/1/2/8-thread CLI audit test are also written.",
+      "crates/qemicore-resource/tests/allocation.rs checks exhaustive candidate arithmetic and global family selection, independent full-Fock operators and all eigenvalues at candidate scalar offsets, accepted antisymmetric residues, extreme QPE arithmetic, ordered windows, physical scaling, memory and live cancellation. Workflow and standalone CLI allocation tests cover full/active dense/direct/fitted paths, unchanged reference/DF/THC outputs, identity, unmet searches, cache tampering, JSON/TOML and 1/2/8-thread audited replay.",
+      "crates/qemicore-resource/tests/sf_precision.rs checks nested tables by exact comparator enumeration, independent full-Fock operators and all eigenvalues, fixed ideal scalar restoration including changed amplification identity, zero branches, domain/overflow/memory guards, retained streamed history and live progress cancellation. Workflow and standalone CLI sf_precision tests check full/active dense/direct/fitted budgets, cache tampering/refresh, unchanged classical results/default identity and JSON/TOML audit at 1/2/8 threads.",
+      "crates/qemicore-resource/tests/alias.rs checks finite comparator tables against exhaustive integer enumeration, a hand-derived dyadic fixture across widths 1-64, non-power-of-two distributions, zero weights, extreme scales, independent noncommuting signed-LCU spectra, retained memory and cancellation/domain refusals. This tests the standalone preparation primitive, not nested molecular circuit error certification.",
+      "crates/qemicore-resource/tests/encoding_budget.rs checks full-Fock matrix equality of independently assembled amplified squares plus scalar restoration against the normal-ordered Hamiltonian at four spectral thresholds including empty retained factors. It checks normalization by the costed lambda, a one-orbital hand calculation, all restoration signs, separate nuclear/core constants and malformed/nonfinite/cancelled inputs. Workflow and standalone CLI tests check full/active dense/direct/fitted reporting, unchanged classical energies and identities, additive serialization and refreshing caches missing offsets.",
+      "crates/qemicore-resource/src/hamiltonian.rs: spectral_sector_matches_every_native_two_orbital_sector compares all nine alpha/beta sectors at three truncations against independent native Jordan-Wigner matrices, including eigenvectors, norms, residuals and repeatability. spectral_sector_limits_constants_and_correlation covers vacuum/full/one-electron identities, variational lowering, genuine truncation and scalar-shift invariance. spectral_sector_refuses_invalid_counts_size_memory_and_cancellation, spectral_sector_admits_largest_sector_without_full_fock_storage and spectral_sector_refuses_total_energy_overflow cover domain guards, a 400-determinant solve under 12 MiB, reservation cleanup and arithmetic overflow.",
+      "crates/qemicore-resource/src/hamiltonian.rs: spectral_hamiltonian_matches_a_determinant_and_keeps_constants_separate, spectral_energy_uses_off_diagonal_density_and_one_body_terms, spectral_error_covers_dense_coefficient_norm_and_every_exact_eigenvalue, and spectral_hamiltonian_refuses_bad_input_cancellation_and_overflow validate energy conventions, a rotated determinant, the bound against the dense coefficient norm and all native exact eigenvalues, and refusals. crates/qemicore-resource/src/budget.rs: spectral_bound_is_zero_for_identity_and_scales_quadratically, spectral_bound_enforces_shape_memory_cancellation_and_finiteness and spectral_bound_and_energy_fit_without_a_four_index_tensor cover the bound's scale, exact diagonal limit, memory/cancellation/domain guards and a 40-orbital calculation below the dense-array admission size.",
+      "crates/qemicore-resource/src/encoding.rs: spectral_threshold_equality_and_large_dimension_need_no_four_index_array pins the strict truncation boundary and runs the QL eigensolver/contraction at a memory ceiling that cannot admit a four-index tensor.",
+      "crates/qemicore-resource/src/encoding.rs: spectral_representation_preserves_costs_rotations_and_reconstruction, spectral_contractions_match_independent_four_index_sums, spectral_domain_cancellation_and_memory_are_enforced and spectral_storage_stays_charged_and_releases_on_drop_or_failure cover signed/degenerate eigenpairs, truncation, zero operators, general/symmetric/antisymmetric densities, validation, cancellation, overflow and memory ownership. tests/tests/resource_estimate.rs: reusable_double_factorization_contracts_native_water_deterministically checks native water/STO-3G Coulomb/exchange matrices and bitwise equality at 1/2/4 threads, plus dense contractions of a genuinely truncated reconstruction.",
+      "crates/qemicore-resource/src/encoding.rs: the_published_femoco_estimates_are_reproduced, which holds the Reiher and Li FeMoCo estimates of Lee et al. Table III - single and double factorization, from the paper's stated lambda, L, Xi and beta - to the exact Toffoli per step, total Toffoli and logical qubit count the reference asserts.",
+      "crates/qemicore-resource/src/encoding.rs: sixty_four_reference_cases_agree_to_the_toffoli, which holds sixty-four further cases over spin-orbital counts from 4 to 236, ranks from 47 to 597, both encodings, three precisions and several bit widths against values produced by running the OpenFermion cost functions, exactly. Four published points pin four points; this is what holds the transcription between them. Its first run caught rows that had been written from memory rather than generated, which is the failure this whole module is built to refuse.",
+      "crates/qemicore-resource/src/encoding.rs: a_small_molecule_is_costed, the two departures from the reference exercised on the two-orbital case the reference exits on.",
+      "crates/qemicore-resource/src/encoding.rs: the_rotation_search_lands_where_the_reference_does and the_qrom_costs_match_the_reference_and_extend_below_it, the two integer searches at the reference's own intermediate values.",
+      "crates/qemicore-resource/src/encoding.rs: the_corrected_one_body_operator_has_both_terms, lambda_single_by_hand, the_second_factorization_truncates_by_c41 - the one-norms and the truncation on cases small enough to write down.",
+      "tests/tests/resource_estimate.rs: a_factorized_estimate_carries_both_encodings and its neighbours, the job-level path: a resource job with engine.cholesky_threshold reports both encodings with their own one-norms, the double factorization's below the single's, each Toffoli count the product of its step cost and its steps, and the report renders them.",
+      "crates/qemicore-resource/src/encoding.rs: job_precision_domain_is_bounded_and_costs_boundary_widths; workflow settings tests encoding_precision_defaults_identity_and_fixed_point and encoding_precision_refuses_inapplicable_and_invalid_requests cover defaults, full identity, applicability, bounded widths and strict parsing.",
+      "tests/tests/resource_estimate.rs: encoding_job_controls_change_costs_not_the_hamiltonian_or_qpe_target, encoding_widths_reach_dense_direct_fitted_and_active_space_paths, encoding_precision_cache_keys_reuse_defaults_and_separate_changes and encoding_precision_metadata_round_trips_and_old_results_remain_readable check native-cost equivalence, result/plan/cache wiring, all allocation paths, omissions and additive result compatibility. cli/qemicore-cli/tests/model_run.rs: standalone_resource_encoding_command_preserves_plan_and_result_settings runs with no executables on PATH.",
+      "tests/tests/interaction_jobs.rs and cli/qemicore-cli/tests/interaction_jobs.rs: the native opt-in engine.interaction energy route passes nine integration tests and the standalone JSON/TOML workflow, with scoped strict lint, documentation and workspace checks (2026-09-25). Coverage includes same-retained-provider HF/MP2 dense oracles, both THC objectives with actual iterations, frozen-core/restricted FNO, canonical/legacy identities, empty-source wire conventions, cache tampering/audit, both-provider admission/cancellation and 1/2/8-thread determinism. This does not validate automatic model selection, resource/property integration or published compact-rank accuracy."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for resource estimates in the sense there is one for thermochemistry. The published FeMoCo estimates of Lee et al. Table III serve in its place and are reproduced exactly; a comparison against the Azure Quantum Resource Estimator, which costs the same encodings under its own code model, has not been made."
+    },
+    "deviations": [
+      "The Li FeMoCo double-factorization logical qubit count is printed as 6,404 in Lee et al. Table III and computed as 6405 by the reference implementation; the reference is what is transcribed and 6405 is what is held.",
+      "Rotations that overshoot are excluded from the rotation-precision search, and a QROM with fewer entries than output bits is costed at k = 0 rather than refused. Neither changes a published or fixture value; both are described in the module documentation.",
+      "The double factorization examines every vector rather than stopping at the first that keeps no eigenvector, since the pivoted Cholesky order this engine produces does not guarantee the descending order the early stop assumes."
+    ]
+  },
+  "reference_deviations": [
+    "Against OpenFermion resource_estimates, the transcription source: exact agreement on every case the reference completes without an overshooting rotation, which is the four published values and the sixty-four fixture rows; documented divergence on the small-rank cases where the reference's continued expression goes negative, and on the small-molecule cases where the reference exits.",
+    "Against the Azure Quantum Resource Estimator and BenchQ: not compared. Both cost these encodings under their own code models and factory assumptions, so a comparison would be of the logical counts only, and has not been made."
+  ],
+  "claims": [
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding.rs",
+          "function": "single_factorization_pass",
+          "literal": "n_half * (n_half + 1.0) / 2.0"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding.rs",
+          "function": "double_factorization_pass",
+          "literal": "let br_second = uniform.map_or(SECOND_ROTATION_BITS, |widths| f64::from(widths.conditional));"
+        }
+      ],
+      "statement": "The separate native explicit-uniform cost path uses the full triangular SF cardinality and declared DF conditional preparation width instead of the legacy defaults."
+    },
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding/uniform_encoding.rs",
+          "function": "pair_layout",
+          "literal": "let bits = 2 * index_bits(orbitals)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding/uniform_encoding.rs",
+          "function": "double_preparation",
+          "literal": "let label = coefficients.root_labels[row];"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding/uniform_encoding.rs",
+          "function": "sum_bounds",
+          "literal": "let total = coefficients.as_hartree() + uniform.as_hartree();"
+        }
+      ],
+      "statement": "The native SF/DF adapters derive padded triangular and compact retained-spectrum layouts from the same analyzed inputs, adding coefficient and uniform-only replacements at fixed normalization and scalar restoration."
+    },
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding/uniform_nested.rs",
+          "function": "analyze",
+          "literal": "(8.0 * f * (1.0 - f)).max(2.0 * f / (2.0 - f))"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding/uniform_nested.rs",
+          "function": "analyze",
+          "literal": "((1.0 - failure) * probability * operator_bound) * scale"
+        }
+      ],
+      "statement": "Identity-on-failure conditional blocks are squared before bounding, with actual finite root probabilities and root success retained in the conditional energy contribution."
+    },
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding/uniform.rs",
+          "function": "prepare",
+          "literal": "let defect = 1.0 - 4.0 * density * cos * cos;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding/uniform.rs",
+          "function": "flag_preserving_lcu_error",
+          "literal": "let error = lambda * (2.0 * self.failure_probability());"
+        }
+      ],
+      "statement": "The native uniform-preparation model retains invalid-index amplitude and only exposes the 2 lambda p_fail bound under explicit flag-preserving LCU assumptions, independently of cost-only precision selection."
+    },
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding/df_rotation.rs",
+          "function": "analyze",
+          "literal": "let weight = coefficients.branches[i].encoded_weight;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding/df_rotation.rs",
+          "function": "evaluate_branch",
+          "literal": "4.0 * finite.encoded_norm * eta"
+        }
+      ],
+      "statement": "The separate native DF orbital-angle model weights squared-branch rotation errors by the actual finite root weight and does not assume the quantized orbital columns remain mutually orthogonal."
+    },
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding/df_precision.rs",
+          "function": "root_sampler",
+          "literal": "if !values.is_empty() {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding/df_precision.rs",
+          "function": "root_sampler",
+          "literal": "labels.push(i + 1);"
+        }
+      ],
+      "statement": "DF root sampling omits empty retained factors and records original labels instead of inflating the costed nonempty-factor rank."
+    },
+    {
+      "field": "error_term.estimation",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding/df_precision.rs",
+          "function": "branch_error",
+          "literal": "2.0 * branch.l1_error * (branch.ideal_norm + branch.encoded_norm)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding/df_precision.rs",
+          "function": "branch_error",
+          "literal": "root_bound: (encoded_weight - weight).abs() * operator_norm,"
+        }
+      ],
+      "statement": "DF coefficient replacement separately bounds root-weight changes and conditional square differences at fixed ideal rotations and restoration; this is not a rotation or full circuit certificate."
+    },
+    {
+      "field": "theory.equations",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding.rs",
+          "function": "energy_offsets",
+          "literal": "centering[k] -= 0.5 * traces[k] * traces[k];"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding.rs",
+          "function": "energy_offsets",
+          "literal": "amplification[k] += 0.25 * norms[k] * norms[k];"
+        }
+      ],
+      "statement": "Energy restoration includes both the negative factor-centering shift and the positive identity shift of amplified squares, separately from nuclear and frozen-core constants."
+    },
+    {
+      "field": "conventions.signs",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding.rs",
+          "function": "corrected_one_body",
+          "literal": "one_body.get(p, q) - 0.5 * exchange + coulomb"
+        }
+      ],
+      "statement": "The corrected one-body operator subtracts half the exchange-like sum and adds the Coulomb-like one, as Eq. (B4) states."
+    },
+    {
+      "field": "theory.equations",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding.rs",
+          "function": "double_factorize",
+          "literal": ".filter(|f| norm * f.abs() > threshold)"
+        }
+      ],
+      "statement": "The second factorization keeps an eigenvector when its magnitude weighted by the vector's one-norm exceeds the threshold, which is Eq. (C41)."
+    },
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding.rs",
+          "function": "rotation_bits",
+          "literal": "if amplitude > 1.0 {"
+        }
+      ],
+      "statement": "An overshooting rotation is excluded from the precision search rather than allowed to win it with a negative cost."
+    },
+    {
+      "field": "theory.equations",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding.rs",
+          "function": "qrom",
+          "literal": "[0.0, 0.0]"
+        }
+      ],
+      "statement": "The QROM trade is minimized over every k at or above zero, so a register with fewer entries than output bits is costed at k = 0 rather than refused."
+    },
+    {
+      "field": "conventions.normalization",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding.rs",
+          "function": "integer",
+          "literal": "value.fract() != 0.0"
+        }
+      ],
+      "statement": "A count that comes out non-integral is refused as a transcription fault rather than rounded into an answer."
+    },
+    {
+      "field": "parameters.initial_steps",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/encoding.rs",
+          "function": "cost",
+          "literal": "let second = single_factorization_pass(self.rank, inputs, first.step_cost, None);"
+        }
+      ],
+      "statement": "The second pass starts from the step cost the first pass produced, which is how the reference resolves the search's dependence on the step count."
+    }
+  ]
+}

@@ -1,0 +1,258 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Quantum subspace expansion",
+    "aliases": [
+      "QSE",
+      "linear-response subspace expansion",
+      "excited states by subspace expansion",
+      "fermionic excitation subspace"
+    ],
+    "module_path": "qemicore_estim::subspace_expansion",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Ground and excited states from Pauli expectation values on one reference state. A pool of fermionic operators O_i - the identity, the single excitations a+_p a_q with p != q (all, or those within one spin), optionally the number operators a+_p a_p and the double excitations a+_p a+_q a_s a_r with p < q, r < s - is mapped to Pauli sums by the Jordan-Wigner ladder operators of qemicore_ops. Every matrix element H_ij = <psi|O_i+ H O_j|psi> and S_ij = <psi|O_i+ O_j|psi>, i <= j, is formed as an operator product, pruned of terms below 1e-12, split into its Hermitian and anti-Hermitian parts, and each part is an observable: evaluated exactly, or estimated by the grouped-Pauli estimator of this crate with all elements sharing the same shots. The generalised eigenproblem is solved by canonical orthogonalisation with an explicit relative threshold on the overlap spectrum, and the report of that solve - overlap eigenvalues, those dropped, condition numbers, the energy at every truncation rank - is returned. Ritz values above the lowest are the excited-state estimates. No ancilla and no controlled evolution is used: the circuit depth beyond state preparation is that of a Pauli basis change.",
+    "equations": [
+      {
+        "latex": "H_{ij} = \\langle\\psi|O_i^\\dagger H O_j|\\psi\\rangle,\\qquad S_{ij} = \\langle\\psi|O_i^\\dagger O_j|\\psi\\rangle,\\qquad H c = E\\, S c",
+        "cites": "mcclean2017"
+      },
+      {
+        "latex": "O \\in \\{1\\} \\cup \\{a_p^\\dagger a_q\\} \\cup \\{a_p^\\dagger a_p\\} \\cup \\{a_p^\\dagger a_q^\\dagger a_s a_r\\}",
+        "cites": "mcclean2017"
+      },
+      {
+        "latex": "E_T = h_{11} + h_{22} + J_{12} - K_{12},\\quad E_{S_1} = h_{11} + h_{22} + J_{12} + K_{12},\\quad E_{S_0,S_2} = \\mathrm{eig}\\begin{pmatrix} 2h_{11} + J_{11} & K_{12}\\\\ K_{12} & 2h_{22} + J_{22}\\end{pmatrix}",
+        "cites": "szabo1996"
+      },
+      {
+        "latex": "\\mathrm{sd}(\\delta E_n) \\le \\sum_{jk} |c_{jn}||c_{kn}|\\big(\\sigma^H_{jk} + |E_n|\\,\\sigma^S_{jk}\\big)",
+        "cites": "mcclean2017"
+      }
+    ],
+    "equation_source": "The expansion and its matrices are those of McClean et al. The minimal-basis H2 levels are the textbook closed forms used by the tests as the independent reference. The first-order bound is derived in crates/qemicore-estim/src/subspace.rs and is this crate's own statement, cited to the method it is applied to and not taken from that paper."
+  },
+  "citations": [
+    {
+      "key": "mcclean2017",
+      "reference": "J. R. McClean, M. E. Kimchi-Schwartz, J. Carter and W. A. de Jong, \"Hybrid quantum-classical hierarchy for mitigation of decoherence and determination of excited states\", Phys. Rev. A 95, 042308 (2017).",
+      "covers": "Quantum subspace expansion: a reference state expanded by excitation operators, with the Hamiltonian and overlap matrices measured as expectation values and the generalised eigenproblem solved classically. The error-mitigation use of the paper is not addressed here."
+    },
+    {
+      "key": "szabo1996",
+      "reference": "A. Szabo and N. S. Ostlund, \"Modern Quantum Chemistry: Introduction to Advanced Electronic Structure Theory\" (Dover, 1996).",
+      "covers": "The minimal-basis H2 model and the closed forms of its singlet and triplet levels, used as the reference for the excited-state tests."
+    },
+    {
+      "key": "epperly2022",
+      "reference": "E. N. Epperly, L. Lin and Y. Nakatsukasa, \"A theory of quantum subspace diagonalization\", SIAM J. Matrix Anal. Appl. 43, 1263 (2022).",
+      "covers": "Thresholding of the overlap spectrum as regularisation; only the procedure is taken."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "spin_conserving",
+      "summary": "Keep only excitations that conserve S_z.",
+      "default": "true",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "False adds the spin-flip singles, which reach the M_s = +/-1 components of triplets and enlarge the pool from n(n/2 - 1) singles to n(n - 1) for n spin orbitals.",
+      "code": {
+        "file": "crates/qemicore-estim/src/subspace_expansion.rs",
+        "literal": "spin_conserving: true,"
+      }
+    },
+    {
+      "name": "diagonal",
+      "summary": "Add the number operators a+_p a_p to the pool.",
+      "default": "false",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "On a correlated reference they separate its determinants, reaching states - the doubly excited singlet of H2 - that the off-diagonal singles cannot.",
+      "code": {
+        "file": "crates/qemicore-estim/src/subspace_expansion.rs",
+        "literal": "diagonal: false,"
+      }
+    },
+    {
+      "name": "doubles",
+      "summary": "Add the double excitations to the pool.",
+      "default": "false",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "Needed for any correlation on a single-determinant reference. The pool grows quartically and passes the 64-operator ceiling at three spatial orbitals.",
+      "code": {
+        "file": "crates/qemicore-estim/src/subspace_expansion.rs",
+        "literal": "doubles: false,"
+      }
+    },
+    {
+      "name": "threshold",
+      "summary": "Relative threshold on the eigenvalues of the overlap matrix.",
+      "default": "subspace::DEFAULT_THRESHOLD",
+      "units": "dimensionless",
+      "allowed_range": "0 (inclusive) to 1 (exclusive); the default is 1e-10",
+      "effect": "Pools on correlated references are linearly dependent, so the threshold always acts. With sampled elements it must sit above the noise of the overlap eigenvalues, which the caller has to judge.",
+      "code": {
+        "file": "crates/qemicore-estim/src/subspace_expansion.rs",
+        "literal": "threshold: subspace::DEFAULT_THRESHOLD,"
+      }
+    },
+    {
+      "name": "max_operators",
+      "summary": "Largest pool, identity included.",
+      "default": "subspace::MAX_DIMENSION",
+      "units": "operators",
+      "allowed_range": "1 to 64",
+      "effect": "A larger pool is refused; restrict it by spin conservation or leave out the doubles.",
+      "code": {
+        "file": "crates/qemicore-estim/src/subspace_expansion.rs",
+        "literal": "pub const MAX_OPERATORS: usize = subspace::MAX_DIMENSION;"
+      }
+    },
+    {
+      "name": "max_qubits",
+      "summary": "Largest register the operator products are formed on.",
+      "default": "16",
+      "units": "spin orbitals",
+      "allowed_range": "1 to 16",
+      "effect": "Products O+ H O are formed as explicit Pauli sums, whose size grows with the register.",
+      "code": {
+        "file": "crates/qemicore-estim/src/subspace_expansion.rs",
+        "literal": "pub const MAX_QUBITS: usize = 16;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies are in the unit of the Hamiltonian's coefficients, Hartree throughout this workspace, and evolution times in its inverse. Depth is a count of controlled applications of the base unitary in one circuit. Repetitions are shots: one preparation of the state, one circuit, one readout of the ancilla (or of every qubit for a Pauli measurement). Total evolution time is evolution time summed over shots.",
+    "signs": "A double excitation is a+_p a+_q a_s a_r with p < q and r < s: creators in ascending order from the left, annihilators in descending order. The lower triangle of each matrix is the conjugate of the upper. Excitation energies are Ritz values minus the lowest Ritz value of the same solve.",
+    "orbital_phase_and_ordering": "Qubit j is bit j of a basis-state index, least significant first, and spin orbital j is qubit j under the Jordan-Wigner mapping of qemicore_ops, spin orbital 2p being the alpha spin of spatial orbital p. The system occupies the lowest qubits of every simulated register; the ancilla and the registers of the unitary follow. No orbital phase is fixed here: the state is whatever vector the caller supplies.",
+    "normalization": "Ritz vectors are returned in the pool basis, normalised c+ S c = 1. The pool is returned in a fixed order: identity, singles in ascending (p, q), number operators, doubles in ascending (p, q, r, s).",
+    "frozen_core": "Not applicable. The module works on a qubit Hamiltonian and a state vector and never sees orbitals; a frozen core, if any, was applied when the Hamiltonian was built. The field is present because the card schema requires it of every method."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The result carries its own error statement (a half-width with a failure probability, or a first-order standard-deviation bound), its assurance label and the product-formula term as separate fields of solver::Solution, but does not emit a typed budget term: how a statistical term composes with the algorithmic terms of a quantum energy is decided where the job is assembled, which this crate does not own.",
+    "estimation": "With exact matrix elements no error is stated: each Ritz value is the exact eigenvalue of H projected on span{O_i psi}, and whether that span holds the state asked for is a property of the pool and the reference that the method does not assess. With sampled elements each Ritz value carries a first-order bound on one standard deviation of its shot noise, valid whatever the correlation between elements, and labelled an estimate."
+  },
+  "validity": {
+    "domain": [
+      "A reference state on up to 16 spin orbitals under the Jordan-Wigner mapping (20 qubits for the sampled estimator, 16 for the operator products) and a pool of up to 64 operators.",
+      "Excited states within one or two excitations of the determinants of the reference, in the reference's particle-number sector."
+    ],
+    "limitations": [
+      "The subspace is exactly span{psi, O_i psi}. Singles on a Hartree-Fock determinant give the Hartree-Fock energy as the ground Ritz value (Brillouin) - no correlation - and singles on the exact H2 ground state do not reach its doubly excited singlet.",
+      "Number-conserving operators only: ionised and electron-attached states are out of reach.",
+      "Spin adaptation is not imposed; Ritz values of different spin appear together and are not labelled.",
+      "Every operator product is formed as an explicit Pauli sum: this is a small-system implementation, and no reduced-density-matrix formulation is used.",
+      "The 64-operator ceiling is passed by spin-conserving singles and doubles together at six spin orbitals (97 operators); doubles are usable on four."
+    ],
+    "failure_modes": [
+      "A threshold outside [0, 1) or zero shots: InvalidInput.",
+      "More than 16 spin orbitals or more than 64 operators: Unsupported.",
+      "A threshold that leaves no direction: Numeric.",
+      "Observables over the memory budget: MemoryExceeded. Cancellation: Cancelled."
+    ]
+  },
+  "scaling": {
+    "formal_time": "K(K+1)/2 pairs for K operators, each two operator products of up to |H| * |O|^2 Pauli terms; exact readout O(terms * 2^n) per observable; sampled readout as the grouped-Pauli estimator; classical solve O(K^4).",
+    "formal_memory": "About 24 bytes per Pauli term of every observable, checked against the budget as the observables are built.",
+    "measured": {
+      "not_yet": "No timings have been taken in either profile. The test suite runs in the debug profile on one to six system qubits (fifteen for one thread-identity run and for refusals) and says nothing about throughput."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-estim/tests/subspace_expansion.rs: singles_on_the_ground_state_reach_the_singly_excited_states_of_h2 - the ground state, triplet and open-shell singlet of minimal-basis H2 to 1e-9 against the closed forms, the doubly excited singlet absent until the number operators are added, and three triplet components with spin-flip singles.",
+      "crates/qemicore-estim/tests/subspace_expansion.rs: singles_on_hartree_fock_cannot_correlate_and_doubles_can - the Hartree-Fock energy as the ground Ritz value with singles and the full-CI energy with doubles.",
+      "crates/qemicore-estim/tests/subspace_expansion.rs: matrix_elements_are_direct_inner_products - both matrices against <O_i psi|H|O_j psi> computed with PauliSum::apply on a random three-orbital Hamiltonian, and the Ritz values against a Gram-Schmidt Rayleigh-Ritz.",
+      "crates/qemicore-estim/tests/subspace_expansion.rs: sampled_elements_stay_within_the_first_order_bound - three levels within four bounds at three shot counts, the bound halving when the shots quadruple.",
+      "crates/qemicore-estim/tests/subspace_expansion.rs: refusals_ceilings_cancellation_and_memory - every refusal above.",
+      "crates/qemicore-estim/src/subspace_expansion.rs: the_pool_is_counted_as_documented - pool sizes for four spin orbitals and the adjoint relation between a+_0 a_2 and a+_2 a_0."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no external benchmark set for early-fault-tolerant energy estimators in this repository. Every reference is exact and native: dense diagonalisation and exact evolution through qemicore_ops and qemicore_tensor, the closed-form ground energy of the transverse-field Ising ring, and the closed-form levels of minimal-basis H2."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external package has been run, by design: nothing external is available at build or test time. Agreement is established against qemicore_ops, qemicore_qir and closed forms only."
+    }
+  },
+  "reference_deviations": [
+    "Matrix elements are measured as Pauli sums of the explicit operator products; implementations that contract measured reduced density matrices (up to the four-particle matrix for singles) with the integrals obtain the same matrices by another route and with another shot cost.",
+    "The pool includes the identity explicitly and offers number operators as an option; pools in the literature differ.",
+    "Regularisation is an eigenvalue threshold on the overlap matrix with the full ladder reported, not a fixed-rank projection or a diagonal shift."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Singles are added for p != q, restricted to one spin when spin conservation is on.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/subspace_expansion.rs",
+          "function": "excitations",
+          "literal": "if p != q && (!pool.spin_conserving || spin(p) == spin(q)) {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Each element is split into Hermitian and anti-Hermitian parts before it is measured.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/subspace_expansion.rs",
+          "function": "push",
+          "literal": "let (real, imaginary) = Observable::hermitian_parts(sum)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Sampled elements go through the grouped-Pauli estimator in one call, sharing shots.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/subspace_expansion.rs",
+          "function": "run",
+          "literal": "let report = pauli_estimation::run(ctx, state, &elements.observables, estimator)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Operator products are pruned at the workspace's Pauli prune threshold and nothing else is dropped.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/subspace_expansion.rs",
+          "function": "build_elements",
+          "literal": "h.prune(PRUNE_THRESHOLD);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/subspace_expansion.rs",
+          "function": "build_elements",
+          "literal": "s.prune(PRUNE_THRESHOLD);"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "Every kept Ritz value gets its first-order bound in sampled mode.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/subspace_expansion.rs",
+          "function": "run",
+          "literal": ".map(|state| solved.first_order_error(state, &matrices.sigma_h, &matrices.sigma_s))"
+        }
+      ]
+    }
+  ]
+}

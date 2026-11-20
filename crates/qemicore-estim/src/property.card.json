@@ -1,0 +1,276 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Property readout: one-body properties estimated as observables",
+    "aliases": [
+      "property readout",
+      "property estimation",
+      "charges, dipoles and spin densities from a quantum state",
+      "one-body observable estimation"
+    ],
+    "module_path": "qemicore_estim::property",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The classical stack writes each property - a dipole component, an atomic charge, a spin population - as a fermionic one-body operator in the active orbital basis, a symmetric matrix per spin and a constant, in the JSON document qemicore.active-operators/1. This module reads the document, refuses it unless its orbital count, sector, orbital hash and FCIDUMP hash match what the caller holds, and maps each operator to one qubit observable under Jordan-Wigner: a single-Z string for each diagonal element and the two strings of a+_p a_q + a+_q a_p for each off-diagonal pair of one spin, built from the ladder products of qemicore_estim::rdm. Matrix elements at or below 1e-12 are not mapped and their weight is reported. Each property is then estimated as that one observable - exactly on the statevector, by grouped Pauli measurement, or by fermionic classical shadows - so its standard error includes the covariance of its own terms, which a contraction of separately estimated density-matrix elements cannot. All properties of a run are read from the same state preparations. On request the covariance of every pair of properties is estimated by polarisation: the sum and the difference of the pair are measured as observables of their own from the same shots, and a quarter of the difference of their estimator variances is the sample covariance exactly. A precision target in a property's own units is costed for that property alone under both sampled estimators, and several targets jointly, by expressing each observable in units of its target and asking the estimators' own accounts for unit precision.",
+    "equations": [
+      {
+        "latex": "\\hat O = c + \\sum_{pq} \\big( O^\\alpha_{pq}\\, a^\\dagger_{p\\alpha} a_{q\\alpha} + O^\\beta_{pq}\\, a^\\dagger_{p\\beta} a_{q\\beta} \\big), \\qquad \\langle \\hat O \\rangle = c + \\sum_{pq} \\big( O^\\alpha_{pq} D^\\alpha_{qp} + O^\\beta_{pq} D^\\beta_{qp} \\big)",
+        "cites": "helgaker2000"
+      },
+      {
+        "latex": "a^\\dagger_p a_q + a^\\dagger_q a_p = \\tfrac12 \\big( X_p Z_{p+1} \\cdots Z_{q-1} X_q + Y_p Z_{p+1} \\cdots Z_{q-1} Y_q \\big) \\;\\; (p < q), \\qquad a^\\dagger_p a_p = \\tfrac12 (1 - Z_p)",
+        "cites": "jordan1928"
+      },
+      {
+        "latex": "\\mathrm{Cov}(\\hat A, \\hat B) = \\tfrac14 \\big( \\mathrm{Var}(\\hat A + \\hat B) - \\mathrm{Var}(\\hat A - \\hat B) \\big)",
+        "cites": "helgaker2000"
+      },
+      {
+        "latex": "N_{\\mathrm{Hoeffding}} = \\frac{2 \\ln(2/\\delta)\\, \\lambda^2}{\\epsilon^2}, \\quad \\lambda = \\sum_k |c_k| \\qquad \\text{(one property, shots in proportion to group weight)}",
+        "cites": "hoeffding1963"
+      },
+      {
+        "latex": "\\mathrm{Var}(X_O) \\le \\Big( \\sum_k |c_k| \\sqrt{\\tbinom{2n}{2} / \\tbinom{n}{1}} \\Big)^2 = (2n - 1)\\, \\lambda^2 \\qquad \\text{(one snapshot, } n \\text{ modes, every string of Majorana degree two)}",
+        "cites": "zhao2021"
+      }
+    ],
+    "equation_source": "The operator and its expectation are the contract of the operator document, stated identically in qemicore_props::operators; helgaker2000 is cited for one-electron operators in second quantization and the index order of D is this crate's. The Jordan-Wigner images follow from qemicore_ops::jordan_wigner::ladder. The polarisation identity is elementary algebra of a quadratic form and is attached to helgaker2000 only because every equation must name a citation; it is not taken from the book. The Hoeffding count is the account of qemicore_estim::pauli_estimation specialised to one observable. The variance bound is that of qemicore_estim::fermionic_shadows, derived there from first principles; zhao2021 is cited for the scheme and no constant of the paper is asserted."
+  },
+  "citations": [
+    {
+      "key": "helgaker2000",
+      "reference": "T. Helgaker, P. Jorgensen and J. Olsen, \"Molecular Electronic-Structure Theory\", Wiley, 2000.",
+      "covers": "One-electron operators in second quantization and their expectation values as contractions with the one-particle density matrix. The index order here is this crate's and is stated on the card."
+    },
+    {
+      "key": "jordan1928",
+      "reference": "P. Jordan and E. Wigner, \"Ueber das Paulische Aequivalenzverbot\", Z. Phys. 47, 631 (1928).",
+      "covers": "The mapping of fermionic ladder operators to qubit operators with a parity string. The bit order and the interleaved spin layout are those of qemicore_ops, not of the paper."
+    },
+    {
+      "key": "hoeffding1963",
+      "reference": "W. Hoeffding, \"Probability inequalities for sums of bounded random variables\", J. Am. Stat. Assoc. 58, 13 (1963).",
+      "covers": "The inequality behind every grouped-measurement count labelled a bound, and the second step of the median-of-means argument."
+    },
+    {
+      "key": "zhao2021",
+      "reference": "A. Zhao, N. C. Rubin and A. Miyake, \"Fermionic partial tomography via classical shadows\", Phys. Rev. Lett. 127, 110504 (2021).",
+      "covers": "Fermionic classical shadows from the Clifford subgroup of the fermionic Gaussian unitaries, the ensemble of random Majorana pairings used here. It does NOT cover the constants this module reports, which are those of qemicore_estim::stats, nor the particle-number-conserving variant, which is not implemented."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "prune_threshold",
+      "summary": "Matrix elements of an operator at or below this magnitude are not mapped to qubits and not measured.",
+      "default": "1e-12",
+      "units": "the property's units",
+      "allowed_range": "not adjustable",
+      "effect": "A symmetry-forbidden element that arrives as rounding would otherwise claim a measurement setting and a share of the shots. The weight left out is reported per property and bounds what the omission can change.",
+      "code": {
+        "file": "crates/qemicore-estim/src/property.rs",
+        "literal": "pub const PRUNE_THRESHOLD: f64 = 1e-12;"
+      }
+    },
+    {
+      "name": "symmetry_tolerance",
+      "summary": "Largest asymmetry of an operator block, relative to its largest element, accepted as rounding.",
+      "default": "1e-9",
+      "units": "relative",
+      "allowed_range": "not adjustable",
+      "effect": "Above it the operator is not Hermitian, its expectation is not a real property, and the file is refused.",
+      "code": {
+        "file": "crates/qemicore-estim/src/property.rs",
+        "literal": "pub const SYMMETRY_TOLERANCE: f64 = 1e-9;"
+      }
+    },
+    {
+      "name": "max_properties",
+      "summary": "Most properties estimated in one run.",
+      "default": "256",
+      "units": "properties",
+      "allowed_range": "1 to 256",
+      "effect": "Every property is one observable evaluated on every shot; above the ceiling the caller selects the properties wanted.",
+      "code": {
+        "file": "crates/qemicore-estim/src/property.rs",
+        "literal": "pub const MAX_PROPERTIES: usize = 256;"
+      }
+    },
+    {
+      "name": "max_covariance_properties",
+      "summary": "Most properties whose pairwise covariances are estimated in one run.",
+      "default": "32",
+      "units": "properties",
+      "allowed_range": "1 to 32",
+      "effect": "Each pair adds two observables, a sum and a difference: 992 extra observables at the ceiling.",
+      "code": {
+        "file": "crates/qemicore-estim/src/property.rs",
+        "literal": "pub const MAX_COVARIANCE_PROPERTIES: usize = 32;"
+      }
+    },
+    {
+      "name": "failure_probability",
+      "summary": "The probability with which a costed estimate may miss its target.",
+      "default": "0.05",
+      "units": "probability",
+      "allowed_range": "strictly between 0 and 1",
+      "effect": "Enters the bounds logarithmically and the central-limit estimates through the normal quantile; with several targets it is the probability that any of them misses.",
+      "code": {
+        "file": "crates/qemicore-estim/src/property.rs",
+        "literal": "failure_probability: 0.05,"
+      }
+    },
+    {
+      "name": "covariance",
+      "summary": "Whether the covariance of every pair of properties is estimated.",
+      "default": "false",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "With it the run measures L(L-1) further observables from the same shots; a grouped run may then divide its shots differently, because the weight-proportional allocation reads the added observables.",
+      "code": {
+        "file": "crates/qemicore-estim/src/property.rs",
+        "literal": "covariance: false,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "A property's value, standard error, constant and target precision are in the units its operator states - electrons, e, e*bohr or Debye, and so on; nothing is converted here. Covariances are in the product of the two properties' units. Shot counts are numbers of state preparations.",
+    "signs": "An operator denotes constant + sum_pq (alpha[p][q] a+_p,alpha a_q,alpha + beta[p][q] a+_p,beta a_q,beta), whose expectation is constant + sum_pq (alpha[p][q] D_alpha[q][p] + beta[p][q] D_beta[q][p]) with D[i,j] = <a+_j a_i>, the convention of qemicore_estim::rdm and qemicore_corr::casci. The sign of a charge or a moment is in the operator as the classical stack wrote it.",
+    "orbital_phase_and_ordering": "Active orbital p is the FCIDUMP's orbital p + 1; its alpha spin is qubit 2p and its beta spin qubit 2p + 1 of the Jordan-Wigner register, and qubit j is bit j of a basis-state index. Operators are meaningful only in the orbitals they were written in: the orbital hash and the FCIDUMP hash of the document exist so that a mismatch is refused.",
+    "normalization": "Nothing is normalised. The state must be on exactly 2m qubits; it need not have the particle number of the document's sector, because the operators are valid for every particle number.",
+    "frozen_core": "The frozen core is not on the register. Its expectation is part of each operator's constant, written by the classical stack and repeated in frozen_core; the constant is added to every estimate exactly once and reported beside it."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A standard error is reported per property, in the property's units, and a covariance per pair on request. Properties are not energies, so no Hartree budget term is formed here; a consumer that turns a property into an energy-like quantity carries the standard error through its own relation.",
+    "estimation": "The standard error is the square root of the estimator's own variance estimate: for grouped measurement the sum over settings of the unbiased sample variance of the whole observable divided by the shots there, for shadows the sample variance of the per-snapshot value divided by the snapshots. It covers sampling error only: no device noise, and no error on the constants."
+  },
+  "validity": {
+    "domain": [
+      "A pure state on a simulator, on the 2m Jordan-Wigner qubits of an active space of at most eight orbitals, and an operator document written for that active space.",
+      "Any one-body property the classical stack exports: electron number, S_z, dipole and quadrupole components, Mulliken and Lowdin populations, charges and spin populations, or any symmetric one-electron matrix.",
+      "A-priori costing of a precision target in the property's own units, for one property or several at once."
+    ],
+    "limitations": [
+      "One-body properties only. Forces are costed by qemicore_estim::force_cost and not read out: a Hellmann-Feynman force needs derivative integrals and the two-particle matrix, and Pulay terms are not Hellmann-Feynman terms.",
+      "The grouped-measurement estimate of an account uses the exact single-shot variances of the supplied state, an oracle a device does not have; a pilot run supplies them in practice. It is labelled an estimate and says where its variances came from.",
+      "The shadow estimate of an account exists only when the run itself was a shadow run, whose sample variances it uses.",
+      "An account costs a property measured alone, or all targeted properties together; it does not cost the run that was made, whose grouping covers every property of the file.",
+      "With covariances a grouped run's shot division can differ from the run without them. Both are unbiased.",
+      "No noise model, no error mitigation, no hardware execution. Pauli-basis shadows are not offered: for a one-body operator their variance grows as 3 to the weight of a string, and the fermionic ensemble is the appropriate one.",
+      "The constants carry no error here: basis-set and frozen-core approximations of the classical calculation are outside this module."
+    ],
+    "failure_modes": [
+      "A document whose orbital count, sector, orbital hash or FCIDUMP hash is not the caller's, or that records no FCIDUMP hash when a text is given: InvalidInput naming the mismatch.",
+      "A state on another register than the document's: InvalidInput.",
+      "A malformed document - another schema or contraction sentence, an unknown field, a block that is not m x m, finite and symmetric, a repeated name: InvalidInput.",
+      "A target that names no property, is given twice, or is not a positive precision, and a failure probability outside (0, 1): InvalidInput. A target together with an explicit shot allocation: Unsupported.",
+      "More than eight active orbitals, 256 properties, or 32 properties with covariances: Unsupported.",
+      "Too few shots for the measurement settings, zero shots, fewer than two snapshots: the estimators' own InvalidInput. Memory over the budget: MemoryExceeded. Cancellation: Cancelled."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Mapping is O(m^2) ladder products per property. Grouped measurement rotates the 2^(2m) state once per setting and evaluates every observable on every distinct outcome; shadows rotate once per distinct pairing drawn, which from four orbitals on is in practice once per snapshot. Covariances multiply the number of observables by L.",
+    "formal_memory": "About 3 kB per observable at four orbitals for the decompositions, plus the estimators' own rotated copies of the 16 * 2^(2m)-byte state.",
+    "measured": {
+      "not_yet": "No timings have been taken in either profile. The test suite runs eight-qubit readouts of 29 properties in the debug profile and says nothing about throughput."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-estim/tests/property_fixture.rs: exact_expectations_are_the_classical_property_values - on the committed configuration-interaction state of the water cation, every one of 29 operators of the committed document against the value qemicore_props computed from the same state's AO density, to 1e-10; the_mapping_is_the_fermionic_operator_on_any_state - random symmetric operators on random complex states without definite particle number against the one-particle matrix by direct fermionic action on bit strings, to 1e-12, and the pruning rule.",
+      "crates/qemicore-estim/tests/property_fixture.rs: both_crates_read_the_same_document, a_file_is_refused_unless_it_belongs_to_the_hamiltonian (orbital count, sector, orbital hash, a one-digit and a one-newline change of the FCIDUMP text, a missing hash, a state on another register, unknown names), malformed_files_are_refused.",
+      "crates/qemicore-estim/tests/property_sampling.rs: grouped_estimates_lie_within_their_error_bars_which_shrink_as_root_n - 29 properties within five standard errors at two budgets and the error a quarter at sixteen times the shots; fermionic_shadows_agree_with_grouped_measurement_within_the_combined_error - and the reported error within the variance bound 15 lambda^2.",
+      "crates/qemicore-estim/tests/property_sampling.rs: the_account_predicts_the_shots_that_reach_a_target - a charge to 0.01 e and a dipole component to 0.01 e*bohr: the Hoeffding and median-of-means counts against their closed forms, 40 runs at the central-limit count with z*SE/epsilon within 5 % of one and at least 34 within epsilon, every run at the Hoeffding count within epsilon; the_shadow_counts_reach_their_target_and_the_joint_account_covers_all.",
+      "crates/qemicore-estim/tests/property_sampling.rs: reported_covariances_are_the_scatter_of_repeated_runs - the mean reported covariance matrix against the scatter of 300 independent runs for both sampled estimators, and the rows of the charge block summing to zero in a single run; a_readout_is_bitwise_identical_at_one_two_and_eight_threads_and_seeded; requests_the_readout_refuses; ceilings_cancellation_and_memory."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no external benchmark set for property estimation in this repository. The references are the classical stack's property values on the same state, exact expectation values, closed forms for the counts and the scatter of repeated runs."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external package has been run, by design: nothing external is available at build or test time."
+    }
+  },
+  "reference_deviations": [
+    "The counts reported for fermionic shadows are the median-of-means, Bernstein and central-limit counts of qemicore_estim::stats with this crate's first-principles variance bound. They share the scaling of zhao2021 and are not that paper's constants.",
+    "Covariances are obtained by measuring sums and differences as extra observables, not from a covariance the estimators keep. The result is the sample covariance exactly; the cost is L(L-1) additional observables."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "An off-diagonal pair enters with twice its matrix element times the Hermitian part of one ladder product, and a diagonal element with its own value.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/property.rs",
+          "function": "observable",
+          "literal": "let factor = if p == q { value } else { 2.0 * value };"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/property.rs",
+          "function": "observable",
+          "literal": "let element = ladders.one_body(2 * p + spin, 2 * q + spin)?;"
+        }
+      ]
+    },
+    {
+      "field": "parameters",
+      "statement": "A matrix element at or below the pruning threshold is not mapped, and its weight is accumulated for the report.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/property.rs",
+          "function": "observable",
+          "literal": "if value.abs() <= PRUNE_THRESHOLD {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Covariances come from the sum and the difference of each pair, measured as observables, and a quarter of the difference of their variances.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/property.rs",
+          "function": "polarisation",
+          "literal": "out.push(first.add_scaled(-1.0, second)?);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/property.rs",
+          "function": "covariance_matrix",
+          "literal": "let value = 0.25 * (pair[0] - pair[1]);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A target is costed by asking the estimators' accounts for unit precision on the observable in units of its target.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/property.rs",
+          "function": "account",
+          "literal": "epsilon: 1.0,"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A document written beside another FCIDUMP is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/property.rs",
+          "function": "check",
+          "literal": "Some(recorded) if *recorded != actual => {"
+        }
+      ]
+    }
+  ]
+}

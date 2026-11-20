@@ -1,0 +1,166 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Density-corrected DFT (HF-DFT) energy and density sensitivity",
+    "aliases": [
+      "HF-DFT",
+      "DC-DFT",
+      "density-corrected DFT",
+      "density sensitivity",
+      "functional on a foreign density"
+    ],
+    "module_path": "qemicore_dft::density_corrected",
+    "entry_points": [
+      "classify()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Evaluates a pure or global-hybrid functional's total energy on spin densities that another calculation converged (Hartree-Fock, or Kohn-Sham with another functional), without building an integral. The calculation that produced the density already reported the same energy expression with its own exchange-correlation term and its own fraction of exact exchange, so energy_on_density subtracts the source's semilocal exchange-correlation energy on that density, adds the target's, and moves the exact-exchange energy of the density between the two fractions. That costs one quadrature for a Hartree-Fock source and two for a Kohn-Sham one; the exact-exchange energy is read only when the fractions differ and is supplied by the caller from whatever exchange build its SCF used (exact_exchange_energy forms it from the exchange matrices). Everything else in the source energy - one-electron and Coulomb energy by whatever integral route, nuclear repulsion - is carried over unchanged. classify forms the density sensitivity S, the magnitude of the difference between the functional's energy on the self-consistent LDA density and on the Hartree-Fock density, and compares it with the published 2 kcal/mol cutoff.",
+    "equations": [
+      {
+        "latex": "E_f[P] = E_{1e}[P] + E_J[P] + a_f E_x^{\\mathrm{exact}}[P] + E_{xc}^f[P] + E_{nn}",
+        "cites": "kohn1965"
+      },
+      {
+        "latex": "E_f[P] = E_s[P] - E_{xc}^s[P] + E_{xc}^f[P] + (a_f - a_s)\\,E_x^{\\mathrm{exact}}[P]",
+        "cites": "kohn1965"
+      },
+      {
+        "latex": "E_x^{\\mathrm{exact}}[P] = -\\tfrac12\\sum_\\sigma \\mathrm{Tr}\\,(P_\\sigma K[P_\\sigma]),\\quad K[P]_{\\mu\\nu} = \\sum_{\\lambda\\sigma} P_{\\lambda\\sigma}(\\mu\\lambda|\\nu\\sigma)",
+        "cites": "kohn1965"
+      },
+      {
+        "latex": "S = \\left|\\tilde E[n^{\\mathrm{LDA}}] - \\tilde E[n^{\\mathrm{HF}}]\\right|,\\quad S > 2\\ \\mathrm{kcal/mol} \\Rightarrow \\text{density sensitive}",
+        "cites": "sim2018"
+      }
+    ],
+    "equation_source": "The sensitivity and its cutoff are Eq. (7) and the text after it of Sim, Song and Burke, read as arXiv:1809.10347v2 on 2026-11-15. The energy identity is not from a paper: it is the difference of two Kohn-Sham energy expressions at one density, exact for the expression and silent about stationarity. For a Hartree-Fock source E_xc^s is zero and a_s is one. The published procedure for a reaction energy forms the reaction energy on each density first and takes the difference of those; classify takes the two numbers, whichever they are."
+  },
+  "citations": [
+    {
+      "key": "sim2018",
+      "reference": "E. Sim, S. Song and K. Burke, \"Quantifying Density Errors in DFT\", J. Phys. Chem. Lett. 9, 6385 (2018).",
+      "covers": "The density sensitivity S as the functional's energy difference between the LDA and Hartree-Fock densities, and the 2 kcal/mol cutoff above which a calculation is density sensitive and the Hartree-Fock density is recommended (read as arXiv:1809.10347v2)."
+    },
+    {
+      "key": "kohn1965",
+      "reference": "W. Kohn and L. J. Sham, \"Self-Consistent Equations Including Exchange and Correlation Effects\", Phys. Rev. 140, A1133 (1965).",
+      "covers": "The Kohn-Sham energy expression whose terms the identity moves between two functionals at one density."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "SENSITIVITY_CUTOFF_KCAL_PER_MOL",
+      "summary": "Density sensitivity above which classify reports a calculation as density sensitive.",
+      "default": "2.0",
+      "units": "kcal/mol",
+      "allowed_range": "the published heuristic; not a setting",
+      "effect": "Strictly above it Sensitivity::sensitive is true. The authors established it on small molecules and chemical energy differences; S of a total energy grows with the size of the system and nothing here rescales the cutoff. Water at equilibrium gives 1.40 (PBE), 0.40 (r2SCAN) and 0.32 (r2SCAN0) in 6-31G.",
+      "code": {
+        "file": "crates/qemicore-dft/src/density_corrected.rs",
+        "literal": "pub const SENSITIVITY_CUTOFF_KCAL_PER_MOL: f64 = 2.0;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree throughout; the sensitivity is also reported in kcal/mol with the crate-wide conversion.",
+    "signs": "The exact-exchange energy is negative. The shift (a_f - a_s) E_x is positive when the target has less exact exchange than the source. S is a magnitude.",
+    "orbital_phase_and_ordering": "Not applicable: the inputs are density matrices in the integral engine's atomic-orbital order.",
+    "normalization": "Densities are per spin. A closed shell passes half the spin-summed density for each spin, and its exchange matrix K[P/2] = K[P]/2 with it.",
+    "frozen_core": "Not applicable: all electrons of the supplied densities are used."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method",
+      "numeric"
+    ],
+    "estimation": "Not estimated: no ErrorTerm is emitted. The numeric error is that of the two quadratures and of the source calculation's integrals, all inherited. The method caveat is the point of the diagnostic: the energy is not variational in the density, and S says how much the choice of density matters, not which density is right."
+  },
+  "validity": {
+    "domain": [
+      "Pure functionals and global hybrids held by an XcContribution (LDA, GGA, meta-GGA), restricted and unrestricted densities, with a Hartree-Fock or a Kohn-Sham source.",
+      "Single-point energies and energy differences formed from them."
+    ],
+    "limitations": [
+      "No nuclear gradient: the energy is not stationary in the supplied density, so the Kohn-Sham gradient expression at that density lacks an orbital-response term. Geometry optimisation and frequencies need numerical derivatives of this energy.",
+      "Range-separated hybrids and functionals with nonlocal correlation cannot be the target or the source (an XcContribution refuses to hold them).",
+      "The source's term must be the one it was converged with, on its grid; the identity removes exactly the quadrature the source energy contains.",
+      "A spin-contaminated UHF density degrades the result; nothing here detects it (the SCF result reports <S^2>).",
+      "The 2 kcal/mol cutoff is a heuristic established on small molecules; S of a total energy grows with system size and the cutoff is not rescaled."
+    ],
+    "failure_modes": [
+      "Passing a source energy that contains a term depending on more than the density (a dispersion correction is fine; a solvation term converged with the source's density is carried over unrelaxed).",
+      "Supplying the exchange energy of a different density than the one evaluated: the identity has no way to notice.",
+      "When the two exact-exchange fractions differ and no exchange energy is supplied, the call is refused with INVALID_INPUT naming the functional."
+    ]
+  },
+  "scaling": {
+    "formal_time": "One exchange-correlation quadrature for a Hartree-Fock source, two for a Kohn-Sham source: O(N_grid nbf^2) each. The exact-exchange energy, when needed, is one exchange build by the caller.",
+    "formal_memory": "That of the quadratures.",
+    "measured": {
+      "not_yet": "Not timed in the performance harness."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dft/src/density_corrected.rs: the_exchange_energy_is_the_trace_formula, the_cutoff_is_two_kilocalories_per_mole - the trace formula on a hand-computed case with shape refusal, and the classification strictly above the cutoff with non-finite input refused.",
+      "crates/qemicore-dft/tests/density_corrected.rs: water_on_the_hartree_fock_and_lda_densities_is_pyscfs - PBE, PBE0, r2SCAN and r2SCAN0 on the Hartree-Fock and SVWN5 densities of water/6-31G against PySCF's energy_tot on the same density matrices, the sensitivities, the variational bound against each functional's self-consistent energy, the parts of the breakdown, the identity on the source's own functional, and the refusal without an exchange energy.",
+      "crates/qemicore-dft/tests/density_corrected.rs: the_water_cation_on_the_uhf_and_lda_densities_is_pyscfs - the unrestricted route with PBE and r2SCAN0."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. No reaction set has been run with HF-DFT here."
+    },
+    "deviations": [
+      "Water/6-31G against PySCF 2.13.0 (unpruned (200, 1454) grid; qemicore on (150, 41)), energies on the Hartree-Fock and on the SVWN5 density: PBE -1.2e-8 and -1.3e-8 Eh, PBE0 -5.3e-9 and -5.6e-9, r2SCAN -8.5e-8 and -1.7e-7, r2SCAN0 -2.7e-8 and -1.2e-7. Density sensitivities 1.4034, 0.3026, 0.4011 and 0.3152 kcal/mol against PySCF's 1.4034, 0.3026, 0.4010 and 0.3152.",
+      "Water cation, unrestricted: PBE -4.9e-8 and -3.2e-8 Eh, r2SCAN0 +1.9e-7 and +5.1e-7."
+    ]
+  },
+  "reference_deviations": {
+    "not_yet": "No published HF-DFT energy has been reproduced under its own conditions; the comparison above is with PySCF evaluating the same expression on the same density."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The energy on a foreign density is the source energy minus the source's quadrature plus the target's, plus the exact-exchange shift.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/density_corrected.rs",
+          "function": "energy_on_density",
+          "literal": "let total = source.total_energy - source_xc + xc + exact_exchange_shift;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The exact-exchange energy is read only when the two fractions differ, and its absence is then refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/density_corrected.rs",
+          "function": "energy_on_density",
+          "literal": "let exact_exchange_shift = if difference == 0.0 {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/density_corrected.rs",
+          "function": "energy_on_density",
+          "literal": "field: \"density_corrected.exact_exchange\".into(),"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "No gradient is offered by this module.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/density_corrected.rs",
+          "literal": "pub fn gradient"
+        }
+      ]
+    }
+  ]
+}

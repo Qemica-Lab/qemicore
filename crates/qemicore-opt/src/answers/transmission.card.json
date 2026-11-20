@@ -1,0 +1,173 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Transmission-coefficient uncertainty carried into a TST rate",
+    "aliases": [
+      "kappa interval",
+      "Eckart barrier-height propagation",
+      "tunnelling uncertainty"
+    ],
+    "module_path": "qemicore_opt::answers::transmission",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The rate is computed by the transition-state-theory relation and the transmission coefficient is written into the exponent, G_eff = DeltaG - k_B T ln kappa, so that its uncertainty sits on the energy scale of the budget. Every error source becomes one source on G_eff under its own identity, evaluated exactly at its two extremes by re-evaluating the correction: a source on a species' free energy moves DeltaG by d and, read as an electronic-energy error, the zero-point-corrected forward barrier by d and the reverse barrier by e, with deviation d - k_B T ln[kappa(V1+d, V2+e)/kappa] (Eckart only; Wigner's kappa does not see the barrier); a source on the imaginary wavenumber moves kappa at fixed barriers. Along each source G_eff is probed at four evenly spaced points per side and must be monotone, to within 1e-11 k_B T, or the source is refused. The sources are composed by the budget's own rule into G_eff, and the rate and kappa follow by endpoint mapping of the Boltzmann factor. The forward and reverse barriers are reported with their own intervals.",
+    "equations": [
+      {
+        "latex": "G_{\\mathrm{eff}}=\\Delta G^\\ddagger-k_BT\\ln\\kappa(\\nu^\\ddagger,V_1,V_2),\\qquad k=\\sigma\\frac{k_BT}{h}(c^\\circ)^{1-m}e^{-G_{\\mathrm{eff}}/k_BT}",
+        "cites": "qemicore_answers_derivation_transmission"
+      },
+      {
+        "latex": "\\delta_s^{\\pm}G_{\\mathrm{eff}}=d_s^{\\pm}-k_BT\\ln\\frac{\\kappa(\\nu^\\ddagger,V_1+d_s^{\\pm},V_2+e_s^{\\pm})}{\\kappa(\\nu^\\ddagger,V_1,V_2)}",
+        "cites": "johnston_heicklen_1962"
+      },
+      {
+        "latex": "\\kappa_W=1+\\frac{1}{24}\\left(\\frac{h\\nu^\\ddagger}{k_BT}\\right)^2",
+        "cites": "wigner_1932"
+      },
+      {
+        "latex": "P(E)=\\frac{2\\sinh x\\,\\sinh y}{\\cosh(x+y)+\\cosh d}",
+        "cites": "eckart_1930"
+      }
+    ],
+    "equation_source": "The Wigner and Eckart coefficients are those of the tunnelling module; writing kappa into the exponent and carrying each source through it exactly is written out in the module documentation."
+  },
+  "citations": [
+    {
+      "key": "wigner_1932",
+      "reference": "E. Wigner, Ueber das Ueberschreiten von Potentialschwellen bei chemischen Reaktionen, Z. Phys. Chem. B 19, 203 (1932).",
+      "covers": "The leading quantum correction to the classical barrier-crossing rate, kappa = 1 + (h nu / k_B T)^2 / 24."
+    },
+    {
+      "key": "eckart_1930",
+      "reference": "C. Eckart, The Penetration of a Potential Barrier by Electrons, Phys. Rev. 35, 1303 (1930).",
+      "covers": "The Eckart potential and its closed-form transmission probability."
+    },
+    {
+      "key": "johnston_heicklen_1962",
+      "reference": "H. S. Johnston and J. Heicklen, Tunnelling Corrections for Unsymmetrical Eckart Potential Energy Barriers, J. Phys. Chem. 66, 532 (1962).",
+      "covers": "Fitting the unsymmetrical Eckart barrier to forward and reverse barrier heights and the imaginary frequency, and its thermally averaged transmission coefficient."
+    },
+    {
+      "key": "qemicore_answers_derivation_transmission",
+      "reference": "Qemicore native derivation, module documentation of crates/qemicore-opt/src/answers/transmission.rs, 2026-10-14.",
+      "covers": "The effective barrier DeltaG - k_B T ln kappa, the exact per-source deviations through kappa including the barrier heights, the monotonicity probe and the statement of the unrepresented interaction."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "PROBES_PER_SIDE",
+      "summary": "Points at which G_eff is evaluated on each side of the centre of a source to check that its extremes are at its ends.",
+      "default": "4",
+      "units": "integer",
+      "allowed_range": "Fixed.",
+      "effect": "Each source costs twice this many thermal averages; a turning point between probes is not detected.",
+      "code": {
+        "file": "crates/qemicore-opt/src/answers/transmission.rs",
+        "literal": "pub const PROBES_PER_SIDE: usize = 4;"
+      }
+    },
+    {
+      "name": "MONOTONE_SLACK",
+      "summary": "Largest reversal of G_eff between neighbouring probes read as quadrature noise rather than a turning point.",
+      "default": "1e-11",
+      "units": "k_B T",
+      "allowed_range": "Fixed; above the thermal average's resolution, far below any physical effect.",
+      "effect": "A larger reversal refuses the source.",
+      "code": {
+        "file": "crates/qemicore-opt/src/answers/transmission.rs",
+        "literal": "pub const MONOTONE_SLACK: f64 = 1e-11;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies in Hartree per molecule, temperature in Kelvin, wavenumber sources in 1/cm, rate constants in the units of the TST relation.",
+    "signs": "The imaginary wavenumber is negative and a wavenumber source must keep it negative at both extremes. A source's upper extreme is the one the propagation layer calls upper; a product source at its upper extreme lowers the reverse barrier.",
+    "orbital_phase_and_ordering": "No orbitals. Barrier sources are listed in order of first appearance on DeltaG and then on the reverse barrier; the dominant-term report is sorted by fraction, largest first.",
+    "normalization": "The value of the rate is the TST relation's to rounding; only its interval changes. Every free-energy source is read as an electronic-energy error and moves the zero-point levels by the same amount.",
+    "frozen_core": "Not applicable: no electronic structure is evaluated; energies arrive as plain data."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The module adds no error term of its own: it carries the supplied sources through kappa and reports which dominates.",
+    "estimation": "Each source's deviation on G_eff is exact at its two extremes and checked to be its reach by the monotonicity probe; distinct sources are composed by the recorded Combination, which treats their effects as additive and so leaves out their interaction inside kappa (5e-4 of the half-width for two 1 kcal/mol terms in the test)."
+  },
+  "validity": {
+    "domain": [
+      "Unimolecular and bimolecular rates the TST relation accepts, with Wigner or Eckart tunnelling; for Eckart the products' records, whose sources then reach the rate through the reverse barrier."
+    ],
+    "limitations": [
+      "The interaction of two sources inside kappa is not represented: the budget's rule adds their separate effects on G_eff.",
+      "A free-energy source is read as an error in the electronic energy; a source a caller meant for the thermal correction alone would move the barrier heights where it should not.",
+      "The monotonicity check is a probe at four points per side, not a proof; a turning point between probes passes.",
+      "The one-dimensional model error of Wigner and Eckart is not estimated, and Arrhenius and Eyring parameters carry no interval."
+    ],
+    "failure_modes": [
+      "Everything the TST relation refuses; a wavenumber source that is not finite or reaches a real wavenumber; a record source whose extreme leaves a barrier at or below zero; a source along which G_eff is not monotone; one identity on two kinds of approximation or twice on the transmission term; an underflowing rate; cancellation."
+    ]
+  },
+  "scaling": {
+    "formal_time": "The TST relation plus 2 x PROBES_PER_SIDE thermal averages per source (Eckart) or Wigner evaluations per wavenumber source; at most 4096 sources.",
+    "formal_memory": "O(records x sources).",
+    "measured": {
+      "not_yet": "No production timing is claimed; the test cases take a few hundred thermal averages in well under a second."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/tests/answers_transmission.rs: the Eckart thermal average against a tanh-sinh integration of Eckart's sinh/cosh probability in the Johnston-Heicklen variables written in the test, to 1e-12 over five barriers including deep tunnelling; rate intervals for a saddle source, a product-only source and a wavenumber plus saddle source under the linear and quadrature rules against rates rebuilt by hand from that reference, to 1e-12; the Wigner interval against 1 + u^2/24; monotonicity of G_eff along saddle, reactant and product sources on a 41-point grid at 300 K and 150 K, exothermic and endothermic; the size of the unrepresented two-source interaction; refusals, cancellation and determinism.",
+      "crates/qemicore-opt/src/answers/transmission.rs unit tests: the probe positions and the ordering test, including a turning sequence refused and a reversal below the slack forgiven."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No experimental or computed chemical benchmark set is run through this relation; the inputs are synthetic and labelled so."
+    },
+    "deviations": {
+      "not_yet": "No comparison with a published uncertainty analysis of a tunnelling-corrected rate."
+    }
+  },
+  "reference_deviations": [
+    "Kinetics codes that report a tunnelling-corrected rate generally hold kappa fixed when an uncertainty is quoted on the barrier. Here kappa moves with the barrier heights and the imaginary frequency, and a taller barrier's larger kappa narrows the rate's interval."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The rate's interval is the effective barrier's carried through the Boltzmann factor by endpoint mapping.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/answers/transmission.rs",
+          "function": "run",
+          "literal": "monotone::boltzmann(ctx, \"k\", &effective_barrier, thermal, prefactor)?"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A source along which the effective barrier turns is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/answers/transmission.rs",
+          "function": "along",
+          "literal": "if !ordered(&values, MONOTONE_SLACK * self.thermal) {"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "The reported forward barrier is the TST relation's own number.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/answers/transmission.rs",
+          "function": "run",
+          "literal": "forward_barrier.value = rate.forward_barrier;"
+        }
+      ]
+    }
+  ]
+}

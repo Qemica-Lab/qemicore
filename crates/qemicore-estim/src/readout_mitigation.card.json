@@ -1,0 +1,232 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Readout-error mitigation and grouped combination of counted outcomes",
+    "aliases": [
+      "readout mitigation",
+      "measurement error mitigation",
+      "tensored mitigation",
+      "assignment matrix inversion",
+      "confusion matrix correction"
+    ],
+    "module_path": "qemicore_estim::readout_mitigation",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "Mitigation is a change of the per-shot value. With the assignment matrix M[y,x] = P(read y | prepared x) and an observable diagonal in the measured basis, o(x) = sum_k c_k (-1)^|x and m_k|, the mitigated per-shot value of outcome b is w(b) = (M^-T o)(b); the estimate is the constant plus the sample mean of w over the shots and its standard error sqrt(s_w^2/N) with the unbiased sample variance, so covariances between strings read from one shot stay included and the inverse's amplification of the noise is measured. Tensored model (independent per-bit misreads e0 = P(1|0), e1 = P(0|1)): with a = 1 - e0 - e1 and d = e1 - e0, w is the closed form sum_k c_k prod_{q in m_k} ((-1)^b_q - d_q)/a_q, the contraction with the tensored inverse; for symmetric rates it is the raw parity over prod a_q. Full model: M over every outcome of at most MAX_FULL_BITS bits, counted from 2^n calibration programs (so correlated misreads are inverted), inverted once by Gauss-Jordan elimination with partial pivoting. The 1-norm condition number ||M^-1||_1 (the product (1+|d_q|)/a_q over the bits read for the tensored model, the whole matrix for the full one) is refused above MAX_CONDITION_NUMBER, and a bit with e0 + e1 >= 1 is refused as uninformative. When the rates were counted, the sensitivity dE/dtheta of the estimate to every calibration parameter is returned; sensitivities of readings that share a calibration add, and calibration_variance turns their sum into a first-order variance (binomial e(1-e)/n per tensored rate, multinomial (diag(m_x) - m_x m_x^T)/n_x per full column, with dE/dM[y,x] = -w(y) v(x), v = M^-1 p_obs). combine reads every group of a grouped-Pauli plan from external histograms, each through an optional mitigator, sums the parts and the groups' independent variances, and refuses a group given twice or a group of the observable left out.",
+    "equations": [
+      {
+        "latex": "\\langle O\\rangle = o^{\\mathsf T} M^{-1} p_{\\mathrm{obs}} = \\sum_b p_{\\mathrm{obs}}(b)\\, w(b),\\quad w = M^{-\\mathsf T} o,\\qquad \\mathrm{SE} = \\sqrt{s_w^2/N}",
+        "cites": "bravyi2021readout"
+      },
+      {
+        "latex": "f_S(b) = \\prod_{q\\in S} \\frac{(-1)^{b_q} - d_q}{a_q},\\quad a_q = 1 - e_{0q} - e_{1q},\\ d_q = e_{1q} - e_{0q};\\qquad \\langle Z_S\\rangle_{\\mathrm{raw}} = \\sum_{T\\subseteq S} \\prod_{q\\in T} a_q \\prod_{q\\in S\\setminus T} d_q\\, \\langle Z_T\\rangle",
+        "cites": "bravyi2021readout"
+      },
+      {
+        "latex": "\\kappa_1 = \\|M^{-1}\\|_1 = \\prod_{q} \\frac{1 + |d_q|}{a_q} \\ \\text{(tensored)},\\qquad |w(b)| \\le \\kappa_1 \\sum_k |c_k|",
+        "cites": "bravyi2021readout"
+      },
+      {
+        "latex": "\\mathrm{Var}_{\\mathrm{cal}} = \\sum_q \\Big[(\\partial_{e_{0q}} E)^2 \\tfrac{e_{0q}(1-e_{0q})}{n_0} + (\\partial_{e_{1q}} E)^2 \\tfrac{e_{1q}(1-e_{1q})}{n_1}\\Big],\\qquad \\frac{\\partial E}{\\partial M_{yx}} = -w(y)\\, v(x)",
+        "cites": "bravyi2021readout"
+      },
+      {
+        "latex": "\\hat O = c_0 + \\sum_g \\bar w_g,\\qquad \\mathrm{Var}(\\hat O) = \\sum_g s_{w_g}^2 / n_g",
+        "cites": "crawford2021"
+      }
+    ],
+    "equation_source": "The first equation is the definition of the assignment matrix applied to a linear functional of the outcome distribution; the second is derived in this module's documentation from E[(-1)^y | x] = a (-1)^x + d for one bit and independence across bits, and checked in the tests against the Kronecker-product full matrix to 1e-12. The condition number of a column-stochastic M is ||M^-1||_1 because ||M||_1 = 1, and the 1-norm is multiplicative over Kronecker products. The calibration variance is the delta method with binomial and multinomial covariances; its derivatives are checked against central differences in the tests. Bravyi et al. is cited for the tensor-product model and the inverse-matrix mitigation as its abstract states them; the closed form and the propagation are this module's own and were not compared with the paper's body. The last equation is the grouped estimator of qemicore_estim::pauli_estimation with the mitigated per-shot values."
+  },
+  "citations": [
+    {
+      "key": "bravyi2021readout",
+      "reference": "S. Bravyi, S. Sheldon, A. Kandala, D. C. Mckay and J. M. Gambetta, \"Mitigating measurement errors in multi-qubit experiments\", Phys. Rev. A 103, 042605 (2021), arXiv:2006.14044; title, authors and journal reference read from the arXiv abstract page on 2026-10-19.",
+      "covers": "The tensor-product readout-noise model with rates extracted from calibration data, and mitigation by applying the inverse noise matrix to the noisy outcome distribution, whose overhead grows with the error rates and the number of qubits. The closed per-shot form, the condition-number refusal and the first-order calibration propagation are derived in this module's documentation, not taken from the paper; the abstract only was read."
+    },
+    {
+      "key": "nation2021",
+      "reference": "P. D. Nation, H. Kang, N. Sundaresan and J. M. Gambetta, \"Scalable mitigation of measurement errors on quantum computers\", PRX Quantum 2, 040326 (2021), arXiv:2108.12518; title, authors and journal reference read from the arXiv abstract page on 2026-10-19.",
+      "covers": "The reduced-subspace (M3) solve over the observed bitstrings, named as what this module does NOT do: the full mode here solves over all 2^n outcomes exactly."
+    },
+    {
+      "key": "crawford2021",
+      "reference": "O. Crawford, B. van Straaten, D. Wang, T. Parks, E. Campbell and S. Brierley, \"Efficient quantum measurement of Pauli operators in the presence of finite sampling error\", Quantum 5, 385 (2021).",
+      "covers": "The sample-mean estimator of a grouped Pauli part from N shots and its variance sigma^2/N, which combine applies group by group with mitigated per-shot values. Nothing else from the paper is used here."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_CONDITION_NUMBER",
+      "summary": "Largest 1-norm condition number of the assignment matrix, over the bits an observable reads, that is inverted.",
+      "default": "100.0",
+      "units": "dimensionless",
+      "allowed_range": "a compile-time constant",
+      "effect": "Above it the reading is refused as ill_conditioned: the per-shot value, and the standard error with it, could grow by up to this factor. A choice of this module, not a published constant.",
+      "code": {
+        "file": "crates/qemicore-estim/src/readout_mitigation.rs",
+        "literal": "pub const MAX_CONDITION_NUMBER: f64 = 100.0;"
+      }
+    },
+    {
+      "name": "MAX_FULL_BITS",
+      "summary": "Widest register a full assignment matrix is held for.",
+      "default": "8",
+      "units": "bits",
+      "allowed_range": "a compile-time constant",
+      "effect": "A full matrix needs 2^n calibration programs and an O(8^n) inversion; wider registers use the tensored model.",
+      "code": {
+        "file": "crates/qemicore-estim/src/readout_mitigation.rs",
+        "literal": "pub const MAX_FULL_BITS: usize = 8;"
+      }
+    },
+    {
+      "name": "STOCHASTIC_TOLERANCE",
+      "summary": "How far a column of a supplied assignment matrix may sum from one.",
+      "default": "1e-9",
+      "units": "probability",
+      "allowed_range": "a compile-time constant",
+      "effect": "A matrix whose columns are not distributions is refused, not renormalised.",
+      "code": {
+        "file": "crates/qemicore-estim/src/readout_mitigation.rs",
+        "literal": "pub const STOCHASTIC_TOLERANCE: f64 = 1e-9;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Rates and probabilities are dimensionless; estimates are in the units of the observable's coefficients (Hartree for a Hamiltonian in this workspace). Shot counts are integers.",
+    "signs": "An outcome bit 1 is the eigenvalue -1 of Z. e0 = P(read 1 | prepared 0), e1 = P(read 0 | prepared 1); d = e1 - e0 is positive when a 1 decays to 0 more often than a 0 is excited.",
+    "orbital_phase_and_ordering": "Bit q of an outcome is the classical bit the model's entry q describes; for programs that measure qubit j into c[j], bit j is qubit j, the convention of qemicore_estim::measure. A full matrix is row-major over (observed, prepared). Sensitivities are laid out two per bit (d/de0, d/de1) for the tensored model and row-major over the matrix for the full one.",
+    "normalization": "Standard errors use the unbiased per-shot sample variance (divisor N - 1). Mitigated values are not clipped to [-1, 1] per parity and quasi-probabilities are not projected onto the simplex.",
+    "frozen_core": "Not applicable: the module reads outcomes and holds no orbitals."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The module returns its error statement with every value instead of emitting a typed budget term, as qemicore_estim::pauli_estimation does: how a statistical term composes with the other terms of a quantum energy is decided where the job is assembled, which this crate does not own.",
+    "estimation": "Reported per reading and per combination: shot noise (the per-shot sample variance of the mitigated values, so the mitigation amplification is inside it, and amplification = SE(mitigated)/SE(raw) shown beside it), and calibration sampling (first-order, from counted rates; None for vendor-reported rates, whose sampling is unknown). Calibration staleness is not estimated here: the module takes a calibration as valid for the shots it is applied to, and qemicore_interop::hardware_combine reports and limits its age."
+  },
+  "validity": {
+    "domain": [
+      "Counted outcomes of programs that read every measured qubit into its own classical bit, with readout rates from a vendor's calibration or from calibration programs, on registers of up to 64 bits (tensored) or MAX_FULL_BITS bits (full).",
+      "Hermitian observables diagonal in the measured basis after a grouped-Pauli basis change, one group per histogram."
+    ],
+    "limitations": [
+      "Readout errors only: gate and state-preparation errors are not mitigated.",
+      "The tensored model assumes independent misreads; correlated misreads need the full matrix, which is exact over all 2^n outcomes and is limited to MAX_FULL_BITS bits. The M3 reduced-subspace solve (nation2021) and correlated Markovian models are not implemented.",
+      "The calibration propagation is first order and treats a rate counted as zero as exact (binomial variance zero), which understates its uncertainty; vendor rates carry no shot count and their error is not quantified.",
+      "Mitigated parities may leave [-1, 1] and quasi-probabilities may be negative within the statistical error; nothing is clipped.",
+      "A vendor's averaged readout_error fixes a = 1 - e0 - e1 but not the offset d; the asymmetry is then lost (qemicore_interop::hardware_combine flags it)."
+    ],
+    "failure_modes": [
+      "ill_conditioned (QError::Unsupported) when the condition number over the bits read exceeds MAX_CONDITION_NUMBER, or a full matrix is singular.",
+      "uninformative_readout (QError::Unsupported) for a bit with e0 + e1 >= 1.",
+      "missing_group and duplicate_group (QError::InvalidInput) from combine.",
+      "QError::InvalidInput for rates outside [0, 1], columns not summing to one, a repeated outcome, an outcome or mask past the register, fewer than two shots."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Tensored: O(K T w) per reading for K distinct outcomes, T strings of weight at most w, and the same again for the sensitivities. Full: O(8^n) once to invert, O(4^n (T + 1) + K 2^n) per reading.",
+    "formal_memory": "O(4^n) for a full matrix and its inverse and the sensitivities; O(n) for the tensored model.",
+    "measured": {
+      "not_yet": "Never timed. The tests read up to 40000-shot histograms on two to four bits and an eight-entry full matrix in milliseconds in the debug profile."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-estim/tests/readout_mitigation.rs: tensored_mitigation_recovers_parities_under_known_flips - a three-qubit state, 40000 shots, every bit flipped with known asymmetric rates from a seeded stream: four parities and a correlated sum recovered within four standard errors, raw readings missing by more than five, amplification between one and the condition number.",
+      "crates/qemicore-estim/tests/readout_mitigation.rs: symmetric_rates_divide_the_raw_parity and a_kronecker_full_matrix_reproduces_the_tensored_reading - the symmetric closed form to 1e-14 and the full inverse of the Kronecker product equal to the tensored form to 1e-12 in value, error bar and condition number.",
+      "crates/qemicore-estim/tests/readout_mitigation.rs: a_counted_full_matrix_inverts_correlated_flips - correlated two-bit misreads calibrated from four basis-state programs; every parity within four combined standard errors.",
+      "crates/qemicore-estim/tests/readout_mitigation.rs: the_calibration_sensitivity_is_the_derivative and counted_rates_carry_their_calibration_error - analytic sensitivities against central differences for both models, and a calibration error that falls with the calibration shots and is None for reported rates.",
+      "crates/qemicore-estim/tests/readout_mitigation.rs: ill_conditioned_and_uninformative_readouts_are_refused and h2_groups_combine_into_the_energy - the refusals by name, and the minimal-basis H2 energy from five qubit-wise groups with flipped bits recovered within four standard errors while the raw energy misses by more than five; missing and duplicate groups refused.",
+      "crates/qemicore-estim/src/readout_mitigation.rs: a_single_bit_inverts_its_own_matrix and a_singular_matrix_is_refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No device data: every test uses seeded synthetic flips with known rates. No comparison with Qiskit's or mthree's mitigators has been made."
+    },
+    "deviations": {
+      "not_yet": "Only statistical agreement with exact values is asserted, at four standard errors per comparison."
+    }
+  },
+  "reference_deviations": [
+    "The full mode solves over all 2^n outcomes, not over the observed bitstrings as M3 does, so it is exact where M3 approximates and limited to MAX_FULL_BITS bits.",
+    "MAX_CONDITION_NUMBER is this module's threshold; neither cited paper fixes one."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The tensored per-shot value is the product of ((-1)^b_q - d_q)/a_q over the bits a string reads.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/readout_mitigation.rs",
+          "function": "tensored_value",
+          "literal": "(measure::character(b, 1 << q) - e.offset()) / e.scale() * p"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The standard error is the per-shot sample variance of the mitigated values over the shots.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/readout_mitigation.rs",
+          "function": "run",
+          "literal": "standard_error: (variance.max(0.0) / n).sqrt(),"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A condition number over the bits read above MAX_CONDITION_NUMBER is refused, and so is a full matrix above it.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/readout_mitigation.rs",
+          "function": "run",
+          "literal": "if condition_number > MAX_CONDITION_NUMBER {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/readout_mitigation.rs",
+          "function": "new",
+          "literal": "if condition > MAX_CONDITION_NUMBER {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A bit with e0 + e1 >= 1 is refused as uninformative.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/readout_mitigation.rs",
+          "function": "check",
+          "literal": "if self.scale() <= 0.0 {"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The full matrix's sensitivity is -w(y) v(x) and its calibration variance the multinomial form per column.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/readout_mitigation.rs",
+          "function": "run",
+          "literal": "sensitivity[y * dim + x] = -w[y] * v[x];"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/readout_mitigation.rs",
+          "function": "calibration_variance",
+          "literal": "variance += first.mul_add(-first, second).max(0.0) / n as f64;"
+        }
+      ]
+    }
+  ]
+}

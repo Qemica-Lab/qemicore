@@ -1,0 +1,260 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "One-shot unrestricted density-matrix embedding theory",
+    "aliases": [
+      "UDMET",
+      "unrestricted DMET",
+      "open-shell DMET",
+      "spin-unrestricted DMET"
+    ],
+    "module_path": "qemicore_embed::udmet",
+    "entry_points": [
+      "run()",
+      "run_with()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "For a single determinant with separate alpha and beta orbitals and electron counts (UHF, or a closed shell via UnrestrictedReference::from_restricted; any orthonormal determinant is accepted) and fragments that partition the molecule's atoms. The local orbitals are Löwdin or meta-Löwdin functions, which depend on the basis alone; intrinsic atomic orbitals, built from one occupied set, are refused. Each spin's density D_sigma in the local orbitals is a projector, and the closed-shell Schmidt routine of qemicore_embed::dmet is applied to it separately: the fragment-environment block is decomposed, left vectors with singular value above bath_threshold are that spin's bath orbitals, the cluster density must be a projector with an integer trace within CLUSTER_TOLERANCE, and the remainder is that spin's core determinant. The alpha and beta baths are different orbitals with their own singular values and cluster electron counts. The core densities fold into a one-body operator per spin, h~^sigma = C_sigma^T (h + J[D^core_alpha + D^core_beta] - K[D^core_sigma]) C_sigma, and the molecule's integrals are transformed to the concatenated cluster orbitals [C_alpha | C_beta], with every element whose pair crosses the spins set to zero: one spin-orbital Hamiltonian over n_alpha + n_beta spin orbitals. The fragment energy is the democratic partition over spin orbitals, E_x = sum_{P in F} [sum_Q 1/2 (h + h~)_PQ gamma_PQ + 1/2 sum_QRS (PQ|RS) Gamma_PQRS], F being the fragment's orbitals in both spins, which summed over spin is the restricted formula. The exact solver diagonalises the spin-orbital Hamiltonian in the cluster's (N_alpha, N_beta) sector (this crate's dense spin-orbital solver, within casci's 4096-determinant ceiling and 32 orbitals per spin; a ground state degenerate within DEGENERACY_TOLERANCE is refused) and contracts both densities from its vector, checked to reproduce the eigenvalue; one global chemical potential on the fragment spin orbitals of both spins is bracketed and refined by regula falsi until the fragments' electrons add up. The mean-field solver is UHF in the cluster from the reference's cluster densities (block-diagonal DIIS, per-spin aufbau check), exact at zero potential for any partition. The CCSD solver runs qemicore_corr's UCCSD on the cluster UHF determinant with the cluster passed as the direct sum of its alpha and beta spaces (identity overlap, the spin-orbital integrals, each spin's orbitals in its own block), which needs equal alpha and beta cluster sizes and refuses otherwise; the fragment energy is the cluster mean field's democratic energy plus the UCCSD correlation energy with the occupied index of each pair projected onto the fragment, at zero potential. MP2, CCSD(T) and bath truncation are refused.",
+    "equations": [
+      {
+        "latex": "D^{\\sigma}_{EF}=U_\\sigma\\,\\mathrm{diag}(\\sigma_\\sigma)\\,V_\\sigma^{T},\\qquad \\text{bath}_\\sigma=\\{u_{\\sigma k}:\\sigma_{\\sigma k}>\\tau\\},\\quad \\sigma\\in\\{\\alpha,\\beta\\}",
+        "cites": "zheng2016"
+      },
+      {
+        "latex": "\\tilde h^{\\sigma}=C_\\sigma^{T}\\big(h+J[D^{core}_\\alpha+D^{core}_\\beta]-K[D^{core}_\\sigma]\\big)C_\\sigma",
+        "cites": "wouters2016"
+      },
+      {
+        "latex": "E_x=\\sum_{P\\in F}\\Big[\\sum_Q \\tfrac12(h_{PQ}+\\tilde h_{PQ})\\gamma_{PQ}+\\tfrac12\\sum_{QRS}(PQ|RS)\\Gamma_{PQRS}\\Big],\\quad \\gamma_{PQ}=\\langle a^\\dagger_P a_Q\\rangle,\\ \\Gamma_{PQRS}=\\langle a^\\dagger_P a^\\dagger_R a_S a_Q\\rangle",
+        "cites": "wouters2016"
+      },
+      {
+        "latex": "E^{CC}_{c,x}=\\tfrac14\\sum_\\sigma\\sum P^\\sigma_{ii'}\\tau^{\\sigma\\sigma}_{i'jab}\\langle ij\\|ab\\rangle+\\tfrac12\\sum\\big(P^\\alpha_{ii'}\\tau^{\\alpha\\beta}_{i'jab}+P^\\beta_{jj'}\\tau^{\\alpha\\beta}_{ij'ab}\\big)(ia|jb)",
+        "cites": "nusspickel2022"
+      },
+      {
+        "latex": "D_{EF}=U\\,\\mathrm{diag}(\\sigma)\\,V^{T}\\ \\text{per spin determinant}",
+        "cites": "knizia2012"
+      }
+    ],
+    "equation_source": "Written in this repository's chemists' notation and spin-orbital density conventions. The per-spin bath follows from the Schmidt decomposition of a product of alpha and beta determinants and is the spin-unrestricted DMET of Zheng and Chan; the democratic energy and chemical potential follow Wouters et al.; the spin-orbital form of the amplitude projection is derived here from Nusspickel and Booth's closed-shell expression and reduces to it for a closed shell, which is tested. No external code is transcribed."
+  },
+  "citations": [
+    {
+      "key": "knizia2012",
+      "reference": "G. Knizia and G. K.-L. Chan, Density Matrix Embedding: A Simple Alternative to Dynamical Mean-Field Theory, Physical Review Letters 109, 186404 (2012), doi:10.1103/PhysRevLett.109.186404.",
+      "covers": "The Schmidt decomposition of a mean-field determinant between a fragment and its environment, the bath orbitals it defines and the embedding of the fragment in them."
+    },
+    {
+      "key": "wouters2016",
+      "reference": "S. Wouters, C. A. Jiménez-Hoyos, Q. Sun and G. K.-L. Chan, A Practical Guide to Density Matrix Embedding Theory in Quantum Chemistry, Journal of Chemical Theory and Computation 12, 2706-2719 (2016).",
+      "covers": "The interacting-bath embedding Hamiltonian with the core determinant folded into the one-body term, the democratic partitioning of the energy over fragments and the global chemical potential."
+    },
+    {
+      "key": "zheng2016",
+      "reference": "B.-X. Zheng and G. K.-L. Chan, Ground-state phase diagram of the square lattice Hubbard model from density matrix embedding theory, Physical Review B 93, 035126 (2016).",
+      "covers": "Spin-unrestricted DMET: separate alpha and beta bath orbitals from the Schmidt decomposition of each spin's density in an unrestricted mean field."
+    },
+    {
+      "key": "nusspickel2022",
+      "reference": "M. Nusspickel and G. H. Booth, Systematic Improvability in Quantum Embedding for Real Materials, Physical Review X 12, 011046 (2022), doi:10.1103/PhysRevX.12.011046.",
+      "covers": "Fragment correlation energies from cluster amplitudes projected onto the fragment's share of the occupied space, used here for the coupled-cluster solver in place of a density-based partition."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "bath_threshold",
+      "summary": "Singular values of each spin's fragment-environment density block at or below this give no bath orbital in that spin; the dropped values are reported per spin.",
+      "default": "1e-6",
+      "units": "dimensionless (singular value of a density block)",
+      "allowed_range": "(0, 0.1]",
+      "effect": "As in qemicore_embed::dmet, per spin. A value that keeps different numbers of alpha and beta bath orbitals makes the CCSD solver refuse the fragment.",
+      "code": {
+        "file": "crates/qemicore-embed/src/dmet.rs",
+        "literal": "bath_threshold: 1e-6,"
+      }
+    },
+    {
+      "name": "electron_tolerance",
+      "summary": "Largest accepted difference between the fragments' summed alpha plus beta electrons and the molecule's when fitting the chemical potential (exact solver).",
+      "default": "1e-8",
+      "units": "electrons",
+      "allowed_range": "positive finite",
+      "effect": "Tightening it costs more evaluations of every cluster.",
+      "code": {
+        "file": "crates/qemicore-embed/src/dmet.rs",
+        "literal": "electron_tolerance: 1e-8,"
+      }
+    },
+    {
+      "name": "CLUSTER_TOLERANCE",
+      "summary": "Largest deviation of a spin's cluster density from a projector, and of its trace from an integer, accepted as a determinant.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "fixed implementation constant",
+      "effect": "A fragment whose dropped singular values break idempotency in either spin is refused.",
+      "code": {
+        "file": "crates/qemicore-embed/src/dmet.rs",
+        "literal": "pub const CLUSTER_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "DEGENERACY_TOLERANCE",
+      "summary": "Smallest gap between the two lowest eigenvalues of a cluster sector for which the exact solver's ground state counts as unique.",
+      "default": "1e-8",
+      "units": "Hartree",
+      "allowed_range": "fixed implementation constant",
+      "effect": "A cluster whose ground state is degenerate within it is refused, because its densities and partitioned energy would depend on the eigensolver's choice of vector.",
+      "code": {
+        "file": "crates/qemicore-embed/src/spin_ci.rs",
+        "literal": "pub(crate) const DEGENERACY_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "scf.convergence",
+      "summary": "Largest element of the commutator Fd - dF at convergence of the cluster UHF used by the mean-field and CCSD solvers.",
+      "default": "1e-9",
+      "units": "Hartree",
+      "allowed_range": "positive finite",
+      "effect": "Looser values leave a Brillouin violation that the projected energy refuses above 1e-6 Eh.",
+      "code": {
+        "file": "crates/qemicore-embed/src/scf.rs",
+        "literal": "convergence: 1e-9,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units; electron counts in electrons, per spin where the result says so; the chemical potential in Hartree.",
+    "signs": "Chemists' notation (PQ|RS) over spin orbitals, alpha cluster orbitals first, flat at ((P*n+Q)*n+R)*n+S, zero unless P,Q share a spin and R,S share a spin. gamma_PQ = <a+_P a_Q>, Gamma_PQRS = <a+_P a+_R a_S a_Q>, E = sum h gamma + 1/2 sum (PQ|RS) Gamma. The chemical potential is subtracted from the fragment spin orbitals' one-body diagonal in both spins.",
+    "orbital_phase_and_ordering": "Per spin: the fragment's local orbitals ascending, then that spin's bath orbitals in descending singular value; alpha block then beta block. Per-spin result pairs are [alpha, beta].",
+    "normalization": "Each spin's orbitals must be orthonormal in the supplied overlap within 1e-8. The exact solver's densities must reproduce its eigenvalue within 1e-8 relative or the calculation stops with an internal error.",
+    "frozen_core": "Each spin's core determinant is frozen by construction outside the cluster; a non-zero coupled-cluster frozen-core count is refused."
+  },
+  "error_term": {
+    "budget_terms": [
+      "embedding"
+    ],
+    "estimation": "As qemicore_embed::dmet: zero with ConfidenceBasis::Bound for the mean-field solver or one fragment holding the molecule; none otherwise, since one partition does not measure its own error."
+  },
+  "validity": {
+    "domain": [
+      "Single determinants with separate alpha and beta orbitals over a real atomic-orbital basis with dense integrals, Löwdin or meta-Löwdin fragment orbitals, atom fragments that partition the molecule, and clusters within the solver's ceiling: 4096 determinants and 32 orbitals per spin for the exact solver; equal alpha and beta cluster sizes and 96 correlated orbitals per spin for UCCSD."
+    ],
+    "limitations": [
+      "One-shot only: no correlation potential is fitted for an unrestricted determinant, and no bath truncation.",
+      "Measured against full CI in STO-3G with the exact solver the one-shot error on open-shell hydrogen chains is of order 1e-2 Eh and below full CI: H3 doublet at 1.8 bohr -1.5e-2 with one-atom fragments; H4 triplet at 2.5 bohr -2.5e-3 (one atom) and -2.0e-2 (two atoms); H5 doublet at 2.0 bohr -1.6e-2 and -1.2e-2. Larger fragments do not reliably help, and the error is larger than the closed-shell module's on hydrogen chains.",
+      "The CCSD solver uses the amplitude-projected energy at zero chemical potential; its electron counts are the cluster mean field's. UCCSD's spin diagnostics are not reported, being meaningless in the direct-sum basis.",
+      "Dense nbf^4 integrals supplied by the caller; the spin-orbital cluster integrals are (n_alpha + n_beta)^4. Intrinsic atomic orbitals, the projection embedding and the pipeline are closed-shell only."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED for the MP2 and CCSD(T) solvers, bath truncation, intrinsic atomic orbitals, a cluster above the exact solver's ceiling, and for UCCSD a fragment whose alpha and beta clusters differ in size. INVALID_INPUT for an inconsistent reference (shapes, symmetry, orthonormality, occupations), fragments that are empty, overlap or leave atoms out, and settings out of range. NUMERIC for a basis too close to linear dependence, a cluster that is not a determinant in either spin, a degenerate exact cluster ground state, a chemical potential that cannot be bracketed or does not converge, a Brillouin violation in the projected energy, and solver failures. SCF_NO_CONV from a cluster UHF. MEM_EXCEEDED on admission; CANCELLED propagates without a partial result."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per fragment: two O(nbf^4) core Coulomb/exchange builds, an O(nbf^4 m + m^5) transformation to m = n_alpha + n_beta spin orbitals, and per chemical-potential evaluation the solver: building and diagonalising the dense sector matrix (O(D N^2 m^2) and O(D^3)) with O(D N^2 m^2) densities, or UHF and UCCSD in the 2n-function direct-sum basis.",
+    "formal_memory": "Sixteen nbf x nbf matrices plus, per fragment, 3 (2n)^4 + 12 (2n)^2 doubles for n = min(2f, nbf), admitted before any work and held through the potential search; the exact solver admits 3 D^2 + 8 D more, and UCCSD its own workspace.",
+    "measured": {
+      "not_yet": "No performance benchmark is claimed. The test suite's systems have at most seven orbitals per spin and run in seconds in an unoptimised build."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-embed/tests/udmet.rs: one fragment holding H3 (doublet) and stretched H4 (triplet) returns UHF, full CI (casci in the molecule's orbitals) and UHF + UCCSD (qemicore_corr directly) to 1e-9; the mean-field solver returns the UHF energy and per-spin populations for three partitions of the H4 triplet at zero potential; a closed-shell H4 chain in unrestricted form equals qemicore_embed::dmet to 1e-10 for the mean-field, exact and CCSD solvers with one- and two-atom fragments, chemical potential included; exchanging the alpha and beta determinants of H3 changes the energy by less than 1e-10; for a spin-broken H4 determinant whose clusters span each spin's space, with different alpha and beta baths, the exact solver returns full CI to 1e-9 at zero potential; H2+ (one alpha electron, no beta) returns full CI from the exact and CCSD solvers with one fragment and UHF from the mean-field solver with one-atom fragments; bitwise identity for 1, 2 and 4 workers; refusals of unavailable solvers, bath truncation, intrinsic orbitals, malformed fragments and references, the determinant ceiling (6-31G water), memory admission and cancellation.",
+      "crates/qemicore-embed/src/spin_ci.rs: a spin-independent Hamiltonian written over spin orbitals has casci's eigenvalue to 1e-11 in five sectors and its spin-summed densities equal the closed-shell contraction to 1e-10; separate alpha and beta one-body operators fill each spin by aufbau; the ceiling and a degenerate ground state are refused.",
+      "crates/qemicore-embed/tests/meta_lowdin.rs: unrestricted DMET in meta-Löwdin orbitals returns HF + CCSD for one fragment and HF for three with the mean-field solver."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published unrestricted DMET benchmark is reproduced; the references are exact results in the same basis from native solvers on molecules of at most seven orbitals."
+    },
+    "deviations": [
+      "Measured DMET minus full CI, STO-3G: H3 doublet 1.8 bohr, one-atom fragments, -1.48e-2 (exact solver), +7.8e-3 (UCCSD, projected); H4 triplet 2.5 bohr -2.49e-3 / +2.29e-2 (one atom), -2.04e-2 / +3.0e-3 (two atoms); H5 doublet 2.0 bohr -1.63e-2 / +2.51e-2 (one atom), -1.17e-2 / +7.3e-3 (two, one, two atoms). UHF lies 2.5e-2 to 6.8e-2 above full CI on these systems."
+    ]
+  },
+  "reference_deviations": [
+    "Unrestricted DMET elsewhere is usually run self-consistently with a spin-dependent correlation potential and meta-Löwdin or IAO orbitals with an atomic-natural-orbital or MINAO reference; here it is one-shot, in Löwdin or pre-orthogonalisation-free meta-Löwdin orbitals, so numbers are comparable only for single-shot calculations in the same local basis.",
+    "Coupled-cluster DMET elsewhere commonly partitions with lambda-equation densities; here the amplitude-projected correlation energy at zero potential is used and stated on the result."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Each spin's bath comes from the closed-shell Schmidt routine applied to that spin's density.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/udmet.rs",
+          "function": "cluster",
+          "literal": "dmet::schmidt("
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The cluster integrals are transformed to the concatenated alpha and beta cluster orbitals and zeroed where a pair crosses the spins.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/udmet.rs",
+          "function": "cluster",
+          "literal": "ao2mo::full(ctx, reference.eri, &combined)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/udmet.rs",
+          "function": "cluster",
+          "literal": "if spin(p) != spin(q) || spin(r) != spin(s) {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The fragment energy averages the bare and embedded one-body operators over the fragment's spin orbitals.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/udmet.rs",
+          "function": "democratic",
+          "literal": "let averaged = 0.5 * (cluster.h_bare.get(p, q) + cluster.h_embed.get(p, q));"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The CCSD solver is qemicore_corr's UCCSD, and clusters of unequal alpha and beta size are refused for it.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/udmet.rs",
+          "function": "solve_cluster",
+          "literal": "unrestricted::ccsd::run(ctx, &embedded, settings.ccsd)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/udmet.rs",
+          "function": "run_with",
+          "literal": "Solver::Ccsd if built.blocks[0] != built.blocks[1] => {"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Bath truncation is refused, and the chemical potential is fitted for the exact solver only.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/udmet.rs",
+          "function": "check_settings",
+          "literal": "what: \"bath truncation in unrestricted DMET\".into(),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/udmet.rs",
+          "function": "run_with",
+          "literal": "if settings.solver == Solver::Casci && electron_error.abs() > settings.electron_tolerance {"
+        }
+      ]
+    }
+  ]
+}

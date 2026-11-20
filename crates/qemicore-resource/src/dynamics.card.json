@@ -1,0 +1,205 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Product-formula step bound for real-time evolution",
+    "aliases": [
+      "Trotter step count",
+      "Trotter-Suzuki bound",
+      "Hamiltonian simulation cost",
+      "real-time dynamics resource estimate"
+    ],
+    "module_path": "qemicore_resource::dynamics",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Bounds how many steps of a first- or second-order product formula are needed to approximate exp(-iHt) to a stated operator-norm error, for a Hamiltonian given as a sum of Pauli strings. The bound is built from the commutators of the Hamiltonian's terms, and for Pauli strings those are exact: two strings either commute or anticommute, the commutator of two that anticommute has norm twice the product of their coefficients, and a nested commutator of three has norm four times the product. So the first-order sum S1 is computed exactly over anticommuting pairs; the second-order sum is the theorem's nested-commutator expression with each norm of a sum bounded by the sum of norms (triangle inequality), which keeps it an upper bound. The step count is then the smallest integer for which the total error over all steps is at most the target. Nothing is fitted and nothing is iterated; the only inequality beyond the theorem is the triangle inequality, applied where the theorem's expression is a norm of a sum.",
+    "equations": [
+      {
+        "latex": "\\left\\| e^{-itH} - \\prod_{\\gamma=1}^{\\Gamma} e^{-itH_\\gamma} \\right\\| \\le \\frac{t^{2}}{2} \\sum_{\\gamma<\\gamma'} \\left\\| [H_\\gamma, H_{\\gamma'}] \\right\\| ,\\qquad r_1 = \\left\\lceil \\frac{t^{2} S_1}{2\\varepsilon} \\right\\rceil",
+        "cites": "childs2021"
+      },
+      {
+        "latex": "\\left\\| e^{-itH} - S_2(t) \\right\\| \\le t^{3}\\left( \\frac{1}{12}\\sum_{\\gamma} \\left\\| [A_\\gamma,[A_\\gamma,H_\\gamma]] \\right\\| + \\frac{1}{24}\\sum_{\\gamma} \\left\\| [H_\\gamma,[H_\\gamma,A_\\gamma]] \\right\\| \\right),\\quad A_\\gamma = \\sum_{\\gamma'>\\gamma} H_{\\gamma'},\\qquad r_2 = \\left\\lceil \\sqrt{t^{3} S_2/\\varepsilon} \\right\\rceil",
+        "cites": "childs2021"
+      },
+      {
+        "latex": "\\| [cP, c'P'] \\| = 2|c c'| \\text{ if } \\{P,P'\\}=0 \\text{ else } 0,\\qquad \\| [c''P'', [c'P', cP]] \\| \\le 4 |c c' c''|",
+        "cites": "childs2021"
+      }
+    ],
+    "equation_source": "The first- and second-order commutator bounds are Theorem 6 and Proposition 16 of Childs, Su, Tran, Wiebe and Zhu (2021), written for the ordering in which this module iterates its terms; the constants 1/2, 1/12 and 1/24 are theirs. The Pauli-string commutator norms are elementary and are verified by the tests against explicit 2x2 matrices in qemicore_ops. The claim that the advantage of Hamiltonian simulation is a theorem rather than a plausibility is Lloyd (1996) and is context, not an equation this module evaluates. The bound was NOT taken on trust: the test the_step_count_guarantees_the_error runs the product formula for exactly the bounded step count against exact evolution on H2 and requires the measured error to sit below the target at three targets and both orders."
+  },
+  "citations": [
+    {
+      "key": "childs2021",
+      "reference": "A. M. Childs, Y. Su, M. C. Tran, N. Wiebe and S. Zhu, \"Theory of Trotter error with commutator scaling\", Phys. Rev. X 11, 011020 (2021).",
+      "covers": "The commutator-scaling error bounds for first- and second-order product formulas, including the constants 1/2, 1/12 and 1/24 and the nested-commutator form with the partial sums A_gamma. It does not cover the triangle-inequality relaxation applied here to the norms of sums, which is this module's own loosening and is stated as such."
+    },
+    {
+      "key": "lloyd1996",
+      "reference": "S. Lloyd, \"Universal quantum simulators\", Science 273, 1073 (1996).",
+      "covers": "That a quantum computer simulates local Hamiltonian dynamics with polynomial resources by product formulas - the reason real-time evolution is the one layer this engine treats as a theorem. Context for the module's existence, not a formula it evaluates."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "error",
+      "summary": "Operator-norm distance between the product formula and the exact propagator that the step count must guarantee.",
+      "default": "1e-3",
+      "units": "dimensionless (operator norm)",
+      "allowed_range": "strictly between 0 and 2; two unitaries are never further apart than 2, so a target at or above it asks for nothing",
+      "effect": "First-order steps scale as 1/error and second-order as 1/sqrt(error). It bounds the error of the evolved STATE for every initial state, since it bounds the propagator. Inside the job's identity because it sets the answer.",
+      "code": {
+        "file": "crates/qemicore-resource/src/dynamics.rs",
+        "literal": "pub const DEFAULT_ERROR: f64 = 1e-3;"
+      }
+    },
+    {
+      "name": "order",
+      "summary": "Which product formula the reported step count is for; both orders' counts are always reported.",
+      "default": "Order::Second",
+      "units": "enumeration: first | second",
+      "allowed_range": "first or second; higher-order Suzuki formulas are not implemented",
+      "effect": "Second order needs roughly sqrt(first-order steps) steps for the same error at long times, at twice the exponentials per step. Inside the job's identity.",
+      "code": {
+        "file": "crates/qemicore-resource/src/dynamics.rs",
+        "literal": "pub const DEFAULT_ORDER: Order = Order::Second;"
+      }
+    },
+    {
+      "name": "time",
+      "summary": "Evolution time, in atomic units of time (hbar / E_h, about 24.19 attoseconds). Required: there is no meaningful default duration.",
+      "default": "Required",
+      "units": "atomic units of time; the job spec accepts fs, as and au suffixes",
+      "allowed_range": "positive and finite",
+      "effect": "First-order steps scale as t squared and second-order as t to the three halves.",
+      "code": {
+        "file": "crates/qemicore-common/src/schema/job.rs",
+        "literal": "/// Required — there is no meaningful default duration."
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units with hbar = 1: the Hamiltonian in Hartree, time in hbar/E_h, so the phase exp(-iHt) is dimensionless. The error is an operator norm and has no unit.",
+    "signs": "The propagator is exp(-iHt) with the physicist's sign; a product formula step is exp(-i c_gamma P_gamma dt) per term, applied in the canonical order the Pauli sum iterates in, last term first in the operator product. The bound is symmetric in that direction.",
+    "orbital_phase_and_ordering": "Terms are ordered by the Pauli string's (x, z) bit masks, which is a property of the operator and not of how it was assembled. The bound and any evolution that quotes it must use this same order; qemicore_ops::fock::evolve_trotter does.",
+    "normalization": "Not applicable to the bound. The exact evolution used to validate it preserves the norm of the state to 1e-12, which the test asserts.",
+    "frozen_core": "Inherited from whatever produced the Hamiltonian; the mapping in qemicore_ops includes every orbital it is given."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "No term reaches the section 14.1 budget, because the quantity bounded is not an energy: it is an operator-norm distance between two propagators, hence between two evolved states. An energy interval built from it would be a category error - a state error of 1e-3 says nothing about an expectation value without the operator's norm, and the budget describes an interval about a computed energy this job did not compute. The bound is reported on the dynamics block with its confidence basis stated in the model string.",
+    "estimation": "The error is the caller's target and the step count is what guarantees it, so the term is the input rather than the output. What is reported beside it: the two commutator sums the bounds came from, so a reader can recompute the count for another target without rerunning."
+  },
+  "validity": {
+    "domain": [
+      "Any Hermitian operator given as a sum of Pauli strings on at most 64 qubits - the electronic Hamiltonian from qemicore_ops::jordan_wigner over the molecular-orbital integrals a resource job already builds, or any other.",
+      "Times and errors for which the bounded count is below 1e18 steps; beyond that the count is refused as a statement that the plan is impossible rather than reported as a large integer.",
+      "The bound applies to the propagator, so to every initial state; no state is needed to compute it."
+    ],
+    "limitations": [
+      "It is a bound, and commutator bounds on real Hamiltonians are loose by one to three orders of magnitude against the error a particular initial state sees. The test requires the measured error to sit below the target and above one ten-thousandth of it.",
+      "Fixed canonical term order. Grouping mutually commuting terms into one exponential, or randomising the order, tightens real step counts substantially and is not implemented.",
+      "First and second order only. Higher-order Suzuki formulas, qubitization-based time evolution and quantum signal processing have better asymptotic scaling and are the quantum IR's business.",
+      "The gate cost of one exponential is not reported: exp(-i theta P) is a rotation whose T-count depends on synthesis accuracy through constants this build does not recall, the same refusal that keeps the Toffoli count out of the ground-state estimate. Steps and exponentials are exact; gates are not offered.",
+      "Time-independent Hamiltonians only. A driven system - the strong-field case that motivates the layer - needs a time-ordered product and a bound that includes the field's derivative."
+    ],
+    "failure_modes": [
+      "A non-Hermitian operator (a coefficient with an imaginary part) is refused by name rather than exponentiated into something that is not a unitary.",
+      "An error target at or above 2 is refused: no product formula can miss by more."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(Gamma^2) for the first-order sum over pairs of the Gamma Pauli terms, O(Gamma^3) for the second-order nested sum. Gamma grows as O(n^4) in the number of spin orbitals n for the electronic Hamiltonian, so the second-order sum is O(n^12) in principle; at LiH/STO-3G (12 qubits, about six hundred terms) it is a fraction of a second.",
+    "formal_memory": "O(Gamma) for the terms; no matrix is built for the bound. The validating tests build exact matrices, which stop at 12 qubits.",
+    "measured": [
+      "H2/STO-3G, four qubits, fifteen terms, t = 1.5 a.u.: at a target of 1e-3 the second-order count lands the product formula within the target of the exact propagator, with the measured error above one ten-thousandth of it - a bound loose by less than four orders, as the test requires.",
+      "Step counts scale as t^2/error at first order and t^{3/2}/sqrt(error) at second, to within rounding, as the formulas say."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-resource/src/dynamics.rs: the_step_count_guarantees_the_error. The load-bearing test: for three targets and both orders, the product formula is run for exactly the bounded step count and its distance to the exact propagator's result must be at most the target. The exact evolution comes from diagonalisation in qemicore_ops::fock and shares nothing with the bound.",
+      "crates/qemicore-resource/src/dynamics.rs: step_counts_scale_as_the_bounds_say, which pins the t and error exponents of both orders.",
+      "crates/qemicore-ops/src/fock.rs: trotter_converges_to_exact_evolution, which shows the first-order error falling linearly and the second-order error quadratically with the step count, so the evolutions the bound is checked against are themselves right.",
+      "crates/qemicore-ops/src/pauli.rs: the_product_table_matches_the_matrices, every single-qubit Pauli product against its 2x2 matrix, which is what makes the commutator arithmetic exact rather than recalled."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. There is no benchmark set for Hamiltonian-simulation step counts; the available comparison is against published gate counts for named Hamiltonians, and it cannot be made while the per-exponential gate cost is refused, since those tables report gates. The exact-propagator check on H2 is the validation this module can perform, and it is stronger than a table for what it covers."
+    },
+    "deviations": [
+      "No comparison against a reference implementation; none exists in this workspace. The bound is validated against the exact propagator from diagonalisation, which shares nothing with it.",
+      "No test above four qubits with exact evolution; the bound itself runs on any size, the check stops where dense matrices do (twelve qubits)."
+    ]
+  },
+  "reference_deviations": [
+    "Published resource estimates for Hamiltonian simulation quote gate counts from a specific decomposition and usually a randomised or grouped ordering; this module quotes steps and exponentials for a fixed canonical order and declines the gate count, so its numbers are an upper bound on the step count of a plain product formula and not comparable to those tables without the missing constants.",
+    "The second-order sum uses the triangle inequality on the norms of the partial sums A_gamma, where the theorem uses the norm of the sum. That is looser than the theorem by a factor that depends on how much the terms of A_gamma cancel."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The first-order sum counts only pairs that anticommute.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/dynamics.rs",
+          "function": "commutator_sums",
+          "literal": "if !a.commutes(&b) {"
+        }
+      ]
+    },
+    {
+      "field": "theory.equation_source",
+      "statement": "The second-order constants are one twelfth and one twenty-fourth.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/dynamics.rs",
+          "function": "commutator_sums",
+          "literal": "second: s_a / 12.0 + s_b / 24.0,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The step count is rounded up and never below one.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/dynamics.rs",
+          "function": "steps_for",
+          "literal": "raw.ceil().max(1.0)"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "An error target at or above two is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/dynamics.rs",
+          "function": "run",
+          "literal": "settings.error >= 2.0"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The gate cost of an exponential is declared not included in the model string.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/dynamics.rs",
+          "function": "run",
+          "literal": "NOT included: the gate or T-count of"
+        }
+      ]
+    }
+  ]
+}

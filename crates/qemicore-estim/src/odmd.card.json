@@ -1,0 +1,270 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Observable dynamic mode decomposition",
+    "aliases": [
+      "ODMD",
+      "dynamic mode decomposition of the Hadamard-test signal",
+      "time-delay least-squares eigenvalue estimation"
+    ],
+    "module_path": "qemicore_estim::odmd",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A post-processor of the single-ancilla Hadamard-test signal that needs no dominant overlap. The samples s_k = <psi|exp(-i H' k dt)|psi>, k = 0..K+d, on a uniform grid are arranged into two d x (K+1) Hankel matrices X_ik = s_(i+k) and X'_ik = s_(i+k+1), with d = floor(alpha (K+1)) and alpha = 1/2 by default. The system matrix is the least-squares solution A = X' X^+ of X' = A X, the pseudo-inverse regularised by discarding the singular values of X at or below delta~ sigma_max. The ground energy is read from the eigenvalue of A with the largest phase, E0 dt = -max Im log lambda. H' is H shifted by a known constant: the identity coefficient c for the complex signal, whose eigenangles then lie in [-radius dt, radius dt], and c + radius for the real part alone, which puts the spectrum in [-2 radius, 0] so that the ground level has the largest modulus as the paper requires of a real signal. The time step must keep the eigenangles from wrapping: radius dt < pi, or 2 radius dt < pi for the real part; the default is three quarters of the limit. The singular value decomposition is obtained from the Hermitian eigenproblem of the embedding [[0, X], [X^dagger, 0]] and the eigenvalues from a complex Hessenberg QR iteration on the r x r projected matrix U_r^dagger X' V_r Sigma_r^-1, which has the non-zero eigenvalues of A.",
+    "equations": [
+      {
+        "latex": "X = [\\,o_0 \\cdots o_K\\,],\\quad X' = [\\,o_1 \\cdots o_{K+1}\\,],\\quad o_k = (s_k, s_{k+1}, \\dots, s_{k+d-1})^{\\mathsf T},\\qquad A = X' X^{+}",
+        "cites": "shen2025"
+      },
+      {
+        "latex": "X_{\\tilde\\delta} = \\sum_{\\ell:\\ \\sigma_\\ell > \\tilde\\delta\\,\\sigma_{\\max}} \\sigma_\\ell\\, u_\\ell v_\\ell^{\\dagger},\\qquad \\tilde E_0\\,\\Delta t = -\\max_\\ell\\, \\mathrm{Im}\\log\\tilde\\lambda_\\ell",
+        "cites": "shen2025"
+      },
+      {
+        "latex": "\\Delta t < \\frac{2\\pi}{(E_{N-1} - E_0) + (E_1 - E_0)},\\qquad |\\tilde E_0 - E_0| \\le O\\big(K e^{-\\beta d}\\big)",
+        "cites": "shen2025"
+      },
+      {
+        "latex": "\\tilde A = U_r^{\\dagger} X' V_r \\Sigma_r^{-1}",
+        "cites": "tu2014"
+      }
+    ],
+    "equation_source": "The Hankel matrices, the least-squares system matrix, the singular-value truncation, the largest-phase rule, the time-step conditions, the shift required for a real signal, the ratio alpha = 1/2, the constant C = 3/4 and the empirical threshold delta~ = 10 epsilon were read from arXiv:2306.01858 (Eqs. 8-15 and 27, Algorithm 1, Sections 3.2 and 6). The shift by c + radius, the spectral window on the eigenvalue phases, the identification of the noise level with 1/sqrt(shots) and the projected matrix are this module's and are argued in its documentation."
+  },
+  "citations": [
+    {
+      "key": "shen2025",
+      "reference": "Y. Shen, D. Camps, A. Szasz, S. Darbha, K. Klymko, D. B. Williams-Young, N. M. Tubman and R. Van Beeumen, \"Estimating Eigenenergies from Quantum Dynamics: A Unified Noise-Resilient Measurement-Driven Approach\", Quantum 9, 1836 (2025).",
+      "covers": "Read as arXiv:2306.01858: the ODMD construction, Algorithm 1, the truncation rule and its empirical threshold of ten times the noise level for noise at or below 0.01, the time-step conditions, and the convergence statement for exact data with unspecified constants. Its eigenstate reconstruction and multi-observable extension for excited states are not implemented."
+    },
+    {
+      "key": "tu2014",
+      "reference": "J. H. Tu, C. W. Rowley, D. M. Luchtenburg, S. L. Brunton and J. N. Kutz, \"On dynamic mode decomposition: Theory and applications\", J. Comput. Dyn. 1, 391 (2014).",
+      "covers": "Dynamic mode decomposition through the matrix projected on the kept left singular vectors, whose eigenvalues are the non-zero eigenvalues of the full system matrix."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "embedding",
+      "summary": "The ratio alpha of delays to columns of the data matrices, d = floor(alpha (K+1)); one half is the value of the paper's main text.",
+      "default": "0.5",
+      "units": "dimensionless",
+      "allowed_range": "(0, 1], leaving at least one delay",
+      "effect": "The delays must outnumber the levels the state has weight on (twice that for the real part) for an exact signal to be reproduced.",
+      "code": {
+        "file": "crates/qemicore-estim/src/odmd.rs",
+        "literal": "pub const DEFAULT_EMBEDDING: f64 = 0.5;"
+      }
+    },
+    {
+      "name": "step_fraction",
+      "summary": "The fraction of the aliasing limit used as the time step when none is given: the paper's C = 3/4.",
+      "default": "0.75",
+      "units": "dimensionless",
+      "allowed_range": "fixed; an explicit time step may be anything below the limit",
+      "effect": "The limit is pi/radius for the complex signal and pi/(2 radius) for the real part; a time step at or beyond it is refused.",
+      "code": {
+        "file": "crates/qemicore-estim/src/odmd.rs",
+        "literal": "pub const STEP_FRACTION: f64 = 0.75;"
+      }
+    },
+    {
+      "name": "threshold_per_noise",
+      "summary": "The paper's empirical ratio of the relative singular-value threshold to the noise level of one sample.",
+      "default": "10.0",
+      "units": "dimensionless",
+      "allowed_range": "fixed; an explicit threshold in (0, 1) overrides the rule",
+      "effect": "With M shots per circuit the noise level is taken as 1/sqrt M and the threshold as 10/sqrt M; at 100 shots or fewer the rule keeps nothing and an explicit threshold is required.",
+      "code": {
+        "file": "crates/qemicore-estim/src/odmd.rs",
+        "literal": "pub const THRESHOLD_PER_NOISE: f64 = 10.0;"
+      }
+    },
+    {
+      "name": "rule_noise_limit",
+      "summary": "The noise level up to which the paper states its threshold rule.",
+      "default": "1e-2",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "A sampled run with fewer than 10^4 shots applies the rule outside that range, and the design reports it.",
+      "code": {
+        "file": "crates/qemicore-estim/src/odmd.rs",
+        "literal": "pub const RULE_NOISE_LIMIT: f64 = 1e-2;"
+      }
+    },
+    {
+      "name": "default_threshold",
+      "summary": "Relative singular-value threshold for a signal exact to rounding.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "fixed; an explicit threshold in (0, 1) overrides it",
+      "effect": "Singular values at or below it times the largest are discarded, which removes the rounding-level directions of a rank-deficient exact signal.",
+      "code": {
+        "file": "crates/qemicore-estim/src/odmd.rs",
+        "literal": "pub const DEFAULT_THRESHOLD: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "max_snapshots",
+      "summary": "Largest number of columns K+1 of the data matrices.",
+      "default": "128",
+      "units": "count",
+      "allowed_range": "fixed",
+      "effect": "The singular values come from a dense Hermitian eigenproblem of dimension d + K + 1; above the ceiling the run is refused.",
+      "code": {
+        "file": "crates/qemicore-estim/src/odmd.rs",
+        "literal": "pub const MAX_SNAPSHOTS: usize = 128;"
+      }
+    },
+    {
+      "name": "sampling",
+      "summary": "Analytic signal, or a fixed number of shots per circuit. The method has no finite-sample statement and a guaranteed count is refused.",
+      "default": "Sampling::Analytic",
+      "units": "enumeration",
+      "allowed_range": "Analytic, or Fixed(n) with n >= 1",
+      "effect": "Every result is labelled Heuristic and states no error, sampled or not.",
+      "code": {
+        "file": "crates/qemicore-estim/src/odmd.rs",
+        "literal": "sampling: Sampling::Analytic,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies are in the unit of the Hamiltonian's coefficients, Hartree throughout this workspace, and evolution times in its inverse. Depth is a count of controlled applications of the base unitary in one circuit. Repetitions are shots: one preparation of the state, one circuit, one readout of the ancilla (or of every qubit for a Pauli measurement). Total evolution time is evolution time summed over shots.",
+    "signs": "The samples are those of exp(-i H' k dt), so an eigenvalue of the system matrix is exp(-i E' dt) and the energy is the shift minus its phase over dt. The engine's circuit carries the identity term; the complex pair is rotated by exp(+i shift k dt) classically, and for the real part the rotation is a phase on the ancilla before readout, so the quadrature sampled is that of the rotated signal.",
+    "orbital_phase_and_ordering": "Qubit j is bit j of a basis-state index, least significant first, and spin orbital j is qubit j under the Jordan-Wigner mapping of qemicore_ops, spin orbital 2p being the alpha spin of spatial orbital p. The system occupies the lowest qubits of every simulated register; the ancilla and the registers of the unitary follow. No orbital phase is fixed here: the state is whatever vector the caller supplies.",
+    "normalization": "No error is stated. The residual is the Frobenius norm of X' - A X over that of X'. Total evolution time counts one quadrature per circuit: two circuits per time step for the complex signal, one for the real part.",
+    "frozen_core": "Not applicable. The module works on a qubit Hamiltonian and a state vector and never sees orbitals; a frozen core, if any, was applied when the Hamiltonian was built. The field is present because the card schema requires it of every method."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The result carries its own error statement (a half-width with a failure probability, or a first-order standard-deviation bound), its assurance label and the product-formula term as separate fields of solver::Solution, but does not emit a typed budget term: how a statistical term composes with the algorithmic terms of a quantum energy is decided where the job is assembled, which this crate does not own.",
+    "estimation": "None. The paper's convergence statement, |E0~ - E0| <= O(K exp(-beta d)), is for exact data and has unspecified constants; there is no finite-sample statement. Every result is Heuristic with no error and no failure probability. The relative residual of the linear model, the kept rank, the modulus of the chosen eigenvalue, the estimates at smaller sizes of the same data and the difference between the last two are diagnostics and are labelled so; none is an error bar."
+  },
+  "validity": {
+    "domain": [
+      "A state with non-zero weight on the ground level of a Hermitian Pauli sum that is not a multiple of the identity; no dominant overlap is required.",
+      "A time step below pi/radius (complex signal) or pi/(2 radius) (real part), radius being the coefficient one-norm without the identity.",
+      "Exact evolution up to 10 qubits; product formulas within the register ceiling of the Hadamard test. At most 128 columns."
+    ],
+    "limitations": [
+      "No error bar and no guarantee, with or without shot noise.",
+      "The published numerical evidence is for Heisenberg spin chains of 8 and 12 sites, a transverse-field Ising model for excited states, and molecular Hamiltonians restricted to a truncated determinant space (Cr2 in def2-SVP, LiH and an H6 chain in the paper's appendix), all with additive Gaussian noise of a given standard deviation on the exact signal - not with shot noise, and not with a product formula. Nothing in it establishes chemical accuracy at a stated cost for a molecule.",
+      "The threshold rule of ten times the noise level is empirical and stated for noise at or below 0.01; with shot noise the noise level is taken as 1/sqrt(shots), an upper bound on the standard deviation of one quadrature.",
+      "With a small ground weight the ground mode can fall below the threshold, and the lowest kept mode is returned without warning beyond the diagnostics.",
+      "The paper's condition for convergence, Eq. (15), involves the gap and is not checked; it holds for every spectrum only below pi/(2 radius), which the default time step of the complex signal exceeds.",
+      "The eigenvalue is chosen among those whose phase lies in the window the spectral bound allows, which the paper does not state; the paper's rule over all eigenvalues fails on a real signal of odd kept rank.",
+      "The paper's eigenstate reconstruction and its multi-observable variant for excited states are not implemented."
+    ],
+    "failure_modes": [
+      "Fewer than 2 or more than 128 snapshots, an embedding ratio outside (0, 1] or one that leaves no delay, a time step that is not positive or is at or beyond the aliasing limit, a threshold outside (0, 1), a sampled run of 100 shots or fewer without an explicit threshold, a fixed shot count of zero, a Hamiltonian that is a multiple of the identity: InvalidInput.",
+      "A guaranteed shot count, the exact evolution without a spectrum: Unsupported.",
+      "A signal that vanishes, no eigenvalue with its phase in the spectral window, a QR iteration that does not deflate: Numeric. Cancellation: Cancelled."
+    ]
+  },
+  "scaling": {
+    "formal_time": "K + d + 1 time steps, two circuits each for the complex signal and one for the real part; deepest circuit (K + d) dt; total evolution time shots dt (K + d)(K + d + 1)/2 per quadrature. Classical work O((d + K)^3) for the singular values and O(r^3) for the eigenvalues, repeated at up to five smaller sizes for the trace.",
+    "formal_memory": "The register copies of the Hadamard-test engine and dense matrices of dimension d + K + 1.",
+    "measured": {
+      "not_yet": "No timings have been taken in either profile. The test suite runs in the debug profile on four system qubits and says nothing about throughput."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-estim/tests/odmd.rs: the_exact_signal_gives_the_ground_energy - the ground energy to 1e-9 from the complex signal and from its real part on the Hartree-Fock determinant of H2 and on a 30 percent state of the Ising ring that robust phase estimation and QCELS refuse, the kept rank equal to the number of levels, and the design and cost against their closed forms.",
+      "crates/qemicore-estim/tests/odmd.rs: the_sampled_signal_lands_within_a_stated_tolerance - four seeds at 10^4 shots within 2 mHa (complex) and 5 mHa (real part) on H2, the threshold rule, the accounts and bitwise reproducibility.",
+      "crates/qemicore-estim/tests/odmd.rs: a_product_formula_adds_its_own_labelled_term - the estimate within the measured product-formula bound.",
+      "crates/qemicore-estim/tests/odmd.rs: refusals_ceilings_and_cancellation - every refusal above.",
+      "crates/qemicore-estim/src/odmd.rs: exact_modes_are_recovered_from_their_samples - a four-mode signal and the real part of its shifted form decomposed to their modes; an empty window and malformed input refused.",
+      "crates/qemicore-estim/src/general.rs: the_embedding_returns_a_singular_value_decomposition - tall, wide and rank-deficient matrices rebuilt from their triplets.",
+      "crates/qemicore-estim/src/general.rs: the_qr_iteration_finds_known_spectra - a companion matrix, a similarity transform of a diagonal matrix and a rotation."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no external benchmark set for early-fault-tolerant energy estimators in this repository. Every reference is exact and native: dense diagonalisation and exact evolution through qemicore_ops and qemicore_tensor, the closed-form ground energy of the transverse-field Ising ring, and the closed-form levels of minimal-basis H2."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external package has been run, by design: nothing external is available at build or test time. Agreement is established against qemicore_ops, qemicore_qir and closed forms only."
+    }
+  },
+  "reference_deviations": [
+    "One size is run; the paper's loop that adds a sample until convergence states no stopping rule. The estimate at smaller sizes of the same data is reported instead.",
+    "The eigenvalues are those of the projected r x r matrix, which are the non-zero eigenvalues of the paper's d x d system matrix.",
+    "Only eigenvalues whose phase lies inside the window the spectral bound allows are candidates for the largest phase.",
+    "The real-part signal is that of H - c - radius, a shift that needs only the coefficient one-norm; the paper asks for a shift that makes the ground level the eigenvalue of largest modulus and leaves its choice open.",
+    "The noise level of the threshold rule is taken as 1/sqrt(shots); the paper's is the standard deviation of additive Gaussian noise.",
+    "The spectral bound is the coefficient one-norm, not the spectral norm."
+  ],
+  "claims": [
+    {
+      "field": "theory.equations",
+      "statement": "The singular values kept are those above the relative threshold times the largest.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/odmd.rs",
+          "function": "decompose",
+          "literal": ".take_while(|&&sigma| sigma > threshold * largest)"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "An eigenvalue is a candidate only if its phase lies in the window, and the candidate of largest phase is chosen.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/odmd.rs",
+          "function": "decompose",
+          "literal": "let admissible = modulus > 0.0 && angle.abs() <= limit;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/odmd.rs",
+          "function": "decompose",
+          "literal": "if admissible && chosen.is_none_or(|(best, _)| angle > best) {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A time step at or beyond the aliasing limit is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/odmd.rs",
+          "function": "design",
+          "literal": "if time_step >= time_step_limit {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The number of delays is the floor of the embedding ratio times the number of columns.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/odmd.rs",
+          "function": "delays_for",
+          "literal": "(embedding * snapshots as f64).floor() as usize"
+        }
+      ]
+    },
+    {
+      "field": "parameters",
+      "statement": "The threshold of a sampled run without an explicit one is the paper's ratio times the noise level.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/odmd.rs",
+          "function": "threshold_for",
+          "literal": "let threshold = THRESHOLD_PER_NOISE * noise;"
+        }
+      ]
+    }
+  ]
+}

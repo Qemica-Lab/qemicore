@@ -1,0 +1,58 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native conventional lattice-basis selection",
+    "aliases": ["symmetry-oriented conventional basis"],
+    "module_path": "qemicore_pbc::conventional",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Consume an immutable native primitive reduction and its completed symmetry detection. Classify the rotational quotient and convert each improper rotation W to det(W)W. Solve unique symmetry axes by exact integer null vectors of R-I, and saturated perpendicular-plane lattices from the integer kernel of the rotation-power sum. Reduce basal-plane bases by bounded metric Gauss swaps and shears. Select the Laue-class axes with minimum nonzero integer index and deterministic metric/integer tie breaking; triclinic cells instead use native Niggli reduction. Compute the complete old-to-new translation quotient from cofactor inverse generators modulo the exact determinant. Normalize monoclinic/orthorhombic base centering to C and rhombohedral hexagonal centering to obverse R, and return right-handed Cartesian vectors reconstructed directly from the primitive input.",
+    "equations": [
+      {"latex": "R=(\\det W)W,\\quad Re=e,\\quad (I+R+\\cdots+R^{n-1})v=0", "cites": "conventional_axis_rules"},
+      {"latex": "A_c=A_pM^T,\\quad [\\mathbb Z^3:M^T\\mathbb Z^3]=|\\det M|", "cites": "conventional_axis_rules"}
+    ],
+    "equation_source": "Section VI B, equations 12-16 and Tables I-II describe the symmetry-axis conditions and centering corrections. Native exact nullspace, saturated-plane, coset enumeration, work guards and input-relative tie breaking implement those mathematical conditions without importing source code or a symmetry database."
+  },
+  "citations": [
+    {"key": "conventional_axis_rules", "reference": "A. Togo, K. Shinohara and I. Tanaka, Spglib: a software library for crystal symmetry search, arXiv:1808.01590v2 (2024), section VI B. https://arxiv.org/abs/1808.01590", "covers": "Conventional-basis axis conditions by Laue class and centering corrections, not Hall matching, numerical policy, runtime compatibility or physical validation."}
+  ],
+  "parameters": [
+    {"name": "maximum_integer_entry", "summary": "Bound on admitted native integer axis, plane and transformation entries.", "default": "67_108_864", "units": "dimensionless", "allowed_range": "Fixed at 2^26.", "effect": "Refuses excessive integer transformations and keeps their f64 conversions exact.", "code": {"file": "crates/qemicore-pbc/src/conventional/integer.rs", "literal": "pub(super) const LIMIT: i64 = 67_108_864;"}},
+    {"name": "relative_volume_guard", "summary": "Maximum measured relative transformed-volume discrepancy.", "default": "1e-8", "units": "dimensionless", "allowed_range": "Fixed numerical guard, not a physical error bound.", "effect": "Refuses loss of the expected integer-index volume relation.", "code": {"file": "crates/qemicore-pbc/src/conventional.rs", "literal": "residual > 1e-8"}}
+  ],
+  "conventions": {
+    "units": "Typed Cartesian lattice vectors use Bohr internally. Integer transformations, centering fractions and Niggli relative tolerance are dimensionless. The primitive detection retains its original explicit site tolerance and metric validator.",
+    "signs": "Output is right handed even for a left-handed primitive input; the exact transformation determinant records that change of basis. The Cartesian body is neither reflected nor rotated. Monoclinic b is the unique axis, tetragonal/hexagonal c the principal axis, and rhombohedral output uses obverse hexagonal R centering.",
+    "orbital_phase_and_ordering": "No orbitals or electronic states participate. This lattice-only API does not expand, reorder or transform sites. The returned transform is relative to the supplied primitive result, not the original pre-reduction cell.",
+    "normalization": "Index is the exact absolute integer determinant, from one to four. All centering translations are stored as integer numerators over that index, lexically sorted; unused slots are zero. No metric fitting, origin choice or hidden tolerance adjustment occurs.",
+    "frozen_core": "No Hamiltonian, point charges, electronic core, density or occupations are inferred."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A conventional lattice representation does not estimate electronic-energy uncertainty.",
+    "estimation": "The measured integer-index volume discrepancy is retained; it is not an outward-rounded enclosure, structural uncertainty or physical-accuracy certificate."
+  },
+  "validity": {
+    "domain": ["Native primitive::Reduction results with completed bulk geometric symmetry detection, within the existing lattice/rotation domain and explicit integer and work ceilings.", "Explicit Niggli tolerance/work and total basal-plane transformation ceiling. Zero plane work admits only candidates needing no plane changes."],
+    "limitations": ["All three native integration cases and four private basis/integer tests pass outside the checkout with empty PATH. Compiled registry, strict lint, warnings-denied documentation and offline workspace compilation pass; the separate expanded-crystal adapter has its own verification record.", "This supplies conventional lattice axes and centering, not an expanded conventional crystal, transformed affine operations, Hall or international space-group assignment, origin selection or Wyckoff labels.", "JobSpec dispatch uses the separate conventional crystal adapter; no unique equivalent-crystal hash, external-engine standard-setting compatibility or noisy-geometry fitting is claimed.", "Validation of the supplied primitive motif and geometric group is inherited from the native detector; no electronic or magnetic symmetry is inferred."],
+    "failure_modes": ["Invalid settings, exhausted work, excessive integer entries, inconsistent symmetry axes or centering, invalid reconstructed lattice, volume discrepancy and cancellation produce typed errors without a partial basis."]
+  },
+  "scaling": {
+    "formal_time": "Bounded by the native finite point-group size, the total explicit basal-plane transformation ceiling and, for triclinic cells, the explicit Niggli ceiling. No new motif search is performed.",
+    "formal_memory": "Constant output and small work arrays bounded by the finite point-group size, independent of atom count. Small buffers follow the shared untracked reservation threshold; the caller retains the primitive result's existing storage guard.",
+    "measured": {"not_yet": "No production structure-set benchmark or physical validation campaign has been run."}
+  },
+  "validation": {
+    "tests": ["All three native integration cases pass (0.13 s) outside the checkout with empty PATH: all fourteen Bravais types, exact determinant/index and volume, direct vector reconstruction, old-lattice centering cosets, expected metrics, base-centering normalization, left-handed inputs, exact/short work limits, invalid settings, cancellation, zero-large-allocation memory budget and 1/2/8-thread bit identity.", "Four private basis/integer regressions pass within the fresh 29-case periodic library suite: saturated plane kernels for signed/zero components; signed cofactor cosets and integer/index bounds; all 32 independently generated point-group classes in ordinary, sheared and left-handed bases; and monoclinic I-to-C correction. Broader crystal-adapter and strict verification remain separately tracked."],
+    "benchmark_sets": {"not_yet": "Only independent mathematical crystal fixtures are specified. No external runtime or downloaded structure/symmetry database is required."},
+    "deviations": ["Exact integer nullspace and saturated-plane construction replace exhaustive short-direction guesses. Centering is inferred from the full finite translation quotient, not a row-pattern heuristic. Rhombohedral output remains in obverse hexagonal axes rather than a primitive rhombohedral Hall setting."]
+  },
+  "reference_deviations": ["Native Rust mathematical implementation only; no spglib/PySCF runtime, imported implementation, database, dependency or script."],
+  "claims": [
+    {"field": "conventions.normalization", "statement": "The complete centering quotient is constructed from the returned integer transform.", "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/conventional.rs", "function": "select", "literal": "integer::cosets(transform)?"}]},
+    {"field": "validity.failure_modes", "statement": "Every basal-plane transformation checks the explicit shared work ceiling.", "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/conventional/orientation.rs", "function": "step", "literal": "self.steps >= self.limit"}]}
+  ]
+}

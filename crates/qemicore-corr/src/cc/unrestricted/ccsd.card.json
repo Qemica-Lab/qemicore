@@ -1,0 +1,566 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "UCCSD",
+    "aliases": [
+      "unrestricted CCSD",
+      "UHF-CCSD",
+      "open-shell CCSD",
+      "ROHF-UCCSD"
+    ],
+    "module_path": "qemicore_corr::cc::unrestricted::ccsd",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Coupled-cluster singles and doubles on one determinant with separate alpha and beta orbitals and occupations, in the spin-orbital formalism with no spin adaptation. The reference is supplied as a Hamiltonian (AO core matrix, overlap, dense two-electron integrals) and two coefficient matrices with their occupied counts; nothing about the orbitals is taken on trust. Each spin's orbitals are checked for orthonormality, both Fock matrices F_s = h + J[P_a + P_b] - K[P_s] are rebuilt from the densities of every occupied orbital (frozen ones included), the reference energy and <S^2> of the determinant are computed, and the Brillouin violation and off-diagonal Fock elements of both spins are measured and reported. The AO integrals are transformed three times over the correlated orbitals, (aa|aa), (bb|bb) and (aa|bb), and sorted into antisymmetrised blocks <pq||rs>, one dense block per spin pattern that conserves S_z (six per four-index quantity; the v^4 block in its three canonical patterns only). The unknowns are the two singles blocks and the three doubles blocks aa, bb and ab. The amplitude equations are the spin-orbital equations in the factorisation of Stanton, Gauss, Watts and Bartlett with the full Fock matrices kept (only the diagonals move to the denominators), each term evaluated as one labelled contraction over spin-blocked tensors: the contraction routine pairs the spin blocks whose summed indices carry equal spins, so no spin case is derived by hand. The one exception is the particle ladder, evaluated from the three canonical v^4 blocks and completed by antisymmetry. The particle intermediate W_abef is never formed: its bare part is contracted directly, its singles part goes through an o^3 v intermediate, and its tau-tau part is carried by W_mnij. Amplitudes start at first order (UMP2 for a canonical UHF reference), are updated by the quasi-Newton step with Fock-diagonal denominators, and are extrapolated by DIIS over the joint vector of all five blocks with the update as the error vector. Convergence requires the energy change and the Euclidean norm of the true residual over the five stored blocks to be within tolerance together; otherwise the call fails with the whole iteration history. A reference with no possible excitation returns exactly zero. Each spin-blocked contraction is the closed-shell module's, brought to matrix form and multiplied by the tensor crate's blocked kernel (qemicore_tensor::gemm) with one fused multiply-add per term; the three integral transformations use the same kernel in its serial order and keep their bits. Until 2026-11 the contractions were row loops with a separate multiply and add: energies differ from those results in the last bits (1.4e-17 Eh measured for the amidogen radical in 6-31G), iteration counts do not.",
+    "equations": [
+      {
+        "latex": "\\langle\\Phi_i^a|e^{-T}He^{T}|\\Phi\\rangle = 0,\\qquad \\langle\\Phi_{ij}^{ab}|e^{-T}He^{T}|\\Phi\\rangle = 0,\\qquad T=T_1+T_2",
+        "cites": "purvis1982"
+      },
+      {
+        "latex": "E_{\\mathrm{corr}} = \\sum_{ia} f_{ia} t_i^a + \\tfrac14\\sum_{ijab}\\langle ij\\Vert ab\\rangle\\left(t_{ij}^{ab} + t_i^a t_j^b - t_i^b t_j^a\\right)",
+        "cites": "stanton1991"
+      },
+      {
+        "latex": "0 = f_{ia} + t_i^e F_{ae} - t_m^a F_{mi} + t_{im}^{ae} F_{me} - t_n^f\\langle na\\Vert if\\rangle - \\tfrac12 t_{im}^{ef}\\langle ma\\Vert ef\\rangle - \\tfrac12 t_{mn}^{ae}\\langle nm\\Vert ei\\rangle",
+        "cites": "stanton1991"
+      },
+      {
+        "latex": "0 = \\langle ij\\Vert ab\\rangle + P(ab)\\,t_{ij}^{ae}\\left(F_{be}-\\tfrac12 t_m^b F_{me}\\right) - P(ij)\\,t_{im}^{ab}\\left(F_{mj}+\\tfrac12 t_j^e F_{me}\\right) + \\tfrac12\\tau_{mn}^{ab}W_{mnij} + \\tfrac12\\tau_{ij}^{ef}W_{abef} + P(ij)P(ab)\\left(t_{im}^{ae}W_{mbej} - t_i^e t_m^a\\langle mb\\Vert ej\\rangle\\right) + P(ij)\\,t_i^e\\langle ab\\Vert ej\\rangle - P(ab)\\,t_m^a\\langle mb\\Vert ij\\rangle",
+        "cites": "stanton1991"
+      },
+      {
+        "latex": "t_i^a \\leftarrow R_i^a/(f_{ii}-f_{aa}),\\qquad t_{ij}^{ab} \\leftarrow R_{ij}^{ab}/(f_{ii}+f_{jj}-f_{aa}-f_{bb})",
+        "cites": "scuseria1986"
+      },
+      {
+        "latex": "T_1 = \\sqrt{\\left(\\lVert t_1^{\\alpha}\\rVert^2 + \\lVert t_1^{\\beta}\\rVert^2\\right)/(2N_{\\mathrm{corr}})},\\qquad N_{\\mathrm{corr}} = o_\\alpha + o_\\beta",
+        "cites": "lee1989"
+      }
+    ],
+    "equation_source": "The CCSD model is Purvis and Bartlett (1982). The working equations are the spin-orbital ones in the one- and two-particle intermediates of Stanton, Gauss, Watts and Bartlett (1991), written out in the module documentation, with two departures made for this implementation: the Fock matrices are kept whole so that the equations hold for any determinant (the published form assumes diagonal occupied and virtual blocks), and W_abef is expanded as described under algorithm, which doubles the coefficient of the tau term of W_mnij. The equations were entered from memory of that formulation and are not trusted on that: they are established by agreement to 1e-12 Eh with the independently written spin-adapted closed-shell code on canonical, non-canonical and non-Brillouin closed-shell determinants, by exactness against full CI for two electrons of either spin sector from arbitrary determinants, and by spin-flip and orbital-rotation invariance. The T1 diagnostic is the closed-shell one of Lee and Taylor generalised so that it reduces to it when the alpha and beta amplitudes coincide; that generalisation is this implementation's definition, not taken from a source. The projected spin <Phi|S^2 e^T|Phi> = <S^2>_ref - sum t_i^a Delta_ik Delta_ak (alpha singles, k occupied beta) - sum t_i^a Delta_ki Delta_ka (beta singles, k occupied alpha) - sum (t_ij^ab + t_i^a t_j^b) Delta_ib Delta_aj (alpha-beta doubles), with Delta the alpha-beta orbital overlap, was derived for this implementation from S^2 = S_z(S_z+1) + S_-S_+; it is established by giving S(S+1) to 1e-7 wherever UCCSD is exact, including from heavily contaminated determinants."
+  },
+  "citations": [
+    {
+      "key": "purvis1982",
+      "reference": "G. D. Purvis III and R. J. Bartlett, \"A full coupled-cluster singles and doubles model: The inclusion of disconnected triples\", J. Chem. Phys. 76, 1910 (1982).",
+      "covers": "The CCSD model: the exponential ansatz truncated at singles and doubles and its projected amplitude equations."
+    },
+    {
+      "key": "stanton1991",
+      "reference": "J. F. Stanton, J. Gauss, J. D. Watts and R. J. Bartlett, \"A direct product decomposition approach for symmetry exploitation in many-body methods. I. Energy calculations\", J. Chem. Phys. 94, 4334 (1991).",
+      "covers": "The spin-orbital CCSD equations and the intermediates F_ae, F_mi, F_me, W_mnij, W_abef and W_mbej they are factorised through."
+    },
+    {
+      "key": "scuseria1986",
+      "reference": "G. E. Scuseria, T. J. Lee and H. F. Schaefer III, \"Accelerating the convergence of the coupled-cluster approach: The use of the DIIS method\", Chem. Phys. Lett. 130, 236 (1986).",
+      "covers": "DIIS extrapolation of coupled-cluster amplitudes with the amplitude change as the error vector."
+    },
+    {
+      "key": "pulay1980",
+      "reference": "P. Pulay, \"Convergence acceleration of iterative sequences. The case of SCF iteration\", Chem. Phys. Lett. 73, 393 (1980).",
+      "covers": "The DIIS method itself: the constrained least-squares combination of stored vectors."
+    },
+    {
+      "key": "lee1989",
+      "reference": "T. J. Lee and P. R. Taylor, \"A diagnostic for determining the quality of single-reference electron correlation methods\", Int. J. Quantum Chem. Symp. 23, 199 (1989).",
+      "covers": "The closed-shell T1 diagnostic and its 0.02 threshold, which the unrestricted definition used here reduces to for a closed shell."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "frozen_core",
+      "summary": "Occupied orbitals of each spin excluded from the correlation treatment, counted from the lowest column of each coefficient matrix: one count for both spins. None means all-electron. Frozen orbitals stay in the determinant, both Fock matrices and <S^2>.",
+      "default": "None",
+      "units": "count of orbitals per spin",
+      "allowed_range": "0 to the smaller of the alpha and beta occupied counts; more is refused. Different counts for the two spins cannot be expressed.",
+      "effect": "Freezing recovers less correlation energy and shrinks every occupied index of both spins. For a UHF reference the frozen alpha and beta orbitals are different spatial orbitals, so the result has no exact frozen-core full-CI counterpart in a single orbital set; for ROHF orbitals it does.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/ccsd.rs",
+        "literal": "frozen_core: None, // all-electron, as for MP2"
+      }
+    },
+    {
+      "name": "energy_tolerance",
+      "summary": "Largest change of the correlation energy between successive evaluations of the amplitude equations at convergence.",
+      "default": "1e-9",
+      "units": "Hartree",
+      "allowed_range": "positive and finite; anything else is refused",
+      "effect": "Tighter costs iterations. Must hold together with residual_tolerance; neither alone ends the iteration.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/ccsd.rs",
+        "literal": "energy_tolerance: 1e-9,"
+      }
+    },
+    {
+      "name": "residual_tolerance",
+      "summary": "Largest Euclidean norm of the residual of the amplitude equations at convergence: right-hand side minus denominator times amplitude, over the two singles blocks and the three stored doubles blocks (aa and bb whole, ab once).",
+      "default": "1e-7",
+      "units": "Hartree",
+      "allowed_range": "positive and finite; anything else is refused",
+      "effect": "Tighter costs iterations and tightens the amplitudes, which the (T) correction reads. The same-spin blocks are stored whole, so each independent same-spin residual enters the norm four times.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/ccsd.rs",
+        "literal": "residual_tolerance: 1e-7,"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Amplitude updates allowed. Reaching the limit without meeting both tolerances is an error carrying every iteration's energy, energy change and residual norm; unconverged amplitudes are never returned.",
+      "default": "100",
+      "units": "iterations",
+      "allowed_range": "at least 1",
+      "effect": "Raising it lets slowly converging (small-gap, non-canonical or strongly correlated) cases finish; it does not change a converged answer.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/ccsd.rs",
+        "literal": "max_iterations: 100,"
+      }
+    },
+    {
+      "name": "diis_space",
+      "summary": "Number of amplitude vectors the DIIS extrapolation combines. 0 or 1 switches extrapolation off and leaves the plain quasi-Newton update.",
+      "default": "8",
+      "units": "vectors",
+      "allowed_range": "0 to MAX_DIIS_SPACE (20)",
+      "effect": "A larger subspace usually converges in fewer iterations and costs two vectors of the five stored amplitude blocks per retained vector. When the small linear system is singular the oldest vectors are dropped.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/ccsd.rs",
+        "literal": "diis_space: 8,"
+      }
+    },
+    {
+      "name": "MAX_DIIS_SPACE",
+      "summary": "Ceiling on diis_space, because each retained vector is storage of the size of the amplitudes twice over.",
+      "default": "20",
+      "units": "vectors",
+      "allowed_range": "fixed",
+      "effect": "A larger request is refused as invalid input before any work is done.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/ccsd.rs",
+        "literal": "pub const MAX_DIIS_SPACE: usize = 20;"
+      }
+    },
+    {
+      "name": "T1_DIAGNOSTIC_THRESHOLD",
+      "summary": "Value of the T1 diagnostic above which UccsdResult::suspect_reference reports the reference as doubtful for a single-reference method.",
+      "default": "0.02",
+      "units": "dimensionless",
+      "allowed_range": "fixed; a report, not a refusal",
+      "effect": "Does not change any number. A large T1 says the determinant is a poor reference, in which case the heuristic method error below is not to be trusted either.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/ccsd.rs",
+        "literal": "pub const T1_DIAGNOSTIC_THRESHOLD: f64 = 0.02;"
+      }
+    },
+    {
+      "name": "METHOD_ERROR_FRACTION",
+      "summary": "Fraction of the UCCSD correlation energy placed in the error budget as the method term, for more than two correlated electrons.",
+      "default": "0.1",
+      "units": "fraction of |E_corr|",
+      "allowed_range": "fixed heuristic",
+      "effect": "Sets the width of an uncalibrated interval only. It is zero for at most two correlated electrons, where UCCSD is exact in the basis.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/ccsd.rs",
+        "literal": "pub const METHOD_ERROR_FRACTION: f64 = 0.1;"
+      }
+    },
+    {
+      "name": "LARGEST_AMPLITUDES",
+      "summary": "How many of the largest amplitudes of each of the five blocks (alpha and beta singles; aa, bb and ab doubles) the result lists.",
+      "default": "5",
+      "units": "amplitudes per block",
+      "allowed_range": "fixed",
+      "effect": "Reporting only; ties are broken by index so the list is reproducible.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/ccsd.rs",
+        "literal": "pub const LARGEST_AMPLITUDES: usize = 5;"
+      }
+    },
+    {
+      "name": "MAX_ACTIVE_ORBITALS",
+      "summary": "Ceiling on correlated orbitals of one spin (active occupied plus virtual) for the unrestricted dense form; fixed, not an accuracy control. Lower than the closed-shell ceiling of 128 because three n^4 molecular-orbital arrays are alive while the blocks are sorted.",
+      "default": "96",
+      "units": "spatial orbitals per spin",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "Larger problems are refused by name before any allocation; nothing is truncated to fit. Above it the factorised form, cc::unrestricted::factorized, holds no n^4 array and has its own ceiling in bytes.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/unrestricted.rs",
+        "literal": "pub const MAX_ACTIVE_ORBITALS: usize = 96;"
+      }
+    },
+    {
+      "name": "ORTHONORMALITY_TOLERANCE",
+      "summary": "Largest deviation of C^T S C from the identity accepted for each spin's orbitals.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Orbitals of either spin further from orthonormal are refused as invalid input, naming the spin, instead of being correlated as if they were orthonormal.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc.rs",
+        "literal": "pub const ORTHONORMALITY_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "CANONICAL_TOLERANCE",
+      "summary": "Largest |f_ia| and largest off-diagonal |f_ij|, |f_ab| of either spin's Fock matrix for a reference to count as canonical UHF.",
+      "default": "1e-6",
+      "units": "Hartree",
+      "allowed_range": "fixed",
+      "effect": "Decides whether a UMP2 energy is reported by UCCSD and whether (T) accepts the reference. UCCSD itself does not use it: it keeps every Fock term of both spins.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc.rs",
+        "literal": "pub const CANONICAL_TOLERANCE: f64 = 1e-6;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units. Energies, Fock elements, tolerances and residual norms in Hartree; amplitudes and <S^2> dimensionless.",
+    "signs": "The correlation energy is added to the reference determinant's energy. Input integrals in chemists' notation (pq|rs), flat AO array indexed ((mu*n+nu)*n+lambda)*n+sigma; internally antisymmetrised physicists' <pq||rs> = <pq|rs> - <pq|sr>. Denominators are f_ii - f_aa and are negative for an aufbau reference. T2 = (1/4) sum t_ij^ab a+ b+ j i, so t_ij^ab is antisymmetric in both pairs over spin orbitals.",
+    "orbital_phase_and_ordering": "Per spin, occupied orbitals are the first columns of that spin's coefficient matrix, frozen ones lowest; reported orbitals are column indices of their spin's matrix. Per-spin pairs in the result are [alpha, beta]. The energy is invariant to orbital phases and to rotations among the correlated occupied or among the virtual orbitals of either spin separately (tested), and to exchanging which spin is called alpha (tested). The opposite-spin doubles block is stored as t[i_alpha, j_beta, a_alpha, b_beta]; the same-spin blocks are stored whole.",
+    "normalization": "Intermediate normalisation: the reference determinant has unit weight. Each spin's orbitals must be orthonormal in the supplied overlap to 1e-8, and the two sets must be matrices of one shape, spanning one space.",
+    "frozen_core": "Optional and off by default; one count applied to both spins. Frozen orbitals contribute to the densities the Fock matrices are built from, to the reference energy and to <S^2>, and are excluded from the integral transformation and from every amplitude."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method",
+      "numeric"
+    ],
+    "estimation": "Method: a symmetric interval of METHOD_ERROR_FRACTION (0.1) of the correlation energy with ConfidenceBasis::Heuristic, standing for the omitted connected triples and higher; uncalibrated, not a bound, zero when at most two electrons are correlated. It says nothing about spin contamination, which is reported separately and not budgeted. Numeric: the larger of the last energy change and the last residual norm, heuristic. Basis-set incompleteness belongs to the basis layer and is not emitted here. A result with nothing correlated carries no terms."
+  },
+  "validity": {
+    "domain": [
+      "Single-determinant references over real orthonormal orbitals with separate alpha and beta sets and any alpha and beta electron counts: UHF solutions (including symmetry-broken ones), closed shells passed with identical orbitals for both spins, and ROHF or other non-Hartree-Fock determinants, with the exact dense two-electron integrals of the same Hamiltonian, up to 96 correlated orbitals per spin."
+    ],
+    "limitations": [
+      "Not spin-adapted: the wavefunction is not an eigenfunction of S^2. The projected <S^2> is reported; no spin projection, spin-restricted or spin-adapted open-shell coupled cluster is implemented. ROHF orbitals are treated in the unrestricted spin-orbital formalism (ROHF-UCCSD).",
+      "Dense storage: three n^4 molecular-orbital arrays from the dense nbf^4 AO array, and every spin-conserving block of every integral class, including three v^4 blocks. This entry point reads the dense integrals only; the same equations from density-fitted or Cholesky factors are cc::unrestricted::factorized::ccsd. No local approximation exists for the unrestricted equations.",
+      "Every spin block is stored and multiplied, including blocks related by antisymmetry: about twice the storage and arithmetic of a minimal three-block implementation for the mixed-spin quantities other than the particle ladder. No point-group symmetry.",
+      "Energies only: no lambda equations, densities, properties, gradients or excited states; equation-of-motion CCSD is closed-shell only.",
+      "Single-reference: at intermediate bond stretching a heavily spin-contaminated UHF determinant can give a worse energy than the restricted one (measured for H4), and the T1 diagnostic and <S^2> are reported and nothing more is done.",
+      "Rust API only at the time of writing: not reachable from a JobSpec method string."
+    ],
+    "failure_modes": [
+      "INVALID_INPUT for alpha and beta coefficient matrices of different shape, arrays that disagree in shape, non-finite or asymmetric matrices, no electron, more occupied orbitals than orbitals, orbitals of either spin that are not orthonormal, a frozen-core count above either spin's occupation, and settings out of range. UNSUPPORTED above 96 correlated orbitals per spin. MEM_EXCEEDED when workspace_bytes does not fit the budget. NUMERIC for a reference whose lowest virtual Fock diagonal of a spin is not above its highest occupied one, for diverging amplitudes, and for amplitudes not converged within max_iterations, with the full history in the message. CANCELLED propagates without a partial result."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(o^2 v^4) per iteration for the particle ladder, evaluated three times (aa, bb and the full ab block), with O(o^3 v^3) ring terms evaluated for every pair of compatible spin blocks (ten dense contractions for the leading ring term where a minimal implementation needs about half); O(N^5) three times over for the integral transformation and O(N^4) for the two Fock builds. For equal alpha and beta counts roughly three times the closed-shell particle ladder and five to six times its other terms.",
+    "formal_memory": "O(3 v^4 + 6 o v^3 + 12 o^2 v^2) held throughout for equal alpha and beta counts: all six spin blocks of <oo||oo>, <oo||ov>, <oo||vv>, <ov||vo>, <ov||vv> and three of <vv||vv>, plus the larger of the three n^4 molecular-orbital arrays they are sorted from and the iteration workspace (sixteen six-block doubles-sized arrays, four <oo||ov>-sized, three <oo||oo>-sized, two copies of the largest <ov||vv> block, and 2(diis_space+1) vectors of the five stored amplitude blocks). workspace_bytes returns that figure rounded up to a mebibyte and it is reserved before any allocation; it is 17 MiB for triplet water in cc-pVDZ. The blocked kernel's own packing buffers, a fixed 0.55 MiB at most per thread whatever the problem, are not counted.",
+    "measured": [
+      "Incidental timings only, in an unoptimised test build on a laptop; no scaling exponent has been measured. Triplet water, cc-pVDZ, all-electron (o = 6/4, v = 18/20): 13 iterations in 2.0 s. Water cation doublet, cc-pVDZ (o = 5/4, v = 19/20): 14 iterations in 1.9 s. Triplet water, 6-31G (o = 6/4, v = 7/9): 13 iterations in 0.44 s.",
+      "Amidogen radical NH2, UHF doublet, cc-pVTZ, frozen core (o = 4/3, v = 53/54, 58 functions), release build of crates/qemicore-corr/examples/cc_timing.rs on an Apple-silicon laptop (14 cores) that other jobs were also using (load average 6 to 9), the least of five runs, 2026-11-15; the split into parts is from one instrumented run of each build. One thread: 14 iterations in 2.01 s, of which the three integral transformations and the block sort are 0.96 s and one evaluation of the amplitude equations 66 ms; four threads: 0.85 s. Before the contractions and the transformation moved onto the blocked product: 6.41 s on one thread (3.71 s preparation, 159 ms per evaluation) and 1.90 s on four. cc-pVDZ (v = 19/20): 75 ms against 165 ms on one thread."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/tests/ucc_closed_shell.rs: on closed shells passed with identical alpha and beta orbitals (water and N2 in STO-3G, LiH in 6-31G, all-electron and frozen core) the correlation energy, first-order energy, T1 diagnostic and spin-adapted amplitudes agree with cc::ccsd, including for orbitals rotated within the occupied or virtual space and between them (non-zero occupied-virtual Fock block); spin-dependent rotations within the spaces leave the energy unchanged.",
+      "crates/qemicore-corr/tests/ucc_exact.rs: UCCSD equals full CI for the triplets of H2 and HeH+ (6-31G, cc-pVDZ), from UHF and from non-Hartree-Fock determinants; for the singlets of H2 and HeH+ (STO-3G, 6-31G, cc-pVDZ) from spin-broken non-SCF determinants; along the H2 dissociation curve in 6-31G through the Coulson-Fischer point from the symmetry-broken UHF solution, with projected <S^2> zero throughout; three-electron Li and linear H3 lie above full CI by the missing triples, from UHF and from ROHF orbitals.",
+      "crates/qemicore-corr/tests/ucc_open_shell.rs: OH, NH2 and triplet CH2 in STO-3G and the triplet oxygen atom in 6-31G against full CI from UHF, and (OH, CH2) from ROHF orbitals; the CH2 singlet-triplet gap; linear H4 stretched, UHF-based against RHF-based against full CI.",
+      "crates/qemicore-corr/tests/ucc_published.rs: triplet water in 6-31G on a UHF reference against two values of PySCF's regression tests, the all-electron second-order energy and the UCCSD energy with two orbitals of each spin frozen.",
+      "crates/qemicore-corr/tests/ucc_contract.rs: the closed-shell entry point still refuses an open shell; malformed, mismatched, non-orthonormal and non-aufbau references and an over-large frozen core refused by name; the size ceiling; memory admitted at exactly workspace_bytes and refused one byte below; cancellation before and during iteration; the non-convergence error carrying the history; first-order energy equal to mp2::run_unrestricted; frozen-core bookkeeping; a reference with nothing to excite; diagnostics and budget; spin-flip symmetry; rotation invariance within each spin's occupied and virtual spaces; additivity for Li and a distant Be atom against the closed-shell code; bitwise identity on 1, 2 and 8 threads.",
+      "crates/qemicore-corr/src/cc/unrestricted/blocks.rs, system.rs, ccsd.rs (unit): the spin-blocked contraction against the dense contraction over all spin orbitals; permutations and antisymmetric completion; the two-orbital-set integral transformation against ao2mo::full and against the written-out sum; antisymmetry of the sorted blocks; the workspace formula.",
+      "tests/tests/def2_ecp_correlation.rs: open_shell_coupled_cluster_matches_pyscf - UCCSD on the def2 ECP-UHF reference of SrH (def2-SVP, ECP-CCSD(T) with method.frozen_core = 4, 2026-10-27) is within 3.5e-10 Eh of PySCF 2.13's UCCSD fed the same basis/ECP numbers (tests/fixtures/def2-ecp-corr).",
+      "tests/tests/lanl2dz_correlation.rs: coupled_cluster_matches_pyscf - on the paired LANL2DZ valence ECP-UHF reference (ECP-CCSD(T), 2026-10-27) the UCCSD correlation and (T) correction of the Fe3+ sextet (13 valence electrons, 22 functions) are within 6.2e-12 Eh of PySCF 2.13 fed the same numbers (tests/fixtures/ecp-mr).",
+      "crates/qemicore-corr/src/cc/former.rs (unit): UCCSD and (T) for the amidogen radical in 6-31G (frozen core) on the former kernels and on the blocked product - the same iteration count, energies within 1e-11 Eh (measured 1.4e-17 and 8e-19), amplitudes within 1e-10 (measured 3.5e-17). crates/qemicore-corr/src/cc/system.rs (unit): the blocked transformation, shared with the closed-shell module, against ao2mo::full to the bit.",
+      "crates/qemicore-corr/tests/ucc_factorized.rs and tests/ucc_rohf.rs: this module is the reference the factorised unrestricted route is held to (1e-9 Eh in the energy, 1e-8 in every amplitude, measured 3e-16 and 6e-15), and its energies for NH2 and OH in cc-pVDZ agree with PySCF 2.13's UCCSD to 6e-11 Eh (fixtures/UCC.md); from ROHF orbitals rotated to semicanonical ones the energy is unchanged to 1e-16 Eh."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set has been run. Validation is against the closed-shell implementation, against full CI computed natively for systems of two to nine electrons in small basis sets, and against two published single-molecule energies; no statistical accuracy claim is made."
+    },
+    "deviations": [
+      "Closed-shell CCSD (cc::ccsd) on water, N2 and LiH, canonical and rotated orbitals: correlation energies agree to 3e-12 Eh or better and amplitudes to 8e-11.",
+      "Full CI by casci for two electrons of either spin sector: agreement to 1e-12 Eh from every determinant tried, with projected <S^2> within 1e-9 of S(S+1).",
+      "Full CI for three to nine electrons, UCCSD minus FCI in Eh: Li/6-31G +3.5e-7, linear H3/6-31G +1.4e-4, OH/STO-3G +5.4e-7, NH2/STO-3G +9.1e-5, triplet CH2/STO-3G +1.9e-4, triplet O/6-31G +4.4e-4 (0.74 per cent of the correlation energy, the largest); from ROHF orbitals Li +3.6e-7, H3 +1.9e-4, OH +4.0e-7, CH2 +1.9e-4.",
+      "UMP2 by mp2::run_unrestricted for NH2/STO-3G: first-order energy agrees to 3e-17 Eh.",
+      "PySCF regression values for triplet water in 6-31G on a UHF reference (O (0,0,0), H (0,-0.757,0.587), H (0,0.757,0.587) angstrom), digits read in pyscf/cc/test/test_uccsd.py on 2026-10-14: second-order energy -0.096257842171487293 (test_mbpt2, asserted to eight places), this code +3.1e-9 Eh; UCCSD with the two lowest orbitals of each spin frozen -0.07414978284611283 (test_uccsd_frozen, second definition, eight places), this code -6.0e-9 Eh, which is one unit of the eighth place and 1e-9 outside what that assertion would pass. Loosening the native UHF convergence from 1e-10 to 1e-6 moves this code's frozen-core value by 2.9e-9 Eh with the UHF energy unchanged to twelve places, so the difference is inside the reference's convergence sensitivity; nothing was adjusted. The all-electron UCCSD value for the same molecule, -0.108058616245 Eh, has no published counterpart in that file."
+    ]
+  },
+  "reference_deviations": [
+    "The reference is passed as a Hamiltonian plus two orbital sets and both Fock matrices are rebuilt here; PySCF and psi4 take the SCF object's Fock matrices and orbital energies. A caller holding an SCF energy can compare it with reference_energy.",
+    "ROHF orbitals are accepted as they are and correlated in the unrestricted formalism with the occupied-virtual Fock terms kept; they are not semicanonicalised by this entry point, which CCSD does not need: the energy is invariant. For (T) the caller semicanonicalises them first (cc::unrestricted::semicanonical) and solves the amplitudes in those orbitals. PySCF 2.13 does not semicanonicalise either (pyscf/cc/uccsd.py, _common_init_); what CFOUR and psi4 do was not checked here. The UCCSD energy does not depend on that choice; the (T) correction does and is refused.",
+    "Convergence is tested on the energy change and on the norm of the true residual in Hartree, as in the closed-shell method here; PySCF tests the norm of the amplitude change.",
+    "The reported <S^2> of the correlated wavefunction is the projected value <Phi|S^2 e^T|Phi>, not the expectation or response value some programs print.",
+    "No frozen core by default, as PySCF and psi4; ORCA freezes the core by default.",
+    "Non-convergence is an error, never a result flagged as unconverged."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Convergence requires the energy change and the residual norm to be within tolerance together, and failing that the function returns the non-convergence error.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/ccsd.rs",
+          "function": "iterate",
+          "literal": "if energy_change.abs() <= settings.energy_tolerance\n            && residual_norm <= settings.residual_tolerance"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/ccsd.rs",
+          "function": "iterate",
+          "literal": "Err(not_converged(ctx, settings, &history))"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The particle ladder is evaluated from the canonical v^4 blocks and completed by antisymmetry; W_abef is not formed; the amplitudes are extrapolated by DIIS.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/ccsd.rs",
+          "function": "particle_ladder",
+          "literal": "tensor::contract(ctx, integrals, \"abef\", amplitudes, \"ijef\", \"ijab\")?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/ccsd.rs",
+          "function": "particle_ladder",
+          "literal": "completed("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/system.rs",
+          "function": "prepare",
+          "literal": "vvvv: mo.gather(ctx, &spaces, *b\"vvvv\", &[AAAA, ABAB, BBBB])?,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/ccsd.rs",
+          "function": "amplitude_equations",
+          "literal": "None => c(ovvv, \"maef\", &tau, \"ijef\", \"maij\")?,"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/ccsd.rs",
+          "literal": "w_vvvv"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/ccsd.rs",
+          "function": "iterate",
+          "literal": "diis.extrapolate(vector, step)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Spin cases are generated by pairing blocks whose summed labels carry equal spins, not written by hand.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/blocks.rs",
+          "function": "contract",
+          "literal": ".any(|&(in_a, in_b)| spin_at(key_a, in_a) != spin_at(key_b, in_b))"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/blocks.rs",
+          "function": "contract",
+          "literal": "tensor::contract(ctx, block_a, labels_a, block_b, labels_b, labels_out)?"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The Fock matrices are kept whole: only their diagonals are moved out of the occupied and virtual blocks, and the occupied-virtual block enters the intermediates.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/ccsd.rs",
+          "function": "amplitude_equations",
+          "literal": "let mut f_ae = less_diagonal(&sys.f_vv, &sys.ev);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/ccsd.rs",
+          "function": "amplitude_equations",
+          "literal": "let mut f_me = sys.f_ov.clone();"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/ccsd.rs",
+          "function": "amplitude_equations",
+          "literal": "f_mi.add(0.5, &c(&sys.f_ov, \"me\", t1, \"ie\", \"mi\")?)?;"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The stated workspace is reserved against the context's memory budget before the reference is prepared.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/ccsd.rs",
+          "function": "run",
+          "literal": "let _workspace = Reservation::new("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/ccsd.rs",
+          "function": "run",
+          "literal": "system::prepare(&ctx, reference, shape, true)?"
+        }
+      ]
+    },
+    {
+      "field": "conventions.frozen_core",
+      "statement": "One frozen count applies to both spins and may not exceed either occupation; the densities run over every occupied orbital.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/system.rs",
+          "function": "sizes",
+          "literal": "if frozen > occupied[ALPHA].min(occupied[BETA]) {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/system.rs",
+          "function": "mean_field",
+          "literal": "for k in 0..shape.occupied[spin] {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Orbital sets of different shape are refused, the ceiling is enforced from the sizes alone, and a non-aufbau reference names the spin.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/system.rs",
+          "function": "sizes",
+          "literal": "if beta.rows() != nbf || beta.cols() != nmo {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/system.rs",
+          "function": "shape",
+          "literal": "if shape.correlated() > MAX_ACTIVE_ORBITALS {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/system.rs",
+          "function": "split",
+          "literal": "the lowest virtual {spin} Fock diagonal {lowest_virtual:.6e} does not lie"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The method term is a fraction of the correlation energy and zero for at most two correlated electrons.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/ccsd.rs",
+          "function": "budget",
+          "literal": "METHOD_ERROR_FRACTION * last.correlation.abs()"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/ccsd.rs",
+          "function": "budget",
+          "literal": "let exact = electrons <= 2;"
+        }
+      ]
+    },
+    {
+      "field": "theory.equation_source",
+      "statement": "The T1 diagnostic divides the summed squared norms of both singles blocks by twice the number of correlated electrons, and the projected spin subtracts singles and alpha-beta doubles terms from the reference value.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/ccsd.rs",
+          "function": "finish",
+          "literal": "let t1_diagnostic = (norm_squared / (2.0 * electrons as f64)).sqrt();"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/ccsd.rs",
+          "function": "projected_spin",
+          "literal": "spin.reference - singles - doubles"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Non-convergence is reported as a NUMERIC error whose message is built from the whole history, not as SCF_NO_CONV.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/ccsd.rs",
+          "function": "not_converged",
+          "literal": "for step in history {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/ccsd.rs",
+          "function": "not_converged",
+          "literal": "operation: \"uccsd\".into(),"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/ccsd.rs",
+          "literal": "QError::ScfNoConvergence {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Every contraction's matrix product is the tensor crate's blocked kernel in the fused order, cut into row blocks only for cancellation.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-corr/src/cc/tensor.rs",
+          "literal": "pub(super) const ORDER: Order = Order::Fused;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/tensor.rs",
+          "function": "in_row_blocks",
+          "literal": "gemm::gemm_par(ORDER, Mode::Overwrite, Op::N, left, Op::N, right, target)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/tensor.rs",
+          "function": "contract",
+          "literal": "let product = product(ctx, m, k, n, &left.data, &right.data)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The integral transformation is the shared one, ao2mo::full_blocked, which ao2mo::full also runs: four quarter products of the same kernel in its serial order, bit for bit the scalar loops it replaced.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/system.rs",
+          "function": "transform",
+          "literal": "ao2mo::full_blocked(ctx, eri, nbf, n, bra, ket)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/ao2mo.rs",
+          "function": "full_blocked",
+          "literal": "Order::Serial,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/ao2mo.rs",
+          "function": "the_blocked_full_transform_is_the_scalar_one_to_the_bit",
+          "literal": "let want = scalar(&eri, nbf, n, &rows, &rows);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/ao2mo.rs",
+          "function": "the_blocked_two_set_transform_is_the_scalar_one_to_the_bit",
+          "literal": "let want = scalar(&eri, nbf, n, &bra, &ket);"
+        }
+      ]
+    }
+  ]
+}

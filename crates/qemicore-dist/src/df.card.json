@@ -1,0 +1,208 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Distributed density-fitted (RI-J/RI-K) Coulomb/exchange build and restricted and unrestricted SCF over worker processes",
+    "aliases": [
+      "distributed RI-JK",
+      "distributed density fitting",
+      "DistributedDf",
+      "multi-node RI SCF"
+    ],
+    "module_path": "qemicore_dist::df",
+    "entry_points": [
+      "run_rhf()",
+      "run_uhf()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "The density-fitted J/K build of qemicore_ints::rij, split over worker processes along the auxiliary index. Every contraction there ends in a running sum over the retained auxiliary functions P in ascending order whose P-th term reads only the P-th slab of the fitted tensor B: B^P gamma_P for Coulomb, the signed outer products of X^P = B^P L on the lower triangle for the symmetric exchange (L the density's factor from its eigendecomposition, or the scaled occupied orbitals), and T^P B^P^T with T^P = B^P D for the general exchange. qemicore_ints::rij::tasks hands out that term per auxiliary function as a direct-build Partial. The coordinator fits the tensor (df::fit), sends both bases to every worker as f64 bit patterns, and refuses a worker whose own fit differs by its fingerprint (FNV-1a over the tensor's bits). Per build it computes the symmetric exchange's factors itself and sends them with the densities; tiles of consecutive auxiliary functions are handed out, computed and folded in tile order exactly as the distributed direct build's tiles (same queue, slots, fold and loss handling). At one auxiliary function per tile the fold is the in-process running sum term for term, so J and K are bitwise rij::coulomb, rij::exchange_symmetric, rij::exchange_from_orbitals and rij::exchange_general. The provider implements every TwoElectron contraction, the occupied-orbital fast paths included, as Repulsion::Fitted does; run_rhf and run_uhf hand it to qemicore_scf::provider declared bare, responsive and not the native kernel.",
+    "equations": [
+      {
+        "latex": "J_{\\mu\\nu} = \\sum_P B^P_{\\mu\\nu}\\,\\gamma_P,\\qquad \\gamma_P = \\sum_{\\lambda\\sigma} B^P_{\\lambda\\sigma} D_{\\lambda\\sigma},\\qquad K_{\\mu\\nu} = \\sum_P \\sum_k s_k X^P_{\\mu k} X^P_{\\nu k},\\quad X^P = B^P L",
+        "cites": "vahtras1993"
+      },
+      {
+        "latex": "J = \\Big(\\big(0 + T_0\\big) + T_1\\Big) + \\dots,\\qquad T_t = \\Big(\\big(0 + A_{tL}\\big) + A_{tL+1}\\Big) + \\dots + A_{tL+L-1},\\qquad A_P = B^P\\gamma_P",
+        "cites": "vahtras1993"
+      },
+      {
+        "latex": "F = h + J(P) - \\tfrac{1}{2} K(P),\\qquad F^{\\alpha} = h + J(P^{\\alpha} + P^{\\beta}) - K(P^{\\alpha})",
+        "cites": "pople1954"
+      }
+    ],
+    "equation_source": "The fitted contractions are those of the rij card, cited as there. The second line is this module's fold: A_P the P-th auxiliary term, L the tile length, each fold left to right in index order; L = 1 reduces it to the in-process running sum (a term added as 0 + t instead of t differs only for t = -0.0, which leaves an accumulator started at +0.0 unchanged), and no other quantity of the distribution enters it. The Fock matrices are those of the RHF and UHF cards with J and K from this provider."
+  },
+  "citations": [
+    {
+      "key": "vahtras1993",
+      "reference": "O. Vahtras, J. Almlöf and M. W. Feyereisen, \"Integral approximations for LCAO-SCF calculations\", Chem. Phys. Lett. 213, 514 (1993).",
+      "covers": "The density-fitted Coulomb and exchange contractions that are split into auxiliary tiles here; not a source for the split or the fold."
+    },
+    {
+      "key": "weigend2008",
+      "reference": "F. Weigend, J. Comput. Chem. 29, 167-175 (2008), doi:10.1002/jcc.20702. Cited as recorded with the vendored def2-universal-JKFIT data in data/basis/def2-universal-jkfit.qbas and data/basis/manifest.toml.",
+      "covers": "The def2-universal-JKFIT auxiliary basis the tests fit over."
+    },
+    {
+      "key": "roothaan1951",
+      "reference": "C. C. J. Roothaan, \"New Developments in Molecular Orbital Theory\", Rev. Mod. Phys. 23, 69 (1951).",
+      "covers": "The closed-shell matrix SCF equations run on the distributed fitted contractions."
+    },
+    {
+      "key": "pople1954",
+      "reference": "J. A. Pople and R. K. Nesbet, \"Self-Consistent Orbitals for Radicals\", J. Chem. Phys. 22, 571 (1954).",
+      "covers": "The unrestricted matrix SCF equations run on the distributed paired fitted contractions."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "tile_tasks",
+      "summary": "Consecutive auxiliary functions per tile: the unit a worker returns and the coordinator folds.",
+      "default": "1",
+      "units": "auxiliary functions",
+      "allowed_range": "at least 1; zero is refused",
+      "effect": "At 1 the matrices are bitwise the in-process fitted build's and the network carries 2n^2 values per auxiliary function and density. Longer tiles carry proportionally fewer values and change the last bits relative to the in-process build, never between worker counts; the value is part of the provider identity.",
+      "code": {
+        "file": "crates/qemicore-dist/src/fock.rs",
+        "literal": "pub const EXACT: Self = Self { tile_tasks: 1 };"
+      }
+    },
+    {
+      "name": "metric threshold",
+      "summary": "The fit's eigenvalue floor on the Coulomb metric, applied identically by the coordinator and every worker.",
+      "default": "1e-10",
+      "units": "relative to the largest metric diagonal element",
+      "allowed_range": "as the in-process fit",
+      "effect": "As the in-process fit; the retained auxiliary count is the task count and part of the identity.",
+      "code": {
+        "file": "crates/qemicore-ints/src/df.rs",
+        "literal": "pub const METRIC_THRESHOLD: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "rank threshold",
+      "summary": "Eigenvalues of a density below this fraction of its largest are dropped from its exchange factor, on the coordinator, as in process.",
+      "default": "1e-12",
+      "units": "dimensionless",
+      "allowed_range": "as the in-process build",
+      "effect": "As the in-process build; the factor travels with the density, so every worker uses the coordinator's.",
+      "code": {
+        "file": "crates/qemicore-ints/src/rij.rs",
+        "literal": "pub const RANK_THRESHOLD: f64 = 1e-12;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units; J, K and G in Hartree for a dimensionless density; energies in Hartree.",
+    "signs": "J and K are the plain positive contractions of the fitted build; the driver applies the exchange sign and fraction. An indefinite symmetric density's exchange carries the sign of each eigenvalue, as in process.",
+    "orbital_phase_and_ordering": "Basis-function and auxiliary-function order of the two bases, which the coordinator checks is the prepared orbital basis; the SCF's phases and ordering are the native driver's.",
+    "normalization": "Densities are used as given; the restricted SCF density is spin-summed, an orbital hint carries its own scale.",
+    "frozen_core": "No frozen-core approximation; all electrons are occupied."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "The native convergence residue, as on the supplied-interaction path, with the fitting error named as omitted (the interaction is not the native kernel). Distribution adds no error of its own: at one auxiliary function per tile the contractions are bitwise the in-process fitted build's, and at longer tiles they differ only by the reassociation of the same additions, which is not budgeted."
+  },
+  "validity": {
+    "domain": [
+      "Orbital and auxiliary Gaussian bases the native fit accepts (both within the native kernel's angular-momentum ceiling), closed-shell SCF through run_rhf, unrestricted SCF through run_uhf, and any consumer of a TwoElectron provider over the same basis.",
+      "Workers reachable over TCP that run the same build of the integral code, started with the coordinator's session token."
+    ],
+    "limitations": [
+      "Only the fitted J/K contractions are distributed. The fit itself, the density factors (eigendecompositions), one-electron integrals, diagonalisation and DIIS run on the coordinator, and the fit is repeated on every worker.",
+      "Every worker holds the whole fitted tensor (naux n^2 values): the tiles divide the arithmetic, not the storage, so the method does not extend the largest fit one node can hold.",
+      "At one auxiliary function per tile every build moves 2n^2 values per auxiliary function and density, far more than the build's arithmetic; longer tiles trade bitwise equality with the in-process build for traffic.",
+      "The result is the provider's record, not the native driver's fit report; no ROHF entry point, no MPI, no encryption or authentication, no recovery from losing the coordinator."
+    ],
+    "failure_modes": [
+      "INVALID_INPUT naming the worker for a refused session token, a protocol-version mismatch, or a worker that fitted a different tensor; for a zero tile length; for a run whose basis is not the fitted one; for an invalid occupied-orbital hint. NUMERIC for a non-symmetric density where the symmetric exchange is asked for, as in process.",
+      "IO naming the worker when it cannot be reached at connection time. Workers lost after that are dropped and recorded in the ledger, not reported as errors; with none left the coordinator computes the rest by the same function.",
+      "CANCELLED from the coordinator's Ctx at every wait. MEM_EXCEEDED when buffered out-of-order tiles do not fit the budget. Then as the native supplied-interaction SCF."
+    ]
+  },
+  "scaling": {
+    "formal_time": "The fitted build's O(naux n^2) Coulomb and O(naux n^2 m) exchange work divided over the workers, plus O(T n^2) for the coordinator's fold of T tiles, O(n^3) for each density's factor on the coordinator, and the fit, once on the coordinator and once per worker.",
+    "formal_memory": "O(naux n^2) per worker and on the coordinator for the fitted tensor; O(n^2) per tile in flight and per out-of-order tile held by the coordinator.",
+    "measured": {
+      "not_yet": "No timing has been recorded. The tests run water in STO-3G over def2-universal-JKFIT on loopback, where the network dominates and nothing about speed-up can be read off."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dist/tests/fitted.rs: fitted_jk_is_the_in_process_build_bit_for_bit_at_zero_to_three_workers - water STO-3G over def2-universal-JKFIT: J and the symmetric K, K from an orbital hint, the paired build and the general exchange bitwise equal to rij::coulomb, rij::exchange_symmetric, rij::exchange_from_orbitals, Repulsion::Fitted's paired build and rij::exchange_general at 0, 1, 2 and 3 thread-hosted workers, and with a worker abandoning mid-build.",
+      "crates/qemicore-dist/tests/fitted.rs: a_longer_fitted_tile_is_independent_of_the_worker_count - a 7-function tile bitwise identical at 0, 2 and 3 workers.",
+      "crates/qemicore-dist/tests/fitted.rs: fitted_rhf_and_uhf_are_the_in_process_fitted_scf_bit_for_bit - RHF of water and UHF of its cation bitwise equal to the supplied-interaction driver over Repulsion::Fitted and to the native rhf::run and uhf::run with FockBuild::DensityFitted, at 2 and 3 workers.",
+      "crates/qemicore-dist/tests/fitted.rs: worker_processes_fit_the_same_tensor_and_return_the_in_process_bits - two qemicore-dist-worker processes fit the tensor themselves, pass the fingerprint check and return the in-process J and K.",
+      "crates/qemicore-ints/src/rij/tasks.rs: the per-function terms folded in order are rij::coulomb, rij::exchange_symmetric, rij::exchange_from_orbitals and rij::exchange_general bit for bit."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. The method is the fitted build; what is validated is that distribution leaves its numbers unchanged."
+    },
+    "deviations": {
+      "not_yet": "No automated deviation feed. Equality with the in-process build is exact and asserted bitwise."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "No comparison with an external engine. The comparison is with this repository's in-process fitted build and native density-fitted SCF, bit for bit."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "A worker and the coordinator compute an auxiliary tile by the same task API, the in-process build's terms.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/worker.rs",
+          "function": "fitted_partials",
+          "literal": "aux_partials(ctx, fitted, &densities, build.parts, exchange, tasks)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/df.rs",
+          "function": "build",
+          "literal": "aux_partials(ctx, &self.fitted, densities, parts, exchange, tasks)"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A worker whose fitted tensor differs by one bit is refused by its fingerprint.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/df.rs",
+          "function": "new",
+          "literal": "fingerprint: fingerprint(&fitted),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/coordinator.rs",
+          "function": "prepare",
+          "literal": "fingerprint != handle.fingerprint"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The exchange factor of a density is the in-process eigen-path's, computed once on the coordinator.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/df.rs",
+          "function": "factor",
+          "literal": "Factor::of_density(ctx, density, &self.fitted)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/rij/tasks.rs",
+          "function": "of_density",
+          "literal": "symmetric_factor(ctx, density)?"
+        }
+      ]
+    }
+  ]
+}

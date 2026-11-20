@@ -1,0 +1,237 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Plane-wave Kohn-Sham Hamiltonian applied by FFT",
+    "aliases": [
+      "FFT-applied H(k)",
+      "Kleinman-Bylander nonlocal operator",
+      "PlaneWaveHamiltonian"
+    ],
+    "module_path": "qemicore_pw::hamiltonian",
+    "entry_points": [
+      "run()",
+      "run_with()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "H(k) = T + V_local + V_nonlocal acts on coefficient vectors over the plane waves with |k+G|^2/2 below the cutoff. The kinetic term is diagonal. The local term places the coefficients on the dense grid, takes the normalised inverse transform to real space, multiplies by the caller's real local potential (ionic local pseudopotential + Hartree + exchange-correlation), takes the unnormalised forward transform and keeps the sphere components. The nonlocal term is the separable sum over atoms, radial channels and real spherical harmonics, with the projector columns expanded once per k point from directly integrated radial Bessel transforms. `dense` builds the same operator as an explicit matrix from the Fourier coefficients of the potential looked up at G - G', with no real-space product, as an independent reference. `run_with` adds the Hubbard term of DFT+U, a second separable sum over the pseudo-atomic orbital columns of the chosen shells with the caller's real symmetric matrix U(1/2 - n) per shell; the columns have the plane-wave form of a projector with the orbital's radial transform. `run` is `run_with` without that term. `apply` adds the term of a functional of the kinetic-energy density, -(1/2) div(v_tau grad psi) with v_tau = de/dtau a real field on the grid: for each Cartesian component the coefficients are multiplied by (k+G), transformed to real space, multiplied by v_tau, transformed back and contracted with (k+G) again, three more transform pairs per band; the two factors of i cancel against the sign of the divergence. `dense_with` builds the same term from the Fourier coefficients of v_tau, (1/2) v_tau(G - G') (k+G).(k+G'). `run_with` is `apply` without the field.",
+    "equations": [
+      {
+        "latex": "(H\\psi)_G=\\tfrac12|k+G|^2c_G+\\frac1N\\sum_jV(r_j)u(r_j)e^{-iG\\cdot r_j}+\\sum_{pq}\\langle k+G|p\\rangle D_{pq}\\langle q|\\psi\\rangle,\\quad u(r_j)=\\sum_Gc_Ge^{iG\\cdot r_j}",
+        "cites": "payne1992"
+      },
+      {
+        "latex": "\\langle k+G|\\beta_iY_{lm}\\rangle=\\frac{4\\pi}{\\sqrt\\Omega}(-i)^lY_{lm}(\\widehat{k+G})e^{-i(k+G)\\cdot\\tau}\\int_0^\\infty r^2\\beta_i(r)j_l(|k+G|r)\\,dr",
+        "cites": "kleinman1982"
+      },
+      {
+        "latex": "(H_\\tau c)_G=\\tfrac12\\sum_\\alpha(k+G)_\\alpha\\,\\mathcal F\\bigl[v_\\tau\\,\\mathcal F^{-1}[(k+G')_\\alpha c_{G'}]\\bigr]_G=\\tfrac12\\sum_{G'}v_\\tau(G-G')\\,(k+G)\\cdot(k+G')\\,c_{G'}",
+        "cites": "sun2011"
+      }
+    ],
+    "equation_source": "The FFT application of a local potential and the reciprocal-space kinetic term follow Payne et al. (1992), section III. The separable projector form is Kleinman and Bylander (1982), generalised to several projectors per angular momentum with a symmetric coupling matrix D as in Hamann (2013). The plane-wave matrix element of a projector is the Rayleigh expansion of a plane wave, written here with real solid harmonics R_lm(q) = q^l Y_lm(q) and the radial factor divided by q^l. The kinetic-potential term is the plane-wave form of Eqs. (5)-(8) of Sun et al. (2011); its matrix elements were derived here and are what the dense reference builds."
+  },
+  "citations": [
+    {
+      "key": "payne1992",
+      "reference": "M. C. Payne, M. P. Teter, D. C. Allan, T. A. Arias and J. D. Joannopoulos, \"Iterative minimization techniques for ab initio total-energy calculations: molecular dynamics and conjugate gradients\", Rev. Mod. Phys. 64, 1045 (1992).",
+      "covers": "Plane-wave total-energy formalism, FFT application of the local potential and the kinetic preconditioner."
+    },
+    {
+      "key": "kleinman1982",
+      "reference": "L. Kleinman and D. M. Bylander, \"Efficacious Form for Model Pseudopotentials\", Phys. Rev. Lett. 48, 1425 (1982).",
+      "covers": "The separable nonlocal pseudopotential as a sum of projectors."
+    },
+    {
+      "key": "hamann2013",
+      "reference": "D. R. Hamann, \"Optimized norm-conserving Vanderbilt pseudopotentials\", Phys. Rev. B 88, 085117 (2013).",
+      "covers": "The multi-projector norm-conserving form (two projectors per angular momentum with a coupling matrix) of the bundled data."
+    },
+    {
+      "key": "vansetten2018",
+      "reference": "M. J. van Setten, M. Giantomassi, E. Bousquet, M. J. Verstraete, D. R. Hamann, X. Gonze and G.-M. Rignanese, \"The PseudoDojo: Training and grading a 85 element optimized norm-conserving pseudopotential table\", Comput. Phys. Commun. 226, 39 (2018).",
+      "covers": "The bundled pseudopotential table and its kinetic-cutoff hints."
+    },
+    {
+      "key": "sun2011",
+      "reference": "J. Sun, M. Marsman, G. I. Csonka, A. Ruzsinszky, P. Hao, Y.-S. Kim, G. Kresse and J. P. Perdew, \"Self-consistent meta-generalized gradient approximation within the projector-augmented-wave method\", Phys. Rev. B 84, 035117 (2011).",
+      "covers": "The non-multiplicative term of a self-consistent meta-GGA, -(1/2) div(mu grad psi) with mu = de/dtau."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "dense_ceiling",
+      "summary": "Largest plane-wave count for which the explicit reference matrix is built.",
+      "default": "400",
+      "units": "plane waves",
+      "allowed_range": "Fixed.",
+      "effect": "Above it `dense` returns UNSUPPORTED; the FFT application has no such ceiling.",
+      "code": {
+        "file": "crates/qemicore-pw/src/hamiltonian.rs",
+        "literal": "pub const DENSE_CEILING: usize = 400;"
+      }
+    },
+    {
+      "name": "max_plane_waves",
+      "summary": "Largest number of plane waves accepted at one k point.",
+      "default": "1 << 20",
+      "units": "plane waves",
+      "allowed_range": "Fixed.",
+      "effect": "A sphere larger than this is refused when the basis is enumerated, before any projector is expanded.",
+      "code": {
+        "file": "crates/qemicore-pw/src/basis.rs",
+        "literal": "pub const MAX_PLANE_WAVES: usize = 1 << 20;"
+      }
+    },
+    {
+      "name": "max_projector_l",
+      "summary": "Highest projector angular momentum the real harmonics cover.",
+      "default": "2",
+      "units": "angular momentum quantum number",
+      "allowed_range": "Fixed: s, p and d.",
+      "effect": "A pseudopotential with an f projector is refused when it is read, not truncated.",
+      "code": {
+        "file": "crates/qemicore-pw/src/species.rs",
+        "literal": "pub const MAX_L: usize = 2;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: energies in Hartree, lengths in Bohr, wavevectors in inverse Bohr, densities in electrons per cubic Bohr. k points are reciprocal fractional coordinates of the supplied cell.",
+    "signs": "The local potential enters with the sign of a potential energy for electrons. Structure phases are exp(-i (k+G).tau). The projector carries (-i)^l. D is the file's PP_DIJ divided by two (Rydberg to Hartree) by the data layer.",
+    "orbital_phase_and_ordering": "Plane waves are ordered lexicographically by their integer reciprocal vectors after k is folded into [-1/2, 1/2). Projector columns are ordered by site, radial channel, then the real-harmonic index m = 0..2l in the fixed order of `solid_harmonics`. Output bands are in input order.",
+    "normalization": "Plane waves are exp(i (k+G).r)/sqrt(Omega); coefficient vectors are normalised by the caller. The inverse transform is normalised and the forward one is not, so the pair carries no factor. Projectors keep the file's gauge: only beta D beta is invariant.",
+    "frozen_core": "Not applicable in the molecular sense: core electrons are not frozen orbitals but are replaced by the norm-conserving pseudopotential, and only the valence electrons its header declares are treated. Where a file carries a nonlinear core correction, its model core density enters the exchange-correlation functional only."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Applying H is exact for the discrete operator: the grid holds every difference of two sphere vectors, so the local term has no aliasing into the sphere. The basis-set error it inherits belongs to the cutoff term measured by `qemicore_pw::ladder`.",
+    "estimation": "No estimate is made here. Radial transforms use composite Simpson quadrature on the file's mesh (step 0.01 Bohr for the bundled set) and are checked against closed-form Gaussian transforms to 1e-11 relative."
+  },
+  "validity": {
+    "domain": [
+      "Any fully periodic cell and any k point; any real local potential on the dense grid; zero, one or many atoms with norm-conserving pseudopotentials of projector angular momentum up to two; optionally Hubbard shells with one matrix each, and optionally a real kinetic-potential field v_tau.",
+      "Purely local model operators (no atoms) for tests and model studies."
+    ],
+    "limitations": [
+      "One dense grid sized from four times the wavefunction cutoff serves wavefunctions and density; no smaller wavefunction box is used, which costs about eight times the minimal transform work.",
+      "Projector form factors are integrated directly at every plane wave with no interpolation table: exact to the quadrature, but slow to set up for large bases.",
+      "No ultrasoft or PAW augmentation, no spinors: the two-component operator with a 2x2 local potential is `qemicore_pw::noncollinear::spinor`, which reuses this block's sphere, kinetic diagonal and projectors. Exact exchange is not part of this operator: the self-consistent cycle adds it for a hybrid (qemicore_pw::exchange).",
+      "The kinetic-potential term costs three more transform pairs per band: an application with it is about four times one without."
+    ],
+    "failure_modes": [
+      "A potential, kinetic-potential field or band of the wrong length, or with a nonfinite value, and Hubbard matrices that do not match the block's shells return INVALID_INPUT.",
+      "More than 400 plane waves in `dense` returns UNSUPPORTED naming the ceiling.",
+      "Transform memory beyond the context budget returns MEM_EXCEEDED; cancellation returns CANCELLED."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per band: two FFTs of the dense grid, O(N log N), plus O(N_projectors N_pw) for the nonlocal term. Setup per k point: O(N_pw N_channels N_radial) Bessel evaluations.",
+    "formal_memory": "One complex grid array per band in flight plus N_projectors x N_pw complex projector storage per k point.",
+    "measured": [
+      "Unoptimised debug build on an Apple-silicon laptop, 2026-10-13: one native transform takes 5 ms at 12^3 points, 17 ms at 20^3, 41 ms at 24^3 and 92 ms at 30^3, which dominates every figure below.",
+      "The 31 projector columns of a Si + O pair on 80 plane waves are expanded in well under a second in the same build."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-pw/tests/hamiltonian.rs: zero potential gives |k+G|^2/2 exactly on a skew cell at three k points; a three-term cosine potential reproduces its closed-form matrix elements to 1e-13 and the FFT application equals the explicit matrix column by column; with Si and O projectors (s, p, d on two species) the explicit matrix is exactly Hermitian and the FFT route reproduces matrix-vector products to 1e-11.",
+      "crates/qemicore-pw/tests/pseudopotential.rs: Gaussian projectors of l = 0, 1, 2 reproduce their closed-form Bessel transforms and derivatives; real silicon projectors agree with an independent trapezoid sum written with explicit sines and cosines.",
+      "crates/qemicore-pw/tests/hamiltonian.rs: refusal of malformed potentials, the dense ceiling, memory admission under a 1 MiB budget and cancellation.",
+      "crates/qemicore-pw/tests/hubbard.rs: with a Hubbard term every eigenvalue of a nitrogen atom equals the expectation value of `run` (no Hubbard term) plus the term computed in the test from the orbital projections and the potential matrix; with every U zero the result is bitwise that of `run`.",
+      "crates/qemicore-pw/tests/metagga.rs: for a cosine v_tau on a skew cell the explicit matrix equals the closed form (1/2) A e^{i phi} (k+G).(k+G') to 1e-12, the FFT application equals the explicit matrix to 1e-10 (observed 1e-16), the operator is Hermitian to 1e-12 for unrelated vectors, Davidson reproduces the dense spectrum to 1e-9, a constant field c gives (1 + c)|k+G|^2/2 exactly, no field gives `run` bit for bit, and malformed fields are refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No external plane-wave code is run. References are closed forms and the explicit matrix built by a different route."
+    },
+    "deviations": {
+      "not_yet": "No matrix element has been compared with another code's."
+    }
+  },
+  "reference_deviations": [
+    "Quantum ESPRESSO and ABINIT interpolate projector form factors from a table in |q|; this implementation integrates each one directly.",
+    "Those codes use a wavefunction FFT box smaller than the density box; here both use the density box."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The local potential is applied by a normalised inverse transform, a pointwise product and an unnormalised forward transform.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/hamiltonian.rs",
+          "function": "apply_one",
+          "literal": "grid.transform(ctx, &field, Direction::Inverse)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/hamiltonian.rs",
+          "function": "apply_one",
+          "literal": "grid.transform(ctx, &real, Direction::Forward)?"
+        }
+      ]
+    },
+    {
+      "field": "conventions.orbital_phase_and_ordering",
+      "statement": "Bands are applied independently in parallel and collected in input order.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/hamiltonian.rs",
+          "function": "apply",
+          "literal": ".map(|band| apply_one(ctx, grid, block, local, kinetic, hubbard, band))"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "The explicit matrix refuses a basis above its ceiling.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/hamiltonian.rs",
+          "function": "dense_with",
+          "literal": "if n > DENSE_CEILING {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "`run` is `run_with` without a Hubbard term.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/hamiltonian.rs",
+          "function": "run",
+          "literal": "run_with(ctx, grid, block, local, None, bands)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The kinetic-potential term returns to the sphere contracted with half of k+G.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/hamiltonian.rs",
+          "function": "apply_one",
+          "literal": "*o += Complex::from_pair(back[index]).scale(0.5 * q[axis]);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "`run_with` is `apply` without a kinetic-potential field.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/hamiltonian.rs",
+          "function": "run_with",
+          "literal": "apply(ctx, grid, block, local, None, hubbard, bands)"
+        }
+      ]
+    }
+  ]
+}

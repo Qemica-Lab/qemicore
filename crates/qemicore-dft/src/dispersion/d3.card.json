@@ -1,0 +1,433 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "DFT-D3 dispersion correction with Becke-Johnson damping",
+    "aliases": [
+      "D3(BJ)",
+      "DFT-D3(BJ)",
+      "D3 rational damping",
+      "Grimme D3",
+      "D3BJ-ATM"
+    ],
+    "module_path": "qemicore_dft::dispersion::d3",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "An additive, density-independent correction to a DFT energy, a function of the nuclear positions alone. Each atom gets a fractional coordination number from a sum of Fermi-like counting functions over its neighbours (steepness 16, D3 covalent radii = 4/3 of the Pyykko-Atsumi radii). Its C6 with every other atom is a Gaussian-weighted (width 4) interpolation over a table of reference C6 coefficients computed for reference systems of each element at fixed coordination numbers; C8 follows from C6 through the tabulated <r4>/<r2> expectation values. The two-body energy is the pair sum of C6/r^6 and C8/r^8 under the rational (Becke-Johnson) damping, whose radius R0 = a1 sqrt(C8/C6) + a2 keeps the energy finite at short range. An optional Axilrod-Teller-Muto three-body term uses the geometric mean of the pair C6, zero-damping with exponent alp + 2 = 16 on the geometric mean of 4/3 of the tabulated pair van der Waals radii; it is off unless the caller asks for it, because the curated functionals' D3(BJ) rows were fitted as two-body corrections. The analytic nuclear gradient differentiates every distance explicitly and the C6 through the coordination numbers (the chain rule through dC6/dCN and dCN/dR). Every constant and rule (the cutoffs of 40, 60 and 40 Bohr, the treatment of a reference weight that is not finite) follows the simple-dftd3 v1.6.0 sources; the tables are vendored from that release and dftd4 v4.3.0. Serial loops, so the result is the same bits on any thread count.",
+    "equations": [
+      {
+        "latex": "E^{(2)} = -\\sum_{A<B} C_6^{AB}\\left[\\frac{s_6}{r_{AB}^6 + R_0^6} + \\frac{s_8\\, Q_{AB}}{r_{AB}^8 + R_0^8}\\right],\\quad Q_{AB} = 3\\, q_A q_B,\\quad R_0 = a_1\\sqrt{Q_{AB}} + a_2",
+        "cites": "grimme2011"
+      },
+      {
+        "latex": "q_A = \\sqrt{\\tfrac12 \\langle r^4\\rangle/\\langle r^2\\rangle_A \\sqrt{Z_A}},\\qquad \\mathrm{CN}_A = \\sum_{B\\neq A} \\frac{1}{1+\\exp[-k_1((R^A_{cov}+R^B_{cov})/r_{AB}-1)]},\\ k_1 = 16",
+        "cites": "grimme2010"
+      },
+      {
+        "latex": "C_6^{AB} = \\sum_{a,b} L_{Aa} L_{Bb}\\, C_6^{ref}(A_a,B_b),\\qquad L_{Aa} = \\frac{e^{-k_3(\\mathrm{CN}_A-\\mathrm{CN}_{Aa})^2}}{\\sum_c e^{-k_3(\\mathrm{CN}_A-\\mathrm{CN}_{Ac})^2}},\\ k_3 = 4",
+        "cites": "grimme2010"
+      },
+      {
+        "latex": "E^{(3)} = \\sum_{A<B<C} s_9 \\sqrt{C_6^{AB}C_6^{AC}C_6^{BC}}\\,\\frac{3\\cos\\alpha\\cos\\beta\\cos\\gamma+1}{(r_{AB}r_{AC}r_{BC})^3}\\,\\frac{1}{1+6(\\bar R_0/\\bar r)^{\\alpha+2}}",
+        "cites": "axilrod1943"
+      }
+    ],
+    "equation_source": "The two-body expression with rational damping and the definition of R0 from C8/C6 are Grimme, Ehrlich and Goerigk (2011). The coordination number, the Gaussian C6 interpolation and the C8 recursion through <r4>/<r2> are Grimme, Antony, Ehrlich and Krieg (2010). The three-body triple-dipole form is Axilrod and Teller (1943); its D3 damping (geometric-mean radii, 4/3 scale, exponent alp + 2) was read from simple-dftd3 src/dftd3/damping/atm.f90 and rational.f90 rather than from a paper. The constants k1 = 16 and k3 = 4, the cutoffs and the non-finite-weight rule were read from simple-dftd3 v1.6.0 (ncoord.f90, model.f90, cutoff.f90) on 2026-10-15; the equations above were written from that source, not from the papers, which were not opened."
+  },
+  "citations": [
+    {
+      "key": "grimme2010",
+      "reference": "S. Grimme, J. Antony, S. Ehrlich and H. Krieg, \"A consistent and accurate ab initio parametrization of density functional dispersion correction (DFT-D) for the 94 elements H-Pu\", J. Chem. Phys. 132, 154104 (2010).",
+      "covers": "The D3 model: coordination numbers, reference C6 interpolation, C8 from <r4>/<r2>, and the element range H-Pu this module accepts."
+    },
+    {
+      "key": "grimme2011",
+      "reference": "S. Grimme, S. Ehrlich and L. Goerigk, \"Effect of the damping function in dispersion corrected density functional theory\", J. Comput. Chem. 32, 1456 (2011).",
+      "covers": "Rational (Becke-Johnson) damping for D3 and the PBE, PBE0, B3LYP, BLYP and Hartree-Fock rows (DOI 10.1002/jcc.21759 in the vendored parameters.toml, lines 51, 85, 63, 23 and 77)."
+    },
+    {
+      "key": "axilrod1943",
+      "reference": "B. M. Axilrod and E. Teller, \"Interaction of the van der Waals type between three atoms\", J. Chem. Phys. 11, 299 (1943).",
+      "covers": "The triple-dipole three-body form. The damping applied to it here is simple-dftd3's, not this paper's."
+    },
+    {
+      "key": "sdftd3",
+      "reference": "simple-dftd3 v1.6.0, https://github.com/dftd3/simple-dftd3, commit 6004cfd62ad2a248ad32167392bd08c674da6161 (LGPL-3.0-or-later); dftd4 v4.3.0, https://github.com/dftd4/dftd4, commit d5f891808c2145becdcce742f67ecc7e711067d7.",
+      "covers": "The vendored tables (data/dispersion/), the method constants and rules, and the reference energies and gradient the tests reproduce. The SCAN row carries the DOI 10.1103/physrevb.94.115144 in that file. The extended rows (data/dispersion/d3bj-parameters-extended.txt) are the d3.bj rows of the same parameters.toml with the DOIs it attaches: 10.1002/jcc.21759 and 10.1039/c0cp02984j for the GGA, meta-GGA, hybrid and B2PLYP rows, 10.1063/5.0041008 and 10.1063/5.0086040 for r2SCAN and its hybrids, 10.1021/acs.jctc.8b00842 for wB97M-D3(BJ) and B97M-D3(BJ), 10.1002/jcc.23391 for the 2013 DSD rows and 10.1021/acs.jpca.9b03157 for the revDSD/revDOD rows; the wB97X-D3(BJ) row (line 293) carries no DOI there. Those papers were not opened, except the last."
+    },
+    {
+      "key": "santra2019",
+      "reference": "G. Santra, N. Sylvetsky and J. M. L. Martin, \"Minimally empirical double-hybrid functionals trained against the GMTKN55 database: revDSD-PBEP86-D4, revDOD-PBE-D4, and DOD-SCAN-D4\", J. Phys. Chem. A 123, 5129 (2019).",
+      "covers": "The revDSD-BLYP, revDSD-PBEP86, revDOD-BLYP and revDOD-PBEP86 D3(BJ) rows (its Table 3: a1 = 0 and s8 = 0 fixed, s6 and a2 as vendored), which were compared with the vendored decimals, and its restatement of the 2013 DSD-BLYP and DSD-PBEP86 rows of Kozuch and Martin."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "s9",
+      "summary": "Three-body scale. Parameters::for_functional sets it to zero; Parameters::with_three_body sets the upstream default from the vendored file (1.0).",
+      "default": "0.0",
+      "units": "dimensionless",
+      "allowed_range": "any finite value; 0 switches the O(N^3) term off",
+      "effect": "With s9 = 1 the three-body term is repulsive for most geometries and reduces the binding: +1.0e-4 Eh on the 16-atom MB16-43 test molecule against a two-body -2.96e-2 Eh. simple-dftd3's Python layer switches it on by default and its Fortran parameter type does not; a comparison against upstream must state which.",
+      "code": {
+        "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+        "literal": "s9: 0.0,"
+      }
+    },
+    {
+      "name": "cutoffs.coordination",
+      "summary": "Pairs farther apart than this do not count towards a coordination number.",
+      "default": "40.0",
+      "units": "Bohr",
+      "allowed_range": "positive and finite",
+      "effect": "None for molecules smaller than it. Larger systems lose counting-function tails of order exp(-16) beyond it.",
+      "code": {
+        "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+        "literal": "coordination: 40.0"
+      }
+    },
+    {
+      "name": "cutoffs.two_body",
+      "summary": "Pairs farther apart than this are dropped from the two-body sum.",
+      "default": "60.0",
+      "units": "Bohr",
+      "allowed_range": "positive and finite",
+      "effect": "None below 60 Bohr; beyond it the energy jumps by the dropped C6/r^6 terms (1e-10 to 1e-9 Eh per first-row pair) and the gradient does not see the jump.",
+      "code": {
+        "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+        "literal": "two_body: 60.0"
+      }
+    },
+    {
+      "name": "cutoffs.three_body",
+      "summary": "A triple contributes only if all three of its distances are within this.",
+      "default": "40.0",
+      "units": "Bohr",
+      "allowed_range": "positive and finite",
+      "effect": "Only with s9 nonzero; as for the two-body cutoff.",
+      "code": {
+        "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+        "literal": "three_body: 40.0"
+      }
+    },
+    {
+      "name": "MAX_ATOMS",
+      "summary": "Atom ceiling of one call, enforced before any allocation.",
+      "default": "1000",
+      "units": "atoms",
+      "allowed_range": "1 to 1000",
+      "effect": "Bounds the O(N^2) C6 storage (16 MB with the gradient at 1000 atoms) and the serial O(N^3) three-body loop.",
+      "code": {
+        "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+        "literal": "pub const MAX_ATOMS: usize = 1000;"
+      }
+    },
+    {
+      "name": "MAX_ELEMENT",
+      "summary": "Heaviest element accepted (plutonium).",
+      "default": "94",
+      "units": "atomic number",
+      "allowed_range": "1 to 94",
+      "effect": "Elements 95-103 are in the converted table but refused: curium carries an unused seventh reference and mendelevium has zero reference C6 values inside its declared references.",
+      "code": {
+        "file": "crates/qemicore-dft/src/dispersion/data.rs",
+        "literal": "pub const MAX_ELEMENT: u32 = 94;"
+      }
+    },
+    {
+      "name": "k1",
+      "summary": "Steepness of the coordination-number counting function.",
+      "default": "16.0",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the model",
+      "effect": "Part of the model's definition; not a user control.",
+      "code": {
+        "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+        "literal": "const KCN: f64 = 16.0;"
+      }
+    },
+    {
+      "name": "k3",
+      "summary": "Width of the Gaussian reference weights.",
+      "default": "4.0",
+      "units": "1/CN^2",
+      "allowed_range": "fixed by the model",
+      "effect": "Part of the model's definition; not a user control.",
+      "code": {
+        "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+        "literal": "const WEIGHT: f64 = 4.0;"
+      }
+    },
+    {
+      "name": "DampingOverride",
+      "summary": "Explicit s6, s8, a1, a2 and s9 in place of a vendored row or on top of one (Parameters::resolve). With s6, s8, a1 and a2 all given no row is needed and the functional name is ignored; with fewer, the given values replace those of the functional's row, which must exist. s9 left out of a complete override is zero, as for the vendored rows. alp is not overridable.",
+      "default": "0.0",
+      "units": "dimensionless (a2 in Bohr)",
+      "allowed_range": "any finite values; an incomplete override without a functional row is refused",
+      "effect": "An empty override is the row lookup exactly, and an override carrying a row's own values reproduces its energy, gradient and Hessian bit for bit. Otherwise the energy, the analytic gradient and the finite-difference Hessian are those of the overridden parameters: all three take the same Parameters value.",
+      "code": {
+        "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+        "literal": "damping.resolve(\"d3\", functional, Self::for_functional, 0.0, alp)"
+      }
+    },
+    {
+      "name": "EXTENDED",
+      "summary": "The functional names resolved through the extended table, beyond the six curated rows: BP86, revPBE, revPBE0, revPBE38, TPSS, TPSSh, TPSS0, r2SCAN, r2SCANh, r2SCAN0, r2SCAN50, the D3(BJ) refits of the VV10 functionals under their own names (wB97X-D3BJ, wB97M-D3BJ, B97M-D3BJ), and the double hybrids B2PLYP, DSD-BLYP and DSD-PBEP86 (2013), revDSD-BLYP, revDSD-PBEP86, revDOD-BLYP and revDOD-PBEP86 (the 2019 D3(BJ) refits). A name may carry -D3BJ or -D3(BJ).",
+      "default": "21",
+      "units": "rows",
+      "allowed_range": "fixed by the vendored file",
+      "effect": "A double-hybrid row carries its own s6 below one, because part of the long-range correlation is in the functional's perturbative term; every other row takes the default s6 = 1. All rows are two-body (s9 = 0) unless the three-body term is asked for. A double-hybrid row belongs to one definition of the functional (functional::double_hybrid): the 2019 D3(BJ) and D4 refits differ in their mixing coefficients, so the D4 name does not resolve here.",
+      "code": {
+        "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+        "literal": "pub const EXTENDED: [(&str, &str); 21] = ["
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: positions in Bohr, energy in Hartree, gradient in Hartree/Bohr, C6 in Hartree Bohr^6, a2 in Bohr. Tabulated radii are in Angstrom and converted with Qemicore's CODATA 2018 factor (qemicore_common::units::BOHR_PER_ANGSTROM); mctc-lib v0.6.1, which simple-dftd3 uses, derives its factor from the same CODATA 2018 constants (src/mctc/io/convert.f90 lines 26-35) and agrees to 3e-12.",
+    "signs": "The two-body energy is negative; the three-body energy is usually positive. The gradient is dE/dR, not the force.",
+    "orbital_phase_and_ordering": "Not applicable: no orbitals. Atoms are taken in input order and the gradient is returned in that order.",
+    "normalization": "The reference weights of each atom sum to one. When every Gaussian weight underflows (a coordination number far above all references) the weight goes to the reference(s) of largest CN and the weight derivative is zero, as simple-dftd3 does.",
+    "frozen_core": "Not applicable: there are no orbitals or electrons in the model."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The correction emits no ErrorTerm. D3's method error against reference interaction energies is characterised in the literature and not quantified here; the numerical error of this implementation against the reference implementation is measured in the tests (below 4e-7 relative).",
+    "estimation": "Not estimated: no D3 method-error model exists in the error budget."
+  },
+  "scaling": {
+    "formal_time": "O(N^2) for coordination numbers, C6 and the two-body term; O(N^3) for the three-body term; serial.",
+    "formal_memory": "O(N^2): the C6 matrix and, with the gradient, dC6/dCN.",
+    "measured": {
+      "not_yet": "Not timed. The whole test suite, up to 33 atoms with the three-body term, runs in about 0.05 s in the debug profile."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dft/tests/dispersion_d3.rs: pbe0_reproduces_the_upstream_interface_test_with_and_without_three_body (simple-dftd3 python/dftd3/test_interface.py line 237, 16-atom MB16-43 in Bohr), olyp_energy_and_gradient_reproduce_the_upstream_validation_case (test/validation/06, energy and 48 gradient components), pbe_with_three_body_reproduces_the_upstream_validation_case (test/validation/01, 33 atoms) and custom_parameters_reproduce_the_upstream_validation_case (test/validation/11, explicit s6, s8, a1, a2).",
+      "crates/qemicore-dft/tests/dispersion_d3.rs: the_gradient_is_the_derivative_of_the_energy, central differences (h = 1e-4 Bohr) against the analytic gradient for PBE0 with and without the three-body term and SCAN with it, worst 4.5e-11 Eh/Bohr.",
+      "crates/qemicore-dft/tests/dispersion_d3.rs: energy_is_invariant_and_gradient_covariant_under_rigid_motion (rotation plus translation, energy to 1e-15; zero net force and torque to 1e-15), far_fragments_add_and_beyond_the_cutoff_do_not_interact (exact additivity at 100 Bohr), the_correction_adds_to_the_scf_energy_and_gradient_exactly, coordination_numbers_follow_the_counting_function (H2 against the closed form).",
+      "crates/qemicore-dft/tests/dispersion_crosscheck.rs: blyp_and_hartree_fock_rows_reproduce_the_upstream_libraries_on_the_water_dimer and _on_benzene (the BLYP and HF rows, and PBE as a control, two-body and with three-body, against dftd3 1.4.0 loading the rows by name: energies and every gradient component), the_new_rows_carry_the_upstream_decimals, a_local_functional_is_refused_naming_the_rows_that_exist.",
+      "crates/qemicore-dft/tests/dispersion_hessian.rs: the_default_step_is_converged_against_richardson_extrapolation, the_diagonal_is_the_second_difference_of_the_energy, the_hessian_is_symmetric_and_translation_invariant, the_sum_with_an_electronic_hessian_is_element_by_element_and_bad_inputs_are_refused (hessian(): central differences of the analytic gradient).",
+      "crates/qemicore-dft/tests/dispersion_d3.rs: malformed_inputs_are_refused, the_size_ceiling_is_enforced_before_any_work, memory_and_cancellation_are_honoured, curated_names_resolve_and_the_others_are_refused, the_manifest_records_every_hash; crates/qemicore-dft/src/dispersion/data.rs unit tests hold spot values of the parsed tables to the upstream literals and refuse damaged text.",
+      "crates/qemicore-dft/tests/dispersion_override.rs: an_empty_override_is_the_lookup, an_override_with_the_looked_up_values_reproduces_the_lookup_bitwise (energy, gradient and Hessian bits on water, complete and partial overrides), an_override_changes_the_energy_and_the_gradient_consistently (central differences of the overridden energy against the analytic gradient to 1.5e-13 Eh/Bohr, and of the gradient against a Hessian column), incomplete_and_invalid_overrides_are_refused, every_extended_row_resolves_and_gives_a_finite_energy_and_gradient, names_carry_their_model_and_the_vv10_functionals_stay_refused; crates/qemicore-dft/src/dispersion/data.rs: the_extended_tables_parse_and_keep_upstream_values, damaged_extended_text_is_refused_not_guessed."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No interaction-energy benchmark set (S22, S66, GMTKN55) has been run with a DFT energy plus this correction."
+    },
+    "deviations": [
+      "Against simple-dftd3's own tabulated values the energies agree to a relative 1e-7 to 4e-7 (MB16-43 PBE0 2.8e-9 Eh, with three-body 2.6e-9; case 06 2.8e-8; case 01 1.2e-8; case 11 1.4e-9) and the case-06 gradient to 2.1e-9 Eh/Bohr. Upstream's tester accepts 1e-6. Measured during development and not asserted: an Angstrom-to-Bohr factor of 1.8897257110 in place of 1.8897261246, applied to the radii and the Angstrom geometries, brings all five energies to 1.5e-12 Eh and the gradient to 1.1e-13, and the per-pair residual of case 11 grows with distance like an r^-6 tail under a rescaled length. It is not the current library's factor: mctc-lib v0.6.1 uses CODATA 2018, as Qemicore does, and with that conversion dftd4's newer reference files are reproduced to 4e-14 by the D4 module. The validation files were written by simple-dftd3 0.4.2; the origin of their rescaling was not established, so the tolerances stay at the measured level."
+    ]
+  },
+  "reference_deviations": {
+    "not_yet": "Compared against simple-dftd3's published test values and, for the BLYP, HF and PBE rows, against dftd3 1.4.0's Python interface on two molecules (dispersion_crosscheck.rs); no external engine is run at test time."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The rational damping radius is R0 = a1 sqrt(C8/C6) + a2 with C8/C6 = 3 q_A q_B.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "function": "two_body",
+          "literal": "let rrij = 3.0 * species[i].q * species[j].q;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "function": "two_body",
+          "literal": "let r0 = p.a1 * rrij.sqrt() + p.a2;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "function": "two_body",
+          "literal": "let damped = p.s6 * t6 + p.s8 * rrij * t8;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "q_A = sqrt(0.5 <r4>/<r2> sqrt(Z)), and the D3 covalent radius is 4/3 of the tabulated one.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "function": "run",
+          "literal": "q: (0.5 * element.r4_over_r2 * f64::from(atom.z).sqrt()).sqrt(),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "function": "run",
+          "literal": "rcov: COVALENT_SCALE * element.covalent_radius_angstrom * BOHR_PER_ANGSTROM,"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "literal": "const COVALENT_SCALE: f64 = 4.0 / 3.0;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The counting function is 1/(1 + exp(-16 (rc/r - 1))) and the reference weights are Gaussians of width 4 in CN.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "function": "count",
+          "literal": "let e = (-KCN * (rc / r - 1.0)).exp();"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "function": "reference_weights",
+          "literal": "let g = (-WEIGHT * (cn[i] - cn_ref).powi(2)).exp();"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The three-body damping uses the exponent (alp + 2)/3 on the ratio of products of three radii and three distances, with radii 4/3 of the tabulated ones.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "function": "run",
+          "literal": "let exponent = (parameters.alp + 2.0) / 3.0;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "function": "three_body",
+          "literal": "let g = 6.0 * (r0_prod / r1).powf(exponent);"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "literal": "const RS9: f64 = 4.0 / 3.0;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Serial: no rayon, so no thread-count dependence.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "literal": "rayon"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "literal": "par_iter"
+        }
+      ]
+    },
+    {
+      "field": "parameters",
+      "statement": "for_functional gives two-body-only parameters and refuses wB97M-V.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "function": "for_functional",
+          "literal": "s9: 0.0,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "function": "for_functional",
+          "literal": "what: \"D3(BJ) for wB97M-V\".into(),"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "A non-finite reference weight goes to the reference of largest CN.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "function": "reference_weights",
+          "literal": "value = if largest { 1.0 } else { 0.0 };"
+        }
+      ]
+    },
+    {
+      "field": "validity",
+      "statement": "Workspace is admitted against the memory budget before allocation, and the atom ceiling is enforced there.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "function": "run",
+          "literal": "ctx.memory().check(bytes)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "function": "workspace_bytes",
+          "literal": "if atoms == 0 || atoms > MAX_ATOMS {"
+        }
+      ]
+    },
+    {
+      "field": "parameters",
+      "statement": "A complete override builds the parameters without a row lookup, with the model's alp and default s9.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "function": "resolve",
+          "literal": "s9: self.s9.unwrap_or(default_s9),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "function": "resolve",
+          "literal": "label: \"custom\".into(),"
+        }
+      ]
+    },
+    {
+      "field": "parameters",
+      "statement": "An extended row's own s6 is used where the upstream row gives one, and the row is two-body.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/dispersion/d3.rs",
+          "function": "for_functional",
+          "literal": "s6: row.s6.unwrap_or(table.s6),"
+        }
+      ]
+    }
+  ],
+  "validity": {
+    "domain": [
+      "Finite molecules of H to Pu, up to 1000 atoms, at any geometry without coincident atoms.",
+      "As a correction to PBE, PBE0, B3LYP, BLYP, SCAN or Hartree-Fock energies, gradients and (by central differences of the gradient, hessian()) Hessians, with the curated rows; to the functionals of the extended table (BP86, revPBE, revPBE0, revPBE38, TPSS, TPSSh, TPSS0, r2SCAN, r2SCANh, r2SCAN0, r2SCAN50, wB97X-D3BJ, wB97M-D3BJ, B97M-D3BJ, B2PLYP and the DSD/revDSD/revDOD double hybrids), whose decimals are the upstream file's but which were not cross-checked by running the upstream library; or to any functional with explicit parameters (DampingOverride). No row exists for a local functional (SVWN)."
+    ],
+    "limitations": [
+      "Molecules only: no periodic images, no lattice sums, no stress.",
+      "The Hessian is central differences of the analytic gradient (step 1e-4 Bohr, stencil error at most 4e-11 Eh/Bohr^2 on the test molecules), not an analytic second derivative; no zero damping, modified damping, optimized-power or other D3 variants; no D4.",
+      "No ghost atoms or fragment masks; charge and spin play no part (as in D3).",
+      "wB97M-V, wB97X-V and B97M-V are refused: they already carry VV10 nonlocal correlation. Their D3(BJ) refits without VV10 are separate functionals, reachable only under their own names; a bare wB97X is refused as ambiguous.",
+      "Hard cutoffs, as upstream with its default zero switching width: the energy is not continuous for systems larger than 60 Bohr (two-body) or 40 Bohr (coordination numbers and three-body).",
+      "simple-dftd3's own validation files (written by version 0.4.2) differ from this module at the 1e-7 relative level, in a pattern of a 2.2e-7 length rescaling whose origin was not established.",
+      "Several functionals with a vendored row are not implemented in this crate (r2SCAN, TPSS, revPBE, the wB97X/B97M refits): the row is data for a functional supplied elsewhere, and resolving it says nothing about whether the functional exists here."
+    ],
+    "failure_modes": [
+      "Elements above Z = 94, Z = 0, more than 1000 atoms, coincident atoms (closer than 1e-6 Bohr), non-finite coordinates, parameters or cutoffs: refused by name before any work.",
+      "A caller comparing against an upstream default Python run and forgetting the three-body term sees a difference of order 1e-4 Eh; this module does not guess which convention is meant.",
+      "A revDSD/revDOD row applied to the other dispersion model's parameter set of the same functional name: the D3(BJ) and D4 refits are different functionals. The lookups refuse the other model's suffix, and functional::double_hybrid carries the damping with the definition."
+    ]
+  }
+}

@@ -1,0 +1,187 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Disentanglement of entangled bands into an optimal subspace",
+    "aliases": [
+      "Souza-Marzari-Vanderbilt disentanglement",
+      "optimal subspace",
+      "energy windows"
+    ],
+    "module_path": "qemicore_wannier::disentangle",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "At every mesh point the states inside an outer energy window are candidates and those inside a frozen window are kept exactly. A J-dimensional subspace per mesh point, with columns Q(k) over the window states, is chosen to minimise the gauge-invariant spread Omega_I. It starts from the Lowdin-orthonormalised projections of the trial functions; with frozen states those are taken first and the remaining directions are the leading eigenvectors of the projector onto the trial subspace restricted to the non-frozen states. Each iteration builds Z(k) = sum_b w_b [M(k,b) Q(k+b)][M(k,b) Q(k+b)]^dagger on the non-frozen states from the previous iteration's subspaces, mixes it with the previous input, and takes its leading J - N_frozen(k) eigenvectors. The run stops when Omega_I changes by less than the tolerance on three consecutive iterations, and otherwise returns `converged == false` with the history. The result holds the overlaps and projections inside the subspace, with the subspace over all bands as their frame, ready for `mlwf::run`.",
+    "equations": [
+      {
+        "latex": "\\Omega_I=\\frac1N\\sum_{k,b}w_b\\Big(J-\\big\\|Q^{(k)\\dagger}M^{(k,b)}Q^{(k+b)}\\big\\|_F^2\\Big)",
+        "cites": "souza2001"
+      },
+      {
+        "latex": "Z^{(k)}=\\sum_b w_b\\,\\big[M^{(k,b)}Q^{(k+b)}\\big]\\big[M^{(k,b)}Q^{(k+b)}\\big]^\\dagger,\\quad Z_{in}^{(i)}=\\alpha Z^{(i)}+(1-\\alpha)Z_{in}^{(i-1)}",
+        "cites": "souza2001"
+      }
+    ],
+    "equation_source": "Windows, the Z matrices, the mixing and the treatment of frozen states in the starting subspace: Souza, Marzari and Vanderbilt (2001), sections III.D to III.G."
+  },
+  "citations": [
+    {
+      "key": "souza2001",
+      "reference": "I. Souza, N. Marzari and D. Vanderbilt, \"Maximally localized Wannier functions for entangled energy bands\", Phys. Rev. B 65, 035109 (2001).",
+      "covers": "Outer and frozen energy windows and the iterative minimisation of the gauge-invariant spread over subspaces."
+    },
+    {
+      "key": "marzari1997",
+      "reference": "N. Marzari and D. Vanderbilt, \"Maximally localized generalized Wannier functions for composite energy bands\", Phys. Rev. B 56, 12847 (1997).",
+      "covers": "The spread functional and its decomposition, the finite-difference formulas with their completeness condition (Appendix B), and the gradient of the spread with respect to the gauge."
+    },
+    {
+      "key": "marzari2012",
+      "reference": "N. Marzari, A. A. Mostofi, J. R. Yates, I. Souza and D. Vanderbilt, \"Maximally localized Wannier functions: Theory and applications\", Rev. Mod. Phys. 84, 1419 (2012).",
+      "covers": "Review of the method, its conventions and Wannier interpolation."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_iterations",
+      "summary": "Largest number of iterations.",
+      "default": "2000",
+      "units": "iterations",
+      "allowed_range": "Any u32.",
+      "effect": "A run that reaches it returns `converged == false` with its history.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/disentangle.rs",
+        "literal": "max_iterations: 2000,"
+      }
+    },
+    {
+      "name": "tolerance",
+      "summary": "Convergence threshold on the change of Omega_I per iteration.",
+      "default": "1e-10",
+      "units": "Bohr squared",
+      "allowed_range": "Positive and finite.",
+      "effect": "Tighter values cost more iterations.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/disentangle.rs",
+        "literal": "tolerance: 1e-10,"
+      }
+    },
+    {
+      "name": "mixing",
+      "summary": "Fraction of the new Z matrices in the next input.",
+      "default": "0.5",
+      "units": "dimensionless",
+      "allowed_range": "(0, 1].",
+      "effect": "Smaller values damp oscillations at the price of more iterations.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/disentangle.rs",
+        "literal": "mixing: 0.5,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: energies in Hartree, lengths in Bohr, wavevectors in inverse Bohr, spreads in Bohr squared. k points are reciprocal fractional coordinates; a mesh of N1 x N2 x N3 holds k = (i/N1, j/N2, l/N3) at index (i N2 + j) N3 + l. Window edges are in Hartree on the energy zero of the Bloch set.",
+    "signs": "A window includes states with low <= energy <= high. The upper edge of the outer window may be infinite, which takes every band the overlaps were computed for.",
+    "orbital_phase_and_ordering": "The columns of Q(k) are the frozen states in band order followed by the chosen directions; the order is immaterial because `mlwf::run` then chooses the gauge.",
+    "normalization": "Q(k)^dagger Q(k) is the identity; the largest deviation is returned.",
+    "frozen_core": "Not applicable in the molecular sense: the states come from norm-conserving pseudopotentials, so only the valence electrons the pseudopotential declares exist here; no orbital is frozen by this module."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The subspace truncation is the first part of the downfolding error; this module returns the subspace and the frozen states it keeps, and `qemicore_wannier::model` measures the consequence against first-principles bands.",
+    "estimation": "Returned: Omega_I at the start and after every iteration, the window and frozen states at every mesh point, and the orthonormality of the subspaces. No error of the subspace as a representation of the bands is estimated here."
+  },
+  "validity": {
+    "domain": [
+      "Overlaps of whole bands from `overlaps::run`, with at least J states in the outer window and at most J in the frozen window at every mesh point."
+    ],
+    "limitations": [
+      "An outer window open above is cut by band index, which can split a degenerate multiplet differently at k and -k: the subspace then loses time-reversal symmetry and the Wannier functions come out complex. Observed during development on silicon with 12 bands on a 3x3x3 mesh (imaginary ratio 0.3, not kept as a test); a finite upper edge below the highest computed band removed it, and that case is the one tested.",
+      "The iteration is not guaranteed to decrease Omega_I monotonically with mixing below one, and the result is a local minimum.",
+      "No projectability-based (weighted) disentanglement."
+    ],
+    "failure_modes": [
+      "A frozen window holding more states than Wannier functions at some mesh point returns INVALID_INPUT naming the point and the counts.",
+      "A finite outer edge above the highest computed band at some mesh point, or fewer window states than functions, returns INVALID_INPUT.",
+      "Malformed windows or controls, and overlaps that are not of whole bands of the given Bloch set, return INVALID_INPUT."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N_iter N_k (N_b N_win^2 J + N_win^3)).",
+    "formal_memory": "O(N_k N_win^2) for the mixed Z matrices plus the projected overlaps.",
+    "measured": [
+      "Debug, 2026-10-14: silicon, 16 bands, 3x3x3 mesh, eight functions: 62 iterations, 1.8 s."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-wannier/tests/silicon.rs: eight sp3 functions from 16 bands: converged, Omega_I falls (33.51 to 31.76 Bohr squared), subspaces orthonormal to 1e-12, window and frozen states equal to a direct count from the eigenvalues, every frozen eigenvalue an eigenvalue of the model at every mesh point to 1e-9, and off the mesh the frozen-window bands within 25 mHa (measured 16.7 mHa maximum, 8.1 mHa root mean square) of independently computed `qemicore_pw::bands` values.",
+      "crates/qemicore-wannier/tests/silicon.rs: a frozen window with more states than functions, an outer edge above the computed bands, an outer window with too few states and an inverted window are each refused with the stated message.",
+      "crates/qemicore-wannier/tests/robustness.rs: with as many window states as functions the subspace is the whole window and Omega_I equals that of the bands to 1e-12; a mixing fraction above one and a frozen window outside the outer one are refused; cancellation and memory limit are reported."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set is run for this module."
+    },
+    "deviations": [
+      "None recorded against another implementation. The measured frozen-window interpolation error of 16.7 mHa is at a 5 Ha cutoff on a 3x3x3 mesh."
+    ]
+  },
+  "reference_deviations": [
+    "Wannier90 afterwards diagonalises the Hamiltonian inside the subspace and reports its eigenvalues; here the subspace is kept as columns over the original bands and the Hamiltonian is rotated once, in `interpolate::run`.",
+    "A finite outer edge that would leave window states uncomputed is refused here rather than silently truncated."
+  ],
+  "claims": [
+    {
+      "field": "validity.failure_modes",
+      "statement": "A frozen window with more states than Wannier functions is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/disentangle.rs",
+          "function": "run",
+          "literal": "if inner.len() > count {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A finite outer edge above the highest computed band is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/disentangle.rs",
+          "function": "run",
+          "literal": "if high.is_finite() && energies.last().is_some_and(|&top| top <= high) {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Convergence needs consecutive quiet iterations.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/disentangle.rs",
+          "function": "run",
+          "literal": "if quiet >= CONVERGENCE_WINDOW {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The new Z matrix is mixed with the previous input.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/disentangle.rs",
+          "function": "run",
+          "literal": "+ old.get(i, j).scale(1.0 - controls.mixing);"
+        }
+      ]
+    }
+  ]
+}

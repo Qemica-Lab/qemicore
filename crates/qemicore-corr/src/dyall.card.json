@@ -1,0 +1,90 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native fixed-orbital Dyall operator",
+    "aliases": ["bounded Dyall construction"],
+    "module_path": "qemicore_corr::dyall",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Validate real orthonormal full-space integrals and ordered disjoint inactive/active partitions. Fold the doubly occupied inactive orbitals, solve the bounded CASCI sector internally and contract its spin-summed density into the spin-averaged generalized Fock matrix. Retain inactive/inactive and external/external Fock blocks, core-folded active h and only all-active ERIs. Subtract twice the inactive Fock trace from the folded-core scalar to preserve the whole CAS restriction. Return an immutable structured operator; do not allocate an additional full-space ERI tensor or full Fock-space matrix.",
+    "equations": [
+      {
+        "latex": "F_{pq}=h^{core}_{pq}+\\sum_{tu}\\gamma_{tu}[(pq|tu)-\\tfrac12(pt|uq)]",
+        "cites": "kollmar2021nevpt"
+      }
+    ],
+    "equation_source": "Original translation of section II equations 3-8 into the repository's real chemists' convention, independently checked by Pauli operators and density-functional derivatives. The article's optimized contraction algorithm is not adopted."
+  },
+  "citations": [
+    {
+      "key": "kollmar2021nevpt",
+      "reference": "C. Kollmar, K. Sivalingam, Q. Guo and F. Neese, An efficient implementation of the NEVPT2 and CASPT2 methods avoiding higher-order density matrices, Journal of Chemical Physics 155, 234104 (2021), doi:10.1063/5.0072129.",
+      "covers": "Section II definition of the generalized Fock and Dyall operators. Author-institution article copy declares CC-BY-4.0 except noted material; no article text, code, tables or optimized contractions are copied. The source/licence review is not blanket patent clearance."
+    },
+    {
+      "key": "guo2016nevpt",
+      "reference": "S. Guo, M. A. Watson, W. Hu, Q. Sun and G. K.-L. Chan, N-electron valence state perturbation theory based on a density matrix renormalization group reference function, with applications to the chromium dimer and poly-p-phenylene vinylene oligomer, arXiv:1512.08137v4 (2016), section 2.3.",
+      "covers": "Canonical inactive/external orbital convention motivating the native block-rotation helper. The arXiv distribution licence is not a libre article licence; no article text, code, data or DMRG/perturber algorithm is incorporated."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_ORBITALS",
+      "summary": "Fixed full-space orbital admission ceiling, not an accuracy threshold.",
+      "default": "32",
+      "units": "spatial orbitals",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "Refuses larger full spaces before allocation; active CI also retains its 4096-determinant ceiling.",
+      "code": {"file": "crates/qemicore-corr/src/dyall.rs", "literal": "pub const MAX_ORBITALS: usize = 32;"}
+    }
+  ],
+  "conventions": {
+    "units": "Consistent input energy units, normally Hartree. The existing electronic scalar offset is included once; no nuclear energy is added automatically.",
+    "signs": "Real chemists' (pq|rs), flat ((p*n+q)*n+r)*n+s. Full operator uses a one-half two-body prefactor and scalar c0+E_inactive-2*tr(F_inactive).",
+    "orbital_phase_and_ordering": "Caller-supplied real orthonormal orbitals; strictly ascending disjoint inactive/active indices, with complement external. Construction performs no rotation. Alpha/beta counts may differ, including odd active electron counts.",
+    "normalization": "Internally solved normalized CASCI reference and validated spin-resolved density; gamma is their sum, not canonical orbital occupations. Integral symmetry validation is inherited from CASCI at 1e-12 relative.",
+    "frozen_core": "Doubly occupied inactive orbitals are folded internally. active_hamiltonian().core_energy is input offset plus inactive energy, distinct from constant(), the scalar used with the full Dyall one-body blocks."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "This operator prerequisite supplies no active-space truncation or physical error estimate.",
+    "estimation": "No perturber norms, energies, NEVPT2 correction, denominator-positivity certificate or calibrated coverage. The existing outside-MP2 heuristic is unchanged."
+  },
+  "validity": {
+    "domain": ["Real orthonormal spin-independent Hamiltonians, 0-32 full spatial orbitals, valid disjoint inactive/active partitions and at most 4096 active-sector determinants."],
+    "limitations": [
+      "Rust API only; not a new JobSpec method, NEVPT2 energy, CASSCF orbital optimization or scalable large-CAS solver.",
+      "Fixed alpha/beta sector does not guarantee total-spin purity; degenerate references need not yield unique densities or Fock matrices. No root-continuity or physical-accuracy certificate.",
+      "Only all-active ERIs are retained. Caller combines them in the declared full-orbital positions with one_body() and constant(), not with the CAS core scalar.",
+      "Caller-owned input integrals and previously retained outputs need additional memory. No external runtime, new dependency, downloaded parameter set or script."
+    ],
+    "failure_modes": ["INVALID_INPUT for invalid shapes, finite-input/symmetry, partition or sector failures; MEM_EXCEEDED for admission; NUMERIC for nonfinite contractions or solver failures; CANCELLED propagates without a partial output."]
+  },
+  "scaling": {
+    "formal_time": "O(n^4 + n^2*m^2 + dense CASCI cost), full orbitals n, active orbitals m; fixed-order contractions, no full-Fock matrix.",
+    "formal_memory": "O(m^4+n^2+D^2), with active-sector dimension D. Retained-array reservation rounds 8*(m^4+2*n^2+4*m^2)+64*D+8192 bytes to MiB and remains live through nested CI/density admission; total admission adds the larger nested peak. Output ownership is admission-only.",
+    "measured": {"not_yet": "No performance or scalability benchmark claimed."}
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/dyall_conventions.rs: independent prototype/Pauli full-operator comparison, whole CAS restriction/reference action, noncontiguous core, scalar shifts, empty/full active and vacuum limits, generalized-Fock density-functional derivatives, odd-sector spin flips, malformed partitions/integrals, finite-overflow refusal, exact/short/held memory, cancellation and worker bits.",
+      "crates/qemicore-corr/src/dyall/kernel.rs: scalar-generic inactive folding and density contraction, analytic derivative witnesses and nonfinite-tangent refusal."
+    ],
+    "benchmark_sets": {"not_yet": "Synthetic algebraic identities only; no imported physical or external-engine benchmark."},
+    "deviations": {"not_yet": "All 186 selected runtime checks pass for the original production snapshot. These are algebraic/numerical checks, not physical accuracy or a perturbation correction."}
+  },
+  "reference_deviations": ["Original Apache-2.0 implementation of the reviewed scientific definition, not reuse of upstream code, article text/data or optimized contraction scheme; no blanket patent clearance."],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The correlated reference and its density are computed internally from the same folded active Hamiltonian: the lowest state of the sector, or the state of the sector's own spin that run_root names.",
+      "evidence": [
+        {"kind": "within", "file": "crates/qemicore-corr/src/dyall.rs", "function": "run_root", "literal": "let reference = casci::solve(ctx, &active, sector, root)?;"},
+        {"kind": "within", "file": "crates/qemicore-corr/src/dyall.rs", "function": "run_root", "literal": "casci::one_particle_density(ctx, space.active.len(), sector, &reference)?"}
+      ]
+    }
+  ]
+}

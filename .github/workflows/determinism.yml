@@ -1,0 +1,36 @@
+name: determinism
+on: [push, pull_request]
+
+# This gate exists from commit 1 rather than arriving
+# after the kernels do: every pattern that breaks bitwise determinism produces
+# *plausible* numbers, so without this the failure is silent until it is spread
+# across every kernel — at which point the fix is a rewrite, not a patch.
+# A newer push to the same ref supersedes the run in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bitwise:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: Swatinem/rust-cache@v2
+      - name: bitwise identity across thread counts
+        run: cargo test -p qemicore-tests --test determinism --release
+      - name: same result under CPU contention
+        # Schedule perturbation: if a reduction depends on work-stealing order,
+        # loading the machine is what exposes it.
+        run: |
+          # Backgrounded directly (not in subshells) and killed by PID: the old
+          # form's `kill %1 %2 %3 %4` targeted jobs this shell never had —
+          # `(yes &)` backgrounds inside the subshell — so the `|| true` hid
+          # four leaked `yes` processes spinning until runner teardown. Killed
+          # from a trap: the step runs under `bash -e`, so a failing test exits
+          # at the cargo line and nothing written after it would run.
+          pids=""
+          trap 'kill $pids' EXIT
+          for i in 1 2 3 4; do yes > /dev/null & pids="$pids $!"; done
+          RAYON_NUM_THREADS=3 cargo test -p qemicore-tests --test determinism --release

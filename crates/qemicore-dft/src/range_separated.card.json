@@ -1,0 +1,245 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Kohn-Sham single points for range-separated hybrid functionals with nonlocal correlation",
+    "aliases": [
+      "range-separated hybrid SCF",
+      "RSH Kohn-Sham",
+      "wB97M-V single point",
+      "long-range corrected hybrid"
+    ],
+    "module_path": "qemicore_dft::range_separated",
+    "entry_points": [
+      "Term",
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A restricted or unrestricted Kohn-Sham single point for a functional that declares a range-separated exact-exchange split and, optionally, VV10 nonlocal correlation. The shared finite-basis SCF driver is used unchanged; the functional's four parts are arranged around the two things it accepts. The two-electron interaction handed to it is qemicore_ints::range_separated::Hybrid, whose exchange matrix is already c_SR K + (c_LR - c_SR) K^LR, built from the Coulomb integrals and the integrals over erf(omega r12)/r12, both dense or both integral-direct. The contribution handed to it (Term) is the semilocal quadrature of the functional on one grid plus the VV10 energy and Kohn-Sham matrix on a second, coarser grid, and it tells the driver to keep the provider's exchange whole, since the weights are already inside it. Term is private: beside any other provider it would claim full Hartree-Fock exchange. Prepared holds the integrals and grids between Fock builds and has an evaluate() that assembles the total energy and the Kohn-Sham matrices of any density from scratch, independently of the driver; after convergence the energy and its parts are re-evaluated through it and returned beside the driver's total. run_molecular() and Prepared::solve_molecular() hand the same Hybrid provider and the same Term to the molecular SCF drivers through qemicore_scf::provider: the semilocal and VV10 parts fit the contribution trait as it stands, so nothing of the functional changes. weighted() is the one place this crate declares a Hybrid to those drivers: its exchange is weighted (kept whole; a contribution beside it that asks for a fraction other than one is refused), it has response (the general exchange is the same mix of the two operators), and it is not a native kernel (no analytic derivative consumer accepts the state).",
+    "equations": [
+      {
+        "latex": "E = \\mathrm{Tr}[Ph] + \\tfrac12\\mathrm{Tr}[PJ] - \\tfrac12\\sum_\\sigma\\mathrm{Tr}\\big[P^\\sigma K_{\\mathrm{eff}}[P^\\sigma]\\big] + E_{xc}^{sl}[\\rho,\\nabla\\rho,\\tau] + E_c^{nl}[\\rho] + E_{nn}",
+        "cites": "mardirossian2016"
+      },
+      {
+        "latex": "K_{\\mathrm{eff}} = c_{SR}K^{SR} + c_{LR}K^{LR} = c_{SR}K + (c_{LR}-c_{SR})K^{LR},\\qquad K^{LR}_{\\mu\\nu} = \\sum_{\\lambda\\sigma}(\\mu\\lambda|\\tfrac{\\operatorname{erf}(\\omega r_{12})}{r_{12}}|\\sigma\\nu)P_{\\lambda\\sigma}",
+        "cites": "mardirossian2016"
+      },
+      {
+        "latex": "F^\\sigma = h + J - K_{\\mathrm{eff}}[P^\\sigma] + V_{xc}^\\sigma + V_{nl}",
+        "cites": "mardirossian2016"
+      },
+      {
+        "latex": "V_{nl,\\mu\\nu} = \\int\\left[F_n\\chi_\\mu\\chi_\\nu + 2F_\\gamma\\nabla n\\cdot\\nabla(\\chi_\\mu\\chi_\\nu)\\right]d\\mathbf r",
+        "cites": "vydrov2010"
+      }
+    ],
+    "equation_source": "The partition of the exchange-correlation energy into semilocal, short-range exact, long-range exact and nonlocal parts is Eqs. (3)-(5), (16) and (17) of the cited functional paper, read on 2026-10-14 as the authors' accepted manuscript. The energy expression and its derivative in the density matrix are assembled here from those parts; the rewriting of the two exchange terms as one matrix with the full and the long-range operator is algebra done in this code, not taken from a paper."
+  },
+  "citations": [
+    {
+      "key": "mardirossian2016",
+      "reference": "N. Mardirossian and M. Head-Gordon, \"wB97M-V: A combinatorially optimized, range-separated hybrid, meta-GGA density functional with VV10 nonlocal correlation\", J. Chem. Phys. 144, 214110 (2016); read as the accepted manuscript at eScholarship, item 3q00h6bb.",
+      "covers": "The decomposition of a range-separated hybrid with nonlocal correlation into the four terms this driver assembles, the separate grids for the local and the nonlocal part, and the grid recommendations quoted in the parameters."
+    },
+    {
+      "key": "vydrov2010",
+      "reference": "O. A. Vydrov and T. Van Voorhis, \"Nonlocal van der Waals density functional: The simpler the better\", J. Chem. Phys. 133, 244103 (2010); read as arXiv:1009.1421v2.",
+      "covers": "The nonlocal correlation energy and its Kohn-Sham matrix, and the (75, 302) grid for the nonlocal term."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "NONLOCAL_GRID",
+      "summary": "The grid offered for the nonlocal correlation when the caller has no reason to choose another.",
+      "default": "radial: 75",
+      "units": "radial shells per atom; the angular degree 29 is a 302-point sphere",
+      "allowed_range": "A constant the caller may ignore: Job::nonlocal_grid is a required field and takes any grid whose points fit under the nonlocal ceiling.",
+      "effect": "The grid both papers use for the nonlocal term. The double sum costs the square of its point count per SCF iteration. Measured nonlocal quadrature errors on coarser grids are in the nonlocal method card: for argon 2e-7 Eh at (75, 17).",
+      "code": {
+        "file": "crates/qemicore-dft/src/range_separated.rs",
+        "literal": "pub const NONLOCAL_GRID: GridSettings = GridSettings {\n    radial: 75,\n    angular_degree: 29,\n    prune: true,\n};"
+      }
+    },
+    {
+      "name": "exchange weight reported to the driver",
+      "summary": "The exact-exchange fraction the contribution reports to the SCF driver.",
+      "default": "1.0",
+      "units": "dimensionless",
+      "allowed_range": "Fixed. The functional's two fractions are applied inside the two-electron provider.",
+      "effect": "Any other value would apply the functional's exchange weights twice.",
+      "code": {
+        "file": "crates/qemicore-dft/src/range_separated.rs",
+        "literal": "fn exact_exchange(&self) -> f64 {\n        1.0\n    }"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units: energies in Hartree, omega in inverse Bohr.",
+    "signs": "The exact-exchange energy is negative and is reported with both weights applied. The nonlocal correlation energy was positive in every case tried.",
+    "orbital_phase_and_ordering": "The integral engine's atomic-orbital order throughout; the converged state is the finite-basis driver's, with its conventions.",
+    "normalization": "A restricted density is spin-summed and the driver forms J - K_eff/2; an unrestricted one is per spin and each spin's matrix is J[P] - K_eff[P^sigma]. The nonlocal term reads the total density and adds the same matrix to both spins.",
+    "frozen_core": "Not applicable: all electrons."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "The returned budget is the finite-basis driver's: a stationarity heuristic for the SCF residual, not an energy bound. This module adds nothing to it and names what it leaves out: the quadrature error of the semilocal part and of the nonlocal double sum, the Schwarz screening of both integral sets, and the method error of the functional. The quadrature errors are measured for wB97M-V and stated in the functional's and the nonlocal term's cards."
+  },
+  "validity": {
+    "domain": [
+      "Closed- and open-shell molecules of H through Kr in any Gaussian basis the native engine accepts, restricted or unrestricted, with a functional that declares a range separation.",
+      "Dense integrals while two n^4 arrays fit the memory budget (about 125 functions at the 4 GiB default); integral-direct beyond."
+    ],
+    "limitations": [
+      "Single points only. No analytic nuclear gradient: neither the attenuated integrals nor the nonlocal term has derivatives here, and the semilocal integrator refuses its own gradient for such a functional.",
+      "No response: no Hessian, polarisability, TDDFT or stability analysis. The functional has no kernel and every response path refuses it by name. run_molecular() accepts a stability mode and runs no analysis beside the contribution; the state's report is absent, not favourable.",
+      "No density-fitted Coulomb or exchange, no seminumerical exchange, no effective core potentials, no relativistic Hamiltonian, no solvation.",
+      "run() is DIIS only, from the core Hamiltonian unless orbital frames are supplied: the finite-basis driver has no response kernel for a supplied contribution, so Newton rescue and stability following are refused, and open-shell atoms converge slowly from that guess (its author reported 47 to more than 60 iterations for nitrogen and oxygen in cc-pVTZ at a 1e-8 residual). run_molecular() starts from a named guess and accepts Newton steps on the Hessian of the two-electron part alone, with the exact gradient. Measured once in an optimized build, cc-pVTZ, the functional's floor grid, the (75, 302) nonlocal grid, 1e-8 residual: nitrogen 37 iterations through run(), 31 from atomic densities with DIIS, 10 with Newton steps from the second iteration; oxygen 73, 32 and 11; energies equal to 1e-12 Hartree in every case. The stall-triggered rescue did not fire in either case, DIIS never having stalled by its measure; nitrogen from the Wolfsberg-Helmholz guess took 43. Not a benchmark and not held by a test at that size.",
+      "Not reachable from a job file: the workflow layer has no entry for this driver.",
+      "Interaction energies of the size of a rare-gas well (0.02 to 0.3 kcal/mol) need grids far above the functional's floor: at (99, 41) the argon dimer curve is in error by up to 0.03 kcal/mol."
+    ],
+    "failure_modes": [
+      "QError::Unsupported naming the functional when it declares no range separation, and when the grid is below the functional's floor; QError::InvalidInput for an open-shell molecule under a restricted reference, for a split outside [0, 1] or a non-positive omega, and for Newton or stability modes switched on; QError::MemoryExceeded when the dense arrays, a basis table or a workspace is over the budget; the driver's convergence failure when the iteration limit is reached; QError::Cancelled."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per SCF iteration: two exchange-capable two-electron contractions (O(N^4) dense or screened direct), the semilocal quadrature O(N_grid N^2), and the nonlocal double sum O(N_nl^2) plus O(N_nl N^2).",
+    "formal_memory": "16 N^4 bytes for dense integrals or O(N^2) direct; the two basis tables O(N_grid N) and O(N_nl N).",
+    "measured": [
+      "Optimised build on a loaded machine, an observation and not a benchmark: water in cc-pVDZ with a (99, 41) semilocal grid (99928 points) and a (50, 23) nonlocal grid (16034 points) converged in 1.3 s restricted and 1.9 s unrestricted; water in cc-pVTZ on a (500, 41) grid took 10 s."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dft/tests/wb97m_v_scf.rs: the_fock_matrix_is_the_derivative_of_the_energy_through_all_three_components differences the independently assembled energy along random density-matrix directions, restricted and per spin unrestricted, with the semilocal quadrature, both exchange operators and the nonlocal term present.",
+      "the_scf_is_self_consistent_and_its_variants_agree: the driver's energy against the independently assembled one (1e-9), the commutator FPS - SPF of the independently assembled matrix at convergence, restricted against unrestricted and dense against direct integrals (2e-8), and an open-shell doublet.",
+      "the_hydrogen_and_helium_atoms_are_near_their_exact_energies prints the cc-pVQZ energies beside the exact ones; consumers_that_cannot_supply_every_term_refuse_the_functional_by_name covers the refusals.",
+      "crates/qemicore-dft/tests/wb97m_v_dimer.rs: a rare-gas dimer bound by the nonlocal term and not by the rest of the functional.",
+      "crates/qemicore-dft/tests/provider_range_separated.rs: run_molecular() against run() for LiH and LiH+ in 6-31G: from the core guess the same iteration count and the energy to 1e-10 Hartree, from atomic densities and with Newton steps from the second iteration within 5e-8 (1e-14 measured), each consistent to 1e-9 with the functional assembled apart from the driver; Hartree-Fock on a Hybrid provider against four-index sums over the Coulomb and the erf integrals with the weights applied once (1e-10); a global hybrid's term beside the weighted provider refused as double scaling; gradient, Hessian and polarizability refusals by name; orbital-frame, cancellation and memory refusals; 1/2/8-thread bit identity.",
+      "crates/qemicore-dft/tests/b97_family_scf.rs: wB97X-V and wB97X-D4 (the same functional with no nonlocal correlation declared, which the driver runs with no nonlocal grid built) through run_molecular() against PySCF on water and its cation, the Kohn-Sham matrix against differences of the assembled energy, and the helium dimer."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. No thermochemistry or non-covalent set has been run; the paper's results are in def2-QZVPPD, which is not vendored."
+    },
+    "deviations": [
+      "No published wB97M-V total energy could be read: the paper reports dataset statistics, and its supplementary data were not accessible. The hydrogen and helium atoms in cc-pVQZ come out 5.5 and 5.3 mEh above the exact energies, which is a statement about the functional and the basis, not a comparison with another implementation.",
+      "Rare-gas dimers in aug-cc-pVDZ without counterpoise correction, optimised build, (250, 53) semilocal and (75, 29) nonlocal grids, interaction energy in kcal/mol against the separation in Angstrom. Argon: +0.494 at 3.2, -0.086 at 3.4, -0.267 at 3.6, -0.291 at 3.7, -0.295 at 3.8, -0.287 at 3.9, -0.273 at 4.0, -0.234 at 4.2, -0.173 at 4.5, -0.104 at 5.0, -0.024 at 6.0: a well of 0.295 near 3.8, beside about 0.285 near 3.75 read off the reference curve of Fig. 1a of the VV10 paper. With the nonlocal energy taken out at the same densities the curve is +0.058 at 3.7 and +0.012 at 3.8, and nowhere deeper than -0.051.",
+      "Neon, same conditions: +0.151 at 2.6, -0.034 at 2.8, -0.089 at 3.0, -0.099 at 3.1, -0.101 at 3.2, -0.093 at 3.4, -0.074 at 3.7, -0.028 at 4.2: a well of 0.101 near 3.2, beside an accepted 0.084 at 3.09 (recalled, not read). Helium: -0.023 at 2.8, -0.028 at 3.0, -0.024 at 3.2: a well of 0.028 near 3.0, beside an accepted 0.022 at 2.97 (recalled, not read). The paper reports, for nine rare-gas dimers in def2-QZVPPD on a (500, 974) grid, root-mean-square errors of 0.075 Angstrom in the equilibrium distance and 0.05 kcal/mol in the binding energy (Figure 8, read); the three curves here are within that of the reference values, in a much smaller basis.",
+      "The same curves on a (99, 41) semilocal grid differ by up to 0.03 kcal/mol for argon (-0.328 at 3.8 and -0.339 at 4.0, +0.005 at 6.0): the grid error of an energy difference this small is larger than the functional's floor suggests, which is why the paper integrates its rare-gas curves on its largest grid."
+    ]
+  },
+  "reference_deviations": {
+    "not_yet": "Not compared against Q-Chem, PySCF, ORCA or Psi4, by rule: no external engine is used. Differences to expect are those of the parts: the local correlation energy is PW92 as printed, the grids are this crate's (Mura-Knowles radial shells and Becke partitioning, not the SG-1 or Euler-Maclaurin grids of the paper), and the nonlocal density cutoff is 1e-12."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The contribution tells the driver to keep the provider's exchange whole.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/range_separated.rs",
+          "function": "exact_exchange",
+          "literal": "1.0"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The contribution type is private to the module, and the semilocal integrator is built through the constructor that states the other terms are supplied.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/range_separated.rs",
+          "literal": "\nstruct Term {"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/range_separated.rs",
+          "literal": "pub struct Term"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/range_separated.rs",
+          "literal": "XcIntegrator::semilocal_part(ctx, functional, grid, job.basis)?"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The iteration is the shared finite-basis driver's, with the hybrid provider as its interaction.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/range_separated.rs",
+          "function": "solve",
+          "literal": "contributed::run_rhf("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/range_separated.rs",
+          "function": "solve",
+          "literal": "interaction: &hybrid,"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The ordinary exchange-correlation integrator refuses a range-separated or nonlocal functional, and its gradient is refused for the semilocal part alone.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/xc.rs",
+          "function": "new",
+          "literal": "\"the semilocal exchange-correlation quadrature alone\","
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/xc.rs",
+          "function": "gradient_terms",
+          "literal": "\"the analytic nuclear gradient of the exchange-correlation energy\","
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The molecular path runs the supplied-interaction drivers on the Hybrid provider, declared weighted, with the private Term as contribution.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/range_separated.rs",
+          "function": "solve_molecular",
+          "literal": "provider::run_rhf("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/range_separated.rs",
+          "function": "solve_molecular",
+          "literal": "provider::run_uhf("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/range_separated.rs",
+          "function": "solve_molecular",
+          "literal": "Some(&self.term),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/range_separated.rs",
+          "function": "weighted",
+          "literal": "exchange: Exchange::Weighted,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/range_separated.rs",
+          "function": "weighted",
+          "literal": "native_kernel: false,"
+        }
+      ]
+    }
+  ]
+}

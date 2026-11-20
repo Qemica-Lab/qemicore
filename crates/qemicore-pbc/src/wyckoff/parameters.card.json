@@ -1,0 +1,79 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native minimal Wyckoff reference parameters",
+    "aliases": ["independent reference-coordinate extraction"],
+    "module_path": "qemicore_pbc::wyckoff::parameters",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Classify a point using the existing Hall-reference orbit/projector classifier. Select nonzero columns of the actual position's integer coordinate map. Require their count to equal the exact reference rank, their indexed rows to be an identity minor, and their indexed offsets to vanish. Return the corresponding representative components and integer directions, together with an affine reconstruction and measured fractional-torus residual. Special positions are classified before extracting parameters; no numerical rank truncation or geometry fitting is performed.",
+    "equations": [
+      {"latex": "f=b/24+\\sum_{j\\in J} A_{:j}u_j\\pmod{\\mathbb Z^3},\\quad A_{JJ}=I,\\quad b_J=0,\\quad |J|=\\operatorname{rank}A", "cites": "wyckoff_site_reference"}
+    ],
+    "equation_source": "Elementary integer column independence and affine reconstruction in native Rust. Only the previously reviewed embedded coordinate maps and group references are used; no upstream parameter-extraction algorithm or executable code is imported."
+  },
+  "citations": [
+    {
+      "key": "wyckoff_site_reference",
+      "reference": "Spglib v2.7.0, commit 12355c77fb7c505a55f52cae36341d73b781a065, src/sitesym_database.c, explicitly BSD-3-Clause. https://github.com/spglib/spglib/blob/12355c77fb7c505a55f52cae36341d73b781a065/src/sitesym_database.c",
+      "covers": "Reference coordinate maps only. Retained notices, source hashes and the scoped licensing review are in data/symmetry/wyckoff-manifest.json."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "maximum_parameters",
+      "summary": "Fixed storage bound, not a caller-selectable rank or tolerance default.",
+      "default": "3",
+      "units": "independent fractional-coordinate parameters",
+      "allowed_range": "Actual count is exactly the selected reference rank, zero through three. Separately, site::Settings requires explicit fractional tolerance 1e-12 through 1e-6 inclusive and positive whole-call image-pair/projector ceilings, with no defaults.",
+      "effect": "Output has constant-size storage. The reconstruction must pass the original caller-supplied tolerance; no relaxed threshold or approximate rank decision is introduced.",
+      "code": {"file": "crates/qemicore-pbc/src/wyckoff/parameters.rs", "literal": "parameters: [Parameter; 3]"}
+    }
+  ],
+  "conventions": {
+    "units": "Dimensionless reference fractional coordinates. Exact offsets retain denominator 24; directions are integer coordinate-map columns.",
+    "signs": "Input already uses the explicit Hall reference basis and origin. The unwrapped reconstructed coordinate agrees with the selected representative modulo integer lattice images; it does not replace or snap the input.",
+    "orbital_phase_and_ordering": "No orbitals. Parameters retain ascending original x/y/z parameter-axis order, with values from the classifier's first passing lexicographic group image.",
+    "normalization": "Exactly the actual reference rank parameters, including an empty slice for fixed positions. Independent directions are certified by an exact identity row minor, not floating-point singular values.",
+    "frozen_core": "No electronic, charge, spin or energy transformation. The classifier's setting, multiplicity, labels, work and residuals are retained unchanged."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Diagnostic coordinate extraction changes no calculation or energy budget.",
+    "estimation": "Reports a measured componentwise fractional-torus reconstruction residual. No physical noise model, Cartesian-error or outward-rounded certification."
+  },
+  "validity": {
+    "domain": ["Validated native Hall/Wyckoff catalogues, an explicit ordinary Hall setting and finite fractional coordinates within the existing classifier's domain."],
+    "limitations": [
+      "Scoped numerical and strict verification passes. All 3467 generic references and 13221 special-coordinate cases are checked, including exact selector structure, actual-position rank and reconstruction. The complete selected native/common/workflow/CLI cohort has 383 distinct passing tests; this is not full-workspace or experimental validation.",
+      "No independent whole-crystal parameterization, lattice-parameter fitting, noisy-coordinate symmetrization or setting-invariant unique parameters. Verified per-site metadata is retained by native crystal assignment and opt-in periodic jobs without replacing calculation sites."
+    ],
+    "failure_modes": ["Classifier domain/ambiguity/work/memory errors propagate. Invalid exact selector structure, reconstruction outside the original tolerance and final cancellation return no partial parameterization."]
+  },
+  "scaling": {
+    "formal_time": "Existing bounded reference-point classification plus constant-size integer checks and a three-coordinate reconstruction.",
+    "formal_memory": "Existing classifier scratch with unchanged admission policy; fixed-size returned storage for at most three parameters, no retained dynamic allocation or global cache.",
+    "measured": {"not_yet": "The ten-case point/parameter verification suite passes in 8.37 seconds outside the checkout with empty PATH. This is a correctness run, not a production performance benchmark."}
+  },
+  "validation": {
+    "tests": [
+      "Pass: all 3467 generic references with rank counts 1259/1304/374/530 and 3642 independent parameter values, exact row-minor checks and affine reconstruction.",
+      "Pass: all 13221 distinct special-coordinate cases with independent integer-orbit labels; actual-position parameter counts rather than generating-map counts.",
+      "Pass: original exact/short work ceilings, unchanged classification, invalid inputs, zero-budget small-allocation policy, final cancellation, exact symmetry/integer images and 1/2/8-thread identity.",
+      "Pass: a private guard regression for redundant columns, shifted free axes and incorrect rank/selector rows."
+    ],
+    "benchmark_sets": {"not_yet": "Reference algebra fixtures, not independent experimental crystals or physical parameter accuracy."},
+    "deviations": ["Uses the current catalogue's explicitly checked coordinate-selector structure and refuses unsupported maps instead of silently using a redundant parameter vector."]
+  },
+  "reference_deviations": ["Licensing review 2026-09-22: existing attributed BSD-3-Clause reference data and native elementary algebra; retained notices and redistribution obligations unchanged. No new imported implementation/data/dependency/script/runtime. This is not public-domain status or patent clearance."],
+  "claims": [
+    {
+      "field": "validity.failure_modes",
+      "statement": "Final progress cancellation is checked before returning any parameterization.",
+      "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/wyckoff/parameters.rs", "function": "run", "literal": "child.check_cancelled()?;"}]
+    }
+  ]
+}

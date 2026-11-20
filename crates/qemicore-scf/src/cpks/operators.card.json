@@ -1,0 +1,143 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Supplied-operator static coupled-perturbed Kohn-Sham response",
+    "aliases": [
+      "representation-independent real RKS/UKS response"
+    ],
+    "module_path": "qemicore_scf::cpks::operators",
+    "entry_points": [
+      "solve_rks()",
+      "solve_uks()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Use physical Fock matrices and occupied-first orbital frames with the actual fixed linear TwoElectron provider and FockResponse kernel. The same native coupled-spin Hessian, shared restricted projection and restarted right-preconditioned GMRES core serve this boundary and ordinary CPKS. Check projected stationarity and the true residual; preserve raw field-row response order without symmetrizing the kernel or tensor. Molecular entry points still validate Repulsion and freeze direct screening at their reference before entering the core.",
+    "equations": [
+      {
+        "latex": "H\\kappa^{(k)}=b^{(k)},\\qquad R_{kl}=(b^{(l)})^T\\kappa^{(k)},\\qquad R_{kl}=-\\partial_{\\lambda_k}\\partial_{\\lambda_l}E\\ \\text{for a variational kernel}",
+        "cites": "qemicore_supplied_response_contract"
+      },
+      {
+        "latex": "b^\\sigma_{ai}=2(C_\\sigma^T V C_\\sigma)_{ai},\\qquad \\delta F^\\sigma=J(\\delta P_\\alpha+\\delta P_\\beta)-a_x K(\\delta P_\\sigma)+\\delta V^\\sigma_{xc}",
+        "cites": "qemicore_supplied_response_contract"
+      }
+    ],
+    "equation_source": "Existing native CPKS orbital-stationarity derivative, spin projection and GMRES arithmetic are extracted unchanged. Original representation/resource composition only: no new iterative algorithm, external implementation, data or dependency is adopted. The current in-tree Apache-2.0 licensing review is not a universal patent-clearance claim."
+  },
+  "citations": [
+    {
+      "key": "qemicore_supplied_response_contract",
+      "reference": "Qemicore contributors, native CPKS implementation and supplied-operator static KS response design note (2026-10-06).",
+      "covers": "Original shared-solver composition, one-spin conventions, raw response ordering, provider linearization responsibility and funded context ownership."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "TOLERANCE",
+      "summary": "True relative orbital-equation residual required for success.",
+      "default": "1e-9",
+      "units": "dimensionless",
+      "allowed_range": "fixed positive native control",
+      "effect": "Numerical linear-solve stopping criterion, not an energy-error or stability certificate.",
+      "code": {
+        "file": "crates/qemicore-scf/src/cpks.rs",
+        "literal": "pub const TOLERANCE: f64 = 1e-9;"
+      }
+    },
+    {
+      "name": "RESTART",
+      "summary": "Maximum retained Arnoldi vectors per restart.",
+      "default": "32",
+      "units": "vectors",
+      "allowed_range": "fixed positive native control",
+      "effect": "Bounds Krylov storage independently of thread count without constructing a dense excitation Hessian.",
+      "code": {
+        "file": "crates/qemicore-scf/src/cpks.rs",
+        "literal": "pub const RESTART: usize = 32;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Covariant real common-basis Fock matrices and perturbations in atomic units; response units follow the supplied perturbation parameters.",
+    "signs": "For a variational kernel R_kl is minus the energy second derivative for H=H0+sum lambda_k V_k. Field k is the row, observable l the column. Nonvariational/screened kernels retain raw orbital-response asymmetry without an energy-Hessian claim.",
+    "orbital_phase_and_ordering": "Metric-orthonormal occupied-first frames, including rectangular retained spaces, are supplied by the caller. No implicit orbital reorder or metric normalization is performed.",
+    "normalization": "Reference and response densities passed to FockResponse are per spin. Restricted response constrains alpha and beta to one shared rotation, not two independent solves.",
+    "frozen_core": "No hidden frozen core. Supplied occupations and retained spaces define the available rotation space."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric",
+      "method"
+    ],
+    "estimation": "Returns the actual worst true relative residual and iteration counts. Provider, functional, quadrature, basis, root continuity and physical errors are unestimated; convergence is not a global stability certificate."
+  },
+  "validity": {
+    "domain": [
+      "Real restricted/unrestricted stationary reference matrices with finite symmetric perturbations and valid occupations; empty/full channels and rectangular frames are allowed.",
+      "Actual fixed linear common-basis Coulomb/exchange provider supporting signed densities, plus an explicitly implemented FockResponse kernel and finite exact-exchange fraction in [0,1]."
+    ],
+    "limitations": [
+      "Metric orthonormality and common Hamiltonian/provider/kernel identity are caller assertions; the overlap is unavailable here.",
+      "The supplied-provider route does not freeze state-dependent screening. An already linearized provider must be supplied where appropriate; it never falls back to a reconstructed dense interaction.",
+      "No complex/spin-flip/frequency or moving-basis response, geometry derivatives, automatic SCF-reference construction, stability or physical-accuracy certification.",
+      "Parent-funded quotas enforce cooperative accounting, not an allocation sandbox. Persistent inputs and returned response lifetimes remain caller-owned."
+    ],
+    "failure_modes": [
+      "Malformed/nonfinite input, invalid exchange or nonstationarity is refused before solving. Callback matrices must be finite/symmetric and map zero input to zero before projection.",
+      "Provider/kernel failures, GMRES breakdown/nonconvergence, cancellation and quota exhaustion propagate without partial response or numerical fallback.",
+      "Checked sizes reject overflow. Provider and callback contexts use separate funded quotas; retained clones retain parent funding after return."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per perturbation, at most 200 Arnoldi iterations; each action uses native matrix transformations, supplied Coulomb/exchange contractions and one XC response callback.",
+    "formal_memory": "Native bounded response/Krylov storage plus sixteen-matrix Hessian admission headroom in the solver region; eight matrices plus 4096 bytes and explicit extra provider allowance; separately captured callback estimate. Each region is MiB-rounded and parent-funded. No four-index array is generated by this consumer.",
+    "measured": {
+      "not_yet": "No new timing benchmark; worker identity and numerical correctness are independently tested."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-scf/src/cpks/operators/tests.rs: independent coupled-spin inverses, indefinite/nonsymmetric kernels, non-Repulsion separable provider versus native dense CPKS, metric covariance, empty/full/rectangular spaces, exact/short/occupied quotas, isolated callback/provider budgets, retained contexts, metadata capture, malformed inputs, live cancellation and worker identity.",
+      "crates/qemicore-dft/tests/sampled_xc/response/relaxed.rs: supplied sampled LDA/GGA restricted/unrestricted response versus two-step reconverged finite-field density expectations, including empty beta and native CPKS parity.",
+      "Existing native CPKS, directional response and molecular KS integration tests cover the shared-core extraction."
+    ],
+    "benchmark_sets": {
+      "not_yet": "These are finite-input numerical identities, not new independent physical chemistry benchmarks."
+    },
+    "deviations": {
+      "not_yet": "No external-engine comparison is introduced."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "No external runtime reference. Independent finite-dimensional formulas, native parity and relaxed finite fields are the numerical checks."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The public supplied route delegates to the same native solve core with the actual provider.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/cpks/operators.rs",
+          "function": "solve",
+          "literal": "solve_operator_space("
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Callback scratch has a separately parent-funded context.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/cpks/operators.rs",
+          "function": "solve",
+          "literal": "work.child(\"callback\").reserve_memory(kernel_bytes)?"
+        }
+      ]
+    }
+  ]
+}

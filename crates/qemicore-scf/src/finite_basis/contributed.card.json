@@ -1,0 +1,142 @@
+{
+  "schema": "qemicore.method-card/1",
+  "citations": [
+    {
+      "key": "qemicore_contribution_contract",
+      "reference": "Qemicore contributors, native supplied finite-basis contribution contract and pre-implementation decisions (2026-10-06).",
+      "covers": "Original in-tree interface composition, spin and energy conventions, callback checks and resource admission; not a new density functional or an external implementation."
+    }
+  ],
+  "conventions": {
+    "units": "Covariant common-basis matrices in atomic units; energy in Hartree.",
+    "signs": "The callback energy is added once, independently of the Hartree/exchange trace. Its potential is added to the Fock matrix.",
+    "orbital_phase_and_ordering": "Use the supplied ordered basis; native deterministic phases and occupied-first converged orbital blocks are retained.",
+    "normalization": "Restricted density is spin-summed; unrestricted densities are per spin. A restricted returned potential applies to both spin channels.",
+    "frozen_core": "No implicit frozen-core approximation or molecular reference conversion is made."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric",
+      "method"
+    ],
+    "estimation": "The enclosing SCF reports heuristic stationarity only. Callback approximation/integration error, energy/potential consistency, internal-variable convergence and contribution response are explicitly omitted, not certified."
+  },
+  "reference_deviations": {
+    "not_yet": "No external-engine comparison is claimed. Tests use independent finite-dimensional identities and unchanged native molecular XC consumers."
+  },
+  "identity": {
+    "name": "Supplied finite-basis contributed SCF",
+    "aliases": [
+      "representation-independent contributed restricted SCF",
+      "representation-independent contributed unrestricted SCF"
+    ],
+    "module_path": "qemicore_scf::finite_basis::contributed",
+    "entry_points": [
+      "run_rhf()",
+      "run_uhf()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Validate the supplied overlap, core, occupations and guesses; fund isolated solver, interaction-provider and contribution contexts from a common parent. Capture callback identity and exchange fraction once. Reuse native restricted/unrestricted iteration with checked energy/potential outputs, then validate the converged orbital/density frame and attach contribution metadata. Require Newton and stability off because no contribution response kernel is supplied.",
+    "equations": [
+      {
+        "latex": "F=h+J(P)-\\tfrac{a}{2}K(P)+V_c,\\quad E=\\operatorname{Tr}(Ph)+\\tfrac12\\operatorname{Tr}(PJ(P))-\\tfrac{a}{4}\\operatorname{Tr}(PK(P))+E_c+E_0",
+        "cites": "qemicore_contribution_contract"
+      },
+      {
+        "latex": "F_\\sigma=h+J(P_\\alpha+P_\\beta)-aK(P_\\sigma)+V_{c,\\sigma}",
+        "cites": "qemicore_contribution_contract"
+      }
+    ],
+    "equation_source": "Original composition of the existing in-tree FockContribution and native SCF contracts. The restricted density is spin-summed. The callback energy is never replaced by half a potential trace. No new functional, external methodology, copied code/data or runtime dependency is introduced."
+  },
+  "parameters": [
+    {
+      "name": "contribution_workspace_bytes",
+      "summary": "Extra transient callback allowance beyond eight matrices plus 4096 bytes.",
+      "default": "0",
+      "units": "bytes",
+      "allowed_range": "nonnegative u64 subject to checked size and parent admission",
+      "effect": "Enlarges only the contribution region, independently of DIIS and provider capacity; all three regions are rounded to MiB classes.",
+      "code": {
+        "file": "crates/qemicore-scf/src/finite_basis/contributed.rs",
+        "literal": "contribution_workspace_bytes: 0,"
+      }
+    }
+  ],
+  "validity": {
+    "domain": [
+      "Finite real symmetric common-basis operators with a retained positive overlap subspace and valid closed/open/empty/full occupations.",
+      "Energy-only or density-dependent supplied terms with finite exchange fraction in [0,1]."
+    ],
+    "limitations": [
+      "Model/basis identity and the energy/potential derivative relationship remain caller assertions.",
+      "Callbacks must evaluate a fixed functional or solve their internal variables in evaluate; the mutable update hook is not invoked.",
+      "No ROHF contribution, generic XC quadrature, periodic electronic engine, response kernel, geometry derivatives, complex or matrix-free SCF is implemented.",
+      "Quota accounting is a callback contract, not a sandbox against unaccounted allocations. Returned states and persistent inputs need caller accounting."
+    ],
+    "failure_modes": [
+      "Invalid input, identity/fraction or response settings are refused. Malformed callback results fail with NUMERIC; original callback errors and cancellation propagate.",
+      "Exact/short/occupied admission is checked. Retained callback context clones retain the parent charge until dropped. Native convergence and final-frame failures do not return a partial state."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n^3) dense matrix work per iteration plus provider and callback evaluation costs.",
+    "formal_memory": "Base finite-basis solver/provider regions plus a separate MiB-rounded contribution region of 8*n*n*8 + 4096 + extra bytes. Retained child contexts keep parent funding alive.",
+    "measured": {
+      "not_yet": "This interface has correctness and admission tests, not a performance benchmark or scalable periodic cost claim."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-scf/tests/finite_basis_contributed.rs: independent energies, spin/exchange factors, nonlinear terms, metric covariance, projected guesses, malformed callbacks, isolated quotas, cancellation, retained contexts and worker identity.",
+      "tests/tests/finite_basis_scf.rs: native SVWN/PBE/PBE0 restricted/unrestricted parity with dense, direct and fitted providers."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No general-basis physical benchmark is supplied; numerical algebra and native-consumer parity are not physical accuracy certification."
+    },
+    "deviations": {
+      "not_yet": "There is no automated reference-deviation feed."
+    }
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Both entry points reuse the native numerical loops and supply the checked contribution.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/finite_basis/contributed.rs",
+          "function": "run_rhf",
+          "literal": "rhf::iterate_operators("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/finite_basis/contributed.rs",
+          "function": "run_uhf",
+          "literal": "uhf::iterate_operators("
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The API refuses Newton and stability without contribution response.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/finite_basis/contributed.rs",
+          "function": "regions",
+          "literal": "settings.scf.second_order.mode != SecondOrderMode::Off"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/finite_basis/contributed.rs",
+          "function": "regions",
+          "literal": "settings.scf.stability.mode != StabilityMode::Off"
+        }
+      ]
+    }
+  ]
+}

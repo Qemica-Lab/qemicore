@@ -1,0 +1,224 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Electrostatic embedding in external point or Gaussian charges",
+    "aliases": [
+      "QM/MM electrostatic embedding",
+      "point-charge embedding",
+      "external charges",
+      "Gaussian-smeared charges"
+    ],
+    "module_path": "qemicore_solv::embedding",
+    "entry_points": [
+      "Embedding",
+      "run()"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "External point charges act on the quantum system through their Coulomb potential and are not themselves polarised. Their potential enters the one-electron Hamiltonian as a density-independent matrix, built once from the engine's nuclear-attraction integrals evaluated for a unit probe at each charge site, and the nuclei interact with the charges classically. The term is a FockContribution whose energy is Tr(P h) plus the nuclei-charge energy and whose Fock matrix is h itself. From a converged density the module returns the quantum system's electrostatic potential and electric field at every charge and the force on it (Hellmann-Feynman), and the embedding's contribution to the forces on the quantum atoms, each from one batched derivative sweep over all charges (qemicore_ints::site_potential). run_gaussian replaces each charge by a normalised Gaussian of a caller-given exponent, whose potential is q erf(sqrt(zeta) r)/r, for the electrons through the attenuated integrals and for the nuclei in closed form; it tends to the point charge as the exponent grows. The Coulomb energy of the charges with one another is excluded. A serde data contract carries the charges in and the energy, potentials, fields and forces out, so a molecular-mechanics engine can sit across a serialization boundary; none is implemented here.",
+    "equations": [
+      {
+        "latex": "h^{\\mathrm{emb}}_{\\mu\\nu} = -\\sum_k q_k\\,\\langle\\mu|\\tfrac{1}{|\\mathbf r-\\mathbf r_k|}|\\nu\\rangle",
+        "cites": "field1990"
+      },
+      {
+        "latex": "E^{\\mathrm{emb}} = \\operatorname{Tr}(P\\,h^{\\mathrm{emb}}) + \\sum_A\\sum_k \\frac{Z_A q_k}{|\\mathbf R_A-\\mathbf r_k|}",
+        "cites": "field1990"
+      },
+      {
+        "latex": "\\mathbf F_k = q_k\\,\\mathbf E(\\mathbf r_k), \\qquad \\mathbf E(\\mathbf r) = \\sum_A Z_A\\frac{\\mathbf r-\\mathbf R_A}{|\\mathbf r-\\mathbf R_A|^3} + \\nabla_{\\mathbf r}\\sum_{\\mu\\nu}P_{\\mu\\nu}\\langle\\mu|\\tfrac{1}{|\\mathbf r'-\\mathbf r|}|\\nu\\rangle",
+        "cites": "field1990"
+      },
+      {
+        "latex": "\\rho_k(\\mathbf r) = q_k\\left(\\frac{\\zeta_k}{\\pi}\\right)^{3/2} e^{-\\zeta_k|\\mathbf r-\\mathbf r_k|^2}, \\qquad \\phi_k(\\mathbf r) = q_k\\,\\frac{\\operatorname{erf}(\\sqrt{\\zeta_k}\\,|\\mathbf r-\\mathbf r_k|)}{|\\mathbf r-\\mathbf r_k|}",
+        "cites": "york1999"
+      }
+    ],
+    "equation_source": "The electrostatic-embedding Hamiltonian in the form of Field, Bash and Karplus (1990), following the quantum/classical partition of Warshel and Levitt (1976). The sign conventions and the force expressions are written out in the module documentation and verified by the tests against a closed form and against finite differences of the SCF energy. The potential of a Gaussian charge is Gauss's law applied to a spherical Gaussian, the erf interaction York and Karplus (1999) use for surface charges; the Gaussian replaces the point charge in the same Hamiltonian, and nothing beyond that substitution is drawn from a reference."
+  },
+  "citations": [
+    {
+      "key": "warshel1976",
+      "reference": "A. Warshel and M. Levitt, \"Theoretical studies of enzymic reactions: Dielectric, electrostatic and steric stabilization of the carbonium ion in the reaction of lysozyme\", J. Mol. Biol. 103, 227 (1976).",
+      "covers": "The partition of a system into a quantum region and a classical environment that acts on it through its charges."
+    },
+    {
+      "key": "field1990",
+      "reference": "M. J. Field, P. A. Bash and M. Karplus, \"A combined quantum mechanical and molecular mechanical potential for molecular dynamics simulations\", J. Comput. Chem. 11, 700 (1990).",
+      "covers": "Electrostatic embedding as implemented: the external point charges enter the one-electron Hamiltonian and interact with the nuclei, and the charges' mutual energy belongs to the classical force field."
+    },
+    {
+      "key": "york1999",
+      "reference": "D. M. York and M. Karplus, \"A Smooth Solvation Potential Based on the Conductor-Like Screening Model\", J. Phys. Chem. A 103, 11060 (1999).",
+      "covers": "The interaction of Gaussian charges through error functions, erf(kappa r)/r, which the Gaussian external charges use for a unit Gaussian against the nuclei and the electrons. Not a source of exponents for external charges: none is tabulated here."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "min_nucleus_distance",
+      "summary": "An external charge closer to a nucleus than this is refused. It guards the singularity of the nuclei-charge energy; it is not a statement about how close a bare point charge may sensibly be placed.",
+      "default": "1e-6",
+      "units": "Bohr",
+      "allowed_range": "a constant; not a user setting",
+      "effect": "Raising it would refuse more geometries; it does not change any accepted result.",
+      "code": {
+        "file": "crates/qemicore-solv/src/embedding.rs",
+        "literal": "pub const MIN_NUCLEUS_DISTANCE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "max_charges",
+      "summary": "The most external charges one embedding accepts, equal to the batched integrals' own site ceiling (qemicore_ints::site_potential::MAX_SITES). The cost is K n_shell^2 shell-pair evaluations, so the practical limit is reached far earlier; this is the refusal that bounds the input.",
+      "default": "1_000_000",
+      "units": "charges",
+      "allowed_range": "a constant ceiling",
+      "effect": "It bounds the input list; cost grows linearly with the number of charges up to it.",
+      "code": {
+        "file": "crates/qemicore-solv/src/embedding.rs",
+        "literal": "pub const MAX_CHARGES: usize = 1_000_000;"
+      }
+    },
+    {
+      "name": "site_chunk",
+      "summary": "Charges evaluated per pass over the shell pairs by the batched integrals that give the fields, the forces and the Gaussian one-electron matrix. A performance constant; it fixes the order in which per-atom partial sums are folded, which is why it is not a function of the thread count.",
+      "default": "64",
+      "units": "charges per pass",
+      "allowed_range": "a public constant of qemicore_ints::site_potential",
+      "effect": "Larger chunks hold more derivative blocks per thread and rebuild the Hermite tables less often; the forces change only in the last bits of the per-atom fold.",
+      "code": {
+        "file": "crates/qemicore-ints/src/site_potential.rs",
+        "literal": "pub const CHUNK: usize = 64;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Bohr, elementary charges and Hartree throughout, including across the serialization boundary: positions in Bohr, potentials in Hartree per elementary charge, fields in Hartree per elementary charge per Bohr, forces in Hartree per Bohr.",
+    "signs": "An electron carries charge -1, so the one-electron term is minus the charges times the potential integrals: a positive external charge lowers the energy of nearby electrons and raises that of nearby nuclei. Forces are minus the energy derivative. The field is that of the quantum system (nuclei and electrons) at the charge site.",
+    "orbital_phase_and_ordering": "The term reads only the total density matrix in the basis-function order of the BasisSet, so orbital phase and ordering do not enter. Per-charge arrays in the reply are in the order of the request.",
+    "normalization": "Unrestricted densities are summed to the total before use and the same matrix is returned for both spins. The energy is linear in the charges: it equals the sum of each charge times the reported potential at its site.",
+    "frozen_core": "Not applicable: the term is a one-electron operator on the total density."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The embedding energy is exact for the model: point charges interacting with the SCF density through analytic integrals. The error of representing an environment by fixed point charges is a modelling choice of the caller's force field, which this code cannot bound.",
+    "estimation": "None emitted. The integrals are the engine's nuclear-attraction integrals for point charges and the native attenuated integrals for Gaussian ones; the forces agree with central differences of the total SCF energy to about 1e-7 Hartree/Bohr in the tests, limited by the difference formula."
+  },
+  "validity": {
+    "domain": [
+      "RHF and UHF (and Kohn-Sham through qemicore_solv::sum) energies of a quantum region in a field of fixed external point charges.",
+      "Forces on the external charges and on the quantum atoms, point or Gaussian, for any number of charges up to the ceiling.",
+      "Hand-off to a classical engine through EmbeddingRequest and EmbeddingResponse."
+    ],
+    "limitations": [
+      "Gaussian charges are a library entry point (run_gaussian) with caller-given exponents; no exponent is defaulted or tabulated, the EmbeddingRequest contract has no width field and refuses one, and the job layer offers only point charges.",
+      "Electrostatic embedding only: no van der Waals terms, no link atoms or boundary treatment for a covalently bonded environment, no polarisable environment. Those belong to the force field across the boundary.",
+      "The charges' mutual Coulomb energy is excluded from every number returned.",
+      "forces_on_atoms is the embedding's own contribution at fixed density. The total force also needs the ordinary SCF gradient evaluated on the embedded solution, which qemicore_solv::gradient::run adds for RHF and UHF references; only the closed-shell combination has been tested against finite differences.",
+      "The SCF drivers skip stability analysis when any contribution is present."
+    ],
+    "failure_modes": [
+      "A charge within 1e-6 Bohr of a nucleus, an empty list, more than a million charges, or a non-finite position or charge: INVALID_INPUT.",
+      "A request whose schema identifier is not qemicore.embedding/1, or that carries a field the contract does not define: refused at validation or at deserialisation.",
+      "A density whose shape does not match the basis: NUMERIC.",
+      "run_gaussian with an exponent list of the wrong length or an exponent that is not positive and finite: INVALID_INPUT."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(K n_shell^2) one-electron integral work to build the matrix for K charges, once. Per SCF iteration O(n^2). Field at the charges and forces on the atoms: one batched derivative sweep each, O(K n_shell^2) plus O(K N) for the nuclei.",
+    "formal_memory": "O(n^2) for the matrix, plus 65 n^2 numbers while it is assembled in batches of 64 charges, reserved against the memory budget.",
+    "measured": {
+      "not_yet": "No release-profile timing has been recorded; the largest case run is 70 charges on water in STO-3G in the debug test profile."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-solv/tests/embedding.rs: a_one_function_hydrogen_atom_feels_exactly_the_penetrated_potential compares the SCF energy shift with the closed form q[1/R - <phi|1/|r-R||phi>] built from error functions, to 1e-11, at penetrating and distant sites and both signs of the charge.",
+      "crates/qemicore-solv/tests/embedding.rs: a_distant_charge_sees_the_scf_dipole_and_quadrupole checks the multipole expansion with moments from the engine's moment integrals: remainder ratio 9.6 after the dipole and 16.9 after the quadrupole on doubling the distance.",
+      "crates/qemicore-solv/tests/embedding.rs: forces_and_potentials_at_the_charges_match_finite_differences differentiates the total SCF energy with respect to charge positions and charge values.",
+      "crates/qemicore-solv/tests/embedding.rs: forces_on_the_atoms_match_finite_differences_and_balance_the_charges adds the embedding term to qemicore_scf::grad::analytic::gradient, compares with finite differences of the total energy, and checks that forces on atoms and charges sum to zero.",
+      "crates/qemicore-solv/tests/embedding.rs: the_contract_round_trips_through_json; a_sum_of_contributions_is_what_its_members_add_to; the_embedding_is_bitwise_identical_at_one_two_and_eight_threads; malformed_charges_memory_and_cancellation_are_refused.",
+      "crates/qemicore-solv/src/potential.rs: the_table_agrees_with_the_engines_contracted_potential checks the probe construction against qemicore_ints::esp::electron_potential, which reaches the same integral by a different loop.",
+      "crates/qemicore-solv/tests/gradient.rs: gaussian_charges_give_forces_that_match_finite_differences checks gradient::run on the atoms and on the charges against central differences of the converged energy to 1e-6, and the balance of atoms and charges to 1e-9; narrow_gaussian_charges_are_point_charges checks energy (1e-9) and every gradient component (1e-8) against point charges at exponent 1e8, and that exponent 0.3 differs; malformed_gaussian_exponents_are_refused.",
+      "crates/qemicore-ints/tests/site_potential.rs: the batched integrals against central differences of the value integrals for both kernels, translational invariance, the probe nuclear attraction, the s-s closed form erf(sqrt(mu) R)/R and the first-order approach to the point charge."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. No QM/MM reference energies from another program are in the suite."
+    },
+    "deviations": [
+      "None known: the references are closed forms, the multipole expansion and finite differences of this code's own SCF energy."
+    ]
+  },
+  "reference_deviations": [
+    "No comparison against another program's electrostatic embedding has been made.",
+    "Programs differ in whether the reported energy includes the charges' mutual interaction; here it never does, and the result is labelled accordingly."
+  ],
+  "claims": [
+    {
+      "field": "conventions.signs",
+      "statement": "The one-electron term carries the electron's negative charge: the integrals are accumulated with weights minus the external charges.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/embedding.rs",
+          "function": "run",
+          "literal": "let weights: Vec<f64> = charges.iter().map(|c| -c.charge).collect();"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A charge on top of a nucleus is refused, point or Gaussian, before any integral is evaluated.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/embedding.rs",
+          "function": "nuclear_energy",
+          "literal": "if distance < MIN_NUCLEUS_DISTANCE {"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The forces on the atoms come from one batched derivative sweep over all charges, weighted by the charges.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/embedding.rs",
+          "function": "forces_on_atoms",
+          "literal": "let weights: Vec<f64> = self.charges.iter().map(|c| c.charge).collect();"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Every energy is labelled as excluding the charges' mutual interaction, and the contract has no width field: Gaussian widths enter only through run_gaussian.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/embedding.rs",
+          "function": "energy",
+          "literal": "charge_self_energy: SelfEnergy::Excluded,"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-solv/src/embedding.rs",
+          "literal": "pub width:"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A Gaussian exponent that is not positive and finite is refused rather than read as a point charge.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/embedding.rs",
+          "function": "run_gaussian",
+          "literal": "if let Some(index) = exponents.iter().position(|z| !(z.is_finite() && *z > 0.0)) {"
+        }
+      ]
+    }
+  ]
+}

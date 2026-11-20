@@ -1,0 +1,153 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Reduction potential against a stated reference electrode",
+    "aliases": [
+      "redox potential",
+      "absolute potential",
+      "computational electrochemistry"
+    ],
+    "module_path": "qemicore_opt::answers::redox",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The free energy of Ox + n e- -> Red in solution at one mole per litre is assembled from gas-phase records and solvation free energies with explicit standard-state bookkeeping, less n times the electron's free energy under the stated convention (ion: zero; Boltzmann or Fermi-Dirac ideal electron gas at one bar). The absolute potential is minus that free energy over n, converted to volts, and the reported potential subtracts the reference electrode's absolute potential, which is a required input with its own error sources and its own electron convention; a reference stated under a different convention is refused. The Fermi-Dirac electron is computed, not tabulated: the fugacity is found by bisection on the 5/2 Fermi-Dirac integral evaluated by adaptive quadrature. All relations are linear, so intervals are exact for the stated sources.",
+    "equations": [
+      {
+        "latex": "E^\\circ_{abs}=-\\frac{\\Delta G^\\circ_{red}}{nF},\\qquad \\Delta G^\\circ_{red}=G_{aq}(\\mathrm{Red})-G_{aq}(\\mathrm{Ox})-n\\,G(e^-),\\qquad E^\\circ=E^\\circ_{abs}-E^\\circ_{ref}",
+        "cites": "marenich_2014"
+      },
+      {
+        "latex": "\\frac{p\\lambda^3}{2k_BT}=f_{5/2}(z),\\quad H=\\tfrac52k_BT\\frac{f_{5/2}(z)}{f_{3/2}(z)}-\\varepsilon_F,\\quad G=k_BT\\ln z-\\varepsilon_F,\\quad \\varepsilon_F^{5/2}=\\tfrac{15\\pi^2}{2}\\,p\\left(\\tfrac{\\hbar^2}{2m}\\right)^{3/2}",
+        "cites": "bartmess_1994"
+      }
+    ],
+    "equation_source": "The cycle and the consistency requirement on electron conventions follow the cited review; the electron's thermodynamics follow Bartmess, re-derived for the ideal Fermi gas in the module documentation and checked against his published values."
+  },
+  "citations": [
+    {
+      "key": "marenich_2014",
+      "reference": "A. V. Marenich, J. Ho, M. L. Coote, C. J. Cramer and D. G. Truhlar, Computational electrochemistry: prediction of liquid-phase reduction potentials, Phys. Chem. Chem. Phys. 16, 15068 (2014).",
+      "covers": "Reduction potentials from thermodynamic cycles, absolute potentials of reference electrodes and the consistency of electron conventions."
+    },
+    {
+      "key": "bartmess_1994",
+      "reference": "J. E. Bartmess, Thermodynamics of the Electron and the Proton, J. Phys. Chem. 98, 6420 (1994).",
+      "covers": "Ion and electron conventions; the electron's integrated heat capacity and entropy at 298.15 K under Boltzmann and Fermi-Dirac statistics."
+    },
+    {
+      "key": "mcquarrie_1976",
+      "reference": "D. A. McQuarrie, Statistical Mechanics, Harper and Row, New York, 1976.",
+      "covers": "Equilibrium constants from standard free energies and partition functions, K_p and K_c, the van 't Hoff relation, Boltzmann populations, the Sackur-Tetrode entropy and ideal Fermi-Dirac gases."
+    },
+    {
+      "key": "qemicore_answers_derivation_redox",
+      "reference": "Qemicore native derivation, module documentation of crates/qemicore-opt/src/answers/redox.rs, 2026-10-14.",
+      "covers": "Refusal of mismatched electron conventions and the native evaluation of the Fermi-Dirac electron gas."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_LOG_FUGACITY",
+      "summary": "Half-width of the bracket searched for the logarithm of the Fermi-Dirac fugacity.",
+      "default": "60.0",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "Temperatures at which the one-bar electron gas is so degenerate that ln z leaves the bracket are refused as unsupported.",
+      "code": {
+        "file": "crates/qemicore-opt/src/answers/redox.rs",
+        "literal": "pub const MAX_LOG_FUGACITY: f64 = 60.0;"
+      }
+    },
+    {
+      "name": "FUGACITY_BISECTIONS",
+      "summary": "Bisections of the fugacity bracket.",
+      "default": "200",
+      "units": "integer",
+      "allowed_range": "Fixed; the loop stops earlier once the bracket cannot be halved in double precision.",
+      "effect": "Resolves the fugacity to the last representable bit.",
+      "code": {
+        "file": "crates/qemicore-opt/src/answers/redox.rs",
+        "literal": "const FUGACITY_BISECTIONS: usize = 200;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Free energies in Hartree per molecule; potentials, the reference's absolute potential and their error sources in volts; temperature in Kelvin. The electron gas is at one bar.",
+    "signs": "Reduction potentials: positive when reduction is favourable against the reference. The electron's enthalpy and free energy under Fermi-Dirac statistics are relative to the gas at zero Kelvin and the same pressure.",
+    "orbital_phase_and_ordering": "No orbitals. Species and error sources keep the order they were supplied in; the dominant-term report is sorted by fraction, largest first.",
+    "normalization": "Both redox species at one mole per litre; the electron is not converted to that state. The electron convention used is recorded on the result and must equal the reference's.",
+    "frozen_core": "Not applicable: no electronic structure is evaluated; energies arrive as plain data."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The relation adds no error term of its own to the budget: it propagates the terms supplied on its input free energies and reports which dominates. Model error of the relation itself (see limitations) is not estimated.",
+    "estimation": "Exact for the stated sources: a potential is linear in the free energies. The reference electrode's uncertainty enters the relative potential with the sources the caller attaches."
+  },
+  "validity": {
+    "domain": [
+      "A half-reaction with at least one electron, both species' records at one temperature, solvation free energies with stated conventions and a reference electrode with a stated absolute potential and electron convention."
+    ],
+    "limitations": [
+      "No default reference potential: the absolute potential of the standard hydrogen electrode is contested and is a required input.",
+      "Ideal solutions; no activity, ionic-strength, liquid-junction or surface-potential corrections beyond what the reference value contains.",
+      "Proton-coupled electron transfer and pH dependence are not handled; compose with the acidity relation.",
+      "The Fermi-Dirac electron is refused where the gas is too degenerate for the fugacity bracket (very low temperature)."
+    ],
+    "failure_modes": [
+      "Zero electrons, records at different temperatures, a species used on both sides, malformed records or reference, a reference under another electron convention, an unconverged Fermi-Dirac integral and cancellation return errors."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(species x sources); the Fermi-Dirac electron costs up to about 200 adaptive quadratures.",
+    "formal_memory": "O(species x sources).",
+    "measured": {
+      "not_yet": "No production timing is claimed; every call is arithmetic on a handful of records."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/tests/answers_solution.rs: a one-electron couple against its hand sum with F = e N_A from SI constants; two electrons; 1 kcal/mol as 43.4 mV; the electron convention cancelling when the reference shares it and shifting the absolute potential by G(e-)/F; refusal of a mismatched reference; independence of the gas standard state of the records.",
+      "crates/qemicore-opt/src/answers/redox.rs unit tests: the electron's enthalpy and entropy at 298.15 K against Bartmess's published values under Boltzmann (6.197 kJ/mol, 20.979 J/(mol K)) and Fermi-Dirac (3.145 kJ/mol, 22.734 J/(mol K)) statistics; the dilute limit and the series expansion of the Fermi-Dirac integrals; refusals."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No experimental or computed chemical benchmark set is run through this relation; the inputs of the end-to-end tests are synthetic and labelled so."
+    },
+    "deviations": {
+      "not_yet": "No comparison with measured reduction potentials; test inputs are of realistic size and are not claims about any couple."
+    }
+  },
+  "reference_deviations": [
+    "Many workflows subtract a fixed 4.28 V or 4.44 V without recording the electron convention behind it; here the reference value and its convention are inputs and a mismatch is an error."
+  ],
+  "claims": [
+    {
+      "field": "conventions.normalization",
+      "statement": "A reference electrode stated under another electron convention is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/answers/redox.rs",
+          "function": "run",
+          "literal": "input.reference.convention != input.convention"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The Fermi-Dirac integrals are evaluated by the adaptive quadrature, not tabulated.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/answers/redox.rs",
+          "function": "fermi_dirac_integral",
+          "literal": "integrate(ctx, \"answers.redox.fermi_dirac\", &integrand, &breakpoints)?"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,208 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native valence ECP density-functional adapter",
+    "aliases": [
+      "valence ECP RKS",
+      "valence ECP UKS"
+    ],
+    "module_path": "qemicore_dft::ecp",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Plan the maximum of native molecular-grid/sampling construction and retained sampled-XC/valence-SCF peaks, build physical-nucleus grids (reviewed H-La, Hf-Rn), sample the actual Gaussian basis with the owned checked XC integrator, and run native model::ks. Reevaluate XC and integrated electron count at the returned spin densities. Release geometry after sampling and XC storage after diagnostics; retain independent native reference funding.",
+    "equations": [
+      {
+        "latex": "F_\\sigma=T+V_{\\mathrm{ECP}}+J(P_\\alpha+P_\\beta)-aK(P_\\sigma)+V_{\\mathrm{xc},\\sigma}",
+        "cites": "qemicore_contribution_contract"
+      },
+      {
+        "latex": "E_{\\mathrm{xc}}=\\sum_p w_p e_{\\mathrm{xc}}[\\rho_{\\alpha,p},\\rho_{\\beta,p},\\nabla\\rho_{\\alpha,p},\\nabla\\rho_{\\beta,p}]",
+        "cites": "qemicore_contribution_contract"
+      }
+    ],
+    "equation_source": "Original composition of previously implemented native model SCF, molecular quadrature, Gaussian sampling and owned sampled-XC contracts. No new functional formula, parameter dataset or external implementation is adopted. XC sees valence AO densities only; core reconstruction and nonlinear core corrections are absent."
+  },
+  "citations": [
+    {
+      "key": "qemicore_contribution_contract",
+      "reference": "Qemicore contributors, native supplied finite-basis contribution contract and pre-implementation decisions (2026-10-06).",
+      "covers": "Original in-tree interface composition, spin and energy conventions, callback checks and resource admission; not a new density functional or an external implementation."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "level_shift",
+      "summary": "Explicit virtual-orbital shift reused from the native solver.",
+      "default": "0.0",
+      "units": "Hartree",
+      "allowed_range": "finite zero through one inclusive",
+      "effect": "Changes only iteration, not the unshifted physical Fock equations or convergence threshold; no automatic fallback is selected.",
+      "code": {
+        "file": "crates/qemicore-scf/src/model/ks.rs",
+        "literal": "level_shift: 0.0,"
+      }
+    },
+    {
+      "name": "grid.radial",
+      "summary": "Explicit radial shell count; medium grid default shown.",
+      "default": "60",
+      "units": "shells per atom",
+      "allowed_range": "1 through 90 inclusive for this adapter",
+      "effect": "Changes quadrature and the admitted point/table upper bound; no convergence certificate is inferred.",
+      "code": {
+        "file": "crates/qemicore-dft/src/grid/mod.rs",
+        "literal": "radial: 60,"
+      }
+    },
+    {
+      "name": "grid.angular_degree",
+      "summary": "Explicit maximum angular exactness; medium grid default shown.",
+      "default": "29",
+      "units": "spherical-harmonic degree",
+      "allowed_range": "5 through 41 inclusive for this adapter",
+      "effect": "Sets the native product angular rule and optional pruning resolution.",
+      "code": {
+        "file": "crates/qemicore-dft/src/grid/mod.rs",
+        "literal": "angular_degree: 29,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies in Hartree, coordinates in Bohr and real valence Gaussian AO densities in atomic units.",
+    "signs": "The native ECP core, effective-ion repulsion, Hartree and scaled exact exchange are separate from XC; the XC energy is added once, not as a half-potential trace.",
+    "orbital_phase_and_ordering": "Existing native Gaussian AO order and SCF orbital conventions are unchanged. Functional metadata is captured once by the owned sampled integrator; display names are not composition hashes.",
+    "normalization": "The physical nuclear identities determine radial/Becke grids. XC and final integrated-electron diagnostics use actual returned valence spin densities without normalization. Restricted input splitting follows the native checked sampled integrator.",
+    "frozen_core": "Only explicit model cores are removed. No core-density reconstruction, nonlinear core correction or all-electron absolute-energy interpretation is supplied."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "Native stationarity remains heuristic. Grid/functional, basis/ECP transferability, absent core-density corrections and spin-orbit, supplied consistency and SCF stability/root errors remain unestimated. Electron-count and XC diagnostics are not certified bounds."
+  },
+  "validity": {
+    "domain": [
+      "Native extended-envelope at-most-32 atom/shell/AO Cartesian/pure s/p/d model domain and valid valence occupations. Reviewed molecular-grid metadata restricts physical elements to H-La and Hf-Rn (no Ce-Lu).",
+      "Existing native LDA/GGA/hybrid functionals and fixed custom Functional implementations with finite valid metadata and variationally consistent outputs. All gradient tables are priced conservatively even for LDA."
+    ],
+    "limitations": [
+      "Native energy and molecular analytic-gradient adapters underlie bounded explicit ECP-RKS/UKS energy/gradient/dipole/quadrupole/Cartesian-optimization jobs; higher/response properties remain separate work. Moments use the actual returned density and optimization uses the actual KS analytic gradient at every trial with exact final replay. Paired Fe is admitted in public ECP-RKS/UKS energy jobs since its validation against PySCF fed the same LANL2DZ pair (Fe3+, Fe8+; tests/tests/ecp_fe_ks_jobs.rs); its gradients, moments, optimization, frequencies and resources are refused by name. The def2 ECP's general model has its own entry point, ecp::general. Public jobs retain four-atom/32-AO limits, fixed actual named/custom composition/grid/shift and mandatory full native cache replay.",
+      "Grid settings are fixed, not adaptively converged. Named ECP pairing proves parameter identity, not DFT transferability or physical accuracy. No external-field, stability, spin-orbit or reconstructed-core model is added.",
+      "Caller input and custom functional-owned persistent storage are additional. Admission is not a process-RSS prediction or allocator sandbox; functional internal consistency is a caller obligation."
+    ],
+    "failure_modes": [
+      "Invalid controls, valence/model domains or functional metadata are refused; unsupported physical grid elements fail before quadrature. Checked sampling rejects nonfinite outputs and unequal closed-spin derivatives.",
+      "Memory admission, native radial/SCF nonconvergence and cancellation propagate with no partial reference; grid and XC owners refund, while successful native output remains funded until drop."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Existing O(n^4) native dense ERI/SCF work plus molecular-grid construction and O(points*n^2) XC evaluation; no additional SCF for diagnostics.",
+    "formal_memory": "Peak is max(grid geometry plus retained sampled tables/weights plus native sampling quota, retained sampled tables/weights plus native model solver/output/callback peak). Source-owned shape quotes include Gaussian task scratch and XC evaluation work; output alone remains after return.",
+    "measured": {
+      "not_yet": "No throughput or production heavy-element scaling claim is made for this bounded adapter."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dft/tests/ecp.rs and its modules: native functionals, paired valence bookkeeping, independent spin Fock/energy reconstruction, legacy XC parity, grid diagnostics/refinement, HF limit, quotas, typed refusals, cancellation and worker identities.",
+      "tests/tests/ecp_ks_jobs.rs and guards: public native parity, canonical composition/grid/shift identities, typed diagnostics, memory/cancellation, mandatory full cache replay and mismatch evidence.",
+      "cli/qemicore-cli/tests/ecp_jobs/ks.rs: standalone JSON/TOML plans, reports, capabilities, workers and cache audit.",
+      "tests/tests/ecp_ks_moments.rs and modules: native KS moment parity, independent unshifted charge contractions, covariance, custom composition, resource/cancellation boundaries and complete cache replay.",
+      "tests/tests/ecp_ks_optimization.rs and modules: independent native trial/final parity, nonzero restricted/open/empty-beta searches and restart, constrained/custom/shift/worker behavior, complete memory/callback/cache admission and cancellation; standalone CLI JSON/TOML/report/cache/cycle-limit coverage."
+    ],
+    "benchmark_sets": {
+      "not_yet": "Native numerical identities and licensed paired fixtures are not physical DFT transferability or heavy-element benchmarks."
+    },
+    "deviations": {
+      "not_yet": "No external-engine reference deviations are claimed."
+    }
+  },
+  "reference_deviations": [
+    "Original integration of existing Apache-2.0 native kernels and BSD-3-Clause paired fixture data. No new methodology, imported implementation/data, dependency, script or external runtime."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The same owned sampled functional serves native valence SCF and final diagnostics.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/ecp.rs",
+          "function": "run",
+          "literal": "sampled::Integrator::new("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/ecp.rs",
+          "function": "run",
+          "literal": "ks::run("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/ecp.rs",
+          "function": "run",
+          "literal": "xc.evaluate(ctx, &state.alpha().density, &state.beta().density)"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Explicit paired KS energy and analytic-gradient jobs execute their native adapters without a property fallback.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/ecp/ks.rs",
+          "function": "run",
+          "literal": "dft::run("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/ecp/ks.rs",
+          "function": "run",
+          "literal": "dft::gradient::run("
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "Elements without reviewed grid metadata (Ce-Lu, beyond Rn) remain refused before construction.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/ecp.rs",
+          "function": "work_plan",
+          "literal": "general::grid_elements(mol)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/ecp/general.rs",
+          "function": "grid_elements",
+          "literal": ".find(|a| !crate::grid::has_reviewed_atomic_data(a.z))"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "KS geometry trials use the native molecular gradient and reject changed work quotes.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/ecp/ks.rs",
+          "function": "gradient_at",
+          "literal": "dft::gradient::run("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/ecp/ks.rs",
+          "function": "gradient_at",
+          "literal": "quote.memory_bytes != native_bytes"
+        }
+      ]
+    }
+  ]
+}

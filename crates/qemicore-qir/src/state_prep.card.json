@@ -1,0 +1,206 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Real-amplitude state preparation by a rotation tree",
+    "aliases": [
+      "PREPARE",
+      "state preparation",
+      "uniformly controlled Ry",
+      "multiplexed rotations",
+      "amplitude encoding"
+    ],
+    "module_path": "qemicore_qir::state_prep",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Prepares an arbitrary state with real amplitudes on k qubits from the all-zero state. The qubits are prepared from the most significant down; qubit j is rotated about Y by an angle that depends on the bits already written above it, 2 atan2 of the norms of the two halves of the amplitudes that continue that prefix. On the last qubit the two norms are the two amplitudes themselves with their signs, so negative amplitudes are prepared exactly by Ry gates alone with no phase left over. Each uniformly controlled rotation on c controls is lowered to 2^c plain rotations alternating with 2^c CX gates whose controls follow the Gray code, the plain angles being the Walsh-Hadamard transform of the wanted ones divided by 2^c. The whole circuit is 2^k - 1 rotations and 2^k - 2 CX gates.",
+    "equations": [
+      {
+        "latex": "\\theta_j(x) = 2\\,\\mathrm{atan2}\\!\\left(n_1(x, j),\\, n_0(x, j)\\right)",
+        "cites": "shende2006"
+      },
+      {
+        "latex": "\\varphi_j = 2^{-c} \\sum_{x} (-1)^{x \\cdot g_j}\\, \\theta_x, \\qquad g_j = j \\oplus \\lfloor j/2 \\rfloor",
+        "cites": "mottonen2004"
+      }
+    ],
+    "equation_source": "The uniformly controlled rotation and its Gray-code lowering with Walsh-Hadamard-transformed angles are Mottonen et al. (2004); the rotation-tree view of state preparation is that of Shende, Bullock and Markov (2006). No equation number is quoted. The sign convention of the transform was derived for this gate set and is checked by the tests, including a direct test of the fast transform against the signed sum it is documented as."
+  },
+  "citations": [
+    {
+      "key": "mottonen2004",
+      "reference": "M. Mottonen, J. J. Vartiainen, V. Bergholm and M. M. Salomaa, \"Quantum Circuits for General Multiqubit Gates\", Phys. Rev. Lett. 93, 130502 (2004).",
+      "covers": "Uniformly controlled one-qubit rotations and their lowering to 2^c rotations and 2^c CX gates in Gray-code order."
+    },
+    {
+      "key": "shende2006",
+      "reference": "V. V. Shende, S. S. Bullock and I. L. Markov, \"Synthesis of quantum-logic circuits\", IEEE Trans. Comput.-Aided Des. Integr. Circuits Syst. 25, 1000 (2006).",
+      "covers": "State preparation as a tree of multiplexed rotations. Their Rz multiplexors for complex amplitudes are not implemented; this module is real-amplitude only."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "NORM_TOLERANCE",
+      "summary": "How far the squared amplitudes of a state may sum from one before the state is refused.",
+      "default": "1e-12",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "A vector outside it is refused and never rescaled. Inside it the rotation tree prepares the exactly normalised state along the given direction, so the prepared amplitudes differ from the given ones by at most the same relative amount.",
+      "code": {
+        "file": "crates/qemicore-qir/src/state_prep.rs",
+        "literal": "pub const NORM_TOLERANCE: f64 = 1e-12;"
+      }
+    },
+    {
+      "name": "MAX_QUBITS",
+      "summary": "Largest register a state is prepared on.",
+      "default": "20",
+      "units": "qubits",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "A larger state is refused. The circuit is exponential in the register by construction, about 2^(k+1) gates, so the ceiling is where that stops being a circuit worth holding.",
+      "code": {
+        "file": "crates/qemicore-qir/src/state_prep.rs",
+        "literal": "pub const MAX_QUBITS: usize = 20;"
+      }
+    },
+    {
+      "name": "MAX_GATES",
+      "summary": "Ceiling on the instructions a lowering emits, shared by every lowering in the crate.",
+      "default": "1 << 24",
+      "units": "instructions",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "A circuit that would pass it is refused with the count named; nothing is truncated. The structural counts of the node remain available without lowering.",
+      "code": {
+        "file": "crates/qemicore-qir/src/program.rs",
+        "literal": "pub const MAX_GATES: usize = 1 << 24;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Amplitudes are dimensionless; rotation angles are radians, with Ry(theta) = exp(-i theta Y/2).",
+    "signs": "Amplitudes are real and may be negative; the prepared state has exactly the given signs, not the given state up to a phase. On zero qubits the single amplitude's sign is the global phase. A prefix of zero norm takes the angle zero.",
+    "orbital_phase_and_ordering": "Amplitude l belongs to the basis state whose bit j is the value of qubit j, least significant first. Qubits may be listed in any order when the preparation is appended to a larger circuit; entry j of the list carries index bit j. No orbitals enter.",
+    "normalization": "The amplitudes must already have unit norm to NORM_TOLERANCE and are refused otherwise; nothing is rescaled silently. from_weights is the explicit route from non-negative weights to square roots of normalised weights: it pads to a power of two with zeros and returns the sum it divided by.",
+    "frozen_core": "Not applicable. The method acts on a qubit operator or a circuit and never sees orbitals; any frozen-core choice was made when the Hamiltonian was built."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The preparation is exact to rounding and produces no energy, so it contributes no term. An approximate preparation with a stated error would; this is not one.",
+    "estimation": "Nothing is estimated. The prepared amplitudes are compared with the requested ones to 1e-13 on random states of up to six qubits."
+  },
+  "validity": {
+    "domain": [
+      "Real amplitude vectors of length a power of two, up to 2^20, normalised to 1e-12.",
+      "Registers small enough that a circuit with one rotation per amplitude is acceptable: the selection register of an LCU with a modest number of terms, a small initial state."
+    ],
+    "limitations": [
+      "The cost is exponential in the register and every rotation has an arbitrary angle. This is not a fault-tolerant PREPARE: coherent alias sampling and QROM-based preparation are not implemented.",
+      "Complex amplitudes are not prepared.",
+      "Rotations of exactly zero angle are still emitted, so that the gate count is the stated closed form; the optimizer removes them.",
+      "The controlled preparation is gate by gate, each CX becoming a Toffoli; no cheaper controlled scheme is used."
+    ],
+    "failure_modes": [
+      "A vector whose length is not a power of two, with a non-finite entry or with squared norm off one by more than NORM_TOLERANCE is refused with InvalidInput.",
+      "A register above MAX_QUBITS is refused with Unsupported.",
+      "Weights that are negative, non-finite, empty or sum to zero are refused by from_weights.",
+      "A circuit past the memory budget is refused before it is built."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(k 2^k): one fast Walsh-Hadamard transform per level.",
+    "formal_memory": "O(2^k) angles and instructions, admitted against the memory budget.",
+    "measured": {
+      "not_yet": "Never timed. The lowering is linear in the size of the circuit it emits and the circuits tested are small; no performance figure is claimed."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-qir/tests/lowering.rs: a_prepared_state_has_the_amplitudes_asked_for_signs_included. Random signed amplitude vectors on zero to six qubits, dense and with about half the entries zero, from a fixed-seed generator; the circuit applied to the zero state reproduces every amplitude to 1e-13. A basis state other than zero and a single negative amplitude are checked to 1e-14.",
+      "crates/qemicore-qir/tests/lowering.rs: the_inverse_and_the_controlled_preparation_are_what_they_say, the inverse against the conjugate transpose, the controlled circuit against its block matrix, and a preparation on qubits listed out of order.",
+      "crates/qemicore-qir/src/state_prep.rs: the_walsh_hadamard_transform_is_the_signed_sum_it_is_documented_as, the fast transform against the O(n^2) sum.",
+      "crates/qemicore-qir/src/state_prep.rs: the_circuit_has_the_stated_size, 2^k - 1 rotations and 2^k - 2 CX gates, and the controlled Toffoli count.",
+      "crates/qemicore-qir/src/state_prep.rs: unnormalised_and_malformed_vectors_are_refused_not_rescaled, the_ceiling_the_budget_and_a_cancellation_are_honoured."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set exists for circuit constructions in the sense one exists for thermochemistry. The checks are exact identities on registers small enough to hold a dense unitary, listed under tests."
+    },
+    "deviations": {
+      "not_yet": "No state above six qubits is compared amplitude by amplitude; the construction has no branch that depends on the register size."
+    }
+  },
+  "reference_deviations": [
+    "The reference is the requested amplitude vector itself, read back through the dense action of the circuit. No external preparation circuit was compared."
+  ],
+  "claims": [
+    {
+      "field": "conventions.signs",
+      "statement": "The leaf angles are atan2 of the signed amplitudes, which is what prepares negative amplitudes exactly.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/state_prep.rs",
+          "function": "angles",
+          "literal": ".map(|p| 2.0 * p[1].atan2(p[0]))"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/state_prep.rs",
+          "function": "angles",
+          "literal": "let next = below.chunks_exact(2).map(|p| p[0].hypot(p[1])).collect();"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "A vector that is not normalised is refused; nothing divides by its norm.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/state_prep.rs",
+          "function": "new",
+          "literal": "if (norm - 1.0).abs() > NORM_TOLERANCE {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/state_prep.rs",
+          "function": "new",
+          "literal": "amplitudes: amplitudes.to_vec(),"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The uniformly controlled rotation uses Walsh-Hadamard-transformed angles in Gray-code order.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/state_prep.rs",
+          "function": "multiplexed_ry",
+          "literal": "walsh_hadamard(&mut plain);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/state_prep.rs",
+          "function": "multiplexed_ry",
+          "literal": "let gray = j ^ (j >> 1);"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "On zero qubits the sign of the one amplitude is carried as a global phase.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/state_prep.rs",
+          "function": "emit",
+          "literal": "local.add_global_phase(std::f64::consts::PI)?;"
+        }
+      ]
+    }
+  ]
+}

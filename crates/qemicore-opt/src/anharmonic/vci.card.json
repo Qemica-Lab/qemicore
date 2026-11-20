@@ -1,0 +1,243 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Vibrational configuration interaction",
+    "aliases": [
+      "VCI",
+      "vibrational CI",
+      "variational vibrational levels"
+    ],
+    "module_path": "qemicore_opt::anharmonic::vci",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The truncated Watson Hamiltonian is diagonalized in a space of products of one-mode functions, which are either the harmonic-oscillator functions of each mode or the modals of one converged VSCF state. The space holds every configuration whose quanta in each mode are below that mode's retained levels, whose total quanta do not exceed a limit and which excites at most a given number of modes. Its size is counted before anything is allocated and refused above a hard ceiling. The Hamiltonian is a sum of products of one-mode matrices, each the block of the exact operator in the retained basis, transformed to the modal basis when modals are used; every matrix element between retained configurations is formed with no screening. The matrix is diagonalized densely. Each reported state lists its largest configurations with their weights, and a label read from the leading one. The calculation is repeated at a short sequence of total-quanta limits ending at the requested one, and the lowest energies at each are reported; the spaces are nested, so each root falls monotonically.",
+    "equations": [
+      {
+        "latex": "H_{IJ} = \\sum_m \\langle n_m|h^0_m|n'_m\\rangle\\prod_{l\\ne m}\\delta_{n_l n'_l} + \\sum_t c_t\\prod_{m\\in t}\\langle n_m|q_m^{n_{tm}}|n'_m\\rangle\\prod_{l\\notin t}\\delta_{n_l n'_l},\\qquad \\mathbf{H}\\mathbf{c} = E\\,\\mathbf{c}",
+        "cites": "carter1997"
+      },
+      {
+        "latex": "E_k^{(T+1)} \\le E_k^{(T)}\\quad\\text{for nested spaces}",
+        "cites": "macdonald1933"
+      }
+    ],
+    "equation_source": "Written from the definition of a product-basis matrix element of a sum of monomials. The citations cover the method and the interlacing property; the truncation scheme and the dense construction are described in the module documentation."
+  },
+  "citations": [
+    {
+      "key": "bowman1986",
+      "reference": "J. M. Bowman, \"The self-consistent-field approach to polyatomic vibrations\", Acc. Chem. Res. 19, 202 (1986).",
+      "covers": "State-specific VSCF for excited vibrational states and the use of the modals of one VSCF state as a basis for configuration interaction."
+    },
+    {
+      "key": "carter1997",
+      "reference": "S. Carter, S. J. Culik, and J. M. Bowman, \"Vibrational self-consistent field method for many-mode systems: A new approach and application to the vibrations of CO adsorbed on Cu(100)\", J. Chem. Phys. 107, 10458 (1997).",
+      "covers": "Configuration interaction in a basis of VSCF modals with the configuration space restricted by excitation level and by the number of simultaneously excited modes."
+    },
+    {
+      "key": "macdonald1933",
+      "reference": "J. K. L. MacDonald, \"Successive Approximations by the Rayleigh-Ritz Variation Method\", Phys. Rev. 43, 830 (1933).",
+      "covers": "The interlacing theorem: in nested variational spaces every ordered root is an upper bound and can only fall as the space grows, which is why the reported convergence sequence is monotone."
+    },
+    {
+      "key": "watson1968",
+      "reference": "J. K. G. Watson, \"Simplification of the molecular vibration-rotation hamiltonian\", Mol. Phys. 15, 479 (1968).",
+      "covers": "The form of the nuclear kinetic operator in rectilinear normal coordinates for a nonlinear molecule, and therefore the identity of the two terms this implementation omits: the vibrational angular momentum coupling and the mass-dependent pseudopotential."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_total_quanta",
+      "summary": "Largest sum of quanta in a configuration.",
+      "default": "4",
+      "units": "quanta",
+      "allowed_range": "any, subject to the configuration ceiling",
+      "effect": "Raising it enlarges the space combinatorially and lowers every root toward the limit of the per-mode truncation. It is the excitation level of the calculation.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/vci.rs",
+        "literal": "max_total_quanta: 4,"
+      }
+    },
+    {
+      "name": "max_excited_modes",
+      "summary": "Largest number of simultaneously excited modes in a configuration.",
+      "default": "usize::MAX",
+      "units": "modes",
+      "allowed_range": "any; values at or above the mode count impose no restriction",
+      "effect": "Lowering it removes many-mode configurations, shrinking the space at the cost of the correlation they carry.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/vci.rs",
+        "literal": "max_excited_modes: usize::MAX,"
+      }
+    },
+    {
+      "name": "states",
+      "summary": "Number of lowest states reported.",
+      "default": "8",
+      "units": "states",
+      "allowed_range": "at least one",
+      "effect": "Affects only what is returned; all roots of the dense matrix are computed regardless.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/vci.rs",
+        "literal": "states: 8,"
+      }
+    },
+    {
+      "name": "convergence_levels",
+      "summary": "Number of total-quanta limits, ending at the requested one, at which the calculation is repeated.",
+      "default": "3",
+      "units": "levels",
+      "allowed_range": "1..=max_total_quanta+1",
+      "effect": "More levels give a longer measured convergence sequence at the cost of that many smaller diagonalizations. One level reports no convergence measure.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/vci.rs",
+        "literal": "convergence_levels: 3,"
+      }
+    },
+    {
+      "name": "configuration ceiling",
+      "summary": "Largest configuration space accepted.",
+      "default": "4096",
+      "units": "configurations",
+      "allowed_range": "fixed",
+      "effect": "Above it the request is refused before allocation. The matrix is dense: at the ceiling it is 134 MB.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/vci.rs",
+        "literal": "pub const MAX_CONFIGURATIONS: usize = 4096;"
+      }
+    },
+    {
+      "name": "reported contributions",
+      "summary": "Number of leading configurations listed for each state.",
+      "default": "4",
+      "units": "configurations",
+      "allowed_range": "fixed",
+      "effect": "Enough to show a Fermi dyad or triad as mixed; the weights listed do not sum to one when more configurations contribute.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/vci.rs",
+        "literal": "pub const REPORTED_CONTRIBUTIONS: usize = 4;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies and excitation energies are in cm-1. State energies include the zero-point energy; excitations are measured from the lowest state of the same calculation.",
+    "signs": "Weights are squared coefficients. Eigenvector signs are not reported.",
+    "orbital_phase_and_ordering": "Configurations are occupation vectors in the chosen one-mode basis, enumerated lexicographically with mode 0 most significant. States are in ascending energy. A state's contributions are in descending weight, ties broken by configuration index.",
+    "normalization": "Eigenvectors are normalized, so the weights of all configurations of a state sum to one; only the largest few are listed.",
+    "frozen_core": "No modes are frozen; the truncation is by quanta and by number of excited modes. The vibrational angular momentum coupling and the Watson pseudopotential are omitted and listed on the result, together with whatever the force field omitted."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Vibrational levels are not the electronic total energy the budget describes. Truncation error is reported as a measured convergence sequence, not a typed term.",
+    "estimation": "The change of each reported energy between the last two total-quanta limits is returned. By the interlacing theorem it has a definite sign, but it is a measurement of the last step, not a bound on the remainder, and it says nothing about the per-mode truncation, which is converged by rebuilding the Hamiltonian with more levels."
+  },
+  "validity": {
+    "domain": [
+      "Watson Hamiltonians of this family whose truncated configuration space holds at most 4096 configurations: a handful of modes at useful excitation levels.",
+      "Ground state, fundamentals, low overtones and combinations, including Fermi resonances, which appear as mixed assignments."
+    ],
+    "limitations": [
+      "Dense construction and diagonalization: the space grows combinatorially with modes and quanta, which is the classical cost the bosonic simulation is meant to address.",
+      "Labels are read from the leading configuration and are meaningful only alongside its weight; under strong mixing two states can share a label or a fundamental can lead no state.",
+      "A quartic-truncated potential can have unphysical regions; as the per-mode basis grows, states that sample them fall without converging. The total-quanta sequence does not reveal this.",
+      "No rotation, no Coriolis coupling, no intensities.",
+      "Spaces above the ceiling are the domain of qemicore_opt::anharmonic::selected_vci (heat-bath selection, sparse Davidson, Epstein-Nesbet PT2), which reproduces this module's energies when its thresholds vanish."
+    ],
+    "failure_modes": [
+      "A configuration space above the ceiling, zero requested states or levels, a convergence sequence longer than the truncation allows, and modals that do not match the Hamiltonian are refused before any matrix is built.",
+      "Memory refusal and cancellation return errors with no partial result.",
+      "States tracked by energy order across the convergence sequence can exchange positions between levels; the sequence lists ordered roots, not followed states."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N^3) for the dense diagonalization of N configurations, repeated for each convergence level, plus matrix construction of order N times the number of monomials times the number of levels to the power of the modes a monomial couples (at most four).",
+    "formal_memory": "O(N^2): the matrix, the eigenvectors and the eigensolver's copies, admitted as 32 N^2 bytes before anything is built.",
+    "measured": {
+      "not_yet": "Not timed at the ceiling. In the test suite, spaces of a few hundred configurations take well under a second in a debug build."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/anharmonic_vibrational.rs: on the quartic expansion of a Morse oscillator the lowest four levels converge from above, monotonically in the basis size, to a sinc-DVR grid solution within 1e-3 cm-1.",
+      "tests/anharmonic_vibrational.rs: for coupled two- and three-mode force fields in the full product space the energies equal those of the same operator assembled independently by Kronecker products, to 1e-7 cm-1, in both the harmonic and the VSCF-modal basis.",
+      "tests/anharmonic_vibrational.rs: a 2:1 Fermi dyad is reported as two states each led by one configuration with more than a quarter of the other; roots fall monotonically over five excitation levels; oversized and malformed requests, memory refusal and cancellation.",
+      "tests/anharmonic_bosonic.rs: the spectrum equals that of the binary-encoded qubit Hamiltonian of the same truncation."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published VCI levels of a real molecule have been reproduced; only model force fields are validated."
+    },
+    "deviations": {
+      "not_yet": "No comparison against another VCI implementation has been made."
+    }
+  },
+  "reference_deviations": [
+    "The potential is a quartic force field with exact oscillator matrix elements rather than an n-mode grid representation, so results inherit the force field's truncation at fourth order.",
+    "No screening, selection or iterative eigensolver: every matrix element is formed and the full matrix diagonalized, which limits the size and removes any dependence on thresholds."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The configuration count is checked against the ceiling before any allocation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/vci.rs",
+          "function": "run",
+          "literal": "let Some(largest) = configuration_count("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/vci.rs",
+          "function": "configuration_count",
+          "literal": "if sum > MAX_CONFIGURATIONS {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "No matrix element is screened: only exact zeros are skipped.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/vci.rs",
+          "function": "apply",
+          "literal": "if element == 0.0 {"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-opt/src/anharmonic/vci.rs",
+          "literal": ".abs() <"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The dense workspace is admitted against the memory budget.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/vci.rs",
+          "function": "run",
+          "literal": "Reservation::new(ctx, workspace_bytes(largest))?"
+        }
+      ]
+    },
+    {
+      "field": "conventions.frozen_core",
+      "statement": "The result repeats what the Hamiltonian omits.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/vci.rs",
+          "function": "run",
+          "literal": "omitted: hamiltonian.omitted().to_vec(),"
+        }
+      ]
+    }
+  ]
+}

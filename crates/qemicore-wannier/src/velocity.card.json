@@ -1,0 +1,134 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Velocity matrix elements with the nonlocal pseudopotential commutator",
+    "aliases": [
+      "momentum matrix elements",
+      "dH/dk",
+      "velocity operator i[H, r]",
+      "k.p matrix elements"
+    ],
+    "module_path": "qemicore_wannier::velocity",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "For the states of one mesh point of a Bloch set, v_nm = <u_nk| dH(k)/dk |u_mk> = <u_n|(-i grad + k)|u_m> + <u_n| dV_NL(k)/dk |u_m>, Cartesian. The local part is sum_G c_n(G)* (k+G) c_m(G) on the plane waves of the Bloch set. The nonlocal part rebuilds every projector column <k+G|beta> = (4 pi/sqrt(Omega)) (-i)^l R_lm(k+G) g(|k+G|) exp(-i(k+G).tau) from the species and sites the Bloch set carries, with the plane-wave engine's radial transforms, real solid harmonics and couplings D, and its k-derivative (4 pi/sqrt(Omega)) (-i)^l exp(-i(k+G).tau) [d(R_lm g)/dk_a - i tau_a R_lm g], with d(R_lm g) = (grad R_lm) g + R_lm g'(|k+G|) (k+G)/|k+G|; then sum_pq D_pq (<u_n|d beta_p><beta_q|u_m> + <u_n|beta_p><d beta_q|u_m>). States supplied without atoms return the local part only and no nonlocal part.",
+    "equations": [
+      {
+        "latex": "v_{nm}(k)=\\langle u_{nk}|\\partial_k H(k)|u_{mk}\\rangle=\\langle u_{nk}|-i\\nabla+k|u_{mk}\\rangle+\\langle u_{nk}|\\partial_k V_{NL}(k)|u_{mk}\\rangle",
+        "cites": "baroni1986"
+      },
+      {
+        "latex": "\\partial_k V_{NL}(k)=\\sum_{pq}D_{pq}\\big(|\\partial_k\\beta_p\\rangle\\langle\\beta_q|+|\\beta_p\\rangle\\langle\\partial_k\\beta_q|\\big),\\quad i[V_{NL},r]\\leftrightarrow\\partial_k V_{NL}(k)",
+        "cites": "hybertsen1987"
+      }
+    ],
+    "equation_source": "The velocity operator of a nonlocal pseudopotential Hamiltonian, v = i[H, r], and the need for the commutator term in the long-wavelength dielectric response of silicon: Baroni and Resta (1986); its use in the q -> 0 limit of the plane-wave dielectric matrix: Hybertsen and Louie (1987). The k-derivative of the separable projectors in the engine's own form is derived here from the expressions of qemicore_pw::hamiltonian."
+  },
+  "citations": [
+    {
+      "key": "baroni1986",
+      "reference": "S. Baroni and R. Resta, \"Ab initio calculation of the macroscopic dielectric constant in silicon\", Phys. Rev. B 33, 7017 (1986).",
+      "covers": "The macroscopic dielectric constant from velocity matrix elements, including the commutator of the nonlocal pseudopotential with the position."
+    },
+    {
+      "key": "hybertsen1987",
+      "reference": "M. S. Hybertsen and S. G. Louie, \"Ab initio static dielectric matrices from the density-functional approach. I. Formulation and application to semiconductors and insulators\", Phys. Rev. B 35, 5585 (1987).",
+      "covers": "The q -> 0 limit of the dielectric matrix in plane waves with nonlocal pseudopotentials."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_l",
+      "summary": "Largest angular momentum of a projector the velocity is built for, that of the plane-wave engine's harmonics.",
+      "default": "2",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "A species with a projector of higher l is refused.",
+      "code": {
+        "file": "crates/qemicore-pw/src/species.rs",
+        "literal": "pub const MAX_L: usize = 2;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: velocities (momenta) in inverse Bohr, k and G Cartesian in inverse Bohr, positions in Bohr.",
+    "signs": "v_nm = <u_n|dH/dk|u_m>; v is Hermitian in the band indices, and <u_nk|u_m,k+q> = q.v_nm/(e_m - e_n) + O(q^2) for e_n != e_m.",
+    "orbital_phase_and_ordering": "Bands in the order of the Bloch set, element (n, m) at index n B + m; the result follows the phases of the supplied states.",
+    "normalization": "Periodic parts normalised to one over the plane waves, sum_G |c_G|^2 = 1.",
+    "frozen_core": "Not applicable: the norm-conserving pseudopotential defines the valence states; no orbital is frozen here."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Matrix elements of an operator between given states: exact for those states and that Hamiltonian, to rounding; nothing is truncated.",
+    "estimation": "Not applicable: no approximation is made beyond the states themselves."
+  },
+  "validity": {
+    "domain": [
+      "Bloch states from qemicore_wannier::bloch::run (norm-conserving pseudopotentials, LDA or GGA, unpolarised), on any mesh point.",
+      "Supplied states, local part only, when their potential is multiplicative."
+    ],
+    "limitations": [
+      "The nonlocal part exists only for states that carry their atoms; supplied states get the local part and None, and the caller decides.",
+      "Projectors with l above 2 are refused.",
+      "No DFT+U or meta-GGA term: bloch::run refuses those ground states, so none can reach here."
+    ],
+    "failure_modes": [
+      "A mesh point or band count outside the Bloch set returns INVALID_INPUT.",
+      "A projector with l > 2 returns UNSUPPORTED.",
+      "Memory exhaustion and cancellation are propagated."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(B^2 N_pw) for the local part and O(N_proj B N_pw + N_proj B^2) for the nonlocal part, per mesh point.",
+    "formal_memory": "O(N_pw) for one projector column and its derivatives at a time, plus O(B^2) results.",
+    "measured": [
+      "Not timed separately: inside the long-wavelength limit of silicon on a 2x2x2 mesh (12 bands, about 140 plane waves) it is a small part of a sub-second step in a debug build."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-wannier/tests/crpa_head.rs: silicon (5 Ha, 2x2x2), every pair of 12 bands at Gamma and L in three directions: v equals the central difference (delta = 1e-4 inverse Bohr) of <u_n|H(k +- delta)|u_m> built from the plane-wave engine's own KBlock projectors on the fixed plane waves of k, to 3e-10; the local part alone misses by 4.7e-2 (largest |v| 0.69, largest nonlocal part 0.047). The test's H(k) reproduces the engine's eigenpairs to a residual below 1e-8.",
+      "crates/qemicore-wannier/tests/crpa_head_model.rs: for a two-plane-wave model, v_vc = -alpha beta b in closed form to 1e-14 and no nonlocal part; refusals, memory and cancellation."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published velocity matrix elements are compared; the operator is checked against finite differences of the engine's Hamiltonian instead."
+    },
+    "deviations": [
+      "None recorded against another implementation; the check is against the engine's own Hamiltonian."
+    ]
+  },
+  "reference_deviations": [
+    "Codes with ultrasoft or PAW potentials add augmentation terms to the velocity; this one has norm-conserving potentials only and needs none."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The derivative of a projector column carries the phase derivative -i tau R g.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/velocity.rs",
+          "function": "nonlocal_part",
+          "literal": "slope[a].push(phase * Complex::new(derivative, -tau[a] * product));"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "States without atoms carry no nonlocal part.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/velocity.rs",
+          "function": "run",
+          "literal": "None => None,"
+        }
+      ]
+    }
+  ]
+}

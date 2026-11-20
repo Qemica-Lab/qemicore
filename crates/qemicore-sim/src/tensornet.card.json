@@ -1,0 +1,202 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "General tensor-network contraction of a unitary circuit",
+    "aliases": [
+      "tensor-network simulator",
+      "circuit contraction",
+      "greedy tensor contraction"
+    ],
+    "module_path": "qemicore_sim::tensornet",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A unitary circuit is written as a network of tensors whose every index is a qubit wire of dimension two: one |0> vector per qubit, one rank-2k tensor <out|G|in> per k-qubit gate, and caps that close the network. For an amplitude <x|U|0> each output wire is capped by the basis bra <x_q|; for all amplitudes the outputs are left open and the final tensor is reordered into qubit order; for an expectation value <0|U^dagger P U|0> the circuit is joined through the Pauli factors of P (the identity on the other qubits) to a mirrored, complex-conjugated copy of itself. Before that, the gates outside the backward light cone of P are dropped: walking the circuit from its end with the set of qubits P touches, a gate on none of them commutes with P and with every gate kept after it and so cancels against its own adjoint in the mirror, and a gate on any of them is kept and widens the set. The network is then contracted pair by pair in an order chosen beforehand, from the labels alone, by a deterministic greedy rule: among all pairs of tensors that share a wire, contract the pair minimising first 2^|result| - 2^|a| - 2^|b| (the change in stored entries), then 2^|a union b| (the multiply-adds), then the pair's identifiers; when no pair shares a wire, join the two tensors of lowest rank by an outer product. Each pairwise contraction copies its inputs into (free, shared) and (shared, free) layouts and multiplies them as matrices, every result entry summed over the shared indices in ascending order. The plan's largest tensor is checked against a rank ceiling, and the peak bytes of the plan are reserved against the context's memory budget, before any arithmetic is done.",
+    "equations": [
+      {
+        "latex": "\\langle x|U|0\\rangle = \\sum_{\\text{internal wires}} \\prod_{q} \\langle x_q|\\cdot \\prod_{g} G_{g}\\big(\\text{out}_g, \\text{in}_g\\big) \\cdot \\prod_q |0\\rangle_q",
+        "cites": "markov2008"
+      },
+      {
+        "latex": "\\text{next pair} = \\arg\\min_{(a,b):\\,a\\cap b\\neq\\emptyset} \\Big(2^{|a\\triangle b|} - 2^{|a|} - 2^{|b|},\\; 2^{|a\\cup b|},\\; a,\\; b\\Big)\\ \\text{(lexicographic)}",
+        "cites": "markov2008"
+      },
+      {
+        "latex": "C_{f_b f_a} = \\sum_{s\\,\\uparrow} B_{f_b s}\\,A_{s f_a}",
+        "cites": "markov2008"
+      }
+    ],
+    "equation_source": "Writing a circuit as a tensor network and contracting it is Markov and Shi (2008), which also ties the cost of contraction to the width of the order chosen. The specific greedy score - stored-entry change, then multiply-adds, then identifiers - is a definition made here and is not taken from that paper or from any library; the paper is cited for the method, not for this heuristic. The light-cone pruning is the elementary identity G^dagger G = 1 for a gate that commutes with everything between it and its mirror. The matrix layout of one contraction is ordinary index bookkeeping."
+  },
+  "citations": [
+    {
+      "key": "markov2008",
+      "reference": "I. L. Markov and Y. Shi, \"Simulating quantum computation by contracting tensor networks\", SIAM J. Comput. 38, 963 (2008).",
+      "covers": "Representing a quantum circuit as a tensor network, contracting it pairwise to obtain amplitudes and expectation values, and the dependence of the cost on the contraction order. It does not cover the greedy rule on this card, which is this module's own, nor the light-cone pruning or the memory accounting."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_rank",
+      "summary": "Largest rank an intermediate tensor of the plan may reach; a plan that needs more is refused before anything is allocated.",
+      "default": "30",
+      "units": "tensor rank (wires of dimension two)",
+      "allowed_range": "1 to 30",
+      "effect": "A tensor of rank r holds 2^r complex entries, 16 * 2^r bytes; 30 is 16 GiB. Lowering it refuses wide contractions earlier; the memory budget of the context usually refuses first anyway.",
+      "code": {
+        "file": "crates/qemicore-sim/src/tensornet.rs",
+        "literal": "pub const MAX_RANK: usize = 30;"
+      }
+    },
+    {
+      "name": "parallel_threshold_rank",
+      "summary": "Contractions whose result has at least this rank are computed through rayon, in fixed grains of the result.",
+      "default": "14",
+      "units": "tensor rank",
+      "allowed_range": "any usize; usize::MAX forces the serial path and 0 the parallel one",
+      "effect": "Changes wall-clock only: every result entry is written by one task with the same sequence of operations, so the numbers are bitwise the same on either path and at every thread count, which a test checks.",
+      "code": {
+        "file": "crates/qemicore-sim/src/tensornet.rs",
+        "literal": "pub const PARALLEL_THRESHOLD_RANK: usize = 14;"
+      }
+    },
+    {
+      "name": "grain",
+      "summary": "Result entries per parallel task. A constant, never derived from the thread count.",
+      "default": "1 << 12",
+      "units": "tensor entries",
+      "allowed_range": "not adjustable at run time",
+      "effect": "Sets the task size only; it does not change any sum, because each entry's sum over the shared indices is taken whole by one task in ascending order.",
+      "code": {
+        "file": "crates/qemicore-sim/src/tensornet.rs",
+        "literal": "const GRAIN: usize = 1 << 12;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Amplitudes and expectation values are dimensionless; costs are counted in tensor entries, complex multiply-adds and bytes (16 per entry).",
+    "signs": "As qemicore_qir: rotations are exp(-i theta P / 2) and Phase(theta) is diag(1, e^{i theta}). The circuit's global phase is applied to amplitudes and cancels from expectation values. Expectation values are returned as complex numbers before the imaginary rounding residue is dropped; the Pauli-sum value uses the real part of each string, as the statevector backend does.",
+    "orbital_phase_and_ordering": "Not applicable in the molecular sense: there are no orbitals here. Qubit j is bit j of a basis-state index, least significant first, and bit k of a tensor entry's position is the value of the tensor's k-th wire, so the open contraction returns amplitudes in the order the statevector backend stores them.",
+    "normalization": "Nothing is normalised and nothing is truncated: the contraction is exact to floating-point rounding, and the identity string's expectation value is exactly one (its network is empty after light-cone pruning).",
+    "frozen_core": "Not applicable. Frozen core is a choice made when a Hamiltonian is built; a simulator contracts the circuit it is given and never sees orbitals. The field is here because the card schema requires it of every method."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The contraction is exact; there is no truncation and no sampling, so there is no error for an energy interval to describe. Rounding is observed in the tests (agreement with the statevector backend to 1e-10, in practice far below), not modelled.",
+    "estimation": "No error term is estimated. The cost of the order actually used - largest rank, steps, multiply-adds, peak bytes - is returned with every result instead."
+  },
+  "validity": {
+    "domain": [
+      "Unitary circuits over the qemicore_qir gate set, on any number of qubits the order keeps narrow: shallow or sparsely entangling circuits far beyond the 30-qubit statevector ceiling, and circuits whose gates join distant qubits.",
+      "Chosen amplitudes, all amplitudes of up to 30 qubits, and expectation values of Pauli strings on up to 64 qubits (the width of qemicore_ops::PauliString) or Pauli sums of them."
+    ],
+    "limitations": [
+      "The greedy order is a heuristic, not an optimal or near-optimal contraction order: on a random 12-qubit circuit of 80 gates it builds a rank-17 intermediate where the state itself has rank 12. No hypergraph partitioning, simulated annealing or slicing is attempted.",
+      "No slicing: a network whose best order found exceeds the rank ceiling or the memory budget is refused, not split into smaller contractions.",
+      "Unitary circuits only. Measurement, reset and classically conditioned gates are refused; sampling and mid-circuit measurement belong to the statevector and matrix-product backends.",
+      "Each Pauli string of a sum is a separate contraction; no intermediate is shared between strings or between amplitudes.",
+      "Pairwise contraction copies both inputs into matrix layout and multiplies with a plain triple loop: correct, deterministic and parallel over the result, but not a tuned GEMM. Planning is quadratic in the number of tensors per step.",
+      "No GPU path; a cuTENSOR route would be part of the optional cuda feature, which is not built."
+    ],
+    "failure_modes": [
+      "A measurement, reset or conditioned gate: refused as Unsupported, naming the instruction.",
+      "A plan whose largest tensor exceeds max_rank, including an open contraction of more than max_rank qubits: refused as Unsupported before anything is allocated.",
+      "A plan whose peak does not fit the context's memory budget: refused as MemoryExceeded before the contraction starts.",
+      "A basis state of the wrong length, a Pauli string outside the register, an observable on another register, or max_rank outside 1 to 30: refused as InvalidInput.",
+      "Cancellation: checked at every planning step and before every contraction, returned as Cancelled."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Sum over the steps of 2^|a union b| complex multiply-adds plus 2^|a| + 2^|b| for the layout copies; planning is O(steps x wires) per step. Exponential in the width of the order found, not in the qubit count.",
+    "formal_memory": "The peak over the steps of the live tensors plus the two copies and the result of the step, 16 bytes an entry; reported as Cost::peak_bytes and reserved before contraction.",
+    "measured": [
+      "Debug build, tests/tensornet.rs: random circuits over the whole gate set with non-local operands, open contraction - 8 qubits / 40 gates: largest rank 8, 1.1e4 multiply-adds; 10 / 60: rank 12, 1.1e5; 12 / 80: rank 17, 1.3e7 multiply-adds, 5.3 MB peak. The whole test file runs in about 0.6 s.",
+      "A 40-qubit GHZ state prepared by a star of 39 non-local CNOTs: amplitudes with largest rank at most 4; its 2^40 open contraction is refused by the plan. No wall-time scaling or comparison with another contraction-order heuristic has been measured."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-sim/tests/tensornet.rs: random_circuits_match_the_statevector_backend - five random circuits of 3 to 12 qubits and up to 80 gates, every gate kind, operands anywhere in the register: all amplitudes, three single amplitudes and three Pauli expectation values each agree with the statevector backend to 1e-10.",
+      "crates/qemicore-sim/tests/tensornet.rs: a_request_returns_what_it_asked_for - amplitudes, state and a complex-coefficient Pauli sum through run() against Statevector::expectation_sum; the identity string is exactly one.",
+      "crates/qemicore-sim/tests/tensornet.rs: a_forty_qubit_ghz_state_has_its_closed_form - amplitudes 1/sqrt 2, 1/sqrt 2 and 0, and <Z0 Z39> = <X^40> = 1, <Z5> = 0, on a register the statevector backend cannot hold.",
+      "crates/qemicore-sim/tests/tensornet.rs: gates_outside_the_light_cone_cancel - 40 random gates on other qubits contribute no tensor to a Bell-pair correlator.",
+      "crates/qemicore-sim/tests/tensornet.rs: results_are_bitwise_identical_at_every_thread_count - 14 qubits, serial against 1, 2 and 8 threads.",
+      "crates/qemicore-sim/tests/tensornet.rs: the_rank_ceiling_the_budget_and_cancellation_are_enforced, the_order_and_its_cost_are_deterministic (a product state's 15 tensors, 14 steps, largest rank 2, counted by hand) and malformed_input_is_refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set. The contraction orders have not been compared with those of an external planner (opt_einsum, cotengra) on any circuit family; the only cost figures are those this module reports about itself."
+    },
+    "deviations": {
+      "not_yet": "No comparison with an external tensor-network simulator has been run. Agreement is established against this crate's statevector backend, which applies gates by a different algorithm, and against closed forms."
+    }
+  },
+  "reference_deviations": [
+    "Tools that optimise the contraction order (hypergraph partitioning, annealing, slicing) find much narrower orders on deep circuits; this module's greedy order can be several ranks wider and refuses what they would slice.",
+    "Expectation values are formed by the doubled network <0|U^dagger P U|0> after light-cone pruning, not by contracting the state once and applying P to it; the two agree to rounding but cost differently."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The greedy key is the stored-entry change, then the multiply-adds, then the identifiers.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/tensornet.rs",
+          "function": "next_pair",
+          "literal": "let key = (change, pow2(union), a, b);"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "The rank ceiling is checked while planning and the plan's peak is reserved against the budget before any contraction.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/tensornet.rs",
+          "function": "schedule",
+          "literal": "if lr.len() > options.max_rank {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/tensornet.rs",
+          "function": "contract_all",
+          "literal": "let _memory = Reservation::new(ctx, plan.cost.peak_bytes)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Gates outside the backward light cone of the Pauli string are dropped before the network is built.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/tensornet.rs",
+          "function": "expectation_network",
+          "literal": "if operands.iter().any(|&q| cone[q]) {"
+        }
+      ]
+    },
+    {
+      "field": "parameters.grain",
+      "statement": "Parallel contraction cuts the result into fixed grains; no rayon reduction is used.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/tensornet.rs",
+          "function": "contract",
+          "literal": "data.par_chunks_mut(GRAIN)"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-sim/src/tensornet.rs",
+          "literal": ".reduce("
+        }
+      ]
+    }
+  ]
+}

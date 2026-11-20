@@ -1,0 +1,76 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native harmonic Raman cross sections",
+    "aliases": ["off-resonant Stokes and anti-Stokes cross sections"],
+    "module_path": "qemicore_opt::raman",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Validate ordered harmonic frequencies and activities with explicit photon and thermal energies. Convert to atomic units, compute stable logarithmic Bose weights, and evaluate both power and photon cross sections independently. Preserve null nonpositive modes, zero dark bands and absent energetically closed Stokes channels. No electronic calculation or empirical normalization is performed.",
+    "equations": [{
+      "latex": "\\frac{d\\sigma_{P,\\pm}}{d\\Omega}=\\frac{s_\\pm^4 S}{90 c_{au}^4 e}b_\\pm,\\quad s_\\pm=l\\mp e,\\quad b_+=n+1,\\ b_-=n,\\quad \\frac{d\\sigma_{N,\\pm}}{d\\Omega}=\\frac{l}{s_\\pm}\\frac{d\\sigma_{P,\\pm}}{d\\Omega}",
+      "cites": "porezag1996"
+    }],
+    "equation_source": "Independent atomic-unit conversion of the mathematical normalization in Porezag-Pederson Eq. 6. Photon normalization follows by dividing each power by its photon energy. The derivation was made before the code, with a scoped rights review and an independent SI test. No source text, figures, tables or implementation code is imported."
+  },
+  "citations": [
+    {
+      "key": "porezag1996",
+      "reference": "D. Porezag and M. R. Pederson, Infrared intensities and Raman-scattering activities within density-functional theory, Phys. Rev. B 54, 7830 (1996), doi:10.1103/PhysRevB.54.7830.",
+      "covers": "Mathematical orientation-averaged off-resonant normalization and mass-normal activity, section II.A, equations 5-8. APS-copyright article is reading/citation only, not redistributed material."
+    },
+    {
+      "key": "qemicore_raman_cross_sections",
+      "reference": "Qemicore native harmonic Raman cross-section adoption and atomic/SI derivation, 2026-09-25; Rust standard-library exp_m1 documentation, https://doc.rust-lang.org/std/primitive.f64.html#method.exp_m1; exact SI h/c definitions, NIST SP330 section 2, https://www.nist.gov/pml/special-publication-330/sp-330-section-2.",
+      "covers": "Independent photon-count conversion, stable log evaluation, exact-zero/closed-channel semantics, scalar derivative rules, input and memory contracts, and scoped pre-implementation licensing review. Existing Apache-2.0/Rust notices retained; no new dependency or imported material. No patent clearance is claimed."
+    }
+  ],
+  "parameters": [{
+    "name": "storage_overhead", "summary": "Fixed conservative per-call output allowance beside the exact line payload.",
+    "default": "1_048_576", "units": "bytes", "allowed_range": "fixed; count-dependent payload is added with checked arithmetic",
+    "effect": "Ensures even a tiny spectrum has observable memory admission. Returned vectors become caller-owned after the call; this is not an RSS bound.",
+    "code": {"file": "crates/qemicore-opt/src/raman.rs", "literal": "const STORAGE_OVERHEAD: u64 = 1_048_576;"}
+  }],
+  "conventions": {
+    "units": "Input band boundary uses cm^-1 and Angstrom^4/u from native vibrations. Explicit incident and thermal energies use the Energy type in Hartree. Internal strengths and output areas use atomic units a0^2/sr; multiply by METRES_PER_BOHR squared for SI.",
+    "signs": "Negative and zero mode frequencies retain null entries, not absolute-valued frequencies. Nonpositive scattered Stokes energy closes that channel. Anti-Stokes remains an open channel with zero strength at zero thermal energy.",
+    "orbital_phase_and_ordering": "Input band order retained, including nonpositive and dark entries. Each mode is represented once; sum a degenerate subspace without another degeneracy multiplier.",
+    "normalization": "Random molecular orientations, 90-degree observation, linear incident polarization perpendicular to the scattering plane, and unanalysed outgoing polarization. Output distinguishes power/irradiance and photon-rate/photon-flux differential cross sections. No unit-maximum normalization or collection solid angle is assumed.",
+    "frozen_core": "Inherited activity model. This postprocessor neither changes orbitals nor recomputes polarizability."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The static double-harmonic cross section is not an electronic-energy uncertainty estimate. No calibrated intensity error or resonance correction is supplied.",
+    "estimation": "Arithmetic, invariance, scalar and independent SI checks are numerical verification, not experimental accuracy certification."
+  },
+  "validity": {
+    "domain": ["Finite signed harmonic wavenumbers with aligned activities; positive modes have finite nonnegative activities and nonpositive modes have null activities. Incident energy is finite and positive; thermal energy is finite and nonnegative."],
+    "limitations": [
+      "Static off-resonant double-harmonic vibrational envelopes only. No dynamic electronic dispersion, resonance, anharmonicity, resolved rotational/nuclear-spin lines, empirical frequency scaling, broadening or apparatus response.",
+      "The caller supplies compatible frequencies and activities from one model and isotope assignment; the API does not certify their provenance or stationary geometry.",
+      "Scalar-generic arithmetic and nested derivatives apply within positive-activity/open-channel branches. No derivative is claimed across absent, closed or dark branch switches.",
+      "Binary64 underflow may return zero. Unrepresentable positive atomic mode energies, scattered energies and overflowing strengths are refused, not clipped. Elementary-function precision follows the existing platform/Rust scope, not cross-platform correct rounding.",
+      "The ordinary-job adapter is opt-in through engine.raman_intensity. Native, ordinary-job, admission/cache and standalone CLI/audit checks pass; this verifies the stated implementation domain, not experimental accuracy or later feature compositions."
+    ],
+    "failure_modes": ["Invalid shapes, controls or bands, numeric overflow, insufficient memory and cancellation return no partial spectrum."]
+  },
+  "scaling": {
+    "formal_time": "O(M) over supplied modes, with no additional SCF or response solves.",
+    "formal_memory": "1 MiB fixed allowance plus M*sizeof(Option<Line>) held during the call; checked before output allocation. Output storage is caller-owned after return.",
+    "measured": {"not_yet": "No production-scale timing model."}
+  },
+  "validation": {
+    "tests": ["crates/qemicore-opt/src/raman/tests.rs: independent SI normalization, detailed balance, power/photon distinction, nonpositive/dark/closed/zero-temperature branches, extreme scales, cancellation and exact/one-short admission, scalar first/second derivatives, independent-thread repeatability and input preservation.", "crates/qemicore-tensor/tests/exp_m1.rs: small arguments, signed zero, negative-tail derivatives and nested curvature.", "crates/qemicore-workflow/src/raman_intensity/tests.rs: strict canonical conditions, legacy identity, wire channels and retained comparison storage.", "tests/tests/raman_intensity.rs: both Hessians and all existing producer families, exact pre-lookup admission, derived cache tampering, legacy absence and cancellation.", "cli/qemicore-cli/tests/raman_intensity.rs: empty-environment/PATH standalone execution, ordinary cache and full native audit."],
+    "benchmark_sets": {"not_yet": "No imported molecular-intensity benchmark or external runtime; synthetic arithmetic fixtures only."},
+    "deviations": {"not_yet": "No experimental or external-engine accuracy comparison. No such claim follows from the normalization tests."}
+  },
+  "reference_deviations": ["Independent implementation using existing static activities and native unit conventions; not the paper's electronic or field-differentiated implementation. Explicit zero-temperature and closed-channel behavior and two intensity conventions are retained."],
+  "claims": [
+    {"field": "validity.failure_modes", "statement": "Output capacity is admitted before allocation.", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/raman.rs", "function": "run", "literal": "Reservation::new(ctx, workspace_bytes(wavenumbers_cm1.len())?)?"}]},
+    {"field": "conventions.signs", "statement": "The Stokes channel exists only when incident energy exceeds the mode energy.", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/raman.rs", "function": "positive_band", "literal": "laser > energy"}]},
+    {"field": "theory.algorithm", "statement": "The Bose denominator uses exp_m1 to retain small ratios.", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/raman.rs", "function": "thermal_weights", "literal": "exp_m1()"}]}
+  ]
+}

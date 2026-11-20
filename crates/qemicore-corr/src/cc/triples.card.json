@@ -1,0 +1,317 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "CCSD(T) perturbative triples correction",
+    "aliases": [
+      "(T)",
+      "CCSD(T)",
+      "perturbative triples",
+      "RCCSD(T)"
+    ],
+    "module_path": "qemicore_corr::cc::triples",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Non-iterative triples correction for a closed-shell canonical Hartree-Fock reference, evaluated from converged CCSD amplitudes. The reference is prepared exactly as for CCSD (Fock matrix rebuilt, integrals transformed and sorted into the (ia|jb), (ia|jk) and (ia|bc) blocks; the ladder blocks are not built). The reference must be canonical Hartree-Fock within CANONICAL_TOLERANCE and the amplitudes must reproduce the CCSD correlation energy recorded with them, or the call is refused. For each occupied triple i <= j <= k (all-equal triples vanish identically and are skipped) the connected intermediate W_ijk^abc is built in a v^3 work array from six permuted terms and contracted immediately with V = W + disconnected singles terms through the spin-summed projector Z; each triple is one task writing one number, and the numbers are summed serially in triple order with the number of distinct orderings as weight. No o^3 v^3 quantity is stored. The v^4 term of each permutation is one product of the tensor crate's blocked kernel (qemicore_tensor::gemm) in its fused order - one occupied orbital's (pa|bd) as v^2 x v times one occupied pair's amplitudes - run on the triple's own thread; the hole term, with o terms per element, is a loop. Until 2026-11 the v^4 term was a dot product per element with a separate multiply and add; the correction differs from those results in the last bits (9e-19 Eh measured for water/6-31G).",
+    "equations": [
+      {
+        "latex": "W_{ijk}^{abc} = P_{ijk}^{abc}\\left[\\sum_d (ia|bd)\\,t_{kj}^{cd} - \\sum_l (ia|jl)\\,t_{lk}^{bc}\\right]",
+        "cites": "rendell1991"
+      },
+      {
+        "latex": "V_{ijk}^{abc} = W_{ijk}^{abc} + (ia|jb)\\,t_k^c + (ia|kc)\\,t_j^b + (jb|kc)\\,t_i^a",
+        "cites": "rendell1991"
+      },
+      {
+        "latex": "E_{(T)} = \\sum_{ijk}\\sum_{abc}\\frac{\\left[4W^{abc}+W^{bca}+W^{cab}-2\\left(W^{cba}+W^{acb}+W^{bac}\\right)\\right]V^{abc}}{3\\,(\\varepsilon_i+\\varepsilon_j+\\varepsilon_k-\\varepsilon_a-\\varepsilon_b-\\varepsilon_c)}",
+        "cites": "raghavachari1989"
+      }
+    ],
+    "equation_source": "The (T) correction is Raghavachari, Trucks, Pople and Head-Gordon (1989). The closed-shell spin-adapted working form in terms of W and V over spatial orbitals is the one commonly attributed to Rendell, Lee and Komornicki (1991), usually written (4W^abc + W^bca + W^cab)(V^abc - V^cba)/(3D) summed over all i, j, k. It is evaluated here in the algebraically equivalent form with the six-permutation projector applied to W, which makes the summand symmetric under simultaneous permutation of (ia), (jb), (kc) and so permits the restriction to i <= j <= k; the equivalence follows from the invariance of W, V and D under those permutations and was derived for this implementation, not taken from a source. It is established numerically by agreement to 1e-15 Eh with an independent spin-orbital evaluation of the Raghavachari expression in the tests, and by the published water value."
+  },
+  "citations": [
+    {
+      "key": "raghavachari1989",
+      "reference": "K. Raghavachari, G. W. Trucks, J. A. Pople and M. Head-Gordon, \"A fifth-order perturbation comparison of electron correlation theories\", Chem. Phys. Lett. 157, 479 (1989).",
+      "covers": "The (T) correction: fourth-order triples from converged doubles plus the fifth-order singles-triples term."
+    },
+    {
+      "key": "rendell1991",
+      "reference": "A. P. Rendell, T. J. Lee and A. Komornicki, \"A parallel vectorized implementation of triple excitations in CCSD(T): application to the binding energies of the AlH3, AlH2F, AlHF2 and AlF3 dimers\", Chem. Phys. Lett. 178, 462 (1991).",
+      "covers": "The closed-shell spin-adapted W/V formulation over spatial orbitals and its evaluation one occupied triple at a time."
+    },
+    {
+      "key": "watts1993",
+      "reference": "J. D. Watts, J. Gauss and R. J. Bartlett, \"Coupled-cluster methods with noniterative triple excitations for restricted open-shell Hartree-Fock and other general single determinant reference functions. Energies and analytical gradients\", J. Chem. Phys. 98, 8718 (1993).",
+      "covers": "Why a non-Hartree-Fock or non-canonical reference is refused: the correction then needs additional terms that are not implemented."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "AMPLITUDE_CONSISTENCY",
+      "summary": "Largest difference between the CCSD correlation energy recomputed from the supplied amplitudes on the supplied reference and the energy recorded with them.",
+      "default": "1e-10",
+      "units": "Hartree",
+      "allowed_range": "fixed",
+      "effect": "Amplitudes from another molecule, basis, frozen-core setting or an edited result are refused instead of being used. Amplitudes that belong agree to the last bit, since the recomputation is the same serial sum.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/triples.rs",
+        "literal": "pub const AMPLITUDE_CONSISTENCY: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "METHOD_ERROR_FRACTION",
+      "summary": "Fraction of the (T) correction placed in the error budget as the CCSD(T) method term.",
+      "default": "0.2",
+      "units": "fraction of |E_(T)|",
+      "allowed_range": "fixed heuristic",
+      "effect": "Sets the width of an uncalibrated interval only; it stands for the difference to full triples and for connected quadruples.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/triples.rs",
+        "literal": "pub const METHOD_ERROR_FRACTION: f64 = 0.2;"
+      }
+    },
+    {
+      "name": "MAX_ACTIVE_ORBITALS",
+      "summary": "Ceiling on correlated orbitals (active occupied plus virtual) for the dense four-index form; fixed, not an accuracy control.",
+      "default": "128",
+      "units": "spatial orbitals",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "Larger problems are refused by name before any allocation; nothing is truncated to fit. Lifting it needs factorised integrals, not a larger constant: cc::factorized::triples evaluates the same formula from three-index factors.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc.rs",
+        "literal": "pub const MAX_ACTIVE_ORBITALS: usize = 128;"
+      }
+    },
+    {
+      "name": "ORTHONORMALITY_TOLERANCE",
+      "summary": "Largest deviation of C^T S C from the identity accepted for the supplied orbitals.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Orbitals further from orthonormal are refused as invalid input instead of being correlated as if they were orthonormal.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc.rs",
+        "literal": "pub const ORTHONORMALITY_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "CANONICAL_TOLERANCE",
+      "summary": "Largest |f_ia| and largest off-diagonal |f_ij|, |f_ab| for a reference to count as canonical Hartree-Fock.",
+      "default": "1e-6",
+      "units": "Hartree",
+      "allowed_range": "fixed",
+      "effect": "Decides whether an MP2 energy is reported by CCSD and whether (T) accepts the reference. CCSD itself does not use it: it keeps every Fock term.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc.rs",
+        "literal": "pub const CANONICAL_TOLERANCE: f64 = 1e-6;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units; the correction and all energies in Hartree.",
+    "signs": "The correction is added to the CCSD correlation energy; correlation on the result is their sum. Chemists' notation (pq|rs). Denominators are sums of occupied Fock diagonals minus sums of virtual ones and are negative for an aufbau reference. The fourth-order part is negative; the fifth-order singles part has no fixed sign, so the total is negative in practice but not by construction.",
+    "orbital_phase_and_ordering": "Requires canonical orbitals: the formula assumes a diagonal occupied and virtual Fock block. The correction is invariant to orbital phases and to rotations within degenerate canonical orbitals, which is what makes it size-extensive for delocalised orbitals of distant fragments (tested). Non-canonical orbitals are refused, not semicanonicalised.",
+    "normalization": "Uses the CCSD amplitudes in intermediate normalisation, exactly as ccsd::run returns them: t1 as [i*v+a], t2 as [((i*o+j)*v+a)*v+b].",
+    "frozen_core": "Taken from the CCSD result, not set separately: the same occupied orbitals are frozen in both, and amplitudes whose shape disagrees with the reference at that frozen count are refused."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method",
+      "numeric"
+    ],
+    "estimation": "The budget describes the CCSD(T) correlation energy. Method: a symmetric interval of METHOD_ERROR_FRACTION (0.2) of the (T) correction with ConfidenceBasis::Heuristic, for what remains beyond perturbative triples; uncalibrated, not a bound, and not valid for multireference systems, where (T) can fail badly. Numeric: the amplitude-convergence term of the CCSD result is carried over unchanged. Basis-set incompleteness, usually the largest error of a CCSD(T) energy in a small basis, belongs to the basis layer and is not emitted here."
+  },
+  "validity": {
+    "domain": [
+      "Closed-shell canonical restricted Hartree-Fock references with converged CCSD amplitudes from ccsd::run on the same reference and frozen-core count, up to 128 correlated orbitals."
+    ],
+    "limitations": [
+      "Closed shell only; no UHF- or ROHF-based (T) in this module. cc::unrestricted::triples is the UHF-based correction and has its own card; no ROHF-based (T) exists.",
+      "Canonical Hartree-Fock orbitals only: references with a non-zero occupied-virtual Fock block or non-diagonal occupied/virtual blocks (rotated or localised orbitals, Kohn-Sham orbitals, an SCF converged in a different or approximated Hamiltonian) are refused; no generalised or semicanonical (T).",
+      "Dense (ia|bc) block and a full (o+v)^4 transformation from the dense AO array; no density fitting, no local or pair-natural-orbital approximation and no out-of-core path in this module. cc::factorized::triples evaluates the same formula from density-fitted or Cholesky factors, and cc::pno::domain the pair-natural-orbital method in domains; each has its own card.",
+      "Energy only: no lambda-based variants, gradients or properties.",
+      "Rust API only at the time of writing: not reachable from a JobSpec method string."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED for an open-shell reference, more than 128 correlated orbitals, or a reference that is not canonical Hartree-Fock. INVALID_INPUT for amplitudes of the wrong shape, non-finite amplitudes, or amplitudes whose recomputed CCSD energy differs from the recorded one, and for everything ccsd::run refuses about the reference. MEM_EXCEEDED when workspace_bytes does not fit. NUMERIC for a non-aufbau reference or a non-finite result. CANCELLED propagates without a partial result."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(o^3 v^4): one v^4 contraction per permutation per occupied triple, six permutations, o(o+1)(o+2)/6 - o triples; plus O(o^4 v^3) for the hole terms and O(N^5) once for the integral transformation.",
+    "formal_memory": "O(o v^3 + t v^3) plus the transient (o+v)^4 array: the blocks o^2 v^2 + o^3 v + o v^3 doubles, the (o+v)^4 array they are sorted from, two v^3 work arrays per thread and one number per triple. workspace_bytes returns that figure rounded up to a mebibyte and it is reserved before any allocation. No o^3 v^3 array exists at any point. The blocked kernel's own packing buffers, a fixed 0.55 MiB at most per thread whatever the problem, are not counted.",
+    "measured": [
+      "Water/cc-pVTZ, frozen core (o=4, v=53, 16 occupied triples), release build of crates/qemicore-corr/examples/cc_timing.rs on an Apple-silicon laptop (14 cores) that other jobs were also using (load average 6 to 9), the least of five runs, 2026-11-15; the split into parts is from one instrumented run of each build. One thread: 0.38 s, of which preparing the reference (the integral transformation) is 0.31 s and the triples 0.06 s (0.04 s in the 96 v^4 products); four threads: 0.10 s. Before the v^4 term and the transformation moved onto the blocked product: 1.47 s on one thread (1.24 s preparation, 0.16 s triples, 0.14 s of it the v^4 loops) and 0.36 s on four. Water/cc-pVDZ (v=19): 6 ms against 13 ms.",
+      "No scaling exponent has been fitted."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/tests/cc_published.rs: water/STO-3G (T) against the Crawford programming-project value, and water/cc-pVDZ (T) against the value asserted by PySCF's regression tests.",
+      "crates/qemicore-corr/tests/cc_triples_spin_orbital.rs: agreement with an independent spin-orbital evaluation of the Raghavachari expression, written in the test from the full MO integrals and the SCF orbital energies, for H6/STO-3G (o=3, v=3) and water/6-31G (v=8) with and without a frozen core.",
+      "crates/qemicore-corr/tests/cc_exact.rs: exactly zero for two-electron systems and for one valence pair over a frozen core; vanishing for two non-interacting electron pairs with delocalised orbitals; additive for two distant water molecules.",
+      "crates/qemicore-corr/tests/cc_contract.rs: non-canonical and non-Brillouin references refused; tampered, truncated, non-finite and wrong-frozen-core amplitudes refused; triple counts; frozen core taken from CCSD; budget terms; memory admitted at exactly workspace_bytes and refused one byte below; cancellation; bitwise identity of the correction on 1, 2 and 8 threads.",
+      "crates/qemicore-corr/src/cc/triples.rs (unit): the triple count and the workspace formula.",
+      "tests/tests/def2_ecp_correlation.rs: closed_shell_coupled_cluster_matches_pyscf - the (T) correction on the def2 ECP valence reference (ECP-CCSD(T), 2026-10-27) of HI, AgH and Xe (def2-SVP) is within 1.0e-10 Eh of PySCF 2.13's ccsd_t() fed the same basis/ECP numbers and frozen core (tests/fixtures/def2-ecp-corr).",
+      "tests/tests/lanl2dz_correlation.rs: coupled_cluster_matches_pyscf - on the paired LANL2DZ valence reference (ECP-CCSD(T), 2026-10-27) the RCCSD correlation and (T) correction of NaCl and Cl2 (LANL2DZ) are within 5.5e-10 Eh of PySCF 2.13 fed the same numbers (tests/fixtures/ecp-mr), NaH (LANL2DZ+6-31G) within 1.1e-9 Eh (its reference 7.6e-9 Eh from PySCF's); coupled_cluster_is_bitwise_across_worker_counts holds NaCl CCSD(T) bitwise at one and three workers.",
+      "crates/qemicore-corr/src/cc/triples.rs (unit): the blocked particle term against the dot-product loop it replaced on random integrals and amplitudes, to 1e-12 of the largest element, and one element against the sum written out. crates/qemicore-corr/src/cc/former.rs (unit): (T) for water/6-31G on the former kernels and on the blocked product within 1e-11 Eh (measured 9e-19)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set has been run; in particular the W4-11 reference energies vendored for the accuracy contract have not been reproduced with this implementation. No statistical accuracy claim is made."
+    },
+    "deviations": [
+      "Crawford programming projects, water/STO-3G, all-electron: (T) agrees with the published -0.000099877272 Eh to 3.1e-12.",
+      "PySCF regression value for water/cc-pVDZ, all-electron, (T) = -0.003060022611584471 Eh: agreement 6e-14. The number was first entered from memory and was read on 2026-10-14 in pyscf/cc/test/test_ccsd_t.py (test_ccsd_t_symm, asserted there to nine places), where it stands digit for digit.",
+      "Independent spin-orbital evaluation: agreement to 1e-15 Eh on every case tested."
+    ]
+  },
+  "reference_deviations": [
+    "A reference that is not canonical Hartree-Fock is refused. psi4 and PySCF evaluate (T) with whatever orbital energies the reference carries; ORCA and CFOUR offer semicanonical or generalised (T) for such references. Neither is done here.",
+    "The amplitudes are checked against the reference before use, by recomputing the CCSD energy; other codes take amplitudes on trust.",
+    "No frozen core by default, following the CCSD calculation; ORCA freezes the core by default."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Each occupied triple is an independent task whose result is collected into an ordered list and then summed serially; all-equal triples are skipped.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/triples.rs",
+          "function": "run",
+          "literal": ".collect::<Result<Vec<f64>>>()?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/triples.rs",
+          "function": "run",
+          "literal": "correction += orderings * energy;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/triples.rs",
+          "function": "run",
+          "literal": "if i != k {"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A reference that is not canonical Hartree-Fock within the tolerance is refused before any triple is evaluated, and the ladder blocks are not built.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/triples.rs",
+          "function": "run",
+          "literal": "if !sys.is_canonical(CANONICAL_TOLERANCE) {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/triples.rs",
+          "function": "run",
+          "literal": "system::prepare(&ctx, reference, shape, false)?"
+        }
+      ]
+    },
+    {
+      "field": "parameters.AMPLITUDE_CONSISTENCY",
+      "statement": "The CCSD energy is recomputed from the supplied amplitudes and compared with the recorded one.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/triples.rs",
+          "function": "run",
+          "literal": "system::correlation_energy(&sys, &ccsd.t1, &ccsd.t2)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/triples.rs",
+          "function": "run",
+          "literal": "if mismatch.is_nan() || mismatch > AMPLITUDE_CONSISTENCY {"
+        }
+      ]
+    },
+    {
+      "field": "conventions.frozen_core",
+      "statement": "The frozen-core count is read from the CCSD result.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/triples.rs",
+          "function": "run",
+          "literal": "system::shape(reference, Some(ccsd.frozen_core))?"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The stated workspace, including two work arrays per thread, is reserved before the reference is prepared.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/triples.rs",
+          "function": "run",
+          "literal": "let _workspace = Reservation::new(&ctx, workspace_bytes(o, v, threads)?)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/triples.rs",
+          "function": "workspace_bytes",
+          "literal": ".checked_add(t.checked_mul(2)?.checked_mul(v3)?)?"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The method term is a fraction of the correction, and the CCSD numeric term is carried over.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/triples.rs",
+          "function": "budget_for",
+          "literal": "METHOD_ERROR_FRACTION * correction.abs()"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/triples.rs",
+          "function": "budget_for",
+          "literal": "if term.kind == TermKind::Numeric {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The v^4 term of a permutation is one blocked product in the fused order on the triple's own thread, and the hole term a loop.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/triples.rs",
+          "function": "connected",
+          "literal": "particle(v, integrals, amplitudes, x)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/triples.rs",
+          "function": "particle",
+          "literal": "MatRef::new(integrals, v * v, v, v)?,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/triples.rs",
+          "function": "particle",
+          "literal": "ORDER,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/triples.rs",
+          "function": "hole",
+          "literal": "*slot -= g * t;"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,174 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Bosonic simulation and photonic sampling costs",
+    "aliases": [
+      "vibrational Trotter step count",
+      "bosonic T count",
+      "Gaussian boson sampling resources",
+      "vibronic sample count"
+    ],
+    "module_path": "qemicore_resource::bosonic",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "For an encoded bosonic Hamiltonian the product-formula step count is the commutator bound of qemicore_resource::dynamics over its Pauli terms, for a time and an operator-norm Trotter error. The identity term is a global phase; the remaining strings give steps times L rotations at first order and steps times (2L - 1) at second. Each rotation is synthesised with 1.15 log2(N_R/eps_S) + 9.2 T gates for a total synthesis error eps_S spread over the N_R rotations, the model the Hubbard Trotter estimate uses, and the total error is at most the sum of the two. The time that resolves lines a given distance apart is 2 pi over that distance. For a vibronic profile by Gaussian boson sampling, the device's modes, squeezing in dB, input displacements and mean photon number are reported, and the samples for every one of B histogram bins to lie within eps of its probability with probability 1 - eta are ceil(ln(2B/eta)/(2 eps^2)), Hoeffding's inequality with a union bound.",
+    "equations": [
+      {
+        "latex": "r = \\lceil t^{2}S_1/(2\\epsilon_T)\\rceil\\ \\text{(first)},\\qquad r = \\lceil\\sqrt{t^{3}S_2/\\epsilon_T}\\rceil\\ \\text{(second)}",
+        "cites": "childs2021"
+      },
+      {
+        "latex": "N_T = N_R\\left(1.15\\log_2\\frac{N_R}{\\epsilon_S} + 9.2\\right)",
+        "cites": "campbell2022"
+      },
+      {
+        "latex": "S = \\left\\lceil \\frac{\\ln(2B/\\eta)}{2\\epsilon^2}\\right\\rceil",
+        "cites": "hoeffding1963"
+      },
+      {
+        "latex": "\\mathrm{dB}_k = 20\\log_{10}(e)\\,|r_k|,\\qquad r_k = \\ln\\sigma_k(\\Omega' J\\Omega^{-1})",
+        "cites": "huh2015"
+      }
+    ],
+    "equation_source": "Step counts are qemicore_resource::dynamics (Childs et al. 2021). The synthesis cost is Campbell (2022) Eq. (F4), read as arXiv:2012.09238v4 as already transcribed in qemicore_resource::hubbard::trotter, applied with the budget per rotation eps_S/N_R. The sample count is Hoeffding's inequality per bin with a union bound. The device is Huh et al. (2015) Eqs. (13)-(21)."
+  },
+  "citations": [
+    {
+      "key": "childs2021",
+      "reference": "A. M. Childs, Y. Su, M. C. Tran, N. Wiebe and S. Zhu, \"Theory of Trotter error with commutator scaling\", Phys. Rev. X 11, 011020 (2021).",
+      "covers": "The commutator-scaling Trotter error bounds the step count is computed from (through qemicore_resource::dynamics)."
+    },
+    {
+      "key": "campbell2022",
+      "reference": "E. T. Campbell, \"Early fault-tolerant simulations of the Hubbard model\", Quantum Sci. Technol. 7, 015007 (2022). Read as arXiv:2012.09238v4.",
+      "covers": "Eq. (F4): T gates per synthesised rotation as 1.15 log2(N_R/(Delta_HT t)) + 9.2."
+    },
+    {
+      "key": "hoeffding1963",
+      "reference": "W. Hoeffding, \"Probability inequalities for sums of bounded random variables\", J. Am. Stat. Assoc. 58, 13 (1963).",
+      "covers": "The tail bound for an empirical frequency used per histogram bin."
+    },
+    {
+      "key": "huh2015",
+      "reference": "J. Huh, G. G. Guerreschi, B. Peropadre, J. R. McClean, and A. Aspuru-Guzik, \"Boson sampling for molecular vibronic spectra\", Nat. Photonics 9, 615 (2015).",
+      "covers": "The Gaussian boson sampler whose squeezing and displacements are reported."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "SYNTHESIS_SLOPE",
+      "summary": "Slope of the T cost per synthesised rotation in log2 of the inverse per-rotation error.",
+      "default": "1.15",
+      "units": "T gates per bit",
+      "allowed_range": "fixed",
+      "effect": "Scales the T count of every rotation; the value is Campbell's Eq. (F4).",
+      "code": {
+        "file": "crates/qemicore-resource/src/bosonic.rs",
+        "literal": "pub const SYNTHESIS_SLOPE: f64 = 1.15;"
+      }
+    },
+    {
+      "name": "SYNTHESIS_OFFSET",
+      "summary": "Constant T cost per synthesised rotation.",
+      "default": "9.2",
+      "units": "T gates",
+      "allowed_range": "fixed",
+      "effect": "Added per rotation; Campbell's Eq. (F4).",
+      "code": {
+        "file": "crates/qemicore-resource/src/bosonic.rs",
+        "literal": "pub const SYNTHESIS_OFFSET: f64 = 9.2;"
+      }
+    },
+    {
+      "name": "DEFAULT_FAILURE_PROBABILITY",
+      "summary": "Default probability that some histogram bin misses its accuracy.",
+      "default": "0.05",
+      "units": "probability",
+      "allowed_range": "open interval (0, 1)",
+      "effect": "Enters the sample count logarithmically.",
+      "code": {
+        "file": "crates/qemicore-resource/src/bosonic.rs",
+        "literal": "pub const DEFAULT_FAILURE_PROBABILITY: f64 = 0.05;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Times are in the reciprocal of the Hamiltonian's energy unit (cm for cm-1); errors are operator norms; squeezing in dB of quadrature variance; probabilities are absolute.",
+    "signs": "The evolution is exp(-iHt). Squeezing is reported as a magnitude in dB; its sign is the device's r_k.",
+    "orbital_phase_and_ordering": "No orbitals. Terms are taken in the canonical order of the Pauli sum, the order the bound is computed in.",
+    "normalization": "The identity term of the encoded Hamiltonian is a global phase and contributes neither rotations nor commutators.",
+    "frozen_core": "Not applicable: bosonic operators and photonic devices."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "These are cost figures, not energies. The Trotter and synthesis errors they guarantee are inputs; the sampling accuracy is an input.",
+    "estimation": "The step count and the sample count are rigorous bounds; the T count is a cited synthesis model and is no stronger than it."
+  },
+  "validity": {
+    "domain": [
+      "Encoded bosonic Hamiltonians with real coefficients; Gaussian boson samplers built by qemicore_qir::vibronic."
+    ],
+    "limitations": [
+      "No error correction, routing, Clifford count, state preparation or measurement cost.",
+      "No optical loss, detector efficiency or photon-number resolution limit in the photonic estimate.",
+      "No term grouping or ordering that would lower the step count."
+    ],
+    "failure_modes": [
+      "Errors outside (0, 1), no bins and non-positive times are refused with InvalidInput.",
+      "A T count past u64 is refused with Unsupported."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(L^3) for the commutator sums of L terms; O(1) otherwise.",
+    "formal_memory": "O(L).",
+    "measured": {
+      "not_yet": "Not timed; the figures are closed forms over the terms."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-resource/src/bosonic.rs: the_t_count_is_rotations_times_the_synthesis_cost; resolution_and_samples_are_the_stated_formulas.",
+      "crates/qemicore-opt/tests/anharmonic_quantum.rs: the_bosonic_step_count_is_bounded_costed_and_checked, with the bound checked by running the circuit; boson_sampling_reproduces_the_profile_within_its_bound."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published vibrational or vibronic resource estimate has been reproduced."
+    },
+    "deviations": {
+      "not_yet": "No other implementation was compared."
+    }
+  },
+  "reference_deviations": [
+    "Campbell's Eq. (F4) is written per Trotter step with Delta_HT t as the budget; here it is applied to the whole evolution with the total synthesis budget eps_S, which is the same per-rotation error eps_S/N_R."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The step count is dynamics::run on the encoded operator.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/bosonic.rs",
+          "function": "run",
+          "literal": "let dynamics = dynamics::run("
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The sample count is Hoeffding with a union bound.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/bosonic.rs",
+          "function": "photonic",
+          "literal": "((2.0 * bins / settings.failure_probability).ln() / (2.0 * eps * eps)).ceil();"
+        }
+      ]
+    }
+  ]
+}

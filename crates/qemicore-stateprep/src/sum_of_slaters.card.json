@@ -1,0 +1,235 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Preparation of a sum of Slater determinants",
+    "aliases": [
+      "sum of Slaters",
+      "SOS state preparation",
+      "Hartree-Fock state preparation",
+      "CI-expansion state preparation",
+      "MP2-inspired initial state",
+      "selected-CI initial state",
+      "CAS initial state"
+    ],
+    "module_path": "qemicore_stateprep::sum_of_slaters",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Lowers a normalised real linear combination of L distinct Slater determinants to a logical circuit on the 2n Jordan-Wigner qubits. One determinant is its X gates, with a coefficient of minus one carried as the global phase. For L >= 2 the amplitudes are prepared on k = ceil(log2 L) index qubits by the rotation tree of qemicore_qir::state_prep, signs included. Then for each index value in turn: a flag qubit is raised by a multiply controlled X when the index register reads that value; controlled on the flag, the determinant is written into the system register by one CX per occupied spin orbital and the index value is cleared by one CX per set bit; and the flag is lowered by a multiply controlled X on a set of discriminating system qubits, chosen greedily so that the determinants and the all-zero string are pairwise different on them. Branches not yet written still hold zeros on the system register and are told apart by the same qubits; a vacuum determinant is written last. All ancillas return to zero exactly. The module's builders turn classical wave-function data into such expansions: Expansion::hartree_fock, expansion::mp2_inspired from supplied doubles amplitudes, and Expansion::truncated for selected-CI and CAS vectors, each reporting the weight a truncation dropped.",
+    "equations": [
+      {
+        "latex": "|0\\rangle^{\\otimes k} \\mapsto \\sum_{I<L} c_I |I\\rangle \\;\\mapsto\\; \\sum_{I<L} c_I |D_I\\rangle_{sys} |0\\rangle^{\\otimes k}",
+        "cites": "fomichev2024"
+      },
+      {
+        "latex": "|\\psi\\rangle \\propto |\\Phi\\rangle + \\sum_{i<j,\\,a<b} t_{ij}^{ab}\\, a^\\dagger_a a^\\dagger_b a_j a_i |\\Phi\\rangle",
+        "cites": "moller1934"
+      },
+      {
+        "latex": "\\theta_j(x) = 2\\,\\mathrm{atan2}\\!\\left(n_1(x, j),\\, n_0(x, j)\\right)",
+        "cites": "mottonen2004"
+      }
+    ],
+    "equation_source": "Preparing a superposition of determinants through an index register that is then disentangled by recognising each determinant from a few of its bits is the sum-of-Slaters scheme of Fomichev et al. (2024). The construction here is a plain form of it derived for this gate set: one multiply controlled gate per determinant in each direction, without the table lookups the published scheme uses, so its Toffoli count is higher than the published one and is reported as it is. The index state is the rotation tree of Mottonen et al. (2004) as implemented in qemicore_qir::state_prep, and the multiply controlled gates are the clean ladder analysed by Barenco et al. (1995). The first-order wave function is that of Moller and Plesset (1934); its amplitudes are supplied by the caller. No equation number is quoted."
+  },
+  "citations": [
+    {
+      "key": "fomichev2024",
+      "reference": "S. Fomichev, K. Hejazi, M. S. Zini, M. Kiser, J. Fraxanet, P. A. M. Casares, A. Delgado, J. Huh, A.-C. Voigt, J. E. Mueller and J. M. Arrazola, \"Initial state preparation for quantum chemistry on quantum computers\", PRX Quantum 5, 040339 (2024).",
+      "covers": "The sum-of-Slaters idea: an index register entangled with determinants and disentangled by identifying each determinant from a small set of its bits. The lookup-based circuit and its Toffoli count are not reproduced here."
+    },
+    {
+      "key": "mottonen2004",
+      "reference": "M. Mottonen, J. J. Vartiainen, V. Bergholm and M. M. Salomaa, \"Quantum Circuits for General Multiqubit Gates\", Phys. Rev. Lett. 93, 130502 (2004).",
+      "covers": "The uniformly controlled rotations of the index-state preparation, as lowered by qemicore_qir::state_prep."
+    },
+    {
+      "key": "barenco1995",
+      "reference": "A. Barenco, C. H. Bennett, R. Cleve, D. P. DiVincenzo, N. Margolus, P. Shor, T. Sleator, J. A. Smolin and H. Weinfurter, \"Elementary gates for quantum computation\", Phys. Rev. A 52, 3457 (1995).",
+      "covers": "Multiply controlled gates from Toffoli gates with work qubits, the family the clean ladder of qemicore_qir::multi_control belongs to."
+    },
+    {
+      "key": "moller1934",
+      "reference": "C. Moller and M. S. Plesset, \"Note on an approximation treatment for many-electron systems\", Phys. Rev. 46, 618 (1934).",
+      "covers": "The first-order wave function of doubles that the MP2-inspired state is built from."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_DETERMINANTS",
+      "summary": "Most determinants an expansion may have.",
+      "default": "1 << 12",
+      "units": "determinants",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "A larger expansion is refused with Unsupported. The circuit has two multiply controlled gates per determinant, so the ceiling is where a matrix-product preparation or a lookup-based scheme should take over.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/sum_of_slaters.rs",
+        "literal": "pub const MAX_DETERMINANTS: usize = 1 << 12;"
+      }
+    },
+    {
+      "name": "NORM_TOLERANCE",
+      "summary": "How far the squared norm of the expansion may sit from one; the tolerance of qemicore_qir::state_prep.",
+      "default": "1e-12",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "An expansion outside it is refused and never rescaled. Expansion::truncated is the explicit normalisation and reports what it dropped.",
+      "code": {
+        "file": "crates/qemicore-qir/src/state_prep.rs",
+        "literal": "pub const NORM_TOLERANCE: f64 = 1e-12;"
+      }
+    },
+    {
+      "name": "MAX_GATES",
+      "summary": "Ceiling on the instructions of a lowered circuit, shared with every lowering of qemicore_qir.",
+      "default": "1 << 24",
+      "units": "instructions",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "A circuit estimated to pass it, or to pass the memory budget, is refused before it is built.",
+      "code": {
+        "file": "crates/qemicore-qir/src/program.rs",
+        "literal": "pub const MAX_GATES: usize = 1 << 24;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Amplitudes are dimensionless; rotation angles are radians with Ry(theta) = exp(-i theta Y/2).",
+    "signs": "Coefficients are real and signed, and the prepared amplitudes have exactly the given signs: a negative coefficient is a rotation angle, and for a single determinant it is the global phase pi. The MP2-inspired builder gives a double excitation its amplitude times the Jordan-Wigner sign of a+_a a+_b a_j a_i on the reference.",
+    "orbital_phase_and_ordering": "System qubit j is spin orbital j: qubit 2p the alpha and 2p+1 the beta spin of orbital p. A determinant is the u64 of its occupation bits and its coefficient is the amplitude of that computational basis state, the convention of qemicore_ops. The index, flag and scratch qubits follow the system register in that order.",
+    "normalization": "The expansion must be normalised to NORM_TOLERANCE and is refused otherwise. The builders normalise explicitly and return the kept and dropped fractions of the squared norm.",
+    "frozen_core": "Not applicable. The circuit acts on qubits and never sees orbitals or integrals; any frozen-core choice was made when the state was computed."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The circuit prepares the given expansion exactly, to rounding, and produces no energy, so it contributes no term. The error of the state itself (a truncated expansion is not the ground state) is what the overlap analysis reports, as an overlap and not as an energy.",
+    "estimation": "Nothing is estimated. The prepared amplitudes are compared with the requested ones to 1e-10 on the statevector simulator, ancillas included. Truncation weights are exact sums of squared coefficients."
+  },
+  "validity": {
+    "domain": [
+      "Real determinant expansions of up to 4096 determinants over up to 32 spatial orbitals, normalised to 1e-12.",
+      "Hartree-Fock determinants, MP2-inspired states, selected-CI and CAS vectors after truncation to their leading determinants."
+    ],
+    "limitations": [
+      "Complex coefficients are not represented or prepared.",
+      "The Toffoli count is O(L (log L + d)) with d discriminating qubits, d between log2(L+1) and L; this is not the lookup-based construction of the cited paper and is far from its count. Rotations have arbitrary angles: this is a logical circuit, not a fault-tolerant compilation.",
+      "The discriminating qubits are chosen greedily and are not guaranteed to be the fewest.",
+      "The MP2-inspired builder takes the amplitudes as given. It does not compute them, and its closed-shell helper assumes canonical orbitals and the convention T_ij^ab = (ia|jb)/(e_i + e_j - e_a - e_b).",
+      "No spin adaptation: a truncated expansion need not be a spin eigenstate."
+    ],
+    "failure_modes": [
+      "An expansion whose squared norm is further than NORM_TOLERANCE from one: InvalidInput.",
+      "More than MAX_DETERMINANTS determinants: Unsupported.",
+      "A circuit estimated past MAX_GATES or the memory budget: Unsupported or MemoryExceeded, before anything is built.",
+      "A determinant outside the register, a repeated determinant or a non-finite coefficient is refused when the Expansion is built; a double that does not excite the reference is refused by the builder."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(L (k + d + n)) gates emitted for L determinants, k index qubits, d discriminating qubits and n orbitals, plus O(L^2 n) classical work for the greedy choice in the worst case.",
+    "formal_memory": "O(L (k + d + n)) instructions, admitted against the memory budget; 2n + k + 1 + max(k, d) - 2 qubits.",
+    "measured": {
+      "not_yet": "Never timed. The circuits tested have at most a few thousand gates; no performance figure is claimed."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-stateprep/tests/preparation.rs: sums_of_slaters_are_prepared_with_signs_and_clean_ancillas — expansions of 2 to 13 determinants, one holding a vacuum, simulated on qemicore_sim::statevector: every amplitude of the whole register to 1e-10 with all ancillas zero, and the rotation, Toffoli and scratch counts against their closed forms.",
+      "crates/qemicore-stateprep/tests/preparation.rs: full_ci_states_prepared_as_sums_of_slaters_have_the_exact_energy — the full CI states of STO-3G H2, an H4 chain and an H4 square prepared and measured against the Jordan-Wigner Hamiltonian of qemicore_ops: the exact energy to 1e-9.",
+      "crates/qemicore-stateprep/tests/preparation.rs: a_single_determinant_is_its_x_gates, refusals_ceilings_cancellation_and_memory.",
+      "crates/qemicore-stateprep/tests/overlap.rs: the_mp2_builder_reproduces_the_hamiltonian_matrix_elements — with bare integrals as amplitudes every doubles coefficient equals the matrix element <D|H|Phi> of the dense Jordan-Wigner matrix, all eighteen doubles of a four-orbital closed shell.",
+      "crates/qemicore-stateprep/src/sum_of_slaters.rs: discriminating_qubits_tell_every_string_apart, a_vacuum_is_written_last_and_the_heaviest_determinant_first, unnormalised_and_oversized_expansions_are_refused.",
+      "crates/qemicore-stateprep/src/expansion.rs: truncation_reports_exactly_the_weight_it_dropped, the_minimal_double_excitation_has_a_plus_sign, malformed_expansions_are_refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set exists for circuit constructions. The checks are exact identities on registers a statevector holds, listed under tests."
+    },
+    "deviations": {
+      "not_yet": "No expansion above 36 determinants or register above 20 qubits has been simulated; the construction has no branch that depends on either."
+    }
+  },
+  "reference_deviations": [
+    "The published sum-of-Slaters circuit loads determinants with table lookups and reaches a Toffoli count this construction does not; no external implementation was compared and the counts reported are those of this circuit only."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The index amplitudes are prepared by the rotation tree of qemicore_qir with the signed coefficients as given.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/sum_of_slaters.rs",
+          "function": "run",
+          "literal": "Prepare::new(&amplitudes)?.emit(ctx, &mut circuit, &index, false)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The zero string is among the strings the discriminating qubits must tell apart, so a branch not yet written is never mistaken for a determinant.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/sum_of_slaters.rs",
+          "function": "run",
+          "literal": "strings.push(0);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A vacuum determinant sorts after every other determinant in the write order.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/sum_of_slaters.rs",
+          "function": "write_order",
+          "literal": "(dets[x] == 0)"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "A single determinant with a negative coefficient carries the sign as the global phase.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/sum_of_slaters.rs",
+          "function": "single",
+          "literal": "circuit.add_global_phase(std::f64::consts::PI)?;"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "An expansion that is not normalised is refused; nothing in run divides by its norm.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/sum_of_slaters.rs",
+          "function": "run",
+          "literal": "if (norm - 1.0).abs() > NORM_TOLERANCE {"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-stateprep/src/sum_of_slaters.rs",
+          "literal": "pub const NORM_TOLERANCE: f64 = state_prep::NORM_TOLERANCE;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "The circuit is admitted against the instruction ceiling and the memory budget before it is built.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/sum_of_slaters.rs",
+          "function": "run",
+          "literal": "admit("
+        }
+      ]
+    }
+  ]
+}

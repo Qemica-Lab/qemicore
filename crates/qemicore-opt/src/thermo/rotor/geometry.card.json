@@ -1,0 +1,55 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Explicit molecular rotor geometry and local projected inertia",
+    "aliases": ["rigid-fragment zero-momentum torsional metric"],
+    "module_path": "qemicore_opt::thermo::rotor::geometry",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Cut an explicit oriented single bridge bond into exactly two connected components. Rotate the second component right-handed about the fixed pivot axis. At the returned geometry form its angular velocity, mass weight it and remove all molecular translations and rotations using the existing native rigid projector. Return the squared projected norm, the unreduced fragment inertia and a zero-momentum Cartesian tangent. Normalize geometry and masses before projection and restore physical units afterwards. No surface or constant-inertia model is inferred.",
+    "equations": [{"latex": "I_{eff}=\\min_{t,\\omega}\\sum_i m_i|v_i+t+\\omega\\times r_i|^2=\\|(1-P_{ext})M^{1/2}v\\|^2", "cites": "qemicore_rotor_geometry"}],
+    "equation_source": "Independent least-squares kinetic-energy derivation; an existing mass-weighted native rigid-motion basis supplies the projector. No third-party source code, equation exposition, molecular geometry or parameter table is copied."
+  },
+  "citations": [
+    {"key": "qemicore_rotor_geometry", "reference": "Qemicore molecular rotor geometry/local-inertia design note and independent projection derivation, 2026-10-01; native project::RigidModes.", "covers": "Original Apache-2.0 implementation and synthetic fixtures, local mass-projected kinetic metric and bounded API. This is not a general quantum kinetic operator or a universal patent-clearance statement."},
+    {"key": "rmg_inertia_comparison", "reference": "RMG-Py conformer documentation, https://reactionmechanismgenerator.github.io/RMG-Py/reference/statmech/conformer.html ; upstream MIT terms at https://raw.githubusercontent.com/ReactionMechanismGenerator/RMG-Py/main/LICENSE.txt (reviewed 2026-10-01).", "covers": "Conceptual comparison with documented two-top axial approximations, not the adopted algorithm. No upstream implementation, prose or data is imported, and no RMG dependency is introduced."}
+  ],
+  "parameters": [
+    {"name": "MAX_ATOMS", "summary": "Bounded explicit molecular size.", "default": "128", "units": "atoms", "allowed_range": "4..=128 finite H-Rn atoms", "effect": "Bounds graph, molecule and projector storage; does not certify a chemical rotor.", "code": {"file": "crates/qemicore-opt/src/thermo/rotor/geometry.rs", "literal": "pub const MAX_ATOMS: usize = 128;"}},
+    {"name": "WORKSPACE_BYTES", "summary": "Conservative simultaneous workspace owner.", "default": "1 << 20", "units": "bytes", "allowed_range": "One MiB admitted before dynamic graph and geometry allocation.", "effect": "Covers all bounded copies and projection arrays; outputs become caller-owned on return.", "code": {"file": "crates/qemicore-opt/src/thermo/rotor/geometry.rs", "literal": "pub const WORKSPACE_BYTES: u64 = 1 << 20;"}},
+    {"name": "MIN_AXIS", "summary": "Minimum resolved normalized axis length.", "default": "1e-10", "units": "fraction of molecular Cartesian span", "allowed_range": "Axis length must exceed this fixed numerical guard.", "effect": "Refuses a coincident or severely ill-conditioned pivot direction.", "code": {"file": "crates/qemicore-opt/src/thermo/rotor/geometry.rs", "literal": "const MIN_AXIS: f64 = 1e-10;"}},
+    {"name": "MIN_INTERNAL_FRACTION", "summary": "Minimum projected-to-raw squared motion ratio.", "default": "1e-12", "units": "dimensionless", "allowed_range": "Projected motion must exceed this fraction of raw motion.", "effect": "Prevents purely external motion and roundoff from being promoted to an internal inertia.", "code": {"file": "crates/qemicore-opt/src/thermo/rotor/geometry.rs", "literal": "const MIN_INTERNAL_FRACTION: f64 = 1e-12;"}}
+  ],
+  "conventions": {
+    "units": "Input/output positions in Bohr, explicit masses in u, typed displacement in radians, inertias in electron-mass Bohr squared and projected tangent in Bohr per radian.",
+    "signs": "Positive displacement rotates the component containing the second pivot right-handed about the first-to-second axis; this is a displacement, not an absolute dihedral target.",
+    "orbital_phase_and_ordering": "No orbital phase convention. Input atom order is retained and moving component indices are ascending. Pivot positions and the fixed component remain exactly unchanged.",
+    "normalization": "The external-motion minimization enforces zero total linear and angular momentum. The moving pivot has exactly zero raw angular velocity, matching its exactly fixed geometry-map position; cross-product roundoff cannot create a pivot-only rotor. The projected tangent can move both components and their pivots; it is distinct from the raw one-fragment geometry derivative. Six resolved rigid modes are required.",
+    "frozen_core": "No electronic or frozen-core calculation. Topology and masses are explicit; graph isotope labels do not override the supplied mass array."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A local geometric kinetic metric is not an electronic uncertainty or thermochemical accuracy estimate.",
+    "estimation": "Numerical rank, non-negligible internal motion and residual checks guard the algebra. No physical error or constant-inertia approximation bound is supplied."
+  },
+  "validity": {
+    "domain": ["Finite 4..=128-atom molecule with matching connected explicit H-Rn topology, single bridge axis, one-turn angular displacement and native validated explicit masses. Six external modes and a non-negligible projected tangent must be resolved."],
+    "limitations": ["No chemical rotatability perception, conjugation/aromaticity decisions, automatic normal-mode assignment, relaxed scan, potential fitting, ordinary-job integration, coupled-rotor Hamiltonian or physical benchmark.", "Inertia is local and may depend on angle. No automatic constant-inertia spectrum or reaction-path/quantum kinetic operator is constructed. Extremely ill-conditioned rank, geometry or mass combinations are refused."],
+    "failure_modes": ["Invalid/mismatched graphs, ring/non-single axes, disconnected fragments, malformed masses/angles/geometry, unresolved axis or external modes, negligible internal motion, nonrepresentable arithmetic, memory exhaustion and cancellation return errors without partial output."]
+  },
+  "scaling": {
+    "formal_time": "O(N E) bounded edge-list component traversal and O(N) rotation/projection for N atoms and E explicit bonds.",
+    "formal_memory": "One conservative MiB reserved before graph/geometry allocations; input and post-return output storage are caller-owned. No dense 3N-by-3N projector is formed.",
+    "measured": {"not_yet": "No calibrated production timing model."}
+  },
+  "validation": {
+    "tests": ["crates/qemicore-opt/src/thermo/rotor/geometry/tests.rs: analytic symmetric tops, independent asymmetric Cartesian Schur complement, zero momenta, angle-dependent inertia, rotation finite differences and closure, mass/length/frame/axis covariance, invalid graph/geometry/mass controls, exact/short/occupied memory, cancellation, maximum atom count and independent workers. All eight new and 56 existing thermochemistry cases pass on the final source with empty PATH and normal stacks outside the checkout (64 total, 2026-10-01). Strict native library/all-test lint and warnings-denied documentation pass. This verifies the bounded local metric, not physical accuracy, relaxed paths, constant-inertia models or job integration."],
+    "benchmark_sets": {"not_yet": "Original synthetic fixtures only; no physical geometry or reference dataset imported."},
+    "deviations": {"not_yet": "No physical rotor accuracy or constant-inertia error certificate claimed."}
+  },
+  "reference_deviations": ["Full native external-motion projection rather than the compared upstream pair of axial top moments; no copied implementation or implicit constant-inertia approximation."],
+  "claims": [{"field": "scaling.formal_memory", "statement": "Graph and geometry construction is admitted before allocation.", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/thermo/rotor/geometry.rs", "function": "run", "literal": "Reservation::new(ctx, WORKSPACE_BYTES)?"}]}]
+}

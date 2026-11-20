@@ -1,0 +1,187 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Ideal-conductor (epsilon -> infinity) screening surface, sigma-profile and .cosmo export",
+    "aliases": [
+      "conductor limit",
+      "COSMO-RS input",
+      "sigma profile",
+      "sigma-profile",
+      ".cosmo file",
+      "f(eps) = 1"
+    ],
+    "module_path": "qemicore_solv::conductor",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "COSMO-RS, COSMO-SAC and CPCM-X take as input the screening charges a perfect conductor would carry on the solute's cavity, after an SCF converged in that conductor. settings() returns C-PCM at epsilon = 1e20, where both conductor-like scaling functions round to exactly 1.0 in double precision. The existing C-PCM Fock contribution is therefore the conductor's to the bit, and the SCF needs nothing new. run() then evaluates the converged density's potential on the cavity, solves S q* = -V, and records each element as a segment: position, owning atom, area, charge and potential. It also records the cavity area and volume, the dielectric energy 1/2 q*.V, the caller's total energy and, opt-in, the outlying-charge correction of qemicore_solv::outlying. sigma_profile() averages the raw charge densities q/a over neighbouring segments with Klamt's Gaussian weights, using an effective radius r_av (0.5 A by default). It then splits each segment's area linearly between the two neighbouring points of a 51-point grid from -0.025 to 0.025 e/A^2. This is the scheme of the open COSMO-SAC benchmark implementation. Area beyond the grid and area of segments rejected by an opt-in minimum-area threshold are reported, not dropped. qemicore_solv::cosmo_file writes and reads the surface in the plain-text .cosmo layout.",
+    "equations": [
+      {
+        "latex": "\\mathbf S\\,\\mathbf q^* = -\\mathbf V,\\qquad f(\\varepsilon)=1",
+        "cites": "klamt1993"
+      },
+      {
+        "latex": "\\sigma_m = \\frac{\\sum_n \\sigma^*_n \\frac{r_n^2 r_{av}^2}{r_n^2+r_{av}^2}\\exp\\!\\big(-\\frac{d_{mn}^2}{r_n^2+r_{av}^2}\\big)}{\\sum_n \\frac{r_n^2 r_{av}^2}{r_n^2+r_{av}^2}\\exp\\!\\big(-\\frac{d_{mn}^2}{r_n^2+r_{av}^2}\\big)},\\quad r_n=\\sqrt{a_n/\\pi},\\ \\sigma^*_n = q_n/a_n",
+        "cites": "bell2020"
+      },
+      {
+        "latex": "p(\\sigma)A[i] \\mathrel{+}= w\\,a_n,\\quad p(\\sigma)A[i+1] \\mathrel{+}= (1-w)\\,a_n,\\quad w = \\frac{\\sigma_{i+1}-\\sigma}{0.001}",
+        "cites": "bell2020"
+      },
+      {
+        "latex": "S_{kl} = \\frac{\\operatorname{erf}(\\zeta_{kl} r_{kl})}{r_{kl}},\\qquad S_{kk} = \\frac{\\zeta_k\\sqrt{2/\\pi}}{F_k}",
+        "cites": "lange2010"
+      }
+    ],
+    "equation_source": "The conductor boundary condition is Klamt and Schuurmann's (1993). The averaging and binning equations are eqs 3 and 5-8 of Bell et al. (2020), read from the PMC full text, including Klamt's original r_av = 0.5 A and the 0.81764 A of COSMO-SAC 2002 codes. The surface matrix is that of qemicore_solv::cpcm."
+  },
+  "citations": [
+    {
+      "key": "klamt1993",
+      "reference": "A. Klamt and G. Schuurmann, \"COSMO: a new approach to dielectric screening in solvents with explicit expressions for the screening energy and its gradient\", J. Chem. Soc., Perkin Trans. 2, 799 (1993).",
+      "covers": "The conductor-like screening model whose ideal-conductor limit is the surface written here."
+    },
+    {
+      "key": "bell2020",
+      "reference": "I. H. Bell, E. Mickoleit, C.-M. Hsieh, S.-T. Lin, J. Vrabec, C. Breitkopf and A. Jager, \"A Benchmark Open-Source Implementation of COSMO-SAC\", J. Chem. Theory Comput. 16, 2635 (2020).",
+      "covers": "The sigma-averaging formula (eq 3) with Klamt's r_av = 0.5 A and the 0.81764 A of COSMO-SAC 2002 codes, the 51-point grid from -0.025 to 0.025 e/A^2, the linear area split (eqs 5-8), the advice to recompute sigma from charge and area, and the description of .cosmo files as text of non-standardised format."
+    },
+    {
+      "key": "lange2010",
+      "reference": "A. W. Lange and J. M. Herbert, \"A smooth, nonsingular, and faithful discretization scheme for polarizable continuum models: The switching/Gaussian approach\", J. Chem. Phys. 133, 244111 (2010).",
+      "covers": "The smooth surface whose elements are the segments."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "conductor dielectric constant",
+      "summary": "The finite dielectric constant at which both conductor-like scaling functions are exactly 1.0 in double precision; settings() uses it.",
+      "default": "1e20",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "The screening factor is 1 to the bit, so the surface is the ideal conductor's.",
+      "code": {
+        "file": "crates/qemicore-solv/src/conductor.rs",
+        "literal": "pub const CONDUCTOR_EPSILON: f64 = 1e20;"
+      }
+    },
+    {
+      "name": "averaging_radius",
+      "summary": "Klamt's averaging radius r_av for the sigma-profile; None bins raw densities.",
+      "default": "0.5",
+      "units": "A",
+      "allowed_range": "positive and finite, or None",
+      "effect": "Larger radii smooth the profile and narrow it; 0.81764 A reproduces the COSMO-SAC 2002 convention.",
+      "code": {
+        "file": "crates/qemicore-solv/src/conductor.rs",
+        "literal": "pub const KLAMT_AVERAGING_RADIUS: f64 = 0.5;"
+      }
+    },
+    {
+      "name": "min_segment_area",
+      "summary": "Segments smaller than this are left out of the averaging and the profile, as the openCOSMO-RS authors do for Gaussian-charge surfaces; the rejected area is reported.",
+      "default": "0.0",
+      "units": "A^2",
+      "allowed_range": "finite and non-negative",
+      "effect": "Removes switched-down elements from the profile at the price of the area they carry.",
+      "code": {
+        "file": "crates/qemicore-solv/src/conductor.rs",
+        "literal": "min_segment_area: 0.0,"
+      }
+    },
+    {
+      "name": "profile grid spacing",
+      "summary": "Spacing of the sigma-profile grid.",
+      "default": "0.001",
+      "units": "e/A^2",
+      "allowed_range": "fixed",
+      "effect": "Sets the profile's resolution.",
+      "code": {
+        "file": "crates/qemicore-solv/src/conductor.rs",
+        "literal": "pub const PROFILE_STEP: f64 = 0.001;"
+      }
+    },
+    {
+      "name": "profile grid half-width",
+      "summary": "The grid runs from minus this to plus this.",
+      "default": "0.025",
+      "units": "e/A^2",
+      "allowed_range": "fixed",
+      "effect": "Area beyond it is reported as below/above.",
+      "code": {
+        "file": "crates/qemicore-solv/src/conductor.rs",
+        "literal": "pub const PROFILE_LIMIT: f64 = 0.025;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree, Bohr and elementary charges internally. The sigma-profile and the .cosmo file use the COSMO-RS conventions: areas in A^2, charge densities in e/A^2, radii in A, volume in A^3; positions stay in Bohr and the segment potential is written in e/A.",
+    "signs": "Screening charges oppose the solute: a positive solute induces negative charge. The dielectric energy is non-positive.",
+    "orbital_phase_and_ordering": "Only the total density is read. Segments keep the cavity's order (sphere by sphere); atoms are 0-based in memory and 1-based in the file.",
+    "normalization": "The profile's grid area plus the area below and above the grid plus the rejected area equals the cavity area exactly.",
+    "frozen_core": "Not applicable: the surface sees the total SCF density."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The surface is an input to an external statistical-thermodynamics model, not an energy on which this crate can state an interval. The SCF energy in the conductor is the caller's and carries the caller's terms. The discretisation and outlying-charge effects are reported as numbers (screening charge against the solute charge, and the correction when asked for), not as an interval.",
+    "estimation": "Not applicable; see no_budget_term."
+  },
+  "validity": {
+    "domain": [
+      "Closed- and open-shell SCF densities converged with settings() on a scaled van der Waals cavity, or with any explicit one-sphere-per-atom cavity through from_cavity()."
+    ],
+    "limitations": [
+      "COSMO-RS parameters are tied to the level of theory and cavity they were fitted on (radii, discretisation, averaging radius). Published parameter sets will not transfer to this smooth icosahedral surface without a refit.",
+      "The .cosmo layout follows the TURBOMOLE-style plain-text format as known from files of that family. No published specification was found, and the file has not been fed to an external COSMO-RS/COSMO-SAC/CPCM-X program; only the round trip through this crate's parser is tested.",
+      "Bell et al. do not say how densities beyond the grid are handled; here that area is reported separately rather than clamped or dropped silently.",
+      "The averaging is O(K^2) in the number of segments."
+    ],
+    "failure_modes": [
+      "A cavity whose sphere count differs from the atom count: INVALID_INPUT.",
+      "A non-finite total energy: INVALID_INPUT.",
+      "A non-positive averaging radius or a negative minimum area: INVALID_INPUT."
+    ]
+  },
+  "scaling": {
+    "formal_time": "One potential-integral sweep over K segments and one Cholesky factorisation of S (O(K^3/3)); the profile is O(K^2).",
+    "formal_memory": "8 K^2 bytes for S, reserved against the budget.",
+    "measured": {
+      "not_yet": "No release timing; methanol RHF/STO-3G at frequency 3 (368 segments) runs SCF, surface, profile and file in well under a second in the debug test profile."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-solv/src/conductor.rs: the_conductor_epsilon_gives_both_factors_exactly_one.",
+      "crates/qemicore-solv/tests/conductor.rs: water_and_methanol_obey_gauss_and_their_profiles_hold_the_whole_area. Both are neutral and screen to |sum q*| < 2e-2 (measured -0.0022 and -0.0048). The profile accounts for the whole cavity area to 1e-10 for raw densities, r_av = 0.5 A and r_av = 0.81764 A, and with a rejection threshold. The surface's dielectric energy equals the SCF reaction field to 1e-12.",
+      "crates/qemicore-solv/tests/conductor.rs: the_cosmo_file_round_trips_through_its_own_parser (methanol, corrected charges: positions, charges, areas, densities, potentials and energies survive to 1e-10 or better).",
+      "crates/qemicore-solv/tests/conductor.rs: an_anion_screens_its_charge_and_the_correction_restores_gauss_exactly. OH- screens +0.99464 against Gauss's +1; with the correction, +1 to 1e-12."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None: no COSMO-RS/COSMO-SAC comparison has been run on these surfaces."
+    },
+    "deviations": [
+      "Measured RHF/STO-3G, 1.2 x Bondi, frequency 3: water area 48.89 A^2, second moment 0.00248 e^2/A^2 at r_av 0.5 A; methanol area 74.78 A^2, second moment 0.00179."
+    ]
+  },
+  "reference_deviations": {
+    "not_yet": "No comparison with TURBOMOLE, ORCA or any other conductor-limit surface has been made; areas and charge densities will differ by construction (smooth icosahedral surface, Gaussian charges, 1.2 x Bondi radii)."
+  },
+  "claims": [
+    {
+      "field": "parameters[0].effect",
+      "statement": "The conductor limit is reached through C-PCM at the conductor dielectric constant.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/conductor.rs",
+          "function": "settings",
+          "literal": "epsilon: CONDUCTOR_EPSILON,"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,190 @@
+{
+ "schema": "qemicore.method-card/1",
+ "identity": {
+  "name": "Gaussian-process residual correction of a physical model against experiment, calibrated on held-out chemical groups",
+  "aliases": [
+   "Delta-learning of a continuum solvation model",
+   "SMD+GP",
+   "ML-PCM-style correction",
+   "group-split conformal interval",
+   "residual GP"
+  ],
+  "module_path": "qemicore_uq::learned::residual",
+  "entry_points": [
+   "run()"
+  ],
+  "version_introduced": "0.1.0",
+  "phase": 2
+ },
+ "theory": {
+  "algorithm": "The target is the residual t = y_exp - y_model of a base model, regressed with the crate's Gaussian process on the base model's own features, standardised by the training records' mean and population standard deviation (a feature constant over training keeps scale one). For each candidate kernel (Matern-5/2 and squared exponential) the length scale and the nugget maximise the profiled log marginal likelihood by the nested grid of learned::gp on the training groups only; the kernel with the larger maximum is kept and the process is refitted with those fixed hyperparameters, the same path a stored model is rebuilt by on load. Training, calibration and test sets are unions of whole groups (group folds: groups ordered by a hash of seed and label, each put in the fold holding fewest records; partition i tests fold i, calibrates on fold i+1 and trains on the rest). The interval is learned::calibrate's split-conformal interval: training-only bias from leave-one-out errors and the ceil(c(n+1))-th held-out error (absolute by default, or normalised by the GP deviation) over calibration records of groups the fit never saw. A query is out of domain if it has an element absent from training and calibration, a feature outside their range widened by a margin, or an unexplained-variance fraction above the calibrated envelope; then the correction is withheld and the base model's own split-conformal interval is reported, marked out of domain. A model carries a stamp (quantity, base model and settings, level, engine, feature schema and names) and is refused at any other stamp.",
+  "equations": [
+   {
+    "latex": "t_i=y^{\\mathrm{exp}}_i-y^{\\mathrm{model}}_i,\\quad z=(x-c)\\oslash s,\\quad \\hat y=y^{\\mathrm{model}}+\\mu_{\\mathrm{GP}}(z)-b",
+    "cites": "alibakhshi2021mlpcm"
+   },
+   {
+    "latex": "\\hat q=s_{(\\lceil c(n+1)\\rceil)},\\quad s_i=|e_i/\\sigma_i-b|,\\qquad \\hat y\\pm\\hat q\\,\\sigma(z)",
+    "cites": "angelopoulos2022split"
+   }
+  ],
+  "equation_source": "The residual formulation on a continuum model's own output follows ML-PCM (Alibakhshi and Hartke 2021), which feeds a regressor the SCRF energy decomposition, cavity area and volume, dielectric constant and base solvation free energy, and validates by holding out solvents and elements. Split-conformal calibration, with the absolute or the normalised score, is as presented by Angelopoulos and Bates (2022), section 1.1 and appendix D. The group folds, the domain rule and the withheld-correction fallback are this module's own, stated in its documentation."
+ },
+ "citations": [
+  {
+   "key": "alibakhshi2021mlpcm",
+   "reference": "A. Alibakhshi and B. Hartke, \"Improved prediction of solvation free energies by machine-learning polarizable continuum solvation model\", Nat. Commun. 12, 3584 (2021), doi:10.1038/s41467-021-23724-6, https://pmc.ncbi.nlm.nih.gov/articles/PMC8213834.",
+   "covers": "Learning the residual of a continuum solvation model from its own SCRF energy decomposition, cavity area and volume, dielectric constant and base free energy (Table 4); the MUE reductions quoted in the limitations; the observation that holding out an element (bromine) degrades the correction. It used a one-hidden-layer network, not a Gaussian process."
+  },
+  {
+   "key": "angelopoulos2022split",
+   "reference": "A. N. Angelopoulos and S. Bates, A Gentle Introduction to Conformal Prediction and Distribution-Free Uncertainty Quantification, arXiv:2107.07511v6 (2022), section 1.1 and appendix D, https://arxiv.org/html/2107.07511v6.",
+   "covers": "Held-out score calibration, the finite-sample quantile correction, score functions scaled by a model's own uncertainty estimate, and the exchangeability assumption behind marginal coverage; not evidence that any record set meets the assumption."
+  },
+  {
+   "key": "qemicore_residual_derivation",
+   "reference": "Qemicore native derivation, module documentation of crates/qemicore-uq/src/learned/residual.rs, 2026-11-09.",
+   "covers": "The standardisation with unit scale for constant features, the kernel choice by maximised marginal likelihood, the group-hash-balanced folds, the three domain checks, the withheld-correction fallback to the base model's interval, the stamp refusal and the stored-form replay."
+  }
+ ],
+ "parameters": [
+  {
+   "name": "RANGE_MARGIN",
+   "summary": "Widening of each feature's admitted range, as a fraction of its span over training and calibration records.",
+   "default": "0.1",
+   "units": "fraction",
+   "allowed_range": "Finite and non-negative.",
+   "effect": "Larger admits queries further outside the data before the correction is withheld; zero admits only the observed range. A feature constant over the data admits only that value.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/residual.rs",
+    "literal": "pub const RANGE_MARGIN: f64 = 0.1;"
+   }
+  },
+  {
+   "name": "NUGGET_BOUNDS",
+   "summary": "Bounds of the noise-to-signal ratio searched by marginal likelihood.",
+   "default": "(1e-4, 1e1)",
+   "units": "dimensionless",
+   "allowed_range": "Positive, ordered.",
+   "effect": "Wider than the energy rung's (1e-10, 1e-1) because experimental references carry noise comparable with the residual signal.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/residual.rs",
+    "literal": "pub const NUGGET_BOUNDS: (f64, f64) = (1e-4, 1e1);"
+   }
+  },
+  {
+   "name": "FOLDS",
+   "summary": "Default number of group folds.",
+   "default": "5",
+   "units": "integer",
+   "allowed_range": "At least 3 and at most the number of groups.",
+   "effect": "Each partition trains on k-2 folds, calibrates on one and tests on one.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/residual.rs",
+    "literal": "pub const FOLDS: usize = 5;"
+   }
+  }
+ ],
+ "conventions": {
+  "units": "Values, residuals, intervals and the GP standard deviation in Hartree (the caller converts experimental kcal/mol); Metrics in kcal/mol. Features in the caller's units; only their standardised values enter the kernel.",
+  "signs": "The target is reference minus base; the reported value is base plus the GP mean less the training bias. A Metrics error is reported value minus reference.",
+  "orbital_phase_and_ordering": "No orbitals. Features in the stamp's order; records in input order within each role.",
+  "normalization": "Population standard deviation over training records; the estimator's exact-binary rank rule for the quantile.",
+  "frozen_core": "Not applicable: no electronic structure is evaluated here."
+ },
+ "error_term": {
+  "budget_terms": [
+   "method"
+  ],
+  "estimation": "Model::error_term returns the reported value's error against the reference as a calibrated method term at the interval's nominal marginal coverage, asymmetric when out of domain. Status unverified in domain (exchangeability with the calibration groups is assumed), out-of-domain otherwise with the failed checks as reasons. It replaces, not adds to, the base model's own method term for the corrected quantity; experimental noise in the references is inside it."
+ },
+ "validity": {
+  "domain": [
+   "Only the stamp a model was trained at: the same quantity, base model settings string, level, engine version, feature schema and feature names. Anything else is refused with Unsupported.",
+   "Queries whose elements were seen and whose features lie inside the margin-widened range and the GP envelope; others get the uncorrected base value and its own interval, flagged out of domain."
+  ],
+  "limitations": [
+   "Marginal coverage only, for molecules exchangeable with the calibration groups' records; groups are declarations (here, a first functional-group label), and dependence across groups is not addressed.",
+   "One length scale for all standardised features; no automatic relevance determination.",
+   "The quantile is over calibration records, not groups: a whole new group may be covered less often than its records are (group coverage is reported separately in Metrics).",
+   "The estimator record of the interval carries learned::calibrate's generic quantity label (total-energy correction); the error term's own quantity field carries the stamp's quantity.",
+   "Ions and other solvents need their own models: a model trained on neutral aqueous records refuses or flags them by the stamp and the range checks.",
+   "ML-PCM reported 0.40-0.53 kcal/mol MUE on MNSol with a neural network; whether a Gaussian process matches that on the same features is untested."
+  ],
+  "failure_modes": [
+   "Malformed stamp, provenance, record or partition (a group in two roles, a group without records, a non-finite number, a repeated id), no candidate kernel, a negative margin: InvalidInput. A calibration set too small for the coverage or the envelope level: InvalidInput from the estimator. A stored model whose replay does not reproduce its marginal likelihood, interval, envelope or base interval: InvalidInput. Another stamp: Unsupported."
+  ]
+ },
+ "scaling": {
+  "formal_time": "O(K G N^3) for the kernel search (K kernels, G grid points, N training records), O(N^2) per prediction.",
+  "formal_memory": "O(N^2) for the kernel matrix; the stored form keeps the training and calibration records, not the factor.",
+  "measured": [
+   "Training on 299 records with two kernels, the nested-grid search, calibration and test evaluation: under one second per fold in release on the development laptop (FreeSolv run, 2026-11-10)."
+  ]
+ },
+ "validation": {
+  "tests": [
+   "crates/qemicore-uq/src/learned/residual/tests.rs: group folds keep groups whole and depend only on labels and seed; on synthetic clustered data the correction cuts the held-out-group MAE from 2.02 to 0.11 (synthetic units) with record coverage 0.93 at nominal 0.90 (30 test records); an unseen element, an out-of-range feature and a changed constant feature withhold the correction with an out-of-domain term whose width is the base interval's; another stamp is refused; the stored form replays bit for bit and refuses a halved quantile or an altered calibration reference.",
+   "crates/qemicore-uq/tests/residual_solvation.rs: methane, ammonia and hydrogen sulfide at their FreeSolv geometries, RHF/6-31G* in SMD water: features recomputed now match the vendored training features to 1e-8 relative; the vendored model loads, replays and applies in domain (methane 2.28 -> 2.01 [0.80, 3.22], ammonia -4.20 -> -4.93 [-6.13, -3.72], hydrogen sulfide -1.60 -> -0.91 [-2.12, 0.29] kcal/mol against experiment 2.00, -4.29, -0.70); the same model is refused at RHF/STO-3G."
+  ],
+  "benchmark_sets": [
+   "FreeSolv v0.52, 477 neutral solutes with at most 10 heavy atoms, SMD/IEF-PCM RHF/6-31G* water, five functional-group folds (data/solvation/delta-gp/README.md): pooled held-out-group MAE 1.28 -> 0.70 kcal/mol, RMSE 1.89 -> 1.01, MSE -0.98 -> -0.19; record coverage 0.939 at nominal 0.90 with the absolute score (0.885 normalised), whole-group coverage 0.761; all 24 bromine compounds flagged and left uncorrected when bromine is held out, the base interval covering all 24."
+  ],
+  "deviations": {
+   "not_yet": "No comparison with another implementation of a Gaussian-process correction of a continuum model."
+  }
+ },
+ "reference_deviations": [
+  "PySCF, ORCA and Gaussian ship no learned correction of a continuum model with a calibrated interval; there is no reference behaviour to deviate from. Original native Rust on the crate's existing Gaussian process and conformal estimator; no added dependency."
+ ],
+ "claims": [
+  {
+   "field": "theory.algorithm",
+   "statement": "The interval is the existing learned::calibrate split-conformal interval.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/residual.rs",
+     "function": "measure_interval",
+     "literal": "calibrate::run("
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "The kernel kept is the one with the larger maximised marginal likelihood.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/residual.rs",
+     "function": "choose_kernel",
+     "literal": "if next.log_marginal_likelihood > held.log_marginal_likelihood {"
+    }
+   ]
+  },
+  {
+   "field": "validity.domain",
+   "statement": "Another stamp is refused before any prediction.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/residual.rs",
+     "function": "apply",
+     "literal": "refuse_stamp(&self.stored.stamp, stamp)?;"
+    }
+   ]
+  },
+  {
+   "field": "error_term.estimation",
+   "statement": "Out of domain the base model's value is reported, not the corrected one.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/residual.rs",
+     "function": "apply",
+     "literal": "value: query.base,"
+    }
+   ]
+  }
+ ]
+}

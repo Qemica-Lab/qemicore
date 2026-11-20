@@ -1,0 +1,249 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Trotter-Suzuki product formulas, lowered to circuits",
+    "aliases": [
+      "Trotterization",
+      "product formula",
+      "Suzuki formula",
+      "Lie-Trotter splitting",
+      "Strang splitting"
+    ],
+    "module_path": "qemicore_qir::trotter",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Approximates exp(-iHt) for a Hermitian Pauli sum by a product of exponentials of its terms. The time is divided into equal steps; each step is the first-order product, the symmetric second-order product, or Suzuki's recursion on the second-order product up to order eight. The terms are taken in the canonical order of the PauliSum, which is the order qemicore_resource::dynamics computes its commutator bound in. Adjacent factors of the same term, at the turning point of the symmetric formula and at the joins of the recursion, are merged into one exponential. Each exponential is lowered exactly: a change of basis to Z, a CX ladder that writes the parity onto one qubit, one Rz, and the inverse. An identity term is a global phase and is recorded as one. The controlled formula controls only the Rz of each exponential and carries the identity term's phase as a phase gate on the control.",
+    "equations": [
+      {
+        "latex": "S_1(\\delta) = \\prod_j e^{-i c_j \\delta P_j}",
+        "cites": "trotter1959"
+      },
+      {
+        "latex": "S_2(\\delta) = \\prod_{j=1}^{L} e^{-i c_j \\delta P_j/2} \\prod_{j=L}^{1} e^{-i c_j \\delta P_j/2}, \\qquad S_{2k}(\\delta) = S_{2k-2}(u_k\\delta)^2\\, S_{2k-2}((1-4u_k)\\delta)\\, S_{2k-2}(u_k\\delta)^2, \\quad u_k = \\frac{1}{4 - 4^{1/(2k-1)}}",
+        "cites": "suzuki1991"
+      },
+      {
+        "latex": "\\left\\| S_p(t/r)^r - e^{-iHt} \\right\\| = O\\!\\left(t\\,(t/r)^{p}\\right)",
+        "cites": "childs2021"
+      }
+    ],
+    "equation_source": "The first-order formula is Trotter's; the symmetric formula and the recursion with its coefficient u_k are Suzuki (1991); the error scaling, with the constant as a sum of nested commutators, is Childs et al. (2021). No equation number is quoted: the recursion coefficient is the standard one and is checked by the convergence orders the tests measure, not by transcription."
+  },
+  "citations": [
+    {
+      "key": "trotter1959",
+      "reference": "H. F. Trotter, \"On the product of semi-groups of operators\", Proc. Amer. Math. Soc. 10, 545 (1959).",
+      "covers": "The first-order product formula."
+    },
+    {
+      "key": "suzuki1991",
+      "reference": "M. Suzuki, \"General theory of fractal path integrals with applications to many-body theories and statistical physics\", J. Math. Phys. 32, 400 (1991).",
+      "covers": "The symmetric second-order formula and the recursion to higher even orders, with the coefficient used here."
+    },
+    {
+      "key": "childs2021",
+      "reference": "A. M. Childs, Y. Su, M. C. Tran, N. Wiebe and S. Zhu, \"Theory of Trotter error with commutator scaling\", Phys. Rev. X 11, 011020 (2021).",
+      "covers": "The error of a product formula of order p and its commutator scaling. The rigorous bound itself is evaluated in qemicore_resource::dynamics, not in this module."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "order",
+      "summary": "Order of the product formula.",
+      "default": "2",
+      "units": "dimensionless",
+      "allowed_range": "1, or an even number up to MAX_ORDER",
+      "effect": "The error of a step of size delta falls as delta^(order+1); the number of exponentials per step grows fivefold for every two orders above the second.",
+      "code": {
+        "file": "crates/qemicore-qir/src/trotter.rs",
+        "literal": "Self { order: 2, steps: 1 }"
+      }
+    },
+    {
+      "name": "steps",
+      "summary": "Number of equal steps the evolution time is divided into.",
+      "default": "1",
+      "units": "steps",
+      "allowed_range": "at least 1",
+      "effect": "The error over a fixed time falls as steps^(-order); the circuit length is linear in it. One step is the default because the right number depends on the accuracy wanted, which the caller or the bound in qemicore_resource::dynamics supplies.",
+      "code": {
+        "file": "crates/qemicore-qir/src/trotter.rs",
+        "literal": "Self { order: 2, steps: 1 }"
+      }
+    },
+    {
+      "name": "MAX_ORDER",
+      "summary": "Highest order of product formula the module will build.",
+      "default": "8",
+      "units": "dimensionless",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "Orders above it are refused. Each two orders multiply the step length by five, and beyond the eighth the constant in the error bound usually outweighs the gain.",
+      "code": {
+        "file": "crates/qemicore-qir/src/trotter.rs",
+        "literal": "pub const MAX_ORDER: u32 = 8;"
+      }
+    },
+    {
+      "name": "IMAGINARY_TOLERANCE",
+      "summary": "Largest imaginary part a Pauli coefficient may carry and still be read as real; it is the threshold qemicore_ops itself treats as arithmetic noise.",
+      "default": "PRUNE_THRESHOLD",
+      "units": "same units as the coefficients",
+      "allowed_range": "fixed; 1e-12 through qemicore_ops::pauli::PRUNE_THRESHOLD",
+      "effect": "A coefficient above it marks a non-Hermitian operator and the operator is refused. Below it the imaginary part is not used, which changes the encoded operator by at most that much per term.",
+      "code": {
+        "file": "crates/qemicore-qir/src/pauli_rotation.rs",
+        "literal": "pub const IMAGINARY_TOLERANCE: f64 = PRUNE_THRESHOLD;"
+      }
+    },
+    {
+      "name": "MAX_GATES",
+      "summary": "Ceiling on the instructions a lowering emits, shared by every lowering in the crate.",
+      "default": "1 << 24",
+      "units": "instructions",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "A circuit that would pass it is refused with the count named; nothing is truncated. The structural counts of the node remain available without lowering.",
+      "code": {
+        "file": "crates/qemicore-qir/src/program.rs",
+        "literal": "pub const MAX_GATES: usize = 1 << 24;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Only the products coefficient times time enter, so the Hamiltonian and the time may be in any mutually reciprocal units (Hartree and atomic units of time for a chemistry Hamiltonian). Angles are radians.",
+    "signs": "The evolution is exp(-iHt): positive time runs forward. An exponential is exp(-i theta P), lowered with Rz(2 theta) because Rz(phi) = exp(-i phi Z/2). An identity term c contributes the global phase -c t.",
+    "orbital_phase_and_ordering": "Qubit j is bit j of a basis-state index, least significant first, the convention of qemicore_ops, so a Pauli sum and the circuit that encodes it agree about the system qubits 0..n with no relabelling. Registers follow in the fixed order system, selection, control, phase, scratch. No orbitals enter: the input is a qubit operator, and whatever fermion-to-qubit mapping produced it fixed the orbital order upstream. The terms are taken in the canonical order of the PauliSum, the order of its BTreeMap, not in the order they were added.",
+    "normalization": "Not applicable in the basis-set sense. The fractions of a step spent on each term sum to exactly one for every order, which a test pins; no term is dropped or rescaled.",
+    "frozen_core": "Not applicable. The method acts on a qubit operator or a circuit and never sees orbitals; any frozen-core choice was made when the Hamiltonian was built."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "This module emits a circuit and no energy. The product-formula error of the circuit it emits is a real error, and the term for it is produced where it is bounded, in qemicore_resource::dynamics, from the same Hamiltonian in the same term order.",
+    "estimation": "The error is not estimated here. The tests measure it against the exact evolution on small systems and check that it falls at the order the formula claims; they do not bound it for any other system."
+  },
+  "validity": {
+    "domain": [
+      "Hermitian Pauli sums with real coefficients on up to 64 qubits, finite times of either sign.",
+      "Step sizes small against the inverse norm of the Hamiltonian, where the asymptotic error order holds."
+    ],
+    "limitations": [
+      "The term order is the canonical one. No ordering heuristic, grouping of commuting terms or randomisation is applied, although each can reduce the error at fixed cost.",
+      "Factors are merged within a step and not across steps; the optimizer in qemicore_qir::optimize merges the joins.",
+      "The Hamiltonian is time-independent.",
+      "The number of steps for a target error is not chosen here.",
+      "Controlled, each exponential costs two CX gates and two Rz more than uncontrolled; no ancilla-based scheme is used."
+    ],
+    "failure_modes": [
+      "An order that is zero, odd above one or above MAX_ORDER, zero steps and a non-finite time are refused with InvalidInput.",
+      "A Hamiltonian with a complex coefficient is refused with Unsupported; a non-finite one or a string outside the register with InvalidInput.",
+      "A step too large for the asymptotic regime gives a unitary that is a poor approximation with no warning from this module: the circuit is exactly the formula, and the formula is what is in error.",
+      "A circuit that would pass MAX_GATES or the memory budget is refused before the steps are repeated."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(steps * 5^(order/2 - 1) * L * n) to lower, for L terms on n qubits.",
+    "formal_memory": "The same number of instructions, admitted against the memory budget.",
+    "measured": {
+      "not_yet": "Never timed. The lowering is linear in the size of the circuit it emits and the circuits tested are small; no performance figure is claimed."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-qir/tests/lowering.rs: the_error_of_one_step_falls_as_the_next_power_of_the_step. For three random three-qubit Hamiltonians of six terms, the entrywise error of one step against exp(-iHt) from an independent Hermitian eigendecomposition is divided by 2^(p+1) within ten per cent when the step is halved, for orders 1, 2 and 4.",
+      "crates/qemicore-qir/tests/lowering.rs: more_steps_converge_at_the_order_of_the_formula, the error over a fixed time falling as steps^(-p) for orders 1, 2 and 4.",
+      "crates/qemicore-qir/tests/lowering.rs: a_formula_over_commuting_terms_is_exact_with_its_scalar_offset, exactness to 1e-13 when all terms commute, identity term included.",
+      "crates/qemicore-qir/tests/lowering.rs: the_controlled_formula_carries_the_phase_of_the_identity_term, the controlled circuit against the block matrix of the uncontrolled one, and the offset's phase against the exact evolution.",
+      "crates/qemicore-qir/tests/lowering.rs: a_pauli_exponential_is_its_definition_plain_and_controlled, each exponential against cos(theta) - i sin(theta) P for random strings.",
+      "crates/qemicore-qir/tests/lowering.rs: phase_estimation_over_an_evolution_reads_the_energy_with_its_offset.",
+      "crates/qemicore-qir/src/trotter.rs: every_order_spends_exactly_the_step_on_every_term, adjacent_factors_of_one_term_are_merged, the_identity_term_is_the_global_phase_of_the_whole_evolution, malformed_formulas_are_refused, a_long_evolution_is_refused_by_the_ceiling_the_budget_and_a_cancellation."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set exists for circuit constructions in the sense one exists for thermochemistry. The checks are exact identities on registers small enough to hold a dense unitary, listed under tests."
+    },
+    "deviations": {
+      "not_yet": "Orders 6 and 8 are tested for their step fractions and not for their measured convergence order: at the step sizes where a dense comparison is affordable their error is at rounding level."
+    }
+  },
+  "reference_deviations": [
+    "Convergence orders are measured on random Hamiltonians of two and three qubits only.",
+    "The link to the bound in qemicore_resource::dynamics is by construction, the shared canonical term order, and is not tested from this crate, which sits below that one."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Suzuki's recursion uses the coefficient 1/(4 - 4^(1/(order-1))) on the formula two orders below.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/trotter.rs",
+          "function": "suzuki",
+          "literal": "let u = 1.0 / (4.0 - 4.0_f64.powf(1.0 / f64::from(order - 1)));"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Adjacent factors of the same term are merged into one exponential.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/trotter.rs",
+          "function": "sequence",
+          "literal": "Some(last) if last.0 == term => last.1 += fraction,"
+        }
+      ]
+    },
+    {
+      "field": "conventions.orbital_phase_and_ordering",
+      "statement": "The terms are taken through real_terms, in the canonical order of the sum.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/trotter.rs",
+          "function": "new",
+          "literal": "terms: real_terms(hamiltonian)?,"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "An identity term is a global phase, and a phase gate on the control when controlled; the exponential uses Rz of twice the angle.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/pauli_rotation.rs",
+          "function": "emit",
+          "literal": "None => circuit.add_global_phase(-angle),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/pauli_rotation.rs",
+          "function": "emit",
+          "literal": "Some(c) => circuit.gate(Gate::Phase(-angle), &[c]).map(|_| ()),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/pauli_rotation.rs",
+          "function": "emit",
+          "literal": "circuit.gate(Gate::Rz(2.0 * angle), &[last])?;"
+        }
+      ]
+    },
+    {
+      "field": "parameters.order",
+      "statement": "Odd orders above the first and orders above the ceiling are refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/trotter.rs",
+          "function": "new",
+          "literal": "if order == 0 || order > MAX_ORDER || (order > 1 && !order.is_multiple_of(2)) {"
+        }
+      ]
+    }
+  ]
+}

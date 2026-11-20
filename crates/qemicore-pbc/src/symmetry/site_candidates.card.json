@@ -1,0 +1,68 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native guarded anchored site/image candidates",
+    "aliases": ["conservative anchored edge pool"],
+    "module_path": "qemicore_pbc::symmetry::site_candidates",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "For a supplied unimodular rotation and same-species anchor pair, enclose the necessary original-metric radius 4*d/(1-s). Retain exact periodic integer floor gauges and enclose stored-coordinate remainders. Use the enclosed cofactor inverse to bound every possible image component of the anchored residual. Count all complete image boxes before allocating retained output, then enumerate all same-species site/image alternatives whose Cartesian norm enclosure can meet the radius. Pin the anchor to its target with zero lift; reserve that target for the anchor. Transport returned lifts to original unwrapped coordinates with checked integer arithmetic. No nearest-image, greedy matching or group claim.",
+    "equations": [
+      {"latex": "r=4d/(1-s),\\quad c_{ij}=R(u_i-u_a)+u_b-u_j,\\quad |c_{ij,k}-m_k|\\leq\\|b_k^*\\|r", "cites": "qemicore_anchored_site_bounds"},
+      {"latex": "f_i=u_i+q_i,\\quad n_{ij}=m_{ij}+R(q_i-q_a)+q_b-q_j", "cites": "qemicore_anchored_site_bounds"}
+    ],
+    "equation_source": "Native triangle-inequality and integer-gauge derivations. Uses Qemicore's shared finite endpoint arithmetic and checked lifted-action carry helper, not an imported matching implementation."
+  },
+  "citations": [
+    {"key": "qemicore_anchored_site_bounds", "reference": "Qemicore contributors, Anchored site-candidate radius, image convention and edge-pool contract (2026-09-23), derived for this implementation.", "covers": "Native derivation and adopted numerical/resource contract; independent dyadic boundary fixture, not experimental validation of automatic fitting."},
+    {"key": "rust_binary64_endpoints", "reference": "Rust 1.97.1 standard-library f64 sqrt and core f64 next_up/next_down contracts; library/std/src/num/f64.rs and library/core/src/num/f64.rs. Public API reference: https://doc.rust-lang.org/std/primitive.f64.html.", "covers": "Existing endpoint/square-root APIs; floor/ceil contracts also checked locally for exact integral endpoints. No Rust implementation source is imported; the licensing was reviewed."}
+  ],
+  "parameters": [
+    {"name": "maximum_principal_strain", "summary": "Shared hard maximum strain; every request supplies its own bound.", "default": "0.25", "units": "dimensionless", "allowed_range": "Finite requested strain from 0 through 0.25 inclusive; displacement finite and nonnegative.", "effect": "Sets the necessary original-metric anchored site radius, not a fitted strain or physical acceptance tolerance.", "code": {"file": "crates/qemicore-pbc/src/symmetry/candidates.rs", "literal": "pub const MAX_STRAIN: f64 = 0.25;"}},
+    {"name": "maximum_rotation_coefficient", "summary": "Shared supplied unimodular rotation domain.", "default": "1024", "units": "dimensionless integer", "allowed_range": "Absolute rotation entries at most 1024, determinant +/-1; no mixing periodic and nonperiodic blocks.", "effect": "Makes exact rotation and checked gauge arithmetic explicit; no hidden coefficient truncation.", "code": {"file": "crates/qemicore-pbc/src/symmetry/lifted.rs", "literal": "pub const MAX_ROTATION_COEFFICIENT: u32 = 1024;"}}
+  ],
+  "conventions": {
+    "units": "Cartesian lattice components, site displacement and candidate radius in Bohr; fractional coordinates, strain and image lifts dimensionless.",
+    "signs": "Row-vector basis B and fractional column rotation R. Anchor a maps to b with zero lift; each returned shift n satisfies the anchored residual R*(f_i-f_a)+f_b-f_target-n. Periodic floor gauges are transported exactly, nonperiodic shifts remain zero.",
+    "orbital_phase_and_ordering": "Original site order and species are retained. Alternatives are ordered by source index, target index and lexicographic integer shift, independent of thread count.",
+    "normalization": "Bounds apply to stored binary64 coordinates. Default IEEE round-to-nearest and gradual underflow are required. Periodic coordinate magnitudes are below 2^52; complete image boxes and transported lifts must fit i32. No rounded canonical representative is assumed exact.",
+    "frozen_core": "No orbitals, electronic calculation, geometry, species, charge, Ewald quantity or energy is changed."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Necessary candidate edges only, with no energy or uncertainty budget modification.",
+    "estimation": "Interval overlap admits false positives. All alternatives, including ambiguous targets and multiple images, remain for downstream selection and validation; no fitted-geometry or automatic-search accuracy certificate."
+  },
+  "validity": {
+    "domain": ["Validated stored crystals, bounded unimodular rotations respecting periodic-axis blocks, same-species anchor indices, finite strain/displacement bounds, positive explicit pair/image limits and resolvable finite enclosures."],
+    "limitations": [
+      "A complete edge pool is not a bijection or symmetry group. Empty rows are allowed; nonempty rows may be mutually incompatible. No compatible group selection, primitive reduction, metric/motif/origin fitting, Hall classification or physical certification.",
+      "The supplied rotation need not be an exact input-metric isometry or preserve any nearby fitted metric. The 4*d/(1-s) necessity assumes a true operation of a prospective admissibly strained fitted geometry; retaining an edge does not establish that premise.",
+      "Possible out-of-domain image boxes or transported lifts refuse the entire call, even if some box corners would later fail a Cartesian test. Limits do not charge fixed-size bounds, coordinate preparation or bookkeeping. Representative runtime IEEE checks are not an exhaustive hardware certificate.",
+      "No ordinary-job adapter or automatic-discovery flag is added."
+    ],
+    "failure_modes": ["Refuses invalid controls, anchors, rotations or boundary mixing; unresolved inverse/arithmetic; unsupported coordinate/image domains; checked count/gauge overflow; work or memory exhaustion; and cancellation. Never returns a partial edge pool or identity fallback."]
+  },
+  "scaling": {
+    "formal_time": "O(N^2+I), where pair count is 2*N*N and I is every integer-image box visit, including rejected images. No exponential bijection/group search is performed.",
+    "formal_memory": "Scratch reservation 128*N+4096 bytes, retained output reservation 64*(I+N+1)+4096 bytes. Existing sub-1-MiB exemption applies; pair geometry is fixed-size and recomputed in the second pass rather than stored quadratically.",
+    "measured": {"not_yet": "No production performance benchmark."}
+  },
+  "validation": {
+    "tests": [
+      "Exact independently constructed inversion images with species/anchor constraints and unchanged source identity; near-face -2^-54 wrapping and 2^40 common coordinate gauges.",
+      "Independent integer/dyadic 16-site screw fixture at the sharp 4*d/(1-s) radius for shears 0,+5,-5 and both handednesses; all eight operations' true edges retained, and half-radius loses the boundary edge.",
+      "Multiple images and ambiguous targets retained in deterministic order; empty rows, nonperiodic axes, invalid controls/rotation/coordinate/image domains, exact integer decoding and count overflow.",
+      "Exact/one-short work admission, large scratch and retained-output memory admission/release, intermediate/final cancellation and 1/2/8-thread identity."
+    ],
+    "benchmark_sets": {"not_yet": "Native analytic/integer fixtures, not a completed physical benchmark of automatic noisy symmetry fitting."},
+    "deviations": ["No empirical epsilon, nearest-image shortcut, greedy bijection, paper/code/data import or silently clipped search box."]
+  },
+  "reference_deviations": ["Adoption review 2026-09-23: native inequalities, integer-gauge transport and reviewed existing Rust APIs; no new dependency or external runtime. Existing notices remain and this scoped review is not universal patent clearance."],
+  "claims": [
+    {"field": "validity.failure_modes", "statement": "Cancellation is checked before returning the complete edge pool.", "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/symmetry/site_candidates.rs", "function": "run_input", "literal": "child.check_cancelled()?;"}]}
+  ]
+}

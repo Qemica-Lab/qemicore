@@ -1,0 +1,367 @@
+name: release
+
+# The first workflow here that is not `on: [push, pull_request]`, and the
+# departure is the point: a release is cut deliberately, from a tag, never as a
+# side effect of pushing.
+#
+# It has not run yet: no release tag has been pushed. Keyless build provenance
+# needs the repository to be public (or on a plan with private attestations).
+# Everything it *packages* is tested already (tests/tests/release.rs), because a
+# release pipeline written the week of the release is the one that ships a
+# stale artifact.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write      # create the release
+  id-token: write      # OIDC, for keyless build provenance
+  attestations: write
+
+env:
+  CARGO_TERM_COLOR: always
+  # Absolute build paths otherwise reach the binary through `[profile.release]
+  # debug = 1`, which the workspace keeps deliberately for profiling. Without
+  # this, two builders at different paths produce different bytes and the
+  # reproducibility claim is not even approximately true.
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # musl, not gnu. A `-gnu` binary built on the runner image carries
+          # that image's glibc symbol versions and fails on older distributions
+          # — the standard way a "single binary" claim quietly stops being true.
+          # With no C in the default build, musl costs one `rustup target add`.
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            archive: tar.gz
+          # Built for both architectures and `lipo`d into one universal binary,
+          # so a Mac user does not have to know which one they have.
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            archive: tar.gz
+            universal: 'true'
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Pinned rather than `@stable`. A release must be reproducible from the
+      # tag, and "whatever stable was that week" is not.
+      - uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          targets: ${{ matrix.target }}${{ matrix.universal == 'true' && ', x86_64-apple-darwin' || '' }}
+
+      # Deliberately NO Swatinem/rust-cache. A cache hit can serve an artifact
+      # built from different inputs, which is exactly what a release must not do.
+      # The other workflows cache; this one trades minutes for certainty.
+
+      - name: install musl tools
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      # `cargo auditable` embeds the dependency list in the binary, so the SBOM
+      # can be checked against the shipped artifact rather than trusted.
+      - name: install cargo-auditable
+        run: cargo install cargo-auditable --locked
+
+      - name: build
+        shell: bash
+        env:
+          RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=/qemicore
+        run: |
+          cargo auditable build --release -p qemicore-cli --target ${{ matrix.target }}
+          if [ "${{ matrix.universal }}" = "true" ]; then
+            cargo auditable build --release -p qemicore-cli --target x86_64-apple-darwin
+          fi
+
+      # The check no compile-time gate can perform: that the tag and the
+      # manifest agree. Tagging v0.2.0 without bumping Cargo.toml is the single
+      # most common release bug, and it produces a release that looks correct.
+      - name: the binary reports the version the tag names
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          BIN=target/${{ matrix.target }}/release/qemicore
+          [ "${{ matrix.os }}" = "windows-latest" ] && BIN="$BIN.exe"
+          TAG="${GITHUB_REF#refs/tags/v}"
+          GOT="$("$BIN" about | awk 'NR==1{print $2}')"
+          if [ "$TAG" != "$GOT" ]; then
+            echo "tag v$TAG but the binary reports $GOT; bump workspace.package.version" >&2
+            exit 1
+          fi
+
+      # A tagged release must not ship an error-code list that disagrees with
+      # the binary in the same archive. The shipped binary checks its own.
+      - name: the published error codes match this binary
+        shell: bash
+        run: |
+          BIN=target/${{ matrix.target }}/release/qemicore
+          [ "${{ matrix.os }}" = "windows-latest" ] && BIN="$BIN.exe"
+          "$BIN" codes --check doc/error-codes.json
+
+      - name: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE="qemicore-${{ matrix.target }}"
+          mkdir -p "$STAGE"
+          if [ "${{ matrix.universal }}" = "true" ]; then
+            lipo -create -output "$STAGE/qemicore" \
+              target/aarch64-apple-darwin/release/qemicore \
+              target/x86_64-apple-darwin/release/qemicore
+          elif [ "${{ matrix.os }}" = "windows-latest" ]; then
+            cp target/${{ matrix.target }}/release/qemicore.exe "$STAGE/"
+          else
+            cp target/${{ matrix.target }}/release/qemicore "$STAGE/"
+          fi
+          # An Apache-2.0 release ships its license; front ends need the
+          # code list; the changelog is what a user reads before upgrading.
+          cp LICENSE NOTICE README.md CHANGELOG.md doc/error-codes.json "$STAGE/"
+          # The embedded isotope data is CC BY 3.0, separately from the code.
+          # Keep its attribution, adaptation notice and license beside the
+          # unchanged data/manifest; their relative links remain valid.
+          mkdir -p "$STAGE/data/isotopes"
+          cp data/isotopes/ame2020-h-ar.csv "$STAGE/data/isotopes/"
+          cp data/isotopes/manifest.json "$STAGE/data/isotopes/"
+          cp data/isotopes/README.md "$STAGE/data/isotopes/"
+          cp data/isotopes/LICENSE-CC-BY-3.0.txt "$STAGE/data/isotopes/"
+          cp data/isotopes/nubase2020-h-ar-abundances.csv "$STAGE/data/isotopes/"
+          cp data/isotopes/abundance-manifest.json "$STAGE/data/isotopes/"
+          cp data/isotopes/ABUNDANCES.md "$STAGE/data/isotopes/"
+          # Hall/Wyckoff data also requires notices with binary distributions.
+          # The README/manifests preserve the original source-header notices.
+          mkdir -p "$STAGE/data/symmetry"
+          cp data/symmetry/hall-v1.tsv "$STAGE/data/symmetry/"
+          cp data/symmetry/wyckoff-v1.tsv "$STAGE/data/symmetry/"
+          cp data/symmetry/manifest.json "$STAGE/data/symmetry/"
+          cp data/symmetry/wyckoff-manifest.json "$STAGE/data/symmetry/"
+          cp data/symmetry/README.md "$STAGE/data/symmetry/"
+          cp data/symmetry/LICENSE.spglib "$STAGE/data/symmetry/"
+          # Embedded PseudoDojo potentials are separately CC BY 4.0 licensed.
+          # Keep attribution, conversion notices and original payload.info;
+          # development-only upstream validation artifacts are not packaged.
+          mkdir -p "$STAGE/data/pseudo"
+          cp data/pseudo/manifest.json "$STAGE/data/pseudo/"
+          cp data/pseudo/README.md "$STAGE/data/pseudo/"
+          cp data/pseudo/LICENSE-CC-BY-4.0.txt "$STAGE/data/pseudo/"
+          cp -R data/pseudo/pd04-pbe-sr-standard "$STAGE/data/pseudo/"
+          cp -R data/pseudo/provenance "$STAGE/data/pseudo/"
+          cp data/pseudo/manifest-fr.json "$STAGE/data/pseudo/"
+          cp -R data/pseudo/pd04-pbe-fr-standard "$STAGE/data/pseudo/"
+          cp -R data/pseudo/provenance-fr "$STAGE/data/pseudo/"
+          cp data/pseudo/manifest-semicore.json "$STAGE/data/pseudo/"
+          cp -R data/pseudo/pd04-pbe-sr-semicore "$STAGE/data/pseudo/"
+          cp -R data/pseudo/provenance-semicore "$STAGE/data/pseudo/"
+          cp data/pseudo/manifest-refit.json "$STAGE/data/pseudo/"
+          cp -R data/pseudo/pd04-pbe-sr-refit "$STAGE/data/pseudo/"
+          cp -R data/pseudo/provenance-refit "$STAGE/data/pseudo/"
+          # Basis data retains its upstream repository notice and citations.
+          # Explicit paths exclude source-only and unreviewed future files.
+          mkdir -p "$STAGE/data/basis"
+          cp data/basis/manifest.toml "$STAGE/data/basis/"
+          cp data/basis/README.md "$STAGE/data/basis/"
+          cp data/basis/LICENSE.BSE "$STAGE/data/basis/"
+          cp data/basis/sto-3g.qbas "$STAGE/data/basis/"
+          cp data/basis/sto-3g-row4.qbas "$STAGE/data/basis/"
+          cp data/basis/3-21g.qbas "$STAGE/data/basis/"
+          cp data/basis/3-21g-row4.qbas "$STAGE/data/basis/"
+          cp data/basis/6-31g.qbas "$STAGE/data/basis/"
+          cp data/basis/6-31g-row4.qbas "$STAGE/data/basis/"
+          cp data/basis/6-31g-d.qbas "$STAGE/data/basis/"
+          cp data/basis/6-31g-d-row4.qbas "$STAGE/data/basis/"
+          cp data/basis/6-31g-dp.qbas "$STAGE/data/basis/"
+          cp data/basis/6-31g-dp-row4.qbas "$STAGE/data/basis/"
+          cp data/basis/6-311g-dp.qbas "$STAGE/data/basis/"
+          cp data/basis/6-311g-dp-row3.qbas "$STAGE/data/basis/"
+          cp data/basis/6-311g-dp-row4.qbas "$STAGE/data/basis/"
+          cp data/basis/6-311ppg-dp.qbas "$STAGE/data/basis/"
+          cp data/basis/6-311ppg-dp-row3.qbas "$STAGE/data/basis/"
+          cp data/basis/6-311ppg-dp-row4.qbas "$STAGE/data/basis/"
+          cp data/basis/cc-pvdz.qbas "$STAGE/data/basis/"
+          cp data/basis/cc-pvdz-row4.qbas "$STAGE/data/basis/"
+          cp data/basis/cc-pvtz.qbas "$STAGE/data/basis/"
+          cp data/basis/cc-pvtz-row4.qbas "$STAGE/data/basis/"
+          cp data/basis/aug-cc-pvdz.qbas "$STAGE/data/basis/"
+          cp data/basis/aug-cc-pvdz-row4.qbas "$STAGE/data/basis/"
+          cp data/basis/aug-cc-pvtz.qbas "$STAGE/data/basis/"
+          cp data/basis/aug-cc-pvtz-row4.qbas "$STAGE/data/basis/"
+          cp data/basis/cc-pvqz.qbas "$STAGE/data/basis/"
+          cp data/basis/cc-pvqz-row4.qbas "$STAGE/data/basis/"
+          cp data/basis/cc-pvdz-rifit.qbas "$STAGE/data/basis/"
+          cp data/basis/cc-pvdz-rifit-row4.qbas "$STAGE/data/basis/"
+          cp data/basis/cc-pvtz-rifit.qbas "$STAGE/data/basis/"
+          cp data/basis/cc-pvtz-rifit-row4.qbas "$STAGE/data/basis/"
+          cp data/basis/cc-pvqz-rifit.qbas "$STAGE/data/basis/"
+          cp data/basis/cc-pvqz-rifit-row4.qbas "$STAGE/data/basis/"
+          cp data/basis/def2-universal-jkfit.qbas "$STAGE/data/basis/"
+          cp data/basis/def2-universal-jkfit-row4.qbas "$STAGE/data/basis/"
+          cp data/basis/def2-svp.qbas "$STAGE/data/basis/"
+          cp data/basis/def2-tzvp.qbas "$STAGE/data/basis/"
+          cp data/basis/def2-tzvpp.qbas "$STAGE/data/basis/"
+          cp data/basis/def2-qzvp.qbas "$STAGE/data/basis/"
+          mkdir -p "$STAGE/data/ecp"
+          cp data/ecp/manifest.toml "$STAGE/data/ecp/"
+          cp data/ecp/README.md "$STAGE/data/ecp/"
+          cp data/ecp/def2-svp-valence.qbas "$STAGE/data/ecp/"
+          cp data/ecp/def2-svp.qecp "$STAGE/data/ecp/"
+          cp data/ecp/def2-tzvp-valence.qbas "$STAGE/data/ecp/"
+          cp data/ecp/def2-tzvp.qecp "$STAGE/data/ecp/"
+          # CM5 primary-source parameter provenance and Apache-2.0 notices.
+          # Data only: no external CM5PAC executable, launcher or manual.
+          mkdir -p "$STAGE/data/cm5"
+          cp data/cm5/parameters.json "$STAGE/data/cm5/"
+          cp data/cm5/manifest.json "$STAGE/data/cm5/"
+          cp data/cm5/README.md "$STAGE/data/cm5/"
+          cp data/cm5/LICENSE-CM5PAC.txt "$STAGE/data/cm5/"
+          # The embedded DFT-D3/D4 tables are LGPL-3.0-or-later data (eeq2019
+          # is Apache-2.0). The archive carries the tables as the binary reads
+          # them, their provenance and the licence texts, so a recipient can
+          # replace a table and rebuild from the published source.
+          mkdir -p "$STAGE/data/dispersion"
+          cp data/dispersion/d3-reference.txt "$STAGE/data/dispersion/"
+          cp data/dispersion/d3bj-parameters.txt "$STAGE/data/dispersion/"
+          cp data/dispersion/d3bj-parameters-extended.txt "$STAGE/data/dispersion/"
+          cp data/dispersion/d4-reference.txt "$STAGE/data/dispersion/"
+          cp data/dispersion/d4bj-parameters.txt "$STAGE/data/dispersion/"
+          cp data/dispersion/d4bj-parameters-extended.txt "$STAGE/data/dispersion/"
+          cp data/dispersion/eeq2019.txt "$STAGE/data/dispersion/"
+          cp data/dispersion/manifest.json "$STAGE/data/dispersion/"
+          cp data/dispersion/README.md "$STAGE/data/dispersion/"
+          cp data/dispersion/LICENSE-LGPL-3.0.txt "$STAGE/data/dispersion/"
+          cp data/dispersion/LICENSE-GPL-3.0.txt "$STAGE/data/dispersion/"
+          cp data/dispersion/LICENSE-Apache-2.0-multicharge.txt "$STAGE/data/dispersion/"
+          # The pseudopotential calibration table was measured against the
+          # MIT-licensed ACWF reference results; their notice travels with it.
+          mkdir -p "$STAGE/data/acwf"
+          cp data/acwf/manifest.json "$STAGE/data/acwf/"
+          cp data/acwf/README.md "$STAGE/data/acwf/"
+          cp data/acwf/LICENSE-MIT.txt "$STAGE/data/acwf/"
+          cp -R data/acwf/calibration "$STAGE/data/acwf/"
+          # The embedded Minnesota solvent descriptors and their source record.
+          mkdir -p "$STAGE/data/solvation"
+          cp data/solvation/minnesota-solvents.tsv "$STAGE/data/solvation/"
+          cp data/solvation/README.md "$STAGE/data/solvation/"
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            7z a "$STAGE.zip" "$STAGE"
+          else
+            tar czf "$STAGE.tar.gz" "$STAGE"
+          fi
+          # Named, not globbed: the redirection creates `$STAGE.sha256` before
+          # a missing `sha256sum` fails, and a `"$STAGE".*` fallback then hashed
+          # the checksum file itself.
+          ARCHIVE="$STAGE.${{ matrix.archive }}"
+          (sha256sum "$ARCHIVE" 2>/dev/null || shasum -a 256 "$ARCHIVE") > "$STAGE.sha256"
+
+      # The binary writes its own bill of materials: `qemicore sbom` is CycloneDX
+      # 1.5 from the lock file compiled into the executable, so nothing is
+      # installed in the one workflow whose output has to be trusted (the step
+      # this replaces ran `cargo install cargo-sbom`), and the SBOM describes
+      # the artifact rather than the checkout. The default scope is the shipped
+      # binary's package and what the lock file makes reachable from it; the
+      # lock file does not filter by target triple, so the three files list the
+      # same graph (`windows-sys` and `libc` both). One is written per target
+      # so each archive is attested with its own. `cargo auditable` above still
+      # embeds the dependency list in the binary, which is what lets a third
+      # party check this file against the executable instead of trusting it.
+      - name: SBOM
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN=target/${{ matrix.target }}/release/qemicore
+          [ "${{ matrix.os }}" = "windows-latest" ] && BIN="$BIN.exe"
+          "$BIN" sbom > "qemicore-${{ matrix.target }}.sbom.json"
+          # Byte-stable, or it is not an artifact anyone can re-derive.
+          "$BIN" sbom | cmp - "qemicore-${{ matrix.target }}.sbom.json"
+
+      # The time capsule: "same input, same answer, ten years later"
+      # needs each release to leave behind something a later one can replay.
+      # Three things per target, all release assets under the tag: the binary
+      # (in the archive above), its SBOM (the step above), and the sample this
+      # step writes — ten small recorded results, each with its resolved
+      # request and this build's release identity, generated BY THE BINARY
+      # BEING RELEASED on the platform it was built for, and sealed.
+      #
+      # A later release's gate downloads binary N-k and sample N-k, runs
+      # `capsule verify` with the old binary (which must be bitwise: the same
+      # executable, years on), and replays the sample under the new build
+      # (whose differences are the cross-release finding). replay.yml holds
+      # that job. It has had nothing to run on: no release exists.
+      - name: time capsule
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN=target/${{ matrix.target }}/release/qemicore
+          [ "${{ matrix.os }}" = "windows-latest" ] && BIN="$BIN.exe"
+          # The committed archive must hold a sample of the release being cut,
+          # and none of the entries bound to this build may differ. A sample
+          # committed from another platform is replayed and reported.
+          "$BIN" capsule verify --archive tests/fixtures/capsule/archive --require-release > /dev/null
+          # This artifact's own sample, recorded by itself, sealed, and
+          # replayed once before it is archived.
+          "$BIN" capsule refresh --requests tests/fixtures/capsule/requests --archive capsule --seal
+          "$BIN" capsule verify --archive capsule --require-release > /dev/null
+          tar czf "qemicore-${{ matrix.target }}.capsule.tar.gz" capsule
+
+      # GitHub-native and sigstore-backed, so there is no cosign to install in
+      # the one workflow that must be trustworthy. Verified with
+      # `gh attestation verify`.
+      #
+      # This is a SUPPLY-CHAIN signature, not an OS-trust one. It does nothing
+      # for Gatekeeper or SmartScreen: macOS notarization needs a paid Apple
+      # Developer account and Windows Authenticode needs an OV/EV certificate,
+      # both requiring secrets only the repository owner can add. Shipping
+      # without them is defensible; calling them the same thing is not.
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: qemicore-${{ matrix.target }}.*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qemicore-${{ matrix.target }}
+          path: |
+            qemicore-${{ matrix.target }}.*
+
+  # The tool-surface benchmark report, published with each
+  # release beside the accuracy numbers.
+  surface-bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - run: cargo build --locked -p qemicore-cli
+      - run: cargo run --locked -q -p surface-bench -- run --agent baseline --out bench
+      - uses: actions/upload-artifact@v4
+        with:
+          name: surface-bench
+          path: |
+            bench/surface-bench.json
+            bench/surface-bench.md
+
+  publish:
+    needs: [build, surface-bench]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      # `gh` is preinstalled on the runner, so this needs no third-party action
+      # — consistent with the workspace's posture on unaudited dependencies.
+      - name: create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF#refs/tags/}" \
+            --title "${GITHUB_REF#refs/tags/}" \
+            --notes-file CHANGELOG.md \
+            dist/*

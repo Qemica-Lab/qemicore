@@ -1,0 +1,246 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Smooth solute cavity (switching/Gaussian discretisation)",
+    "aliases": [
+      "SwiG cavity",
+      "van der Waals cavity",
+      "solvent-excluding surface of scaled spheres"
+    ],
+    "module_path": "qemicore_solv::cavity",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The cavity is the union of one sphere per atom, of radius scale times the van der Waals radius. Each sphere carries the points of an icosahedral geodesic quadrature rule (qemicore_solv::sphere: 10 nu^2 + 2 points, weights summing to 4 pi, exact through degree 5 by symmetry). A point is not deleted when it falls inside another sphere; it is attenuated by a product of switching functions built from complementary error functions of the point's own Gaussian exponent, and dropped only below 1e-8. Each surviving point is a surface element with a position, an outward normal, an area and a Gaussian exponent. The single dimensionless constant, the Gaussian width, is the root of a planar triangular-lattice condition derived by Poisson summation and re-derived in a unit test; it is not fitted to any solvation energy.",
+    "equations": [
+      {
+        "latex": "\\zeta_i = \\frac{\\zeta}{\\rho_I\\sqrt{w_i}}, \\qquad a_i = w_i\\,\\rho_I^2\\,F_i",
+        "cites": "york1999"
+      },
+      {
+        "latex": "F_i = \\prod_{J\\neq I} \\tfrac12\\left[\\operatorname{erfc}\\!\\big(\\zeta_i(\\rho_J - d_{iJ})\\big) + \\operatorname{erfc}\\!\\big(\\zeta_i(\\rho_J + d_{iJ})\\big)\\right], \\qquad d_{iJ} = |\\mathbf r_i - \\mathbf R_J|",
+        "cites": "lange2010"
+      },
+      {
+        "latex": "\\sum_{\\mathbf G\\neq 0} \\frac{2\\pi}{G}\\,\\operatorname{erfc}\\!\\left(\\frac{G}{\\sqrt2\\,\\zeta}\\right) = \\frac{2\\sqrt{2\\pi}}{\\zeta} \\quad\\text{(triangular lattice, unit cell area)}",
+        "cites": "york1999"
+      },
+      {
+        "latex": "V = \\tfrac13 \\sum_i a_i\\, \\mathbf n_i\\cdot(\\mathbf r_i - \\mathbf c)",
+        "cites": "lange2010"
+      }
+    ],
+    "equation_source": "The switching/Gaussian construction follows York and Karplus (1999) in the form given by Lange and Herbert (2010), written out in the module documentation. The planar-lattice condition for the width is this crate's own derivation (Poisson summation of the smeared Coulomb kernel over a triangular lattice); York and Karplus fitted the corresponding constant to the Born energy per Lebedev rule. The volume formula is the divergence theorem applied to the discretised surface."
+  },
+  "citations": [
+    {
+      "key": "york1999",
+      "reference": "D. M. York and M. Karplus, \"A Smooth Solvation Potential Based on the Conductor-Like Screening Model\", J. Phys. Chem. A 103, 11060 (1999).",
+      "covers": "Gaussian-blurred surface charges whose width scales with the square root of the element area, the self-interaction zeta*sqrt(2/pi) and the erf pair interaction, and attenuating a surface element continuously instead of deleting it. Their dimensionless width was fitted per Lebedev rule to the Born energy; the constant used here is derived differently and is NOT a value from this paper."
+    },
+    {
+      "key": "lange2010",
+      "reference": "A. W. Lange and J. M. Herbert, \"A smooth, nonsingular, and faithful discretization scheme for polarizable continuum models: The switching/Gaussian approach\", J. Chem. Phys. 133, 244111 (2010).",
+      "covers": "The switching/Gaussian form implemented: an elementary switching function built from error functions of the element's own Gaussian exponent, the element area w*rho^2*F, and the division of the diagonal of S by F. The formulas are written out in the module documentation from memory of this scheme and are validated by this crate's own tests, not by comparison with the paper's tables."
+    },
+    {
+      "key": "bondi1964",
+      "reference": "A. Bondi, \"van der Waals Volumes and Radii\", J. Phys. Chem. 68, 441 (1964).",
+      "covers": "The van der Waals radii the default cavity is built from, as vendored in qemicore_mol::radii (with Mantina et al. for Be, B, Al, Ca and Ge and Alvarez for Sc-Zn)."
+    },
+    {
+      "key": "alvarez2013",
+      "reference": "S. Alvarez, \"A cartography of the van der Waals territories\", Dalton Trans. 42, 8617 (2013), doi:10.1039/C3DT50599E.",
+      "covers": "The van der Waals radii of scandium through zinc (Table 1), which Bondi and Mantina et al. do not give; taken through qemicore_mol::radii."
+    },
+    {
+      "key": "mantina2009",
+      "reference": "M. Mantina, A. C. Chamberlin, R. Valero, C. J. Cramer and D. G. Truhlar, \"Consistent van der Waals Radii for the Whole Main Group\", J. Phys. Chem. A 113, 5806 (2009).",
+      "covers": "The radii of beryllium, boron, aluminium, calcium and germanium, which Bondi does not give; taken through qemicore_mol::radii."
+    },
+    {
+      "key": "klamt1993",
+      "reference": "A. Klamt and G. Schuurmann, \"COSMO: a new approach to dielectric screening in solvents with explicit expressions for the screening energy and its gradient\", J. Chem. Soc., Perkin Trans. 2, 799 (1993).",
+      "covers": "The conductor-like screening idea, the scaling function (eps-1)/(eps+1/2), the half-interaction form of the screening energy, and the conventional 1.2 scaling of van der Waals radii."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "radius_scale",
+      "summary": "Factor applied to every van der Waals radius to make the cavity radius. 1.2 is the conventional COSMO/PCM choice; it is a field of CavitySettings and is reported, not a hidden constant.",
+      "default": "1.2",
+      "units": "dimensionless",
+      "allowed_range": "positive and finite; refused otherwise",
+      "effect": "Raising it enlarges the cavity and weakens the reaction field roughly as the inverse radius; it changes the model, not its accuracy.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cavity.rs",
+        "literal": "pub const DEFAULT_RADIUS_SCALE: f64 = 1.2;"
+      }
+    },
+    {
+      "name": "frequency",
+      "summary": "Subdivision frequency nu of the icosahedral rule placed on every sphere: 10 nu^2 + 2 points per sphere before switching (162 at the default).",
+      "default": "4",
+      "units": "dimensionless count",
+      "allowed_range": "1 to 16 (qemicore_solv::sphere::MAX_FREQUENCY)",
+      "effect": "Raising it refines the surface: closed-form errors fall about in proportion to the number of points (measured order 0.97 for the Born ion), the dense solve grows as the cube of the element count and the potential table linearly.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cavity.rs",
+        "literal": "pub const DEFAULT_FREQUENCY: u32 = 4;"
+      }
+    },
+    {
+      "name": "gaussian_width",
+      "summary": "The dimensionless width zeta: an element of area a carries a Gaussian charge of exponent zeta/sqrt(a). Root of the planar triangular-lattice condition at which the error of lumping a charged sheet into sites cancels the error of blurring the lumps.",
+      "default": "4.914_285_210_744_545",
+      "units": "dimensionless",
+      "allowed_range": "a constant; not a user setting",
+      "effect": "It is not tunable. A larger value would make the surface charges narrower than their spacing (over-counting the discreteness), a smaller one wider (under-counting the self-interaction); either leaves a first-order error in the element width that the derived value removes.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cavity.rs",
+        "literal": "pub const GAUSSIAN_WIDTH: f64 = 4.914_285_210_744_545;"
+      }
+    },
+    {
+      "name": "switch_threshold",
+      "summary": "A surface point whose switching function has fallen below this value is dropped from the surface. This is the one remaining discontinuity of the discretisation.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "a constant; not a user setting",
+      "effect": "Raising it removes more nearly-buried points and makes the residual jump in area and energy larger; lowering it keeps points whose self-interaction, divided by the switching function, makes the surface matrix badly scaled.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cavity.rs",
+        "literal": "pub const SWITCH_THRESHOLD: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "max_surface_elements",
+      "summary": "The most surface elements a cavity may have. The continuum solver factorises a dense matrix of this dimension, so the bound is enforced where the surface is built and the refusal names the count.",
+      "default": "4096",
+      "units": "surface elements",
+      "allowed_range": "a constant ceiling",
+      "effect": "It bounds the dense factorisation at 134 MiB and about 2.3e10 floating-point operations; a larger cavity is refused rather than coarsened.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cavity.rs",
+        "literal": "pub const MAX_SURFACE_ELEMENTS: usize = 4096;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Bohr for positions and radii, Bohr^2 for areas, Bohr^3 for the volume, inverse Bohr for Gaussian exponents. The vendored radii are tabulated in Angstrom and converted in qemicore_mol::radii.",
+    "signs": "Normals point outward, from the owning sphere's centre through the element. Areas and switching functions are positive; the switching function lies in (1e-8, 1].",
+    "orbital_phase_and_ordering": "Not applicable: this module has no orbitals. The ordering that matters is that of the surface elements: sphere by sphere in atom order, and within a sphere in the fixed order of the quadrature rule, so the surface is the same list on every run.",
+    "normalization": "Quadrature weights sum to 4 pi on the unit sphere to rounding, so an isolated sphere has exactly its closed-form area and volume at every subdivision frequency.",
+    "frozen_core": "Not applicable: the cavity is geometry only and sees no electrons."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The cavity produces no energy. Its discretisation error enters the solvation energy computed on it, and is described on the continuum model's card; the choice of radii and scaling is a model definition, not an error with a bound.",
+    "estimation": "No estimate is emitted. The discretisation error is characterised by tests against closed forms: area and volume of two overlapping spheres to within 6e-3 at frequency 3 and 4e-4 at frequency 12, and exact (to rounding) for a single sphere."
+  },
+  "validity": {
+    "domain": [
+      "Molecules of the elements hydrogen through radon except promethium, for which van der Waals radii are vendored (Bondi; Mantina for Be, B, Al, Ca, Ge and the main group past Kr; Alvarez 2013 for Sc-Zn and the transition metals and lanthanides past Kr). The SCF routes that build a continuum on a cavity stop at krypton, where the all-electron basis sets end.",
+      "Any set of explicit spheres through from_spheres, for a caller with its own radii.",
+      "Geometries along a path or an optimisation: the surface changes continuously as atoms move, apart from the 1e-8 threshold."
+    ],
+    "limitations": [
+      "The quadrature directions are fixed in the laboratory frame, so area, volume and every energy computed on the surface are rotation-invariant only to the discretisation error (measured 7e-3 relative in the area of a two-sphere cavity at frequency 4, 7e-4 at frequency 12). Translation is exact to rounding.",
+      "The switching function reaches a few Gaussian widths to either side of another sphere's surface, so a sphere buried just under the surface of a larger one dims the elements above it (measured 1.6e-4 of the area for radii 2.1 inside 2.6 Bohr at frequency 3). The effect vanishes with refinement.",
+      "This is a union of van der Waals spheres. There is no solvent-excluded (re-entrant) surface and no added spheres: crevices between atoms that a solvent molecule could not enter are part of the solvent here.",
+      "No analytic derivatives of the surface with respect to the atomic positions are implemented."
+    ],
+    "failure_modes": [
+      "An element without a vendored radius is refused with UNSUPPORTED, naming the atom and its atomic number.",
+      "A cavity of more than 4096 surface elements is refused with UNSUPPORTED before any matrix is built.",
+      "A non-positive or non-finite radius, scale or centre, an empty sphere list and a frequency outside 1..=16 are refused with INVALID_INPUT."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(K_0 * N_spheres) complementary error functions, K_0 = N_spheres * (10 nu^2 + 2) being the number of points before switching. Negligible beside the solver that uses the surface.",
+    "formal_memory": "O(K) for the surface arrays, K the number of surviving elements; a few hundred kilobytes at the ceiling.",
+    "measured": {
+      "not_yet": "Not timed separately. In the debug test profile a two-sphere cavity of 2403 elements is built in well under a second; no release-profile figure has been recorded."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-solv/src/cavity.rs: the_gaussian_width_is_the_root_of_the_planar_lattice_condition re-derives the width constant by bisection of the reciprocal-lattice series, to 1e-12, with no surface and no matrix involved.",
+      "crates/qemicore-solv/src/cavity.rs: one_sphere_has_its_closed_form_area_and_volume_at_every_frequency; the_smeared_kernel_is_continuous_across_its_branch_and_finite_at_zero; malformed_spheres_and_scales_are_refused.",
+      "crates/qemicore-solv/tests/classical.rs: two_overlapping_spheres_converge_to_the_lens_formulas compares area and volume with the spherical-cap and lens closed forms at frequencies 3, 6 and 12.",
+      "crates/qemicore-solv/tests/classical.rs: the_cavity_is_translation_invariant_and_rotation_invariant_to_its_resolution; the_energy_is_continuous_as_surface_points_are_switched (400 geometries, nine changes in the element count, no kink).",
+      "crates/qemicore-solv/src/sphere.rs: every_monomial_through_degree_five_is_integrated_to_rounding and degree_six_is_inexact_and_converges_at_second_order state the quadrature's exactness and its limit.",
+      "crates/qemicore-solv/tests/quantum.rs: unsupported_inputs_are_refused_by_name covers the missing radius, the bad scale and the element ceiling through the molecular entry point."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. No published cavity areas or volumes for specific molecules are in the test suite; the references are closed forms for one and two spheres."
+    },
+    "deviations": [
+      "The Born-optimal width for this rule on a sphere, found numerically while developing, is 4.900 at 42 points and 4.910 at 642, against the planar value 4.9143 used at every level. The difference is what produces the first-order convergence of the Born energy instead of exactness; it is deliberate."
+    ]
+  },
+  "reference_deviations": [
+    "Lange and Herbert's implementation and York and Karplus's use Lebedev rules with a width fitted per rule to the Born ion. This module uses an icosahedral geodesic rule with one derived width. Surface charges and energies will therefore differ from those codes at any finite number of points, converging to the same continuum limit.",
+    "No comparison of cavity areas, volumes or solvation energies against Q-Chem, ORCA, Gaussian or PySCF has been made. Default radii and their scaling also differ between those programs."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "A point is attenuated continuously and dropped only when its switching function falls below the threshold.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/cavity.rs",
+          "function": "discretise",
+          "literal": "if switch < SWITCH_THRESHOLD {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/cavity.rs",
+          "function": "discretise",
+          "literal": "* (erfc(exponent * (neighbour.radius - distance))"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The Gaussian exponent of an element is the width constant over the sphere radius times the square root of the quadrature weight.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/cavity.rs",
+          "function": "discretise",
+          "literal": "let exponent = GAUSSIAN_WIDTH / (sphere.radius * weight.sqrt());"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "An element with no vendored van der Waals radius is refused rather than given a default.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/cavity.rs",
+          "function": "spheres_of",
+          "literal": "qemicore_mol::radii::van_der_waals(atom.z).ok_or_else(|| QError::Unsupported {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "The element ceiling is enforced while the surface is built, before any dense matrix exists.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/cavity.rs",
+          "function": "discretise",
+          "literal": "if cavity.positions.len() == limit {"
+        }
+      ]
+    }
+  ]
+}

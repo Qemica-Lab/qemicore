@@ -1,0 +1,216 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Magnetic, hyperfine and spin-orbit one-electron integrals and two-electron London derivatives",
+    "aliases": [
+      "angular momentum integrals",
+      "Fermi-contact and spin-dipolar integrals",
+      "paramagnetic spin-orbit integrals",
+      "one-electron Breit-Pauli spin-orbit integrals",
+      "GIAO one-electron integrals",
+      "London-orbital field derivatives",
+      "diamagnetic shielding integrals",
+      "GIAO two-electron derivative integrals"
+    ],
+    "module_path": "qemicore_ints::magnetic",
+    "entry_points": [
+      "angular_momentum()",
+      "diamagnetic_shielding()",
+      "fermi_contact()",
+      "london_core_hamiltonian()",
+      "london_overlap()",
+      "nabla()",
+      "paramagnetic_spin_orbit()",
+      "paramagnetic_spin_orbit_sum()",
+      "spin_dipolar()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "Real dense AO matrices of the one-electron operators that NMR shieldings and spin-spin couplings, EPR hyperfine tensors and one-electron spin-orbit coupling need, from the native McMurchie-Davidson engine. Every operator is a chain of derivatives and position factors applied to the ket Cartesian Gaussian, which the exact relations d/dx G_j = j G_(j-1) - 2b G_(j+1) and (x - X) G_j = G_(j+1) + (B - X) G_j turn into a short list of raised and lowered Gaussians on the ket centre, followed by one of two base integrals: the Hermite overlap, or a derivative of the point-charge potential 1/r_C with respect to the site C, which is the nuclear-attraction Hermite contraction with the Hermite index raised by the derivative order and the sign (-1)^|n|. r_C/r_C^3 is the first site derivative, so the paramagnetic spin-orbit (PSO), diamagnetic and London phase terms are first-derivative contractions. The spin-dipolar operator is the site Hessian of 1/r_C, which is the distributional second derivative, plus (4 pi/3) delta_kl times the Fermi-contact matrix, so the principal-value operator is returned and is traceless by Poisson's equation. The Fermi-contact matrix is the outer product of the basis functions' values at the point. London-orbital (GIAO) first field derivatives of the overlap and of the one-electron Hamiltonian, and the common-origin and London diamagnetic shielding operators, follow from the minimal-coupling Hamiltonian as derived in the module documentation; all factors of i are taken out and stated, and no alpha^2, g-factor or mu0/4pi is applied. Each ordered shell pair is evaluated independently in parallel and scattered serially, so antisymmetry is a tested property rather than an assumption and the result is the same bits at any thread count. The one-electron Breit-Pauli spin-orbit matrix is the Z-weighted PSO sum, exposed as qemicore_ints::relativistic::soc::breit_pauli_one_electron. The two-electron London derivative is i[Q_k(mu nu|lam sig) + Q_k(lam sig|mu nu)] with Q_k = (1/2)[(A - B) x (mu r nu|lam sig)]_k, r on the first electron from the coordinate origin; the position factor is put on the first pair's ket by r_d G_j = G_(j+1_d) + B_d G_j, so the kernel is the four-centre Coulomb contraction with the bra pair's Hermite tables one order taller in the partner index, the ket-summed intermediate built once per bra primitive pair (the shape of the nuclear-derivative ERI kernel). london_repulsion stores Q densely (at most 32 functions, a test oracle); london_fock contracts it on the fly into J^B_k = sum Q_k D and K^B_k = X_k - X_k^T, X_k[mu sig] = sum Q_k(mu nu|lam sig) D_nu lam, for symmetric densities, one task per first shell owning its rows, so the result is the same bits at any thread count. A GIAO Fock derivative for G = J - c K is then i(J^B - c K^B).",
+    "equations": [
+      {
+        "latex": "\\langle G_i|\\partial_C^{n}(1/r_C)|G_j\\rangle = \\frac{2\\pi}{p}(-1)^{|n|}\\sum_{tuv}E^{i_xj_x}_tE^{i_yj_y}_uE^{i_zj_z}_v R_{t+n_x,u+n_y,v+n_z}(\\mathbf P-\\mathbf C),\\qquad \\partial_{C_k}\\frac1{r_C}=\\frac{r_{C,k}}{r_C^3}",
+        "cites": "mcmurchie1978"
+      },
+      {
+        "latex": "\\partial_k\\partial_l\\frac1r = \\mathrm{PV}\\,\\frac{3x_kx_l-\\delta_{kl}r^2}{r^5}-\\frac{4\\pi}{3}\\delta_{kl}\\delta(\\mathbf r),\\qquad T_{kl}=G_{kl}+\\frac{4\\pi}{3}\\delta_{kl}\\chi_\\mu(\\mathbf C)\\chi_\\nu(\\mathbf C)",
+        "cites": "helgaker2000"
+      },
+      {
+        "latex": "L_k=\\langle\\mu|((\\mathbf r-\\mathbf O)\\times\\nabla)_k|\\nu\\rangle,\\quad P^C_k=\\langle\\mu|(\\mathbf r_C\\times\\nabla)_k/r_C^3|\\nu\\rangle,\\quad H_{SO}=\\frac{\\alpha^2}{2}\\sum_C Z_C\\frac{\\mathbf r_C\\times\\mathbf p}{r_C^3}\\cdot\\mathbf s",
+        "cites": "helgaker2000"
+      },
+      {
+        "latex": "\\frac{\\partial S_{\\mu\\nu}}{\\partial B_k}=\\frac i2[(\\mathbf A-\\mathbf B)\\times\\langle\\mu|\\mathbf r|\\nu\\rangle]_k,\\qquad \\frac{\\partial h_{\\mu\\nu}}{\\partial B_k}=\\frac i2[(\\mathbf A-\\mathbf B)\\times\\langle\\mu|\\mathbf r\\,h|\\nu\\rangle]_k-\\frac i2\\langle\\mu|((\\mathbf r-\\mathbf B)\\times\\nabla)_k|\\nu\\rangle",
+        "cites": "helgaker2000"
+      },
+      {
+        "latex": "\\frac{\\partial^2h_{\\mu\\nu}}{\\partial B_k\\partial m_l}=\\frac12\\langle\\mu|\\frac{\\delta_{kl}(\\mathbf r-\\mathbf O)\\cdot\\mathbf r_C-r_{C,k}(\\mathbf r-\\mathbf O)_l}{r_C^3}|\\nu\\rangle\\ (+\\tfrac12\\langle\\mu|((\\mathbf A-\\mathbf B)\\times\\mathbf r)_k(\\mathbf r_C\\times\\nabla)_l/r_C^3|\\nu\\rangle,\\ \\mathbf O=\\mathbf B,\\ \\text{London})",
+        "cites": "helgaker2000"
+      },
+      {
+        "latex": "\\frac{\\partial(\\mu\\nu|\\lambda\\sigma)}{\\partial B_k}=i\\,[Q_k(\\mu\\nu|\\lambda\\sigma)+Q_k(\\lambda\\sigma|\\mu\\nu)],\\quad Q_k(\\mu\\nu|\\lambda\\sigma)=\\tfrac12[(\\mathbf A-\\mathbf B)\\times(\\mu\\,\\mathbf r\\,\\nu|\\lambda\\sigma)]_k",
+        "cites": "helgaker2000"
+      }
+    ],
+    "equation_source": "The Hermite contraction and its site derivative are the McMurchie-Davidson nuclear-attraction scheme the engine already implements, differentiated with respect to the site through P - C. The distributional second derivative of 1/r is the standard identity behind the separation of the hyperfine interaction into contact and dipolar parts. The angular momentum, PSO and Breit-Pauli spin-orbit operators are the textbook one-electron operators; the London-orbital field derivatives and the diamagnetic shielding operator were derived in the module documentation from h = (1/2)(p + A)^2 + V with A = (1/2) B x (r - O) + m x r_C/r_C^3 and London orbitals exp(-i A_O(R_mu).r) chi_mu, not taken from a paper or another program. The sign and index conventions were then confirmed independently: each PySCF 2.13 (libcint) integral was mapped onto these definitions and the mapping checked against direct quadrature of the definitions on a level-8 DFT grid (tests/fixtures/MAGNETIC.md). The London-orbital literature (London; Ditchfield; Wolinski, Hinton and Pulay) was not read for this card and is not cited. The two-electron London derivative was derived the same way, from the London phase on both electrons; its sign and normalisation were confirmed against PySCF 2.13 int2e_ig1 (Q = -int2e_ig1) and against PySCF's own GIAO-NMR Coulomb and exchange builder (tests/fixtures/LONDON.md)."
+  },
+  "citations": [
+    {
+      "key": "mcmurchie1978",
+      "reference": "L. E. McMurchie and E. R. Davidson, \"One- and two-electron integrals over Cartesian Gaussian functions\", J. Comput. Phys. 26, 218 (1978).",
+      "covers": "The Hermite Gaussian expansion and the Hermite Coulomb integrals whose site derivatives give every 1/r_C-type operator here."
+    },
+    {
+      "key": "helgaker2000",
+      "reference": "T. Helgaker, P. Jorgensen and J. Olsen, \"Molecular Electronic-Structure Theory\", Wiley, 2000.",
+      "covers": "Gaussian integral evaluation through Hermite expansions, the minimal-coupling and Breit-Pauli one-electron operators, and the framing of magnetic perturbations. The London-orbital derivatives and the index order of the diamagnetic operator are derived and stated in this module's documentation, not taken from the book."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "contact weight",
+      "summary": "The coefficient of the Fermi-contact matrix added to the site Hessian of 1/r_C on the diagonal to give the principal-value spin-dipolar operator.",
+      "default": "4.0 * std::f64::consts::PI / 3.0",
+      "units": "dimensionless",
+      "allowed_range": "Fixed by the distributional identity; not a user control.",
+      "effect": "With it the spin-dipolar operator is traceless; without it the returned diagonal would be the electric-field-gradient-type second derivative including -(4 pi/3) delta(r_C).",
+      "code": {
+        "file": "crates/qemicore-ints/src/magnetic.rs",
+        "literal": "let weight = 4.0 * std::f64::consts::PI / 3.0;"
+      }
+    },
+    {
+      "name": "MAX_ANGULAR_MOMENTUM",
+      "summary": "Highest shell angular momentum the native engine, and therefore every operator here, accepts.",
+      "default": "6",
+      "units": "angular momentum quantum number",
+      "allowed_range": "0 through 6; a basis with a higher shell is refused before any integral is evaluated.",
+      "effect": "Bounds the ket raise (three orders) and the Hermite order (l_i + l_j + 3) the kernels reach.",
+      "code": {
+        "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs",
+        "literal": "pub const MAX_ANGULAR_MOMENTUM: u32 = 6;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units throughout: positions, origins and nuclei in Bohr. No fine-structure constant, g-factor, Bohr magneton or mu0/4pi is applied; the physical spin-orbit matrix is -i (alpha^2/2) times the returned Z-weighted PSO sum.",
+    "signs": "p = -i nabla: <mu|p|nu> = -i D, <mu|l|nu> = -i L, PSO operator -i P. London derivatives dS/dB = i S^B and dh/dB = i h^B. The electron charge is -1 in h = (1/2)(p + A)^2 + V. The diamagnetic operator is indexed [field k][moment l], 3k + l, with d^2h/dB_k dm_l = (1/2) Delta_kl. Spin-dipolar components are in Axis::PAIRS order xx yy zz xy xz yz.",
+    "orbital_phase_and_ordering": "The integral engine's AO order: shells in basis order, Cartesian components by decreasing x then y power, pure components by ascending m; matrices are row index bra, column index ket, so antisymmetric operators are <mu|O|nu> = -<nu|O|mu>.",
+    "normalization": "Contracted basis functions normalised exactly as the engine's overlap: every Cartesian component individually; derivative Gaussians carry the original component's normalisation.",
+    "frozen_core": "Not applicable: integrals over all basis functions."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Analytic integrals evaluated to rounding; this layer assembles no budget. The point-nucleus model is a modelling choice the consumer of a hyperfine or spin-orbit property names in its own budget.",
+    "estimation": "Not estimated. Against PySCF 2.13 (libcint) the largest deviation over three water systems (STO-3G, Cartesian and pure spd) is 1.2e-13, element by element and through two non-symmetric weightings of every matrix. The two-electron London derivatives agree with PySCF to 1.0e-13."
+  },
+  "validity": {
+    "domain": [
+      "Any Gaussian basis the McMurchie-Davidson engine accepts (angular momentum up to 6), Cartesian or pure shells; any finite gauge origin and site.",
+      "Dense matrices; the memory is the output plus one copy in shell-pair blocks."
+    ],
+    "limitations": [
+      "Two-electron London derivatives are exact four-centre Coulomb only (no density-fitted or range-separated form), evaluated over every ordered shell quartet without Schwarz screening or permutational symmetry, and contracted only with symmetric densities.",
+      "No second magnetic-field derivatives over London orbitals, so no GIAO magnetisability ingredients; the common-origin diamagnetic magnetisability is the existing second moment.",
+      "Point nuclei only: the Fermi-contact operator is the point delta and the spin-orbit operator uses bare charges.",
+      "No two-electron spin-orbit or spin-other-orbit terms in this module (they and the SOMF and one-centre mean-field operators are in qemicore_ints::relativistic::soc), and no picture-change transformation of any of these operators under X2C.",
+      "No nuclear derivatives of any of these integrals.",
+      "Not exposed through the IntegralEngine trait: these are sibling functions of the native engine, so another backend does not provide them."
+    ],
+    "failure_modes": [
+      "QError::InvalidInput for a non-finite origin, site or weight; QError::Unsupported for angular momentum above 6; QError::MemoryExceeded when the output and block copy exceed the budget; QError::Numeric for a non-finite integral or a byte-count overflow; QError::Cancelled from every shell pair. For the two-electron functions: QError::InvalidInput for a density of the wrong shape, non-finite or not symmetric, and QError::Unsupported for a dense tensor above 32 functions."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n_shell^2 K^2) for K primitives per shell, every ordered shell pair, with a few dozen overlap or Hermite contractions per primitive pair and component; per-nucleus operators repeat this per nucleus, and the London Hamiltonian and spin-orbit sum loop over nuclei inside each pair. The two-electron London Fock derivative costs O(n_shell^4 K^4) per call (every ordered quartet with distinct bra centres).",
+    "formal_memory": "16 N^2 bytes per returned component: the matrices and their shell-pair blocks. The London Fock derivative holds 96 N^2 bytes per density; the dense tensor 48 N^4 bytes.",
+    "measured": {
+      "not_yet": "Not timed in the performance harness. The whole test suite, which evaluates every operator for three small water bases, runs in about 0.15 s in a debug build."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-ints/tests/magnetic.rs: water_sto3g_matches_pyscf, cartesian_spd_matches_pyscf and pure_spd_matches_pyscf compare every operator at every nucleus with PySCF 2.13 (libcint) intors mapped onto these definitions (fixtures/MAGNETIC.md), element by element for STO-3G and selected spd matrices and through two weightings of every matrix (largest deviation 1.2e-13, tolerance 1e-11).",
+      "momentum_operators_are_antisymmetric_and_multiplicative_ones_symmetric checks nabla, L, PSO, spin-orbit, S^B and h^B antisymmetric and Fermi-contact, spin-dipolar and both diamagnetic operators symmetric, from independent evaluations of the two orderings of every shell pair.",
+      "spin_dipolar_is_traceless_by_poisson holds the site Hessian against the Fermi-contact matrix (tr G = -4 pi F) at every nucleus and at a point that is not one.",
+      "angular_momentum_moves_with_its_origin checks L_O' = L_O + (O - O') x D; london_overlap_is_the_dipole_crossed_with_the_centre_separation checks S^B against the engine's dipole matrix.",
+      "fermi_contact_is_the_product_of_basis_values, results_are_the_same_bits_on_any_number_of_threads (one and three threads) and refusals cover the remaining contracts.",
+      "crates/qemicore-ints/tests/london.rs: water_sto3g_matches_pyscf, cartesian_spd_matches_pyscf and pure_spd_matches_pyscf compare Q through two four-index weightings and J^B, K^B of a fixed density element by element with PySCF 2.13 (fixtures/LONDON.md; largest deviation 1.0e-13, tolerance 1e-11); translation_adds_the_centre_separation_times_the_repulsion_integrals holds Q(t) - Q(0) = (1/2)[(A - B) x t](mu nu|lam sig) against the engine's ERIs to 1e-12; first_pair_antisymmetric_second_pair_symmetric, direct_contraction_equals_the_dense_one, thread determinism and refusals."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set applies to integrals. The cases are water in STO-3G and in a small spd basis, Cartesian and pure, sized for a debug-profile test suite."
+    },
+    "deviations": [
+      "Against PySCF 2.13: at most 1.2e-13 over all operators and systems. The PySCF mapping itself was checked against grid quadrature to 2e-8 (1.5e-6 for the spin-dipolar principal value, which converges slowest on the grid).",
+      "Two-electron London derivatives against PySCF 2.13 int2e_ig1: at most 1.0e-13."
+    ]
+  },
+  "reference_deviations": [
+    "PySCF/libcint return several of these with other signs and factors; the mapping used for the fixture is D = -int1e_ipovlp, L = int1e_cg_irxp, P = int1e_prinvxp, S^B = -int1e_igovlp, h^B = -int1e_igkin - int1e_ignuc - (1/2) int1e_giao_irjxp, Delta(common) = 2(int1e_cg_a11part - delta tr), Delta(London) = 2(int1e_giao_a11part - delta tr) + 2 int1e_a01gp, and the spin-orbit sum is -int1e_pnucxp. PySCF's Cartesian d components are normalised as d_xx; the fixture rescales them to this engine's per-component normalisation. The two-electron London derivative is Q = -int2e_ig1."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The ket derivative is j G_(j-1) - 2b G_(j+1), applied to unnormalised Gaussians on the ket centre.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson/magnetic.rs",
+          "function": "grad",
+          "literal": "c: -2.0 * b * t.c,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Site derivatives of 1/r_C raise the Hermite index and carry the sign (-1)^|n|.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson/magnetic.rs",
+          "function": "field",
+          "literal": "r.get(0, t + n[0], u + n[1], v + n[2])"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Every ordered shell pair is evaluated independently, so antisymmetry is not assumed.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/magnetic.rs",
+          "function": "assemble",
+          "literal": ".flat_map(|i| (0..shells).map(move |j| (i, j)))"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The one-electron Breit-Pauli spin-orbit matrix is the PSO sum weighted by the bare nuclear charges.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/relativistic/soc.rs",
+          "function": "breit_pauli_one_electron",
+          "literal": "crate::magnetic::paramagnetic_spin_orbit_sum(ctx, basis, &nuclei)"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The London Hamiltonian derivative includes the nuclear attraction of every atom through the phase term and nothing two-electron.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/magnetic.rs",
+          "function": "london_core_hamiltonian",
+          "literal": "weighted(si, sj, &nuclei, kernel::london_potential_blocks)"
+        }
+      ]
+    }
+  ]
+}

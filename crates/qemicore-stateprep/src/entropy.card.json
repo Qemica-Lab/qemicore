@@ -1,0 +1,189 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Orbital entropies and mutual information of a matrix-product state",
+    "aliases": [
+      "one-orbital entropy",
+      "two-orbital entropy",
+      "orbital mutual information",
+      "entanglement-based active-space diagnostics"
+    ],
+    "module_path": "qemicore_stateprep::entropy",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "For a normalised matrix-product state over spatial orbitals, the one-orbital reduced density matrix is taken as diagonal in the four local states and its entries are the expectation values of the four local projectors; its von Neumann entropy is the one-orbital entropy. The two-orbital reduced density matrix is assembled element by element: the element between |a b> and |a' b'> is the expectation value of |a><a'| on the first site, the fermion parity of every site strictly between the two when that transition changes the electron number by an odd amount, and |b><b'| on the second site. Only elements that conserve both particle numbers are evaluated. That matrix equals the partial trace of the state written in an orbital order where the two orbitals come first, so its eigenvalues are those of the two-orbital reduced density matrix for any order of the chain. It is symmetrised, diagonalised, and its entropy gives the mutual information with the prefactor one half. Results are indexed by the caller's orbital labels through the state's ordering.",
+    "equations": [
+      {
+        "latex": "s(1)_p = -\\sum_{s=1}^{4} w_p(s) \\ln w_p(s)",
+        "cites": "legeza2003"
+      },
+      {
+        "latex": "s(2)_{pq} = -\\mathrm{tr}\\, \\rho_{pq} \\ln \\rho_{pq}",
+        "cites": "rissler2006"
+      },
+      {
+        "latex": "I_{pq} = \\tfrac12 \\left( s(1)_p + s(1)_q - s(2)_{pq} \\right) (1 - \\delta_{pq})",
+        "cites": "rissler2006"
+      }
+    ],
+    "equation_source": "The one-orbital entropy as a measure of an orbital's entanglement with the rest is Legeza and Solyom (2003). The two-orbital entropy and the mutual information with the prefactor one half are Rissler, Noack and White (2006). No equation number is quoted. The expression of a two-orbital density-matrix element as a string of site operators with a parity between the two sites was derived for the Jordan-Wigner convention of this crate and is checked by the tests against matrix units built independently as Pauli sums."
+  },
+  "citations": [
+    {
+      "key": "legeza2003",
+      "reference": "O. Legeza and J. Solyom, \"Optimizing the density-matrix renormalization group method using quantum information entropy\", Phys. Rev. B 68, 195116 (2003).",
+      "covers": "The one-orbital (site) entropy as a diagnostic of orbital entanglement in quantum-chemical DMRG."
+    },
+    {
+      "key": "rissler2006",
+      "reference": "J. Rissler, R. M. Noack and S. R. White, \"Measuring orbital interaction using quantum information theory\", Chem. Phys. 323, 519 (2006).",
+      "covers": "The two-orbital entropy and the orbital mutual information, with the prefactor one half used here."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "NORM_TOLERANCE",
+      "summary": "How far the squared norm of the state may sit from one before it is refused.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "A state outside it is refused and never rescaled: an entropy of an unnormalised state is not an entropy.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/entropy.rs",
+        "literal": "pub const NORM_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "NEGATIVE_TOLERANCE",
+      "summary": "The most negative eigenvalue of a reduced density matrix accepted as rounding.",
+      "default": "1e-9",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "An eigenvalue below minus this is refused as not belonging to a density matrix; one between it and zero contributes nothing to the entropy.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/entropy.rs",
+        "literal": "pub const NEGATIVE_TOLERANCE: f64 = 1e-9;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Entropies are in nats (natural logarithm), so a one-orbital entropy is at most ln 4 and a two-orbital entropy at most ln 16. Occupation probabilities are dimensionless.",
+    "signs": "The mutual information carries the prefactor one half and a zero diagonal. The two-orbital matrix is real and symmetric for the real states of this crate; an asymmetry above 1e-8 is refused.",
+    "orbital_phase_and_ordering": "Everything returned is indexed by the caller's orbital labels: site k of the state reports as orbital ordering[k]. The local states are ordered empty, alpha, beta, doubly occupied. The eigenvalues do not depend on orbital phases or on the order of the chain.",
+    "normalization": "The state must be normalised to NORM_TOLERANCE and is refused otherwise. Nothing is assumed about its gauge: environments are contracted from both ends.",
+    "frozen_core": "Not applicable. The method reads a state over the active orbitals and never sees a Hamiltonian; frozen orbitals are not part of the state."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The method produces diagnostics of a wave function, not an energy, so nothing it returns enters an energy budget. The entropies of a truncated state are those of that state exactly and say nothing about its distance from the ground state.",
+    "estimation": "Nothing is estimated. Every expectation value is contracted exactly; the reduced density matrices are checked for symmetry and for negative eigenvalues beyond rounding."
+  },
+  "validity": {
+    "domain": [
+      "Normalised real matrix-product states with conserved N_alpha and N_beta, such as those of the native DMRG or of a compressed CI vector.",
+      "Ranking orbitals by entanglement and pairs by mutual information for active-space selection, when a cheap DMRG sweep is affordable."
+    ],
+    "limitations": [
+      "The one-orbital density matrix is taken as diagonal, which is exact only when both particle numbers are conserved; a state without that symmetry is not served and its two-orbital matrix may be refused.",
+      "The diagnostics describe the supplied state. From a loosely converged or badly truncated DMRG state they describe that state, not the ground state.",
+      "No threshold, ranking or active-space choice is made here; the module returns the numbers.",
+      "The cost is quadratic in the number of orbitals with a prefactor of a few hundred transfer contractions per pair; nothing is reused between pairs beyond the two environments."
+    ],
+    "failure_modes": [
+      "A state whose squared norm is further than NORM_TOLERANCE from one: InvalidInput.",
+      "A two-orbital matrix asymmetric by more than 1e-8 or with an eigenvalue below minus NEGATIVE_TOLERANCE: Numeric.",
+      "Cancellation: Cancelled, checked once per pair of orbitals."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n^2 chi^3) with a prefactor of order one hundred, plus O(n^3 chi^3) for carrying a transition between distant sites, for n orbitals and bond dimension chi.",
+    "formal_memory": "O(n chi^2) for the left and right environments.",
+    "measured": {
+      "not_yet": "No benchmark has been recorded. In an unoptimised build an eight-site state at bond dimension 64 took about one second; that is an observation outside any harness."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-stateprep/tests/entropy.rs: entropies_match_the_exact_wave_function — one-orbital entropies and the mutual information of every pair to 1e-7 against the exact vector of qemicore_ops, with each two-orbital density matrix built independently from Pauli-sum matrix units; for stretched H4 and a random three-electron system, through the DMRG state and through a direct compression.",
+      "crates/qemicore-stateprep/tests/entropy.rs: the_hubbard_dimer_has_its_closed_form_entropies — occupation probabilities and entropies against the closed form of the two-site ground state, and ln 4 without interaction.",
+      "crates/qemicore-stateprep/tests/entropy.rs: a_product_state_has_no_entropy_and_no_mutual_information, a_reordered_chain_reports_the_same_orbitals, a_state_that_is_not_normalised_is_refused_and_a_cancellation_honoured.",
+      "crates/qemicore-stateprep/tests/entropy.rs: the_one_particle_density_matches_the_exact_wave_function — the companion one-particle density matrices of the state against Pauli-sum expectation values, in two orbital orderings."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set exists for orbital entropies here. The checks are exact comparisons on four-orbital systems, listed under tests."
+    },
+    "deviations": {
+      "not_yet": "No comparison with the entropies printed by another DMRG code has been made."
+    }
+  },
+  "reference_deviations": [
+    "Some programs and papers define the mutual information without the prefactor one half; the values here are half of those. The convention is stated in the module documentation and in this card."
+  ],
+  "claims": [
+    {
+      "field": "theory.equations",
+      "statement": "The mutual information is one half of the sum of the one-orbital entropies minus the two-orbital entropy.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/entropy.rs",
+          "function": "run",
+          "literal": "let mutual = 0.5 * (out.one_orbital[p] + out.one_orbital[q] - entropy);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "An odd transition on the first site puts the fermion parity on every site between the two; an even one puts the identity.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/entropy.rs",
+          "function": "pair_matrix",
+          "literal": "let between = if odd { SITE_PARITY } else { SITE_IDENTITY };"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "A state that is not normalised is refused before any entropy is formed.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/entropy.rs",
+          "function": "run",
+          "literal": "if (norm - 1.0).abs() > NORM_TOLERANCE {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A negative eigenvalue beyond rounding is an error and is not clamped.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/entropy.rs",
+          "function": "von_neumann",
+          "literal": "if value < -NEGATIVE_TOLERANCE {"
+        }
+      ]
+    },
+    {
+      "field": "conventions.units",
+      "statement": "Entropies use the natural logarithm.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/entropy.rs",
+          "function": "von_neumann",
+          "literal": "entropy -= value * value.ln();"
+        }
+      ]
+    }
+  ]
+}

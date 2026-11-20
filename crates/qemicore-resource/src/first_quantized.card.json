@@ -1,0 +1,209 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "First-quantized plane-wave qubitization cost",
+    "aliases": [
+      "first quantization",
+      "plane-wave qubitization",
+      "Su et al. Theorem 4",
+      "first-quantized Toffoli count"
+    ],
+    "module_path": "qemicore_resource::first_quantized",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Costs qubitized phase estimation of the first-quantized electronic Hamiltonian in a plane-wave basis: eta electrons, each a register of three signed n_p-bit momentum components, in a cubic cell of volume Omega with nuclei of total charge lambda_zeta. The Hamiltonian is block-encoded as a linear combination of unitaries whose one-norm has a kinetic part growing as the cutoff squared and two Coulomb parts built from a lattice sum of 1/|nu|^2 over momentum differences. That sum is prepared by an inequality test on nested cubes with success probability near one quarter, optionally amplified to near one at three times the preparation cost; the failure probability, and that of four equal-superposition preparations, inflate the effective one-norm. One step of the walk costs a sum of eleven terms in the register widths. Three widths are free - the bits of the inequality test, of the nuclear positions and of the rotation selecting the kinetic term - and each buys down one error that must fit, with the phase-estimation error, inside the requested precision. Given widths, everything is arithmetic; without them the module takes the widths that minimise the Toffoli count. The lattice sums are definitions and are computed exactly, over sorted triples with multiplicities, the ceiling in the prepared weights in 128-bit integer arithmetic.",
+    "equations": [
+      {
+        "latex": "\\lambda = \\max\\!\\left[\\lambda'_T + \\lambda^1_U + \\lambda^1_V,\\ \\frac{\\lambda^1_U + \\lambda^1_V/(1-1/\\eta)}{p_\\nu^{\\rm amp}}\\right] / P_{\\rm eq}",
+        "cites": "su2021"
+      },
+      {
+        "latex": "\\lambda'_T = \\frac{6\\eta\\pi^2}{\\Omega^{2/3}}2^{2(n_p-1)},\\quad \\lambda_U = \\frac{\\eta\\lambda_\\zeta}{\\pi\\Omega^{1/3}}\\lambda_\\nu,\\quad \\lambda_V = \\frac{\\eta(\\eta-1)}{2\\pi\\Omega^{1/3}}\\lambda_\\nu",
+        "cites": "su2021"
+      },
+      {
+        "latex": "\\lambda^\\alpha_\\nu = \\alpha\\sum_{\\nu\\in G_0}\\frac{\\lceil \\mathcal M (2^{\\mu-2}/\\|\\nu\\|)^2\\rceil}{\\mathcal M 2^{2\\mu-4}},\\qquad p_\\nu = \\sum_{\\mu=2}^{n_p+1}\\sum_{\\nu\\in B_\\mu}\\frac{\\lceil \\mathcal M (2^{\\mu-2}/\\|\\nu\\|)^2\\rceil}{\\mathcal M 2^{2\\mu}2^{n_p+2}}",
+        "cites": "su2021"
+      },
+      {
+        "latex": "\\left\\lceil\\frac{\\pi\\lambda}{2\\epsilon_{\\rm pha}}\\right\\rceil\\Big\\{2(n_T+4n_{\\eta\\zeta}+2b_r-12)+14n_\\eta+8b_r-36+a[3n_p^2+15n_p-7+4n_{\\mathcal M}(n_p+1)]+\\lambda_\\zeta+{\\rm Er}(\\lambda_\\zeta)+2(2n_p+2b_r-7)+12\\eta n_p+5(n_p-1)+2+24n_p+6n_pn_R+18+n_{\\eta\\zeta}+2n_\\eta+6n_p+n_{\\mathcal M}+16\\Big\\}",
+        "cites": "su2021"
+      },
+      {
+        "latex": "\\epsilon^2 \\ge \\epsilon_{\\rm pha}^2 + (\\epsilon_{\\mathcal M}+\\epsilon_R+\\epsilon_T)^2",
+        "cites": "su2021"
+      }
+    ],
+    "equation_source": "Theorem 4 of Su et al. and the equations it cites, read from arXiv:2105.12767v3 with the pages open; each term of Eq. (125) carries the equation it comes from in a comment. Three readings are stated in the module docs: n_mu is n_p + 1 (Appendix C item 9(b); it is what makes p_nu 'a constant around 1/4'); Eq. (125) is used as printed, without the 4 eta - 8 that Table II and Eq. (72) carry, which is reported separately; and Eq. (125)'s b_r-dependent form of the three-state preparation is used, which equals Table II's at the default b_r = 8. The O(log(1/eps)) term of Eq. (125) is not a constant and is not included."
+  },
+  "citations": [
+    {
+      "key": "su2021",
+      "reference": "Y. Su, D. W. Berry, N. Wiebe, N. Rubin and R. Babbush, \"Fault-tolerant quantum simulation of chemistry in first quantization\", PRX Quantum 2, 040332 (2021). Read as arXiv:2105.12767v3.",
+      "covers": "Theorem 4: the per-step Toffoli count (Eq. (125)), lambda and its success-probability factors (Eqs. (126)-(130), (59)-(60), (71), (25), (123)-(124)), the error budget (Eqs. (131)-(134)), the erasure cost (Eq. (91)), the qubit list (Appendix C.1) and the step count (Eq. (C1)). It does not print the register widths behind its Table VII."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "rotation_bits",
+      "summary": "Bits b_r of the ancilla rotation in each equal-superposition preparation.",
+      "default": "8",
+      "units": "bits",
+      "allowed_range": "1 to 60",
+      "effect": "Enters three terms of the step cost with total coefficient sixteen, and the success factor P_eq, each factor of which is above 0.998 at seven bits and above 0.999 at eight. Eight is the value the source fixes for the three-state superposition.",
+      "code": {
+        "file": "crates/qemicore-resource/src/first_quantized.rs",
+        "literal": "pub const DEFAULT_ROTATION_BITS: u32 = 8;"
+      }
+    },
+    {
+      "name": "max_momentum_bits",
+      "summary": "Largest n_p for which the reciprocal-lattice sums are evaluated; N = (2^n_p - 1)^3 plane waves.",
+      "default": "8",
+      "units": "bits per momentum component",
+      "allowed_range": "2 to 8",
+      "effect": "The cost depends on N only through n_p, the kinetic one-norm 4^n_p and the lattice sums. A larger cutoff is refused rather than extrapolated.",
+      "code": {
+        "file": "crates/qemicore-resource/src/first_quantized.rs",
+        "literal": "pub const MAX_MOMENTUM_BITS: u32 = 8;"
+      }
+    },
+    {
+      "name": "max_register_bits",
+      "summary": "Widest n_M, n_R or n_T accepted, and the range the width search covers.",
+      "default": "60",
+      "units": "bits",
+      "allowed_range": "1 to 60; n_R must exceed n_p",
+      "effect": "Each width halves one error per bit and adds to the step cost and the qubit count; a precision no width in range can meet is refused.",
+      "code": {
+        "file": "crates/qemicore-resource/src/first_quantized.rs",
+        "literal": "pub const MAX_REGISTER_BITS: u32 = 60;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: energies and lambda in Hartree, the cell volume in cubic bohr. Counts are Toffolis and logical qubits.",
+    "signs": "All reported quantities are non-negative. The step cost is summed in signed arithmetic because individual terms such as 14 n_eta + 8 b_r - 36 are differences; a negative total is a Numeric error.",
+    "orbital_phase_and_ordering": "Plane-wave numbers are signed integers of n_p bits per component, N^(1/3) = 2^n_p - 1; momentum differences nu range over the cube of half-width N^(1/3) - 1 without the origin, in nested boxes mu = floor(log2 max|nu_w|) + 2.",
+    "normalization": "lambda is the effective one-norm including the failure probabilities of the state preparations, Eqs. (126)-(127), with the prepared lattice sum at alpha = 1. The precision is the total RMS energy error of Eq. (131).",
+    "frozen_core": "Not applicable: every electron is explicit. Removing core electrons needs pseudopotentials, which this module does not cost."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The precision and its split are inputs of a cost model that computes no energy. The plane-wave cutoff, supercell and pseudopotential terms a materials estimate needs are owned by the periodic stack.",
+    "estimation": "Eqs. (131)-(134): the errors from finite M, finite nuclear-position bits and the finite selection rotation add linearly and combine in quadrature with the phase-estimation error; all four are reported."
+  },
+  "validity": {
+    "domain": [
+      "At least two electrons, a positive total nuclear charge, a cubic cell of positive finite volume, 2 to 8 bits per momentum component.",
+      "Register widths from 1 to 60 bits with n_R above n_p, the case for which the phasing term 6 n_p n_R is derived."
+    ],
+    "limitations": [
+      "Table VII of the source is not reproduced: Toffoli totals within 8%, logical qubits 4-7% above. The widths behind the table are not printed and none is tuned.",
+      "Eq. (125)'s O(log(1/eps)) term is not included.",
+      "The interaction-picture algorithm, the exact-sum and alpha != 1 refinements of Eqs. (135)-(136), the U = 0 electron gas and non-cubic cells are not costed.",
+      "No pseudopotential: Theorem 4 is an all-electron costing. The GTH-pseudopotential algorithm of Berry et al. (2024) is a separate module, first_quantized::pseudopotential, with its own card.",
+      "Logical qubits exclude magic-state factories and routing."
+    ],
+    "failure_modes": [
+      "A system with no nuclear charge is refused: the source plots that case without giving its formula.",
+      "Widths whose errors already reach the precision are refused, as is a precision no width up to 60 bits can meet.",
+      "The shell table is checked against the memory budget before it is allocated; a cancelled context stops the sums."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(8^n_p / 6) sorted triples to build the shell table once, then O(4^n_p) per value of n_M and O(60^3) width candidates in the search.",
+    "formal_memory": "O(4^n_p) counters, about two megabytes at n_p = 8, admitted against the context's memory budget.",
+    "measured": [
+      "Eight Table VII systems with n_p from 4 to 7, each with the full width search, take about 0.2 s apiece in the debug profile."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-resource/tests/first_quantized_tables.rs: table_vii_is_not_reproduced_and_the_deviation_is_held. Eight rows, the deviation band asserted and the first row pinned with both numbers.",
+      "crates/qemicore-resource/tests/first_quantized_tables.rs: four_table_vii_rows_are_below_the_theorems_minimum_over_every_width. eta = 46 at N = 2^15, 2^18, 2^21 and eta = 72 at N = 2^18: the Toffoli minimum over every n_M, n_R, n_T and a is above the printed total rounded up; with the refinements credited (two bits off n_M, n_T = 1, the whole budget to phase estimation) the last two rows stay above.",
+      "crates/qemicore-resource/tests/first_quantized_tables.rs: theorem_4_and_appendix_c_match_a_hand_evaluation. Eq. (125) term by term and Appendix C item by item, by hand in the comments.",
+      "crates/qemicore-resource/tests/first_quantized_tables.rs: the_lattice_sums_agree_with_brute_force_over_the_whole_cube and the_papers_own_statements_about_the_sums_hold.",
+      "crates/qemicore-resource/tests/first_quantized_tables.rs: the_one_norms_and_the_error_budget_are_what_the_equations_say, including the dimensional check under a change of cell volume."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None reproduced. Table VII of Su et al. is the only table of totals and this module does not match it to two figures or to the qubit; and the gap is not a register width the paper omits: on four of the eight rows the printed Toffoli total is below this model's minimum over every width, so the table was computed with something other than Theorem 4 as printed and the stated inputs. The two refinements the paper describes and this module omits (Eq. (135), alpha != 1), credited generously, still leave two rows above."
+    },
+    "deviations": [
+      "Table VII, ethylene carbonate at N = 2^12: printed 1,395 logical qubits and 2.5e10 Toffolis; 1,491 and 2.547e10 here.",
+      "Across the eight rows: Toffolis from 2% below to 8% above the printed figure, qubits 4% to 7% above.",
+      "Minimum over every width against the printed total: 6.879e10 against 6.6e10, 1.776e11 against 1.7e11, 4.514e11 against 4.2e11 (eta = 46, N = 2^15 to 2^21) and 5.345e11 against 5.1e11 (eta = 72, N = 2^18).",
+      "Table VII's N column is 2^(3 n_p), not the (2^n_p - 1)^3 plane waves of Eq. (22); a larger box only raises lambda, so this reading cannot lower the totals."
+    ]
+  },
+  "reference_deviations": [
+    "Register widths are chosen by exhaustive search over every width up to 60 bits, a superset of the window of four above and below a starting guess that the source describes.",
+    "The error from finite M is the analytic bound of Eq. (132), as Theorem 4 states it, not the exact sum of Eq. (135) the source also offers."
+  ],
+  "claims": [
+    {
+      "field": "theory.equation_source",
+      "statement": "The controlled-swap term is twelve eta n_p, without the unary-iteration term.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/first_quantized.rs",
+          "function": "step_toffolis",
+          "literal": "12 * signed(eta * n_p),"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A system with no nuclear charge is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/first_quantized.rs",
+          "function": "check_system",
+          "literal": "if system.nuclear_charge == 0 {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The ceiling of the prepared weights is taken in 128-bit integers.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/first_quantized.rs",
+          "function": "sums",
+          "literal": "(1_u128 << shift).div_ceil(norm as u128) as f64"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Widths whose errors reach the precision yield no estimate.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/first_quantized.rs",
+          "function": "evaluate",
+          "literal": "if rest.is_nan() || rest >= self.precision {"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Every estimate says Table VII is not reproduced.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/src/first_quantized.rs",
+          "literal": "pub const TABLE_UNVERIFIED: &str = \"UNVERIFIED AGAINST TABLE: Su et al. Table VII is not reproduced"
+        }
+      ]
+    }
+  ]
+}

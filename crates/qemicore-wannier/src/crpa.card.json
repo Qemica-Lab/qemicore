@@ -1,0 +1,566 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Static constrained RPA screened interactions between Wannier functions",
+    "aliases": [
+      "cRPA",
+      "constrained random-phase approximation",
+      "Hubbard U (cRPA)",
+      "screened Coulomb interaction W_r",
+      "RPA screened interaction"
+    ],
+    "module_path": "qemicore_wannier::crpa",
+    "entry_points": [
+      "run()",
+      "run_with()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The subspace is that of the Wannier functions. When the bands with weight in the gauge are as many as the functions it is an isolated band group and P_r is the polarisation with the transitions inside the group removed; otherwise it is entangled and P_r is the projected polarisation of Sasioglu, Friedrich and Blugel (2011): with p_nk = sum_j |V_nj(k)|^2 the probability that a state lies in the subspace, every transition carries 1 - p_nk p_mk', and one between two states wholly in the subspace is removed (weights of exactly zero and one reproduce the band-group result bit for bit). P_r is computed on every point of the mesh by `qemicore_wannier::polarisation`, in one pass for three band counts; two lower dielectric cutoffs are leading blocks of the same matrices. At each of the five settings and each q the symmetrised dielectric matrix eps~ = 1 - v^{1/2} P_r v^{1/2}, v = 4 pi/|q+G|^2, is factorised by a serial Cholesky decomposition; every pivot must be at least one, which holds for a negative semidefinite polarisation. The elements between Wannier densities are assembled by the bare module's own assembly as the bare element plus the correction (1/Omega_sc) sum_q exp(-iq.R) x_a^dagger (eps~^{-1} - 1) x_b with x = v^{1/2} rho(q+G) inside the cutoff, so plane waves beyond the cutoff interact bare and a vanishing polarisation returns the bare interaction to the bit. v^{1/2} is zero at Q = 0 in the factorised matrix. For states that carry their Hamiltonian (from bloch::run) the limit q -> 0 is computed for every setting by qemicore_wannier::head (k.p head Pi and wings b_G with the nonlocal pseudopotential commutator in the velocity) and used twice: the macroscopic tensor eps_ab = delta_ab - 4 pi Pi_ab - Re(U_a^dagger B^{-1} U_b), with U the wings of eps~ and B its body, gives [eps~(q^)^{-1}]_00 = 1/(q^.eps.q^) exactly, so the singular term of W is 4 pi/(q.eps.q) and the Q = 0 term becomes xi_eps rho_a(0)* rho_b(0), with xi_eps = xi(eps^{-1/2} Lambda)/sqrt(det eps) the Madelung constant of that kernel on the supercell lattice Lambda (the auxiliary-function treatment with the screened kernel as auxiliary function; xi/eps for an isotropic tensor); and the q = 0 body of the inverse, B^{-1} + B^{-1} U U^dagger B^{-1}/(q^.eps.q^), is averaged over directions (spherical approximation to the Gamma cell; the moments <q^_a q^_b/(q^.eps.q^)> in principal axes by a trapezoidal rule in log s that converges to rounding for any anisotropy). The wings of W at q = 0 are odd in q^ and are left out. Every principal value of eps must be at least one. For states without a Hamiltonian, and in `screen`, the Q = 0 term stays the bare module's Madelung term, unscreened, with the estimate xi (1 - [eps~^{-1}]_00(q_min)) reported. Returned with the result: the bare elements, the two sequences of on-site elements in band count and cutoff, the treatment of Q = 0 with the tensors with and without local fields, xi_eps and the shift xi_eps - xi, the head of eps~^{-1} at the shortest wavevectors of the mesh, the spread |xi <[eps~^{-1}]_00(q_min)> - xi_eps| as a heuristic measure of how well the mesh resolves the screening near q = 0, and warnings when a sequence is not monotone, its steps grow, its last step exceeds a tenth of the screening effect, the Q = 0 estimate or the spread does, or screening raised the Q = 0 term (negative Madelung constant). A metal - a partially filled band outside the target, its states carrying their occupation function - is screened at omega = 0 by the static (Thomas-Fermi) limit when the states carry their Hamiltonian (run) or a Drude limit is supplied (screen_metal): the intraband term makes P_00(q) -> -D, the smeared density of states at the Fermi level per volume, and P_G0 -> -sigma_G, the Fermi-surface wings, both already the G = 0 row of the polarisation at q = 0, while every interband term of the head and wings is of lower order. The head of eps~ diverges as 4 pi D/q^2, so [eps~^{-1}]_00 -> 0 and the Q = 0 term is screened completely (xi replaced by zero, the shift -xi); the q = 0 body tends, independently of the direction of approach, to [1 - v^{1/2}(P_body - P_G0 P_0G'/P_00) v^{1/2}]^{-1}, the Schur complement of P_00 in P(q = 0), which is negative semidefinite with it and is factorised by the same Cholesky (for free electrons sigma = 0 and the body is unchanged). D_eff = D - sigma^dagger v^{1/2} B^{-1} v^{1/2} sigma gives W_00(q -> 0) = 4 pi/(q^2 + k_TF^2), k_TF^2 = 4 pi D_eff, and 1/(D_eff Omega_sc), the share the q = 0 term would have with W_00(0) = 1/D_eff instead of zero, is returned as the finite-mesh error of complete screening and warned above a tenth of the screening effect. The rule for the Q = 0 term: complete screening for a metal that conducts in three directions, established by the squared plasma tensor of qemicore_wannier::head::drude (every eigenvalue above 1e-8 of the largest; the Thomas-Fermi limit is isotropic, so anisotropy within three directions needs nothing more); a metal that conducts in fewer is refused by a message beginning 'the polarisation of a metal in the limit q -> 0'. -P_00 and the Drude density of states must agree to 1e-6 relative.",
+    "equations": [
+      {
+        "latex": "W_r(q)=\\big[1-v(q)P_r(q)\\big]^{-1}v(q)=v^{1/2}\\,\\tilde\\varepsilon(q)^{-1}\\,v^{1/2},\\qquad \\tilde\\varepsilon=1-v^{1/2}P_r\\,v^{1/2}",
+        "cites": "aryasetiawan2004"
+      },
+      {
+        "latex": "U_{ab}=\\frac{1}{\\Omega_{sc}}\\sum_{q}\\sum_{GG'}\\tilde\\rho_a^*(q+G)\\,W_{r,GG'}(q)\\,\\tilde\\rho_b(q+G')+\\xi_\\varepsilon\\,\\tilde\\rho_a^*(0)\\tilde\\rho_b(0)",
+        "cites": "aryasetiawan2004"
+      },
+      {
+        "latex": "\\varepsilon(q)=1/[\\tilde\\varepsilon^{-1}]_{00}(q)",
+        "cites": "wiser1963"
+      },
+      {
+        "latex": "\\Delta_{Q=0}\\approx\\xi\\,\\big(1-[\\tilde\\varepsilon^{-1}]_{00}(q_{min})\\big)",
+        "cites": "makov1995"
+      },
+      {
+        "latex": "\\varepsilon_{ab}=\\delta_{ab}-4\\pi\\Pi_{ab}-\\mathrm{Re}\\,U_a^\\dagger B^{-1}U_b,\\qquad [\\tilde\\varepsilon(\\hat q)^{-1}]_{00}=1/(\\hat q\\cdot\\varepsilon\\cdot\\hat q)",
+        "cites": "hybertsen1987"
+      },
+      {
+        "latex": "\\xi_\\varepsilon=\\xi(\\varepsilon^{-1/2}\\Lambda)/\\sqrt{\\det\\varepsilon}",
+        "cites": "gygi1986"
+      },
+      {
+        "latex": "P_r=\\frac{2}{N_k\\Omega}\\sum_{k}\\sum_{nm}\\big(1-p_{nk}p_{m,k+q}\\big)\\frac{f_{nk}-f_{m,k+q}}{\\varepsilon_{nk}-\\varepsilon_{m,k+q}}M_G M_{G'}^*,\\qquad p_{nk}=\\sum_j|V_{nj}(k)|^2",
+        "cites": "sasioglu2011"
+      },
+      {
+        "latex": "\\big[\\tilde\\varepsilon^{-1}\\big]_{\\rm body}(q\\to0)=\\Big[1-v^{1/2}\\big(P_{\\rm body}-P_{G0}P_{0G'}/P_{00}\\big)v^{1/2}\\Big]^{-1},\\qquad P_{00}\\to-D,\\qquad W_{00}(q\\to0)=\\frac{4\\pi}{q^2+k_{TF}^2},\\ k_{TF}^2=4\\pi D_{\\rm eff}",
+        "cites": "lindhard1954"
+      }
+    ],
+    "equation_source": "The constrained polarisation and the partially screened interaction W_r: Aryasetiawan et al. (2004). The symmetrised dielectric matrix and its inversion in plane waves: Hybertsen and Louie (1987); the dielectric function with local fields as the inverse of the head of the inverse matrix: Wiser (1963). The Madelung treatment of the Q = 0 term is the bare module's (Makov and Payne 1995), an auxiliary-function integration of the Coulomb singularity in the sense of Gygi and Baldereschi (1986); with the k.p head and wings the auxiliary function is the screened kernel 4 pi/(q.eps.q), whose Madelung constant on the supercell follows from the bare one by the substitution r = eps^{1/2} s (derived here, checked against a direct Ewald sum of the screened kernel). The direction average of the q = 0 body and the spread measure are this module's own; the spread and the estimate for unscreened Q = 0 are labelled heuristic. The projector-weighted polarisation for entangled bands (Sasioglu, Friedrich and Blugel 2011) is cited as what is not implemented. The projected polarisation of an entangled subspace, P_d as the sum over all transitions weighted by the product of the probabilities p_km p_k+qm' that the two states lie in the subspace: Sasioglu, Friedrich and Blugel (2011), read from arXiv:1103.5593. The static long-wavelength limit of a metal, P_00 -> -D and the Thomas-Fermi head 4 pi D/q^2, is the q -> 0 limit of the static Lindhard function (Lindhard 1954); the elimination of the diverging head by block inversion, the Schur complement of the body and D_eff are derived here and checked against the inverse of the full dielectric matrix with a finite head factor 4 pi/lambda^2, lambda -> 0, in the tests."
+  },
+  "citations": [
+    {
+      "key": "aryasetiawan2004",
+      "reference": "F. Aryasetiawan, M. Imada, A. Georges, G. Kotliar, S. Biermann and A. I. Lichtenstein, \"Frequency-dependent local interactions and low-energy effective models from electronic structure calculations\", Phys. Rev. B 70, 195104 (2004).",
+      "covers": "The constrained random-phase approximation: the interaction of a downfolded model screened by every transition except those inside the model."
+    },
+    {
+      "key": "hybertsen1987",
+      "reference": "M. S. Hybertsen and S. G. Louie, \"Ab initio static dielectric matrices from the density-functional approach. I. Formulation and application to semiconductors and insulators\", Phys. Rev. B 35, 5585 (1987).",
+      "covers": "The symmetrised static dielectric matrix in plane waves and its inverse."
+    },
+    {
+      "key": "wiser1963",
+      "reference": "N. Wiser, \"Dielectric constant with local field effects included\", Phys. Rev. 129, 62 (1963).",
+      "covers": "The macroscopic dielectric function as the inverse of the head of the inverse dielectric matrix."
+    },
+    {
+      "key": "makov1995",
+      "reference": "G. Makov and M. C. Payne, \"Periodic boundary conditions in ab initio calculations\", Phys. Rev. B 51, 4014 (1995).",
+      "covers": "The Madelung term of a periodically repeated charge in a neutralising background."
+    },
+    {
+      "key": "sasioglu2011",
+      "reference": "E. Sasioglu, C. Friedrich and S. Blugel, \"Effective Coulomb interaction in transition metals from constrained random-phase approximation\", Phys. Rev. B 83, 121101(R) (2011).",
+      "covers": "Constrained RPA for an entangled subspace: P_d built from every transition weighted by the probabilities that both states lie in the subspace of the Wannier functions, as implemented here."
+    },
+    {
+      "key": "gygi1986",
+      "reference": "F. Gygi and A. Baldereschi, \"Self-consistent Hartree-Fock and screened-exchange calculations in solids: Application to silicon\", Phys. Rev. B 34, 4405 (1986).",
+      "covers": "Integration of the Coulomb singularity at q = 0 over the Brillouin zone with an auxiliary function of the same singularity."
+    },
+    {
+      "key": "lindhard1954",
+      "reference": "J. Lindhard, \"On the properties of a gas of charged particles\", Kongelige Danske Videnskabernes Selskab, Matematisk-fysiske Meddelelser 28, no. 8 (1954).",
+      "covers": "The static Lindhard function of the electron gas, whose long-wavelength limit is the Thomas-Fermi form eps(q) = 1 + 4 pi D/q^2 that screens a metal's Q = 0 term."
+    },
+    {
+      "key": "ismailbeigi2006",
+      "reference": "S. Ismail-Beigi, \"Truncation of periodic image interactions for confined systems\", Phys. Rev. B 73, 233103 (2006).",
+      "covers": "The slab-truncated Coulomb kernel (4 pi/Q^2)[1 - exp(-Q_par z_c) cos(Q_z z_c)] used by `run_with` with `Coulomb::Slab`."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "convergence_fraction",
+      "summary": "Fraction of the screening effect U_bare - U above which the last step of a convergence sequence, or the Q = 0 estimate, is written on the result as a warning.",
+      "default": "0.1",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "Changes which results carry a warning, never a number.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/crpa.rs",
+        "literal": "pub const CONVERGENCE_FRACTION: f64 = 0.1;"
+      }
+    },
+    {
+      "name": "pivot_tolerance",
+      "summary": "Amount by which a pivot of the Cholesky factorisation of the symmetrised dielectric matrix may fall below one.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "A smaller pivot means the polarisation is not negative semidefinite and is refused.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/crpa.rs",
+        "literal": "pub const PIVOT_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "target_weight",
+      "summary": "Weight of a band in the gauge above which it belongs to the Wannier functions.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "More bands above it than functions make the subspace entangled, screened by the projected polarisation.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/crpa.rs",
+        "literal": "pub const TARGET_WEIGHT: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "hermiticity",
+      "summary": "Largest accepted deviation of a supplied polarisation from Hermiticity, relative to its largest element.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "A polarisation that misses it is refused by `screen` before it is factorised.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/crpa.rs",
+        "literal": "pub const HERMITICITY: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "max_plane_waves",
+      "summary": "Largest dimension of a dielectric matrix.",
+      "default": "2048",
+      "units": "plane waves",
+      "allowed_range": "Fixed.",
+      "effect": "A dielectric cutoff that holds more at any mesh point is refused.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/polarisation.rs",
+        "literal": "pub const MAX_PLANE_WAVES: usize = 2048;"
+      }
+    },
+    {
+      "name": "average_step",
+      "summary": "Step of the trapezoidal rule in log s by which the direction averages <1/(q^.eps.q^)> and <q^_a q^_b/(q^.eps.q^)> are computed in principal axes.",
+      "default": "1.0 / 16.0",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "The rule converges as exp(-2 pi^2/h): at 1/16 the averages are exact to rounding for any anisotropy.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/crpa.rs",
+        "literal": "pub const AVERAGE_STEP: f64 = 1.0 / 16.0;"
+      }
+    },
+    {
+      "name": "surface_agreement",
+      "summary": "Largest relative difference between -P_00(q = 0) of a polarisation and the density of states of the Drude limit for the two to describe one Fermi surface.",
+      "default": "1e-6",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "A pair that misses it is refused by screen_metal before anything is factorised; it never changes a number.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/crpa.rs",
+        "literal": "pub const SURFACE_AGREEMENT: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "conducting",
+      "summary": "Smallest eigenvalue of the squared plasma frequency tensor, relative to its largest, for a metal to conduct in every direction, so that the static limit screens its Q = 0 term completely.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "Fixed (shared with qemicore_wannier::spectral).",
+      "effect": "A metal below it is refused by name: a chain or slab across vacuum, a band without dispersion along an axis.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/screen.rs",
+        "literal": "pub const CONDUCTING: f64 = 1e-8;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: energies in Hartree, lengths in Bohr, wavevectors in inverse Bohr, spreads in Bohr squared. k points are reciprocal fractional coordinates; a mesh of N1 x N2 x N3 holds k = (i/N1, j/N2, l/N3) at index (i N2 + j) N3 + l. Interactions are in Hartree.",
+    "signs": "The Q != 0 part and the q = 0 body of every on-site element and exchange element satisfy U_RPA <= U_cRPA <= U_bare, and U does not rise when bands are added; these are consequences of the negative semidefinite polarisation. The screened Q = 0 term xi_eps carries no ordering in general: it is xi/eps for an isotropic tensor, below xi when xi > 0, but an elongated supercell can have xi < 0, and then screening raises that term (the dimerised hydrogen chain's RPA: +0.160 Ha), which a warning reports. With the bare Q = 0 term (states without a Hamiltonian) the ordering holds for the whole element. Off-diagonal and inter-site elements carry no ordering, and neither does the sequence in the cutoff.",
+    "orbital_phase_and_ordering": "Matrices are row-major J x J in the order of the Wannier functions; V_ij(R) has function i in the home cell and j in cell R, exactly as in the bare module. Results do not depend on the phases of the functions or of the Bloch states.",
+    "normalization": "rho(0) is the charge of a density. Integrals are without a factor one half. v^{1/2} is sqrt(4 pi)/|q+G| and zero at q+G = 0.",
+    "frozen_core": "Not applicable in the molecular sense: the states come from norm-conserving pseudopotentials, so only the valence electrons the pseudopotential declares exist here; no orbital is frozen by this module."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The module measures the convergence of the screened interaction and returns it on the result; the typed terms `screening.effect`, `screening.bands`, `screening.cutoff` and `screening.head` are placed on the model by `qemicore_wannier::model`. Nothing is emitted into a job-level error budget: that wiring belongs to the job layer.",
+    "estimation": "Measured: the change of every on-site element over the last step of the band sequence and of the cutoff sequence, each three settings a stated step apart, computed in the same run from the same states, each with its own limit q -> 0; and the bare minus screened element as the size of the effect. Heuristic: with the limit, the spread |xi <[eps~^{-1}]_00(q_min)> - xi_eps| between screening the Q = 0 term by the head at the shortest wavevectors of the mesh and by its limit; without it, the estimate xi (1 - [eps~^{-1}]_00) at the shortest wavevectors. Not estimated at all: the error of the RPA itself, of the static limit, and of the mesh, which needs a second mesh. For a metal screened by the static limit: the cell term 1/(D_eff Omega_sc), the share of the q = 0 term that complete screening drops (it falls as 1/N_k), and the spread xi <[eps~^{-1}]_00(q_min)>, both on the result; the band and cutoff sequences as for an insulator."
+  },
+  "validity": {
+    "domain": [
+      "Wannier functions of an isolated group of bands — as many bands as functions — on a full mesh, over an insulating spectrum outside the group; the group itself may be partially filled (the one-band model of a metal).",
+      "The RPA interaction between any Wannier functions over an insulating spectrum; over a metal whose states carry their occupation function, screened statically by the Thomas-Fermi limit when it conducts in three directions and its states carry their Hamiltonian (run) or a Drude limit is supplied (screen_metal), and otherwise with the Q = 0 term bare and a warning.",
+      "An entangled subspace from disentangle::run, by the projected polarisation; a partially filled state outside it screens as a metal when the states carry their occupation function."
+    ],
+    "limitations": [
+      "Static only (omega = 0); U(i omega) on the imaginary axis is qemicore_wannier::frequency.",
+      "An entangled subspace is treated by the weighted (projected) scheme only; the disentangled-band-structure scheme of Miyake, Aryasetiawan and Imada (2009) is not implemented, and the weighted scheme's known caveat — a transition between two partly-in-subspace states is screened in part — is inherent to it. A partially filled state must lie wholly in the subspace. Tested on a model only; no real disentangled cRPA case (silicon conduction window, a d shell) is run.",
+      "The Q = 0 term is screened by the k.p limit only for states that carry their Hamiltonian; supplied states keep the bare term with an estimate. The treatment converges with the mesh, slowly on Gamma-centred meshes for a semiconductor: silicon's macroscopic constant is 39.3 with local fields (45.6 without) on a 2x2x2 mesh against about 12-14 converged, so its screened U there, 0.134 Ha, is below the converged value by an unknown amount (the earlier unscreened value, 0.351 Ha, was an upper estimate); the spread, 0.080 Ha, and a warning say the mesh does not resolve the screening near q = 0. For a chain sampled only along its axis the transverse response is not sampled at all and the spread is as large as the shift.",
+      "The static limit of a metal is computed for one that conducts in three directions only: a chain or slab across vacuum, or a band without dispersion along an axis, is refused by name. Its Q = 0 term is screened completely; the share the q = 0 term would have with W_00(0) = 1/D_eff, 1/(D_eff Omega_sc), is the finite-mesh error of that and falls as 1/N_k (2.2e-3 Ha for the 3^3 hydrogen metal of the tests, against a screening effect of 0.55 Ha; 1.3e-2 Ha for the tight-binding metal, against 0.60 Ha). The order-q^0 part of the head (the interband eps_infinity, the band curvature of the intraband response), which shapes W_00 across the Gamma cell, is not included. On a coarse mesh the smeared density of states is itself unconverged: simple cubic hydrogen at 3 Bohr on 3^3 points has its Fermi level on a twelve-fold set of states and D = 0.62 per Hartree Bohr^3, against about 0.1 for the free-electron gas of its density, so its full-RPA U (0.091 Ha, bare 0.643 Ha) is a coarse-mesh number. A screening Fermi surface must lie inside the lowest band count of the sequence. For states without a Hamiltonian run and screen keep the bare Q = 0 term with a warning (on the test chain the full-RPA U falls to -0.233 Ha, above the supercell's Madelung constant -0.477 Ha that bounds it).",
+      "The sequences measure convergence in bands and in the dielectric cutoff only. Convergence with the k mesh, and of the Wannier functions with it, is not measured here; `model` measures the mesh when a second mesh is supplied.",
+      "Three settings per sequence: a band sequence whose steps grow (seen for a chain in vacuum, whose empty bands arrive in groups) is reported as a warning, not extrapolated.",
+      "Only density-density and exchange elements; no general four-index tensor.",
+      "No transition-metal case exists: the bundled pseudopotentials stop at argon, so no d-shell U (SrVO3, the cuprates) can be computed and none is compared with the literature.",
+      "The q = 0 body is averaged over directions on the unit sphere, not over the true Gamma cell; for a strongly anisotropic tensor on an anisotropic mesh that is an approximation, carried in no term.",
+      "With `Coulomb::Slab` the q = 0 cell is the average over a disc of the cell's area of the leading-order k.p head and body weights; the spread between that average and the q -> 0 value is returned as `long_wavelength.spread`. Frequency-dependent and spectral screening keep the periodic interaction."
+    ],
+    "failure_modes": [
+      "Metals without an occupation function, occupations outside [0, 1], more than 2048 plane waves at a mesh point and a cutoff beyond the Nyquist planes of the supercell grid return UNSUPPORTED by name; so does, by a message beginning 'the polarisation of a metal in the limit q -> 0', a metal with a Hamiltonian (or a supplied Drude limit) that conducts in fewer than three directions or has no Fermi surface; without an occupation function, a partially filled state not wholly in an entangled subspace.",
+      "Steps that are zero or leave nothing for the lowest setting, a band step that adds no transition, a cutoff step that adds no plane wave, target bands outside the lowest band count, too few empty bands and a band count whose every transition is inside the target return INVALID_INPUT.",
+      "A polarisation that is not negative semidefinite returns NUMERIC from the factorisation; a supplied one that is malformed, not Hermitian or of another mesh returns INVALID_INPUT.",
+      "`screen` does not refuse a vanishing polarisation: it returns the bare interaction under the label of the polarisation it was given.",
+      "A limit computed for other bands, cutoff, target, mesh or basis than the polarisation returns INVALID_INPUT; a macroscopic tensor with a principal value below one returns NUMERIC.",
+      "A screening Fermi surface at or above the lowest band count of the sequence returns INVALID_INPUT; screen_metal returns INVALID_INPUT for a polarisation whose -P_00(q = 0) differs from the Drude density of states by more than 1e-6 or that is not at q = 0 first, and NUMERIC when the Fermi-surface wings leave no positive D_eff."
+    ]
+  },
+  "scaling": {
+    "formal_time": "The polarisation, O(N_k^2 N_occ N_empty (c + N_G^2)), plus five factorisations O(N_k N_G^3) and, per element and setting, two triangular solves per mesh point, O(N_k N_G^2); the assembly of the bare elements as in `interactions`.",
+    "formal_memory": "O(N_k N_G^2) complex numbers per setting for the polarisation and its factors, admitted against the memory budget, beside the supercell fields of the bare assembly.",
+    "measured": [
+      "Debug, 2026-10-14, the screening step alone (states and Wannier functions given): hydrogen chain, 8 mesh points, 12 bands, 79 plane waves at 3 Ha: 0.36 s; silicon valence functions, 2x2x2 mesh, 12 bands, 70 plane waves: 0.5 s; 3x3x3 mesh, 16 bands, 72 plane waves: 2.3 s."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-wannier/tests/crpa_limits.rs: with every transition removed (all five bands in the target) and with a polarisation zeroed by hand, U, U', J and six inter-site V equal the bare module's to the bit; the method itself refuses the case where nothing would screen.",
+      "crates/qemicore-wannier/tests/crpa_limits.rs: for a five-band model without time-reversal symmetry on a 3x3x3 mesh, every element of the RPA and of the constrained interaction (U, U', J and V on six lattice vectors) equals an independent dense route written in the test — the polarisation by the double sum over all ordered pairs with coefficients summed directly, W = (1 - vP)^{-1} v by unsymmetrised Gaussian elimination, contraction with the transformed Wannier densities — to 1e-10 (measured 1e-16); 0 < U_RPA < U_cRPA < U_bare (0.9906, 1.0075, 1.0189 Ha) and the same ordering for J; W_r(q) is exactly Hermitian, positive semidefinite and equals the dense W to 1e-11; eps~ times its returned inverse is the identity to 1e-12; the dielectric function equals the head of the unsymmetrised inverse to 1e-12; the head record is the mean over the six shortest wavevectors.",
+      "crates/qemicore-wannier/tests/crpa_limits.rs: a completely filled target removes nothing, is labelled so, and gives the RPA interaction to the bit.",
+      "crates/qemicore-wannier/tests/crpa_limits.rs: every setting of both sequences equals a calculation at that setting alone to 1e-13; both sequences fall; the model carries kind CrpaStatic, the terms screening.effect, screening.bands and screening.cutoff as Measured with exactly the differences of the sequences, screening.head as Heuristic, screening.model without a number, and the warnings of the result; an interaction screened at one setting has no number in the two sequence terms and a warning.",
+      "crates/qemicore-wannier/tests/crpa_real.rs: half-filled hydrogen chain (8 Ha, 8 mesh points, 12 bands, 3 Ha dielectric cutoff), target the metallic band: U bare 0.5980, cRPA 0.5151 Ha with the k.p limit of the constrained polarisation (principal values 1.004, 1.123, 1.123; xi 0.0714, xi_eps 0.0476 Ha; spread 0.023 Ha, warned: the mesh samples only wavevectors along the chain); V1 0.2415, 0.2052 Ha; band sequence 0.5205, 0.5194, 0.5151 (steps growing, warned); cutoff sequence 0.5323, 0.5196, 0.5151; the full RPA is refused as a metal; the model terms equal the sequence steps and screening.head carries the spread.",
+      "crates/qemicore-wannier/tests/crpa_real.rs: dimerised hydrogen chain (5 Ha, 4 mesh points, 10 bands): U bare 0.5514, cRPA 0.4795, RPA 0.3512 Ha, strictly ordered at every setting of both sequences, with exactly the 16 bonding-to-antibonding transitions removed; the supercell's Madelung constant is negative (-0.041 Ha), so screening the Q = 0 term raises it in the RPA (+0.160 Ha, principal values up to 5.24) and the result warns.",
+      "crates/qemicore-wannier/tests/crpa_real.rs: silicon valence functions (5 Ha, 2x2x2 mesh, 12 bands): nothing removed, constrained equals RPA to the bit; U 0.4958 bare, 0.3513 Ha with the Q = 0 term bare (the earlier treatment, estimate 0.138 Ha) and 0.1336 Ha with the k.p limit (eps_M 39.34 with local fields, 45.61 without, isotropic; xi 0.2234, xi_eps 0.00568 Ha = xi/eps; spread 0.080 Ha with its warning); screen_with_limit equals the method to 1e-12; band sequence 0.1629, 0.1413, 0.1336; the finite-wavevector dielectric function is 2.61 with and 3.26 without local fields.",
+      "crates/qemicore-wannier/tests/crpa_robustness.rs: bitwise identity at 1, 2 and 8 threads; metals, occupations out of range, steps, band counts, a subspace reaching beyond the lowest band count, the ceiling, cutoffs beyond either grid and malformed polarisations refused by name; a gauge mixed into bands 0 to 2 is screened by the projected polarisation and recorded as such; a 512-byte memory limit and cancellation reported.",
+      "crates/qemicore-wannier/src/crpa.rs (unit): the factor of the identity is the identity, a diagonal polarisation gives the closed-form inverse, a positive one is refused, the Q = 0 row is untouched, and each kind of misbehaving sequence earns exactly its warning.",
+      "crates/qemicore-wannier/tests/crpa_head_model.rs: screen_with_limit on a five-band model records the treatment (velocities, tensors equal to macroscopic_dielectric, xi_eps - shift = xi to 1e-15, excess zero), keeps the bare elements, is bitwise identical at 1 and 8 threads, and refuses a limit of another cutoff and a point that is not q = 0.",
+      "crates/qemicore-wannier/src/crpa.rs (unit): xi of a simple cubic lattice is 2.837297479/L, xi_eps = xi/eps for an isotropic tensor to 1e-12, and for a triclinic lattice with an anisotropic tensor xi and xi_eps equal a direct Ewald sum of the screened kernel written in the test to 1e-10; direction averages equal the closed form arctan(sqrt(e-1))/sqrt(e-1) for axial tensors from e = 0.05 to 1e5 to 1e-13 and a product quadrature for a triaxial one.",
+      "crates/qemicore-wannier/tests/crpa_limits.rs: for the isolated functions of bands 1 and 2, the projected polarisation ladder with weights from the gauge equals the band-group ladder bit for bit (matrices, counts, labels), so do the projected and band-group limits q -> 0 and the screened interactions; crpa::run takes the isolated path and records no projection.",
+      "crates/qemicore-wannier/tests/crpa_limits.rs: two functions disentangled from the three lowest bands of the five-band model (81 mixed states, 1458 reduced transitions): every U, U', J and inter-site V equals bare plus the dense correction from a projected double sum over all ordered pairs written in the test, to 1e-10 (measured 4e-17); U_RPA 0.72958 < U_cRPA 0.73936 < U_bare 0.74867 Ha.",
+      "crates/qemicore-wannier/tests/crpa_head_model.rs: the projected limit of the two-wave model equals the closed form with arbitrary k-dependent weights to 1e-14; weights beside a target, of the wrong shape, outside [0, 1], and a partial state not wholly in the subspace are refused.",
+      "crates/qemicore-wannier/tests/metal.rs: the full RPA of a half-filled tight-binding chain with its occupation function is screened, U_RPA < U_cRPA < U_bare (-0.233, 0.755, 0.761 Ha) with the bare Q = 0 term bounding it from below (Madelung constant -0.477 Ha) and the metal warning; the constrained result, whose target holds the only Fermi surface, is the one without the function bit for bit; crpa::screen of the test's double-sum polarisation equals that of the crate's to 1e-13; without the function the full RPA is refused as before.",
+      "crates/qemicore-wannier/tests/thomas_fermi.rs: free electrons with momenta along one axis on 61 points (Fermi-Dirac mu 0.3, sigma 0.05 Ha): -P_00(q = 0) equals the smeared density of states of the continuum integrated in the test to 1e-7 (measured 4.2e-9) and the Drude density of states to 1e-12; 1 - q^2(eps(q) - 1)/k_TF^2 at the three shortest wavevectors is -4.4e-5, -1.77e-4, -3.99e-4, falling as q^2 (ratios 4.0, 9.1) toward the Thomas-Fermi form; the gas conducts along one axis and screen_metal refuses it by name.",
+      "crates/qemicore-wannier/tests/thomas_fermi.rs: free electrons in three dimensions on 3^3 points: no Fermi-surface wings, so every density-density element of screen_metal is that of the bare-Q = 0 screen minus xi to 1e-12 (measured 0); D and D_eff equal the sum over the Fermi surface written in the test to 1e-12, k_TF = sqrt(4 pi D), the cell term 1/(D Omega_sc), the shift -xi; no metal warning, the head excess zero.",
+      "crates/qemicore-wannier/tests/thomas_fermi.rs: an anisotropic three-dimensional tight-binding metal (two bands, 3^3 mesh, hoppings 0.05, 0.05, 0.03 Ha): the polarisation equals the double sum over all ordered pairs to 1e-12; U and the six inter-site V equal bare plus the dense correction from the inverse of the full dielectric matrix at q = 0 with the head factor 4 pi/lambda^2, Richardson-extrapolated from lambda = 2e-3 and 1e-3, minus xi, to 1e-10 (measured 1.6e-13 Ha): U 0.18791 Ha static metal, 0.37384 with the Q = 0 term bare, 0.78505 bare; the head of that inverse gives 1/D_eff to 1e-7 (measured 1e-10; D 0.04439, D_eff 0.02246 per Hartree Bohr^3); bitwise identical at 1, 2 and 8 threads.",
+      "crates/qemicore-wannier/tests/thomas_fermi.rs: simple cubic hydrogen (3 Bohr, 6 Ha, 3^3, Gaussian 0.03 Ha) from the plane-wave engine: run accepts its full RPA with the pseudopotential velocity's plasma tensor (isotropic, 1.919 Ha^2): U 0.0912 Ha against bare 0.6431, D = D_eff = 0.616, k_TF 2.78 per Bohr, cell term 2.2e-3 Ha, no metal warning; its last setting equals screen_metal to 1e-12; the constrained U of the band that holds the Fermi surface, 0.5235 Ha, lies between.",
+      "crates/qemicore-wannier/tests/thomas_fermi.rs: a Drude limit without a Fermi surface, a polarisation whose -P_00 was scaled or zeroed, and cancellation are refused; the bare-Q = 0 screen of the same metal carries the metal warning.",
+      "crates/qemicore-wannier/src/crpa.rs (unit): the Cholesky-factorised Dyson equation with the slab-truncated kernel, for a rank-one polarisable Gaussian sheet, reproduces the closed-form screened interaction of two isolated modulated Gaussian sheets, v_ab - c v_aF v_Fb/(1 + c v_FF), to 1e-10, and the bare element to 1e-10."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set is run. The literature cRPA values the architecture names (SrVO3, the cuprate one-band model) need d-shell pseudopotentials this repository does not have."
+    },
+    "deviations": [
+      "None recorded against another implementation: no cRPA code is run or linked. The numbers above are at cutoffs and meshes chosen to fit a test and are not converged; silicon's macroscopic constant from the same limit on denser Gamma-centred meshes (outside the test suite) is 20.1 (4^3), 14.6 (6^3), 13.0 (8^3) without local fields, against 13.99 in Yan et al. 2011 (LDA, 12^3, quoted, settings differ)."
+    ]
+  },
+  "reference_deviations": [
+    "RESPACK, VASP and other cRPA codes treat the neighbourhood of q = 0 with the k.p limit of the head and wings and an auxiliary-function or spherical-average integration; here the head enters through the exact Madelung constant of the screened anisotropic kernel and only the q = 0 body is averaged over directions. States supplied without a Hamiltonian keep the unscreened Madelung term.",
+    "Other codes offer entangled subspaces by projector weighting (as here) or by a disentangled band structure (Miyake, Aryasetiawan and Imada 2009); the latter is not implemented.",
+    "Other codes return U(omega) on the real axis; this module returns the static value and qemicore_wannier::frequency the values on the imaginary axis.",
+    "The convergence sequences in bands and cutoff are computed and returned with every result; elsewhere they are a study the user runs.",
+    "For a metal, codes differ in how the neighbourhood of q = 0 is treated (a Drude or Thomas-Fermi head, shifted meshes); here the static Thomas-Fermi limit screens the Q = 0 term completely and the q = 0 body is the Schur complement of P_00, with the share of the q = 0 term that this drops reported, not added."
+  ],
+  "claims": [
+    {
+      "field": "validity.limitations",
+      "statement": "An entangled subspace is screened by the projected polarisation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "run_with",
+          "literal": "Some(weights) => polarisation::ladder_projected(ctx, bloch, &sum, &band_counts, weights)?,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "v^{1/2} vanishes at Q = 0 in the factorised matrix; the Q = 0 term is handled separately.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "roots",
+          "literal": "if square > 0.0 {"
+        }
+      ]
+    },
+    {
+      "field": "parameters.pivot_tolerance",
+      "statement": "A pivot below one is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "factorise",
+          "literal": "if pivot.is_nan() || pivot < 1.0 - PIVOT_TOLERANCE {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The correction is the screened minus the bare contraction inside the cutoff, zero for a vanishing polarisation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "energy",
+          "literal": "let mut term = inner(&left, &right) - bare;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The screened element is the bare element plus the correction, in the bare module's assembly.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/interactions.rs",
+          "function": "assemble_with",
+          "literal": "values.push(bare + correction.energy(a, b, shift));"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A lowest band count whose every transition is inside the target is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "run_with",
+          "literal": "if first.kept == 0 {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A cutoff step that adds no plane wave is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "run_with",
+          "literal": "if waves(&lower[0]) == waves(&lower[1]) || waves(&lower[1]) == waves(last) {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A supplied polarisation that is not Hermitian is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "check_point",
+          "literal": "if defect > HERMITICITY * largest {"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The Q = 0 estimate is the Madelung constant times one minus the mean head.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "head",
+          "literal": "excess: madelung * (1.0 - mean),"
+        }
+      ]
+    },
+    {
+      "field": "parameters.convergence_fraction",
+      "statement": "A last step above the fraction of the screening effect earns a warning.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "assess",
+          "literal": "if later.abs() > CONVERGENCE_FRACTION * effect.abs() {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The screened Q = 0 term replaces the bare Madelung constant by xi_eps.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "energy",
+          "literal": "(Some(limit), _) => total + (a[0].conj() * b[0]).scale(limit.shift),"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A macroscopic tensor with a principal value below one is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "zero_limit",
+          "literal": ".any(|value| value.is_nan() || *value < 1.0 - PIVOT_TOLERANCE)"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The limit q -> 0 of an insulating screen, or the Drude limit of a metal, is computed before the polarisation, so what is refused is refused before anything is summed.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "run_with",
+          "literal": "let stages = match (bloch.atoms(), metallic) {"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A metal whose Q = 0 term stays bare carries a warning.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "run_with",
+          "literal": "screening.warnings.push(METAL_WARNING.into());"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A metal's Q = 0 term is screened completely: the shift -xi cancels the bare Madelung term.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "energy",
+          "literal": "(None, Some(metal)) => total + (a[0].conj() * b[0]).scale(metal.shift),"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The q = 0 body of a metal is the Schur complement of P_00 in the polarisation at q = 0.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "thomas_fermi",
+          "literal": "let value = schur.matrix.get(row, column) - point.matrix.get(row, 0) * right;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "D_eff is D minus the Fermi-surface wings through the body.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "thomas_fermi",
+          "literal": "let effective = density - inner(&wing, &wing).re;"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The cell term is 1/(D_eff Omega_sc).",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "thomas_fermi",
+          "literal": "cell_term: 1.0 / (effective * volume),"
+        }
+      ]
+    },
+    {
+      "field": "parameters.conducting",
+      "statement": "A metal that conducts in fewer than three directions is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "check_conducting",
+          "literal": "&& drude.principal[0] > CONDUCTING * largest;"
+        }
+      ]
+    },
+    {
+      "field": "parameters.surface_agreement",
+      "statement": "-P_00 must agree with the Drude density of states.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "thomas_fermi",
+          "literal": "&& (density - expected).abs() <= SURFACE_AGREEMENT * expected;"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A screening Fermi surface must lie inside the lowest band count.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "run_with",
+          "literal": "if screening_surface(bloch, lowest..bands, screening_target) {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "`run_with` with the slab-truncated interaction screens with v_c^{1/2}(q+G) of the truncated kernel in every dielectric matrix, and replaces the q = 0 head and body weights by their average over the q = 0 cell of the k.p limit with that kernel.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "with_coulomb",
+          "literal": "Some(sheet) => slab_roots(&cell, mesh, sheet, point, q),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "with_coulomb",
+          "literal": "let (head, weights, at_zero) = sheet.cell_average(&zero.macroscopic.tensor);"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A screening Fermi surface with the slab-truncated interaction is refused: the static limit of a two-dimensional metal is not derived.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crpa.rs",
+          "function": "run_with",
+          "literal": "\"{METAL_LIMIT} at ω = 0 with the slab-truncated Coulomb interaction\""
+        }
+      ]
+    }
+  ]
+}

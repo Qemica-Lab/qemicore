@@ -1,0 +1,541 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Self-consistent continuum solvation (SCCS) for plane waves, with linear, nonlinear and size-modified Poisson-Boltzmann electrolytes",
+    "aliases": [
+      "SCCS",
+      "density-based dielectric continuum",
+      "generalised Poisson equation",
+      "VASPsol-type implicit solvent",
+      "linearised Poisson-Boltzmann electrolyte",
+      "nonlinear Poisson-Boltzmann electrolyte",
+      "size-modified Poisson-Boltzmann",
+      "CANDLE-type charge-asymmetric cavity",
+      "point-countercharge isolated-boundary correction"
+    ],
+    "module_path": "qemicore_pw::solvation",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The Kohn-Sham cycle of qemicore_pw::scf is kept and one more density functional is added to its energy: E_solv = E_el + (alpha + gamma) S + beta V. E_el is the electrostatic energy of the solute charge rho = rho_ion - n in a dielectric eps(n(r)) (and an electrolyte, when asked) minus its energy in vacuum with the uniform background of a periodic cell. The ions are Gaussians of width sigma (default 0.5 Bohr) carrying the valence charges. eps is the SCCS switch of the total valence pseudo-density between rho_max (vacuum) and rho_min (bulk solvent), exactly flat outside that window and with a continuous derivative. With phi = phi_0 + psi, E_el is the maximum over psi of a concave quadratic whose every term carries a factor (eps - 1) or k^2, so a vacuum medium gives zero exactly. The stationarity condition, -div(eps grad psi) + k^2 psi = div((eps - 1) grad phi_0) - k^2 phi_0 (+ 4 pi times the part of rho the Laplacian does not see, with an electrolyte), is solved by conjugate gradients on the FFT grid with spectral gradients (Nyquist planes masked, so integration by parts is exact on the grid) and the vacuum Poisson inverse as preconditioner. Because the functional is concave, the energy of an iterate with residual r is low by exactly (1/8 pi)<r, A^-1 r>, which without an electrolyte is bounded by (1/8 pi)<r, (-Laplacian)^-1 r> (eps >= 1); the solve stops on that bound, and inside the cycle also once the bound has fallen by 1e-5 from its warm start (the previous cycle's psi), so that early cycles solve loosely and the last ones tightly; reports, forces and stress re-solve from zero to the full tolerance. The potential the electrons feel gains -psi - (1/8 pi)(d eps/dn)|grad phi|^2 - (1/8 pi)(dk^2/dn) phi^2 plus the derivatives of the quantum surface and volume, each the exact derivative of the grid energy, so the forces are the reaction field acting on the Gaussian ions (the cavity depends on the positions only through the density) and the stress is the explicit strain derivative of the grid energy at a fixed integer basis, derived here. The electrolyte is a symmetric z:z salt in the linearised Poisson-Boltzmann model, k^2 = 8 pi z^2 c / (k_B T) where a second SCCS switch of the density admits ions; it neutralises a charged cell, so a term pi Q Z sigma^2 / Omega that only the uniform background sees is added back to keep the energy independent of the Gaussian width. `run` re-evaluates the decomposition of a converged solvated ground state: electrostatic, cavitation and pressure-volume energies, the quantum surface and volume, the certificate of the solve, the charge carried by the electrolyte and the mean electrostatic potential energy of the bulk solvent, the reference the fixed-potential loop of qemicore_pw::fixed_potential measures the Fermi level from. Opt-in extensions of the second round (every default leaves the first-round arithmetic bit for bit): (i) the electrolyte can respond nonlinearly, U = A L_theta(beta z phi) with L_0 = cosh x - 1 (point ions) or L_theta = ln(1 + theta(cosh x - 1))/theta (the lattice-gas size-modified form of VASPsol++, theta = 2c/n_max), maximised by Newton steps on the concave functional, each a preconditioned CG solve of (A_0 + 4 pi h U'') delta = R to a tenth of |R|, with a backtracking Armijo line search (which VASPsol++ found necessary) and the linearised solution as the start; the potential term becomes -U(phi) dh/dn and the stress diagonal -(h - n h')U; (ii) a charge-asymmetric dielectric after CANDLE: the thresholds are multiplied by e^t, t = sign(p) D_max tanh(x^2) for x = -|p| e.grad(phi_bar) > 0 (anion-like regions), e the inward normal of the Gaussian-smoothed density and phi_bar the potential of the smoothed solute charge; the shift acts on the permittivity only, and its density and ionic derivatives (the latter a potential chi on the Gaussian ions) are exact on the grid, so forces stay derivatives of the energy; stress is refused; (iii) a smoothed (nonlocal) cavity c = w * n read by every switch, and a separately smoothed ion cavity for the electrolyte; (iv) a regularised quantum surface, |grad n| -> sqrt(|grad n|^2 + eta^2) - eta, which removes the singular curvature term where the density gradient vanishes inside the window; (v) a delayed start (vacuum cycles until the density residual falls below a threshold, as Environ's environ_thr), with the cycle forbidden to stop on a cycle that ran without the continuum; (vi) the isolated-boundary correction of a charged solute in a cubic box (point countercharge in a dielectric, Andreussi and Marzari 2014): the periodic equation is re-solved with the background proportional to eps and the source grad(eps).grad(Delta) of the countercharge field Delta = alpha_0 q_t/L - (2 pi/3L^3)(q_t r^2 - 2 d_t.r + Q_t), q_t = q/eps_0, d_t iterated to self-consistency, and the isolated electrostatic solvation energy 1/2 int rho (phi_c + Delta) - 1/2 int rho (phi_0 + Delta_0) is reported by run as a correction to the periodic one (not in the cycle or the forces).",
+    "equations": [
+      {
+        "latex": "\\epsilon(\\rho)=\\exp\\big(t(\\ln\\rho)\\big),\\quad t(x)=\\frac{\\ln\\epsilon_0}{2\\pi}\\Big[\\theta-\\sin\\theta\\Big],\\quad \\theta=2\\pi\\frac{\\ln\\rho_{max}-x}{\\ln\\rho_{max}-\\ln\\rho_{min}},\\quad \\epsilon=1\\ (\\rho\\ge\\rho_{max}),\\ \\epsilon=\\epsilon_0\\ (\\rho\\le\\rho_{min})",
+        "cites": "andreussi2012"
+      },
+      {
+        "latex": "\\nabla\\cdot\\epsilon\\nabla\\phi=-4\\pi\\rho_{solute},\\qquad E^{el}=\\frac{1}{8\\pi}\\int\\epsilon|\\nabla\\phi|^2=\\frac12\\int\\rho_{solute}\\phi,\\qquad v_\\epsilon=-\\frac{1}{8\\pi}\\frac{d\\epsilon}{d\\rho}|\\nabla\\phi|^2",
+        "cites": "andreussi2012"
+      },
+      {
+        "latex": "S=\\int\\frac{\\vartheta(\\rho+\\Delta/2)-\\vartheta(\\rho-\\Delta/2)}{\\Delta}|\\nabla\\rho|,\\quad V=\\int\\vartheta(\\rho),\\quad \\vartheta=\\frac{\\epsilon_0-\\epsilon(\\rho)}{\\epsilon_0-1},\\quad \\Delta G_{sol}=\\Delta G^{el}+(\\alpha+\\gamma)S+\\beta V",
+        "cites": "andreussi2012"
+      },
+      {
+        "latex": "E_{solv}(\\psi)=-\\frac{1}{8\\pi}\\big[c-2\\langle\\psi,b\\rangle+\\langle\\psi,A\\psi\\rangle\\big],\\quad A=-\\nabla\\cdot\\epsilon\\nabla+k^2,\\quad 0\\le E_{solv}^{*}-E_{solv}(\\psi)\\le\\frac{1}{8\\pi}\\langle r,(-\\nabla^2)^{-1}r\\rangle\\ (k=0)",
+        "cites": "andreussi2012"
+      },
+      {
+        "latex": "-\\nabla\\cdot\\epsilon\\nabla\\phi+k^2(\\mathbf r)\\phi=4\\pi\\rho,\\qquad k^2=\\frac{8\\pi z^2c}{k_BT}\\,h_{ion}(n)",
+        "cites": "mathew2019"
+      },
+      {
+        "latex": "F[\\phi]=\\int\\rho\\phi-\\frac{1}{8\\pi}\\int\\epsilon|\\nabla\\phi|^2-\\int h\\,U(\\phi),\\quad U=\\frac{k_b^2}{4\\pi(\\beta z)^2}\\frac{\\ln\\left(1+\\theta(\\cosh\\beta z\\phi-1)\\right)}{\\theta},\\quad \\theta=\\frac{2c}{n_{max}}",
+        "cites": "islam2023"
+      },
+      {
+        "latex": "s=\\tfrac12\\,\\mathrm{erfc}\\Big[\\ln\\frac{Z_{val}\\bar n}{\\bar n_c}-\\mathrm{sign}(p)\\,f_{sat}\\big(|p|\\,\\hat e_{\\nabla\\bar n}\\cdot\\nabla\\hat K\\bar\\rho_{el}\\big)\\Big],\\quad f_{sat}(x)=D_{max}\\tanh x^2\\ (x>0)",
+        "cites": "sundararaman2015"
+      },
+      {
+        "latex": "\\Delta v[\\rho^{tot}](\\mathbf r)=\\frac{\\alpha_0}{L}q^{tot}-\\frac{2\\pi}{3L^3}\\left(q^{tot}r^2-2\\mathbf d^{tot}\\cdot\\mathbf r+Q^{tot}\\right),\\quad q^{tot}=q^{sol}/\\epsilon_0",
+        "cites": "andreussi2014"
+      }
+    ],
+    "equation_source": "The dielectric function (eqs. 38, 41-43), the generalised Poisson equation and its energy (eqs. 4, 13-14), the dielectric term of the Kohn-Sham potential (eq. 26), the quantum surface and volume (eqs. 63-65, with the width Delta = 1e-4 a.u. the paper uses throughout) and the total solvation free energy (eq. 68) are from Andreussi, Dabo and Marzari (2012), read on arXiv (1112.5332); the surface is written with the sign that makes it positive for an indicator that rises with the density. The fitg03+beta parameters are Table 1 of that paper; eps_0 = 78.3 and the charge-specific water-cation and water-anion sets of Dupont, Andreussi and Marzari (2013) are as tabulated in the Environ input reference (the paper's own tables were not accessible). The concave-quadratic form in the reaction potential, its error bound, the treatment of the masked Nyquist modes, the uniform-background term of a charged cell in an electrolyte and the stress expression were derived in this module. The linearised Poisson-Boltzmann screening constant is the Debye-Hueckel form in Gaussian atomic units; its use for electrolytes in plane-wave codes follows Mathew et al. (2019), whose finding that linearisation holds within about 2 V of the potential of zero charge is quoted from the research notes behind this module, not re-read. Second round: the size-modified ionic free energy, its saturating form and the Newton solve with an analytic Jacobian, CG inner solves preconditioned by the inverse Poisson operator, the nested tolerance (inner residual a tenth of the outer) and the backtracking line search are from Islam, Khezeli, Ringe and Plaisance (eqs. 22-24, 48-53, 70-85 and Sec. III, read on ar5iv); the closed-form evaluation without overflow or cancellation, the linearised start and the energy-error estimate are this module's. The charge-asymmetric cavity is eqs. 5-6 of Sundararaman and Goddard (arXiv:1410.2922, read), with D_max = 3, p = 36.5 e a0/Eh and the Gaussian solvent density of eq. 4 for the smoothing width (0.994 Bohr for water from Table I); applying the shift to the SCCS switch rather than to CANDLE's erfc cavity, to the permittivity only, and its exact grid derivatives are this module's. The point-countercharge potential in a dielectric (eqs. 77-85) and the total polarisation charge q_tot = q/eps_0 are from Andreussi and Marzari (arXiv:1410.7948, read); writing the isolated equation as a periodic one with an eps-proportional background and the interface source grad(eps).grad(Delta), which removes the spurious background and image polarisations instead of estimating them, and the self-consistent dipole iteration were derived here. The regularised surface norm, the smoothed cavities and the delayed start (after Environ's environ_thr, from its input reference) are engineering choices measured below, not published models."
+  },
+  "citations": [
+    {
+      "key": "andreussi2012",
+      "reference": "O. Andreussi, I. Dabo and N. Marzari, \"Revised self-consistent continuum solvation in electronic-structure calculations\", J. Chem. Phys. 136, 064102 (2012); arXiv:1112.5332.",
+      "covers": "The density-dependent dielectric switch, the generalised Poisson equation and its energy, the Kohn-Sham potential terms, the Gaussian ionic charges, the quantum surface and volume, and the fitg03+beta water parameters with its computed water-in-water value of -6.29 kcal/mol."
+    },
+    {
+      "key": "dupont2013",
+      "reference": "C. Dupont, O. Andreussi and N. Marzari, \"Self-consistent continuum solvation (SCCS): The case of charged systems\", J. Chem. Phys. 139, 214110 (2013).",
+      "covers": "Separate SCCS parameter sets for cations and anions in water (mean absolute errors 2.27 and 5.54 kcal/mol over 106 monocharged species); read as the abstract only."
+    },
+    {
+      "key": "environ_input",
+      "reference": "Environ documentation, input reference (environ.readthedocs.io/en/latest/input/environ_input.html), read 2026-11-09.",
+      "covers": "The water, water-cation and water-anion presets: static permittivity 78.3; rho_min, rho_max, surface tension and pressure of each set; the default Gaussian spread of 0.5 Bohr; the electrolyte switch defaults."
+    },
+    {
+      "key": "mathew2019",
+      "reference": "K. Mathew, V. S. C. Kolluru, S. Mula, S. N. Steinmann and R. G. Hennig, \"Implicit self-consistent electrolyte model in plane-wave density-functional theory\", J. Chem. Phys. 151, 234101 (2019).",
+      "covers": "A linearised Poisson-Boltzmann electrolyte in a plane-wave continuum code, and the range of electrode potentials over which linearisation holds."
+    },
+    {
+      "key": "islam2023",
+      "reference": "S. M. R. Islam, F. Khezeli, S. Ringe and C. Plaisance, \"A nonlocal and nonlinear implicit electrolyte model for plane wave density functional theory\", arXiv:2307.04551 (2023).",
+      "covers": "The size-modified (lattice-gas) Poisson-Boltzmann ionic free energy and its saturation, the Newton solve with conjugate-gradient inner steps, nested tolerances and a backtracking line search, and the nonlocal (convolved) ionic cavity."
+    },
+    {
+      "key": "sundararaman2015",
+      "reference": "R. Sundararaman and W. A. Goddard III, \"The charge-asymmetric nonlocally determined local-electric (CANDLE) solvation model\", J. Chem. Phys. 142, 064107 (2015); arXiv:1410.2922.",
+      "covers": "The field-dependent shift of the critical density of a density-based cavity, its saturation function and bound D_max = 3, the water sensitivity p_cav = 36.5 and the Gaussian solvent density whose width sets the smoothing; the reported MAEs (neutral 1.27, cation 2.62, anion 3.46 kcal/mol) belong to the full CANDLE model, not to this adaptation."
+    },
+    {
+      "key": "andreussi2014",
+      "reference": "O. Andreussi and N. Marzari, \"Electrostatics of solvated systems in periodic boundary conditions\", Phys. Rev. B 90, 245101 (2014); arXiv:1410.7948.",
+      "covers": "The finite-size error of a charged solute in a periodic dielectric (monopole, multipole and spurious-polarisation terms), the point-countercharge correction written for the total (solute plus polarisation) charge, q_tot = q/eps_0, and the finding that a posteriori and self-consistent corrections agree."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "permittivity",
+      "summary": "Bulk static permittivity eps_0 of the water presets.",
+      "default": "78.3",
+      "units": "dimensionless",
+      "allowed_range": "Finite and at least 1; 1 switches the electrostatics off exactly.",
+      "effect": "Sets the strength of the reaction field; the electrostatic solvation energy of a neutral solute scales roughly as (1 - 1/eps_0).",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation.rs",
+        "literal": "permittivity: 78.3,"
+      }
+    },
+    {
+      "name": "rho_min",
+      "summary": "Valence density at and below which the medium is bulk solvent (fitg03+beta).",
+      "default": "1e-4",
+      "units": "electrons per cubic Bohr",
+      "allowed_range": "Positive and below rho_max.",
+      "effect": "Moves the outer edge of the dielectric transition; with rho_max it sets the cavity size, which dominates the electrostatic energy.",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation.rs",
+        "literal": "rho_min: 1e-4,"
+      }
+    },
+    {
+      "name": "rho_max",
+      "summary": "Valence density at and above which the medium is vacuum (fitg03+beta).",
+      "default": "5e-3",
+      "units": "electrons per cubic Bohr",
+      "allowed_range": "Finite and above rho_min.",
+      "effect": "Moves the inner edge of the transition; a larger value pulls the dielectric closer to the nuclei and deepens the electrostatic stabilisation.",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation.rs",
+        "literal": "rho_max: 5e-3,"
+      }
+    },
+    {
+      "name": "surface_tension",
+      "summary": "alpha + gamma of fitg03+beta, multiplying the quantum surface, given in dyn/cm and converted to Hartree per square Bohr.",
+      "default": "50.0",
+      "units": "dyn/cm (stored as Hartree per square Bohr)",
+      "allowed_range": "Finite; zero switches the surface term off.",
+      "effect": "Adds (alpha + gamma) S, positive; with the volume term it is the non-electrostatic part of the fit and is strongly coupled to the cavity thresholds.",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation.rs",
+        "literal": "surface_tension: 50.0 * HARTREE_PER_BOHR2_PER_DYN_CM,"
+      }
+    },
+    {
+      "name": "pressure",
+      "summary": "beta of fitg03+beta, multiplying the quantum volume, given in GPa and converted to Hartree per cubic Bohr.",
+      "default": "-0.35",
+      "units": "GPa (stored as Hartree per cubic Bohr)",
+      "allowed_range": "Finite; zero switches the volume term off.",
+      "effect": "Adds beta V, negative for water: a fitted dispersion-like attraction proportional to the solute volume.",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation.rs",
+        "literal": "pressure: -0.35 * HARTREE_PER_BOHR3_PER_GPA,"
+      }
+    },
+    {
+      "name": "surface_delta",
+      "summary": "Finite-difference width of the quantum surface.",
+      "default": "1e-4",
+      "units": "electrons per cubic Bohr",
+      "allowed_range": "Positive and of the order of rho_min or smaller.",
+      "effect": "Smooths the surface integrand over a density shell of this width; the paper uses 1e-4 throughout.",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation.rs",
+        "literal": "pub const DEFAULT_SURFACE_DELTA: f64 = 1e-4;"
+      }
+    },
+    {
+      "name": "ion_spread",
+      "summary": "Width sigma of the Gaussian ionic charges of the solute.",
+      "default": "0.5",
+      "units": "Bohr",
+      "allowed_range": "Positive; the paper finds 0.3 to 1.0 Bohr adequate as long as the Gaussians stay inside the cavity.",
+      "effect": "Inside the cavity the field outside a Gaussian is that of the point charge, so results do not depend on it while the Gaussians stay in the vacuum region; a wider Gaussian that reaches the dielectric changes the reaction field.",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation.rs",
+        "literal": "pub const DEFAULT_ION_SPREAD: f64 = 0.5;"
+      }
+    },
+    {
+      "name": "tolerance",
+      "summary": "Bound on the electrostatic energy the conjugate-gradient iterate may miss; inside the cycle the smaller of this and a hundredth of the cycle's energy tolerance.",
+      "default": "1e-10",
+      "units": "Hartree",
+      "allowed_range": "Positive.",
+      "effect": "Tighter costs a few iterations more per decade; forces and stress are first order in the reaction potential's error.",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation.rs",
+        "literal": "pub const DEFAULT_TOLERANCE: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Largest number of conjugate-gradient iterations of one solve.",
+      "default": "400",
+      "units": "iterations",
+      "allowed_range": "At least 1.",
+      "effect": "A solve that does not reach its target stops the run with NUMERIC rather than returning an unconverged energy.",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation.rs",
+        "literal": "pub const DEFAULT_MAX_ITERATIONS: u32 = 400;"
+      }
+    },
+    {
+      "name": "cycle_reduction",
+      "summary": "Inside the cycle a solve also stops once its bound has fallen by this factor from the warm start.",
+      "default": "1e-5",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "Early cycles, whose density still moves, solve loosely; the last ones, whose warm start is already close, solve to the tolerance. Water at 9 Bohr and 4 Ha in an optimised build: 28 cycles and 6.5 s at 1e-3, 26 cycles and 8.9 s at 1e-5, 26 cycles and 16.5 s with the absolute tolerance alone (vacuum: 20 cycles, 1.5 s). A looser factor slows charged solutes: hydronium at 4 Ha did not reach a density residual of 1e-8 in 80 cycles at 1e-3, took 77 at 1e-6 and 28 with a fully converged solve.",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation.rs",
+        "literal": "pub const CYCLE_REDUCTION: f64 = 1e-5;"
+      }
+    },
+    {
+      "name": "preconditioner",
+      "summary": "Preconditioner of the conjugate-gradient solve.",
+      "default": "Poisson",
+      "units": "enumeration",
+      "allowed_range": "Poisson (the vacuum Poisson inverse) or Scaled (its symmetric rescaling by eps^-1/2).",
+      "effect": "Scaled is exact for a uniform medium but slower on a cavity resolved by only a few grid points (212 against 73 iterations for a smooth sphere, and no convergence in 400 for water at 5 Ha), so Poisson is the default.",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation.rs",
+        "literal": "preconditioner: Preconditioner::Poisson,"
+      }
+    },
+    {
+      "name": "gaussian_tail_limit",
+      "summary": "Largest Fourier tail exp(-G_max^2 sigma^2 / 4) of the Gaussian ionic charges at the edge of the density sphere accepted without a warning.",
+      "default": "1e-3",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "Flags a cutoff too low for the Gaussian width: at 4 Ha and 0.5 Bohr the tail is 0.14 and a charged density's energy moved by 0.036 Hartree between widths of 0.45 and 0.55 Bohr; at 20 Ha it is 4.5e-5 and the energy moved by 3e-6 between 0.4 and 0.5 Bohr.",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation.rs",
+        "literal": "pub const GAUSSIAN_TAIL_LIMIT: f64 = 1e-3;"
+      }
+    },
+    {
+      "name": "smoothing",
+      "summary": "Width of the Gaussian the cavity density is convolved with before the switches read it.",
+      "default": "0.0",
+      "units": "Bohr",
+      "allowed_range": "Finite and nonnegative; zero is the local cavity of the paper.",
+      "effect": "Averages short-wavelength density structure out of the cavity (hydronium in 1 M electrolyte at 12 Ha: converged in 31 cycles at 0.3 Bohr, 20 at 0.6, against a residual stuck at 4e-3 locally), but raises density tails and so enlarges the cavity: the solvation free energy of water at 9 Bohr and 12 Ha went from -3.67 to -3.14 kcal/mol at 0.3 Bohr. The presets were fitted to the local density.",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation.rs",
+        "literal": "smoothing: 0.0,"
+      }
+    },
+    {
+      "name": "surface_floor",
+      "summary": "eta of the regularised quantum-surface norm sqrt(|grad n|^2 + eta^2) - eta.",
+      "default": "0.0",
+      "units": "electrons per Bohr^4",
+      "allowed_range": "Finite and nonnegative; zero is the exact |grad n|.",
+      "effect": "1e-6 removes the stall of a small cell (hydrogen in a 9 Bohr box at 4 Ha: 14 cycles instead of a residual stuck at 4e-5) and moves the solvation energy by 3e-5 Hartree; 1e-5 moves it by 3e-4.",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation.rs",
+        "literal": "surface_floor: 0.0,"
+      }
+    },
+    {
+      "name": "candle_sensitivity",
+      "summary": "p of the charge-asymmetric threshold shift (Asymmetry::candle_water).",
+      "default": "36.5",
+      "units": "elementary charge times Bohr per Hartree",
+      "allowed_range": "Finite; positive shrinks anion-like regions (water).",
+      "effect": "CANDLE's water fit with its own cavity, a starting point here: on Cl- it shifts the log-thresholds by 1.1-1.3 on average over the window (factor about 3.3).",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation.rs",
+        "literal": "sensitivity: 36.5,"
+      }
+    },
+    {
+      "name": "candle_limit",
+      "summary": "D_max, the largest shift of the log-thresholds.",
+      "default": "3.0",
+      "units": "dimensionless",
+      "allowed_range": "Finite and nonnegative.",
+      "effect": "Bounds the threshold factor to e^3, about 20; reached on Cl- only at p = 150.",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation.rs",
+        "literal": "limit: 3.0,"
+      }
+    },
+    {
+      "name": "candle_width",
+      "summary": "Width of the Gaussian smoothing of the density and charge the asymmetric shift reads: CANDLE's water density width from its eq. 4.",
+      "default": "0.994",
+      "units": "Bohr",
+      "allowed_range": "Positive.",
+      "effect": "Sets how nonlocal the field and normal are; CANDLE stresses that a local field-dependence would be unstable.",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation.rs",
+        "literal": "pub const CANDLE_WATER_WIDTH: f64 = 0.994;"
+      }
+    },
+    {
+      "name": "normal_floor",
+      "summary": "Regularisation of the cavity normal of the asymmetric shift where the smoothed density is flat.",
+      "default": "1e-10",
+      "units": "electrons per Bohr^4",
+      "allowed_range": "Fixed.",
+      "effect": "Far below any gradient in the switching window; keeps the unit normal finite at saddle points.",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation/asymmetry.rs",
+        "literal": "pub const NORMAL_FLOOR: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "newton_armijo",
+      "summary": "Armijo constant of the line search of the nonlinear electrolyte.",
+      "default": "1e-4",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "A step is accepted once the free energy rises by this fraction of its first-order prediction.",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation/nonlinear.rs",
+        "literal": "const ARMIJO: f64 = 1e-4;"
+      }
+    },
+    {
+      "name": "newton_inner_reduction",
+      "summary": "Each Newton step's CG solve stops when its preconditioned residual norm is this fraction of the outer one.",
+      "default": "0.1",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "The nested tolerance of VASPsol++.",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation/nonlinear.rs",
+        "literal": "const INNER_REDUCTION: f64 = 0.1;"
+      }
+    },
+    {
+      "name": "cubic_madelung",
+      "summary": "Madelung constant of the point-countercharge correction.",
+      "default": "2.837_297_479",
+      "units": "dimensionless",
+      "allowed_range": "Fixed (simple cubic).",
+      "effect": "The leading correction is (alpha_0 q^2/2L)(1/eps_0 - 1): -97.65 kcal/mol for a monovalent ion in a 9 Bohr cube.",
+      "code": {
+        "file": "crates/qemicore-pw/src/solvation/boundary.rs",
+        "literal": "pub const CUBIC_MADELUNG: f64 = 2.837_297_479;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units throughout: energies in Hartree, densities in electrons per cubic Bohr, surface in square Bohr, volume in cubic Bohr, surface tension in Hartree per square Bohr and pressure in Hartree per cubic Bohr (constructors convert from dyn/cm and GPa), electrolyte concentration in mol/L and temperature in Kelvin.",
+    "signs": "The solute charge is positive for ions and negative for electrons; phi is the electrostatic potential and the electron's potential energy is -phi. A negative electrostatic term stabilises the solute. The reported solvent potential is a mean electron potential energy (-phi) over bulk-solvent grid points.",
+    "orbital_phase_and_ordering": "Grid fields follow the crate's dense grid order (third axis contiguous); forces are in site order.",
+    "normalization": "Without an electrolyte the reaction potential is fixed at zero cell mean (no energy or force depends on the constant). With one the potential is fully determined and the electrolyte charge equals minus the solute charge.",
+    "frozen_core": "Not applicable in the molecular sense: core electrons are not frozen orbitals but are replaced by the norm-conserving pseudopotential, and only the valence electrons its header declares are treated. The cavity is built from the valence pseudo-density alone; the model core density of a nonlinear core correction does not enter it."
+  },
+  "error_term": {
+    "budget_terms": [
+      "continuum_poisson_truncation",
+      "continuum_model_form"
+    ],
+    "estimation": "continuum_poisson_truncation is bounded: every report carries poisson_error, (1/8 pi)<r, (-Laplacian)^-1 r> of the final residual, an upper bound (in exact arithmetic, on the recursively updated residual) on what the electrostatic energy misses of the converged solve without an electrolyte, and an estimate with one (flagged by rigorous = false). continuum_model_form is not estimated here: the SCCS parameters were fitted to neutral molecules with another pseudopotential family, ions need their charge-specific sets, and implicit-only interfacial energies are uncalibrated; it is an omitted term a budget built on this result must list."
+  },
+  "validity": {
+    "domain": [
+      "Molecules in a box and crystals periodic in all three directions, and slabs with the dipole correction off; collinear or unpolarised spin; any semilocal functional the cycle admits (hybrids run, since exact exchange does not see the continuum, but are not tested); fixed occupations or smearing; neutral cells, and charged cells with an electrolyte (or, with a warning, without one). The isolated-boundary correction needs a cubic box and no electrolyte; the charge-asymmetric cavity has no stress."
+    ],
+    "limitations": [
+      "Local, linear, isotropic dielectric of the valence pseudo-density by default; the smoothed cavity and the CANDLE-type asymmetric shift are opt-in adaptations whose parameters are not refitted (the presets were fitted to the local cavity, the CANDLE sensitivity to CANDLE's own cavity), and there is no dielectric saturation or solvent-aware interface. Anions still need the water-anion set: with p = 36.5 the asymmetric shift moves Cl- by -1.6 kcal/mol where the anion set moves it by -8.6.",
+      "The water parameters were fitted with ultrasoft pseudopotentials; the PseudoDojo norm-conserving valence density differs near the nuclei and somewhat in the tails, so the fit is borrowed, not refitted.",
+      "The periodic images of a molecule in a box interact through the screened field. Boundary::Isolated reports the point-countercharge correction of a charged solute in a cubic box (Li+ in water: dG -90.2, -105.6, -116.3, -125.1 kcal/mol periodic and -182.98, -182.94, -182.28, -182.70 corrected at L = 9, 11, 13, 15 Bohr); it is evaluated a posteriori, so the density, the cycle and the forces stay periodic, and non-cubic cells are refused.",
+      "Linearised, nonlinear and size-modified Poisson-Boltzmann electrolytes; no Stern layer beyond the density switch (optionally smoothed) of the ions, and no dielectric saturation. A size-modified electrolyte that cannot hold the solute's charge in the cell is refused. The nonlinear responses need resolved Gaussian ions: Li+ in 1 M electrolyte (cation set, 9 Bohr, 12 Ha) converges in 30 cycles with size-modified ions of radius 2 Bohr and 0.5 Bohr Gaussians (energy 3.0e-3 Hartree below the linearised one), while 0.3 Bohr Gaussians (Fourier tail 0.12 at this cutoff) make the Newton solve fail; point ions overflow on the first cycle (phi near 0.6 Hartree where the cation set's ion switch admits ions, a Boltzmann factor of e^600), so the point-ion model needs ions excluded further out.",
+      "No density-functional perturbation theory in solvent, no non-collinear spin, and no dipole correction with a continuum.",
+      "Forces and stress are re-solved from zero; they are exact derivatives of the energy at the converged density to the solve's tolerance.",
+      "Self-consistency is slower and can stall for charged solutes at low cutoff: hydronium (cation set, 0.3 Bohr Gaussians, 9 Bohr, 12 Ha) stalls near a residual of 4e-3 in a 1 M electrolyte with the local cavity, with any ion exclusion, with a smoothed ion cavity, with the delayed start and with exact Poisson solves (so it is not solve noise); it converges slowly at 20 Ha, and in 31 cycles with a 0.3 Bohr smoothed cavity (with the cavity change that implies). A neutral aluminium atom (8 Ha) diverges with the local cavity, with the surface floor and with the delayed start, and reaches a residual of 7e-5 in 40 cycles with a 0.3 Bohr smoothed cavity. Geometric-mean smoothing exp(w * ln n), which would keep the iso-density surfaces, was tried and diverges (its potential divides by the local density).",
+      "In a cell so small that the density on its faces falls inside the switching window, the exact quantum surface's curvature term is singular where the density gradient vanishes and the cycle stalls (a hydrogen atom in a 9 Bohr box at 4 Ha: residual 4e-5); surface_floor = 1e-6 converges it in 14 cycles.",
+      "The Gaussian ionic charges must be resolved by the cutoff and stay inside the cavity: a warning is issued when their Fourier tail at the edge of the density sphere exceeds 1e-3, and every report carries ion_overlap, the fraction of the ionic charge where the medium is solvent. With the cation set, 0.5 Bohr Gaussians on hydronium's hydrogens moved its energy by 0.015 Hartree against 0.3 Bohr and stalled the cycle."
+    ],
+    "failure_modes": [
+      "A conjugate-gradient solve that does not reach its target in max_iterations returns NUMERIC naming the bound and the tolerance.",
+      "A slab with the dipole correction, non-collinear spin and DFPT return UNSUPPORTED; parameters outside their domain return INVALID_INPUT naming the parameter.",
+      "`run` on an unconverged state or on a state computed without a continuum returns INVALID_INPUT.",
+      "The isolated boundary with an electrolyte or outside a cubic cell, and the stress of a charge-asymmetric cavity, return UNSUPPORTED; a size-modified electrolyte whose saturated ions cannot neutralise the solute returns INVALID_INPUT; the nonlinear solve with point ions returns NUMERIC where cosh overflows."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per density evaluation O(N_iter N_grid log N_grid): about ten FFTs per conjugate-gradient iteration and about twenty for the setup and the surface term, where N_iter is a few in late cycles (warm start) and 40 to 70 from zero at 1e-13 Hartree.",
+    "formal_memory": "About twenty real grid arrays for the medium, the iterates and the gradients.",
+    "measured": [
+      "Debug build, 2026-11-09, water in a 10 Bohr box at 5 Ha (24^3 grid): a cold solve to 1e-13 Hartree takes 60-67 iterations and 10 s (the workspace's own crates are unoptimised in debug); with the warm start and a 1e-3 relative stop the solvated cycle converged in 36 cycles and 100 s against 20 cycles and 10 s in vacuum.",
+      "Optimised build, 2026-11-09: water in an 18 Bohr box at 30 Ha (96^3 grid) took 30 cycles and 48 s in vacuum and 34 cycles and 208 s solvated (relative stop 1e-3); with the default 1e-5, 47 cycles and 427 s at 40 Ha (108^3, vacuum 29 cycles and 69 s) and 53 cycles and 622 s at 30 Ha in a 22 Bohr box (120^3, vacuum 34 cycles and 88 s); at 9 Bohr and 4 Ha, 20 cycles and 1.5 s in vacuum against 26 cycles and 8.9 s solvated with the default 1e-5.",
+      "Optimised build, 2026-11-10, 9 Bohr box at 12 Ha: Li+ in 1 M electrolyte converged in 28 cycles (15 s); the nonlinear electrolyte adds Newton steps of a few CG iterations each to every solve. The isolated-boundary correction costs one to three extra solves at the end (92-108 CG iterations on a 27^3-36^3 grid).",
+      "Debug build, 2026-11-10, water at 9 Bohr and 4 Ha: the delayed start (threshold 1e-2) reached the same energy to 1e-12 Hartree in 41 cycles against 26 with the continuum from the start; it did not cure any of the stalls measured (hydronium in electrolyte, aluminium) and is offered for runs whose early densities are far from the solution, not as a speed-up."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-pw/src/solvation/tests.rs: a uniform dielectric scales the vacuum energy by 1/eps_0 - 1 to 1e-12 Hartree with the iterate below the exact energy and within the bound (the scaled preconditioner exact in one iteration); unit permittivity gives zero iterations and an energy of exactly zero; a uniform linearised Poisson-Boltzmann medium matches the closed form 4 pi rho(G)/(eps G^2 + k^2) for a neutral and a charged cell to 1e-9 Hartree; for a smooth spherical cavity a loose solve misses between zero and its bound at tolerances of 1e-4, 1e-6 and 1e-8.",
+      "crates/qemicore-solv/src/sccs/dielectric.rs (shared with the molecular continuum, re-exported as solvation::dielectric): the switch runs from 1 to eps_0 monotonically, every slope is the derivative of its value, the slope vanishes at both thresholds, and unit permittivity is exactly vacuum with a finite cavity.",
+      "crates/qemicore-pw/src/solvation/tests.rs (derivatives): at a fixed density (the superposed atomic density of water in a 9 Bohr box, 4 Ha), the forces equal a fourth-order finite difference of E_solv in the positions to about 1e-9 Hartree per Bohr (relative 1e-6) and the stress contracted with a generic strain equals the finite difference at fixed coefficients to 2e-8 relative, both for the full water model and for a density of charge +0.24 in a 1 M electrolyte, which brings in the screening and the uniform-background terms; free of the noise of converged total energies, this is the exact check of the derived stress.",
+      "crates/qemicore-pw/src/solvation/tests.rs (background): for that charged density in a 1 M electrolyte at 20 Ha, Gaussian widths of 0.4 and 0.5 Bohr give energies 2.6e-6 Hartree apart, while the uniform-background term alone changes by 7.4e-4; the electrolyte carries minus the solute charge to 1e-5.",
+      "crates/qemicore-pw/tests/solvation.rs: a unit permittivity with the surface and volume terms off reproduces the vacuum run of water bit for bit (total and Harris-Foulkes energies, density, cycle count and forces).",
+      "crates/qemicore-pw/tests/solvation.rs: the force on a hydrogen of water in the full water model equals a fourth-order finite difference of the solvated total energy over self-consistent runs, 0.082853090 against 0.082853088 Hartree per Bohr, the solvation part being 0.00605.",
+      "crates/qemicore-pw/tests/solvation.rs: the solvation energy of water with the electrostatic model at a bulk permittivity of 2, 10 and 78.3 is -5.19, -11.25 and -14.36 kcal/mol at the 9 Bohr, 4 Ha debug basis, monotone, with the electrostatic term negative.",
+      "crates/qemicore-pw/tests/solvation.rs: refusals of a slab with the dipole correction, of out-of-domain parameters, of a report on a vacuum state, and (in the fixed-potential test) of DFPT on a solvated state.",
+      "crates/qemicore-pw/src/solvation/tests2.rs: a unit Gaussian charge in a smooth spherical SCCS cavity: the periodic electrostatic solvation energy is -0.05258 and -0.07021 Hartree in 12 and 15 Bohr cubes, the corrected -0.15767 and -0.15757, against -0.15736 from the radial (Born) quadrature of the same eps(r); the polarisation charge outside the box is below 1e-3.",
+      "crates/qemicore-pw/src/solvation/tests2.rs: the nonlinear and size-modified electrolytes match the linearised one to 9e-7 relative for a 1e-3 charge (weak-potential limit), hold minus the solute charge, and depart from it for a unit charge (-0.0253 point ions, -0.0175 size-modified, against -0.0160 Hartree).",
+      "crates/qemicore-pw/src/solvation/tests2.rs: a planar Gaussian sheet (0.01 e/Bohr^2, beta z phi about 3 at the sheet) in a uniform 1 M electrolyte satisfies the Gouy-Chapman first integral (eps/8pi)(dphi/dz)^2 = U(phi) - U(phi_mid) to 3.4e-6 (point ions) and 1.1e-5 (size-modified) relative between 6 and 26 Bohr from it.",
+      "crates/qemicore-pw/src/solvation/tests.rs (derivatives): the Kohn-Sham potential of every model (plain, electrolyte, smoothed cavity, regularised surface, size-modified electrolyte with a smoothed cavity, asymmetric shift) is the density derivative of the grid energy against a fourth-order difference, to 2e-10 Hartree (3e-7 relative for the asymmetric shift, whose tanh(x^2) has a second-derivative jump); forces and stress hold for the smoothed and regularised models and the size-modified electrolyte, forces for the asymmetric shift to 3e-6 relative, and its stress is refused.",
+      "crates/qemicore-pw/tests/solvation.rs: a delayed continuum reaches the immediate one's ground state to 1e-8 Hartree, its first cycle bit for bit the vacuum one; the regularised surface converges the hydrogen atom in a 9 Bohr box that the exact surface does not; the isolated boundary with an electrolyte or in a non-cubic cell is refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set is run; FreeSolv, MNSol and the SCCS training set are not in the repository. One literature value is compared (see deviations)."
+    },
+    "deviations": [
+      "Measured in an optimised build, 2026-11-09/10, ignored test water_in_water_against_the_published_sccs_value: water in water with fitg03+beta, PBE, PseudoDojo norm-conserving, gas-phase geometry, solvation free energy E(solvated) - E(vacuum) = -6.059 kcal/mol at 30 Ha in an 18 Bohr box and -6.058 at 40 Ha in the same box, and -6.098 at 30 Ha in a 22 Bohr box (the remaining box dependence, through the screened interaction of the periodic images, is 0.04 kcal/mol), against -6.29 computed by Andreussi, Dabo and Marzari with the same parameters and ultrasoft pseudopotentials (experiment -6.30; the Environ water tutorial reports -6.37). The decomposition at the solvated density is electrostatic -10.43, cavitation +4.26 and pressure-volume -2.16 kcal/mol, quantum surface 211.6 Bohr^2 and volume 289.4 Bohr^3; the ionic charge in the solvent is 5e-8. The 0.23 kcal/mol gap is within the expected effect of the different valence density the cavity is built from, and no refit was made; the test asserts agreement to 1.5 kcal/mol.",
+      "Optimised build, 2026-11-10, ignored test robustness_cases (12 Bohr cube, 15 Ha, PBE, isolated boundary, 0.5 Bohr Gaussians): dG of Li+ with the water set -171.10 kcal/mol, unchanged by the asymmetric shift (-171.10), -170.69 with the cation set; Cl- -69.24 with the water set, -70.80 with the shift at p = 36.5, -72.08 at p = 150, -77.82 with the anion set; water -5.68 (-5.69 with the shift). The shift acts on the anion only, as CANDLE intends, but at CANDLE's sensitivity it recovers a fifth of the anion set's correction: the trend of the paper, not its accuracy, which belongs to its full model (experiment, for orientation only: Li+ about -113 to -129, Cl- about -72 to -75 kcal/mol depending on the proton reference)."
+    ]
+  },
+  "reference_deviations": [
+    "The SCCS paper and Environ solve the generalised Poisson equation by an iterative polarisation-charge scheme with linear mixing or by conjugate gradients on the full potential; here conjugate gradients act on the reaction potential alone, with the vacuum potential split off, which makes a vacuum medium exactly zero and gives the energy a computable error bound.",
+    "Environ builds the cavity from the electronic density of the code it is coupled to (ultrasoft or PAW in its fits); here it is the norm-conserving valence pseudo-density, with the same parameters.",
+    "The charged-cell background term pi Q Z sigma^2 / Omega with an electrolyte is this module's; codes that use point-like or atom-type-dependent ionic charges handle the background differently.",
+    "The isolated-boundary correction follows the point-countercharge scheme of Andreussi and Marzari but removes the spurious background and image polarisations by re-solving with an eps-proportional background and the interface source of the countercharge field, rather than by their Makov-Payne-type multipole expressions, and is applied a posteriori; Environ's Martyna-Tuckerman and parabolic options act inside the cycle.",
+    "The CANDLE threshold shift is applied to the SCCS permittivity switch of the valence pseudo-density with the SCCS parameters, not to CANDLE's erfc cavity of the all-electron density with its cavitation and dispersion functionals; the CANDLE sensitivity is therefore not a fit for this model.",
+    "The nonlinear electrolyte starts each Newton iteration from the linearised solution (or the previous cycle's) rather than from zero, and its error is estimated against the vacuum Laplacian as in the linear case."
+  ],
+  "claims": [
+    {
+      "field": "theory.equations",
+      "statement": "The dielectric is exp(h ln eps_0) with h = (theta - sin theta)/2 pi.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/sccs/dielectric.rs",
+          "function": "switch",
+          "literal": "value: (theta - theta.sin()) / std::f64::consts::TAU,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/sccs/dielectric.rs",
+          "function": "permittivity",
+          "literal": "(h.value * log).exp()"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The electron potential gains minus the reaction potential and the dielectric term.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/solvation.rs",
+          "function": "evaluate",
+          "literal": "let mut v = -s.reaction[j] - eighth * state.permittivity_slope[j] * field2;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The cycle adds the solvation term to the direct and Harris-Foulkes energies and its potential to the Hamiltonian.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "literal": "Some(report) => total + report.total,"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "literal": "Some(report) => harris_foulkes + report.total,"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "literal": "for (h, v) in hxc.iter_mut().zip(&solvent.potential) {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "DFPT in a continuum is refused.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-pw/src/dfpt.rs",
+          "literal": "\"density-functional perturbation theory in a continuum solvent\","
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The size-modified ionic free energy is ln(1 + theta(cosh x - 1))/theta, evaluated with ln_1p.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/solvation/nonlinear.rs",
+          "function": "shape",
+          "literal": "(t * excess).ln_1p() / t,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The asymmetric shift is D_max tanh(x^2) for positive x.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/solvation/asymmetry.rs",
+          "function": "saturation",
+          "literal": "let t = (x * x).tanh();"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The isolated-boundary source carries the eps-proportional background with q_t = q/eps_0.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/solvation/boundary.rs",
+          "function": "correction",
+          "literal": "*f += four_pi * (q - qt * e) / volume;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A cycle that ran without a delayed continuum is never the last.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "literal": "let settled = crate::solvation::settled(&system, density_residual);"
+        }
+      ]
+    }
+  ]
+}

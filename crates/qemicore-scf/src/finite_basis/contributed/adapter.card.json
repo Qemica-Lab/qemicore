@@ -1,0 +1,129 @@
+{
+  "schema": "qemicore.method-card/1",
+  "citations": [
+    {
+      "key": "qemicore_contribution_contract",
+      "reference": "Qemicore contributors, native supplied finite-basis contribution contract and pre-implementation decisions (2026-10-06).",
+      "covers": "Original in-tree interface composition, spin and energy conventions, callback checks and resource admission; not a new density functional or an external implementation."
+    }
+  ],
+  "conventions": {
+    "units": "Covariant common-basis matrices in atomic units; energy in Hartree.",
+    "signs": "The callback energy is added once, independently of the Hartree/exchange trace. Its potential is added to the Fock matrix.",
+    "orbital_phase_and_ordering": "Use the supplied ordered basis; native deterministic phases and occupied-first converged orbital blocks are retained.",
+    "normalization": "Restricted density is spin-summed; unrestricted densities are per spin. A restricted returned potential applies to both spin channels.",
+    "frozen_core": "No implicit frozen-core approximation or molecular reference conversion is made."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric",
+      "method"
+    ],
+    "estimation": "The enclosing SCF reports heuristic stationarity only. Callback approximation/integration error, energy/potential consistency, internal-variable convergence and contribution response are explicitly omitted, not certified."
+  },
+  "reference_deviations": {
+    "not_yet": "No external-engine comparison is claimed. Tests use independent finite-dimensional identities and unchanged native molecular XC consumers."
+  },
+  "identity": {
+    "name": "Checked supplied Fock contribution",
+    "aliases": [
+      "internal contributed-SCF callback guard"
+    ],
+    "module_path": "qemicore_scf::finite_basis::contributed::adapter",
+    "entry_points": [
+      "Checked"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Internal FockContribution adapter used by the public contributed SCF entry points. Capture the nonempty label and finite [0,1] exchange fraction before iteration. Evaluate on the dedicated funded context, propagate callback errors and cancellation, then reject nonfinite energy, wrong-shaped/nonfinite/asymmetric potentials and unequal spin potentials in a restricted solve before returning them to the native driver.",
+    "equations": [
+      {
+        "latex": "\\max_{i,j}|V_{ij}-V_{ji}|\\le 10^{-12}\\max(1,\\max_{i,j}|V_{ij}|)",
+        "cites": "qemicore_contribution_contract"
+      }
+    ],
+    "equation_source": "Original finite-basis boundary validation, not a scientific approximation or external algorithm. The tolerance checks supplied finite symmetric matrices and does not certify functional differentiation, basis identity or physical accuracy."
+  },
+  "parameters": [
+    {
+      "name": "relative symmetry tolerance",
+      "summary": "Scale-aware absolute bound on paired off-diagonal potential entries.",
+      "default": "1e-12",
+      "units": "relative to max(1, max absolute matrix entry)",
+      "allowed_range": "fixed internal positive tolerance",
+      "effect": "Rejects asymmetric potentials; accepted matrices are passed through unchanged, never silently symmetrized.",
+      "code": {
+        "file": "crates/qemicore-scf/src/finite_basis/contributed/adapter.rs",
+        "literal": "let tolerance = 1e-12 * m.max_abs().max(1.);"
+      }
+    }
+  ],
+  "validity": {
+    "domain": [
+      "Finite energy with optional square real common-basis potential matrices.",
+      "Restricted or unrestricted callback outputs; restricted SCF requires identical alpha and beta values when both are returned."
+    ],
+    "limitations": [
+      "Private validation adapter, not an independently exposed functional or quadrature method.",
+      "Finite/symmetry checks cannot prove energy/potential consistency, correctness of internal variables, identity of the ordered basis or physical accuracy.",
+      "The adapter does not invoke the mutable update hook and supplies no response kernel."
+    ],
+    "failure_modes": [
+      "Invalid label or exchange fraction yields INVALID_INPUT before evaluate; malformed evaluated outputs yield NUMERIC.",
+      "Checks cancellation before and after evaluation and during symmetry scans. Callback errors propagate unchanged; retained funded contexts retain parent ownership."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n^2) validation plus the caller's contribution evaluation.",
+    "formal_memory": "Constant auxiliary validation storage; output and callback scratch belong to the separately funded contribution quota.",
+    "measured": {
+      "not_yet": "No standalone timing benchmark for this internal validation adapter is claimed."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-scf/tests/finite_basis_contributed.rs: malformed energy/shape/finiteness/symmetry/spin outputs, metadata capture, callback admission/cancellation and retained contexts.",
+      "tests/tests/finite_basis_scf.rs: validated native XC callbacks preserve existing consumer bits."
+    ],
+    "benchmark_sets": {
+      "not_yet": "This internal guard has algebraic and failure-path tests, not a physical benchmark set."
+    },
+    "deviations": {
+      "not_yet": "No external adapter reference exists."
+    }
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Evaluation uses the funded callback context and rejects nonfinite energy before driver consumption.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/finite_basis/contributed/adapter.rs",
+          "function": "evaluate",
+          "literal": "self.inner.evaluate(&self.ctx, density)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/finite_basis/contributed/adapter.rs",
+          "function": "evaluate",
+          "literal": "!result.energy.is_finite()"
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "Restricted solves reject unequal returned alpha and beta potentials.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/finite_basis/contributed/adapter.rs",
+          "function": "evaluate",
+          "literal": "self.restricted && alpha.as_slice() != beta.as_slice()"
+        }
+      ]
+    }
+  ]
+}

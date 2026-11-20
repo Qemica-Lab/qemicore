@@ -1,0 +1,187 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "MP2 focal-point composite",
+    "aliases": [
+      "focal-point analysis",
+      "FPA",
+      "MP2-based composite",
+      "CCSD(T)/small + MP2/large"
+    ],
+    "module_path": "qemicore_workflow::focal_point",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A composite energy assembled from two ordinary jobs of this engine. The job itself is canonical CCSD or CCSD(T) in method.basis (the small basis) and runs as it would without the member. run() then executes a second job - MP2 in method.focal_point.basis, a single basis set or a correlation-consistent ladder, with the request's molecule, frozen core and engine block - and forms E = E_HF(large) + E_MP2corr(large) + [E_CCcorr(small) - E_MP2corr(small)]. E_MP2corr(small) is the MP2 energy the coupled-cluster calculation reports from its own first-order amplitudes, so the increment is taken in one basis from one reference. With a ladder, E_MP2corr(large) is the X^-3 two-point extrapolation over the two largest rungs and E_HF(large) the largest rung's Hartree-Fock energy, exactly as an MP2 ladder job reports them, because that job is what runs. attach() replaces the result's total, reference and correlation energies by the composite's, attaches the itemised block, adds the MP2 job's budget terms except its method term, and names the increment's basis-set incompleteness as an omission of the budget. Nothing is fitted, scaled or interpolated.",
+    "equations": [
+      {
+        "latex": "E \\approx E_{\\mathrm{HF}}^{\\mathrm{large}} + E_{\\mathrm{MP2}}^{\\mathrm{corr,\\,large}} + \\left[E_{\\mathrm{CC}}^{\\mathrm{corr,\\,small}} - E_{\\mathrm{MP2}}^{\\mathrm{corr,\\,small}}\\right]",
+        "cites": "east1993"
+      },
+      {
+        "latex": "E_{\\mathrm{MP2}}^{\\mathrm{corr},\\infty} = \\frac{Y^3 E_Y - X^3 E_X}{Y^3 - X^3}",
+        "cites": "helgaker1997"
+      }
+    ],
+    "equation_source": "The additivity of a higher-order correlation increment taken in a smaller basis onto a lower-order energy converged in a larger one is the focal-point scheme of Allen and co-workers (East and Allen 1993; Csaszar, Allen and Schaefer 1998) and the working assumption of the composite thermochemistry methods built on it. Neither paper was opened in this work (both are behind a paywall): the form implemented - one increment, CCSD or CCSD(T) minus MP2, with the Hartree-Fock energy taken from the larger basis rather than extrapolated - is an unverified convention as far as those sources go, and is simply the formula stated above. The two-point extrapolation is Helgaker, Klopper, Koch and Noga (1997) as implemented in qemicore_basis::auto::ladder, which this module does not repeat: it runs the MP2 ladder job."
+  },
+  "citations": [
+    {
+      "key": "east1993",
+      "reference": "A. L. L. East and W. D. Allen, \"The heat of formation of NCO\", J. Chem. Phys. 99, 4638 (1993).",
+      "covers": "Focal-point analysis: converging the correlation treatment and the basis set separately and adding increments. Cited from memory of the literature; not opened in this work (paywalled), so the convention is unverified against it."
+    },
+    {
+      "key": "csaszar1998",
+      "reference": "A. G. Csaszar, W. D. Allen and H. F. Schaefer III, \"In pursuit of the ab initio limit for conformational energy prototypes\", J. Chem. Phys. 108, 9751 (1998).",
+      "covers": "The focal-point scheme in its usual layout of basis-set and correlation increments. Cited from memory of the literature; not opened in this work (paywalled)."
+    },
+    {
+      "key": "helgaker1997",
+      "reference": "T. Helgaker, W. Klopper, H. Koch and J. Noga, \"Basis-set convergence of correlated calculations on water\", J. Chem. Phys. 106, 9639 (1997).",
+      "covers": "The X^-3 two-point extrapolation of the correlation energy the MP2 ladder applies; the reference qemicore_basis::auto::ladder names for it."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "low-level method",
+      "summary": "The method of the larger-basis calculation whose correlation energy the increment is taken against.",
+      "default": "MP2",
+      "units": "a method name",
+      "allowed_range": "fixed: the composite is MP2-based and no other low level is offered",
+      "effect": "Not a setting. The basis of that calculation is method.focal_point.basis, the one control of the composite: a larger basis or a longer ladder moves the Hartree-Fock and MP2 parts toward their limits at MP2 cost and does nothing for the increment, whose basis-set error is that of method.basis and is not estimated.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/focal_point.rs",
+        "literal": "\"MP2\".clone_into(&mut low.method.method);"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Every energy in Hartree; geometries as the ordinary job schema.",
+    "signs": "Correlation energies and the increment are negative for an ordinary molecule and are added. reference_energy is a total Hartree-Fock energy, nuclear repulsion included; total is the composite and is also the result's energy.total.",
+    "orbital_phase_and_ordering": "None of its own: the two parts are independent calculations in two basis sets, each with its own orbitals.",
+    "normalization": "The two MP2 correlation energies are computed with the same frozen-core count and, on the fitted route, each over the RI set matched to its own orbital basis.",
+    "frozen_core": "The job's method.frozen_core is inherited by the MP2 job, so the increment and the MP2 part freeze the same orbitals."
+  },
+  "error_term": {
+    "budget_terms": [
+      "basis",
+      "numeric",
+      "factorization"
+    ],
+    "estimation": "The basis-set incompleteness of the coupled-cluster-minus-MP2 increment, which is the composite's own approximation, has no term: nothing in the job measures it. It is named in the budget's omitted list (NOT_ESTIMATED), and a budget with an omission has no total. The coupled-cluster job's own terms are kept (its SCF's numeric term, the heuristic method terms of CCSD and (T), a factorisation term on the fitted route). The MP2 job's terms are added with their source prefixed, except its method term: the composite's method is the coupled-cluster one. With a ladder that includes the extrapolation's Basis term, a heuristic, which describes the MP2 limit and the Hartree-Fock increment and says nothing about the increment taken from the small basis."
+  },
+  "validity": {
+    "domain": [
+      "Canonical CCSD and CCSD(T) single-point energies of an isolated molecule: closed shell (RHF) over the dense array or density fitting, open shell (UHF) over the dense array; the MP2 part in one basis set or a correlation-consistent ladder, restricted or unrestricted to match."
+    ],
+    "limitations": [
+      "A heuristic. How well the increment converges in the small basis depends on the molecule and is not measured by the job. On the molecules tried here the composite is nearer the coupled-cluster energy in the larger basis than the small-basis energy is, and that is an observation, not a guarantee.",
+      "Core correlation converges slowly in valence basis sets: for all-electron LiH the composite with MP2/cc-pVTZ is 2.4e-3 Eh above CCSD(T)/cc-pVTZ.",
+      "Energies only. No gradient, response or excited state of the composite.",
+      "One increment, CCSD or CCSD(T) minus MP2. No ladder of increments (CCSD minus MP2 in one basis, (T) in another), no core-valence, relativistic or diagonal Born-Oppenheimer terms.",
+      "No Cholesky route, no pair-natural-orbital method, no frozen natural orbitals, no effective core potential."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED before anything runs for a combination outside the list, by name. INVALID_INPUT naming method.focal_point.basis for a basis this build does not have, and naming method.focal_point on a job that is not coupled cluster. NUMERIC if the MP2 job ends as a failed result: no composite is formed from a failed part. INTERNAL if the coupled-cluster result lacks the pieces the door guarantees. Everything the MP2 job returns, unchanged. A failed coupled-cluster calculation is returned as it is, with no composite."
+    ]
+  },
+  "scaling": {
+    "formal_time": "The coupled-cluster job in the small basis (o^2 v^4 per iteration, o^3 v^4 for (T)) plus the MP2 job in the larger one (O(N^5) for the transformation on the dense route, less with fitting), once per rung of a ladder.",
+    "formal_memory": "The two jobs run one after the other; the plan is the larger of their two requirements.",
+    "measured": {
+      "not_yet": "No timing of the composite has been recorded; its parts are timed where they live."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/focal_point_jobs.rs: a_dense_composite_is_its_parts, a_fitted_composite_is_its_parts, an_open_shell_composite_is_its_parts - LiH (CCSD and CCSD(T) in cc-pVDZ, MP2 in cc-pVTZ and cc-pV[DT]Z, dense and fitted) and linear H3 (UCCSD(T)): every piece of the block equals, to the bit, the corresponding number of the coupled-cluster job and of the MP2 job run separately; the composite is their sum as the formula writes it; the block records the MP2 job's run id; the budget names its omission and has no total.",
+      "tests/tests/focal_point_jobs.rs: the_plan_the_report_and_the_store_carry_the_composite and every_other_combination_is_refused_by_name.",
+      "tests/tests/focal_point_jobs.rs: water_composite_against_the_direct_larger_basis_energy (ignored; run once optimised) - the composite against CCSD(T)/cc-pVTZ computed directly.",
+      "crates/qemicore-workflow/src/focal_point.rs (unit): the low-level job is the request as an MP2 job in the named basis; the door."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark of MP2-based focal-point composites against basis-set-limit coupled cluster has been run or retrieved."
+    },
+    "deviations": {
+      "not_yet": "See the manual's section on the composite for the measured differences against directly computed larger-basis coupled-cluster energies."
+    }
+  },
+  "reference_deviations": [
+    "The Hartree-Fock energy is the larger basis's (the largest rung's), not extrapolated, as everywhere in this engine's ladders.",
+    "The composite is labelled a heuristic on the result and its unestimated part is named in the budget; composite schemes in other programs report a single number.",
+    "A focal-point analysis in the literature usually tabulates several increments against several basis sets; this is the one-increment special case."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The composite is the larger basis's Hartree-Fock and MP2 energies plus the coupled-cluster-minus-MP2 increment of the job's own basis, formed from the two results.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/focal_point.rs",
+          "function": "run",
+          "literal": "let increment = high_level_correlation - high_level_mp2_correlation;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/focal_point.rs",
+          "function": "run",
+          "literal": "let correlation = mp2_correlation + increment;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/focal_point.rs",
+          "function": "run",
+          "literal": "let total = reference_energy + correlation;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The low level is an ordinary MP2 job of this engine, run through the executor.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/focal_point.rs",
+          "function": "low_level_spec",
+          "literal": "\"MP2\".clone_into(&mut low.method.method);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/focal_point.rs",
+          "function": "run",
+          "literal": "crate::execute::execute(stage.ctx(), &low_spec)?"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The composite is labelled a heuristic, the MP2 job's method term is not carried over, and the increment's basis-set error is named as an omission.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/focal_point.rs",
+          "function": "run",
+          "literal": "basis: ConfidenceBasis::Heuristic,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/focal_point.rs",
+          "function": "attach",
+          "literal": "if term.kind == TermKind::Method {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/focal_point.rs",
+          "function": "attach",
+          "literal": "result.unc.omitted.push(NOT_ESTIMATED.to_owned());"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,361 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Intrinsic reaction coordinate",
+    "aliases": [
+      "IRC",
+      "reaction path following",
+      "minimum energy path",
+      "Gonzalez-Schlegel",
+      "steepest descent path"
+    ],
+    "module_path": "qemicore_opt::irc",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The steepest-descent path in mass-weighted Cartesian coordinates, followed downhill from a saddle in both directions along its transition vector. The first step in each direction is a displacement along that vector, because the gradient at a saddle is zero and names no direction. Every step after it is a Gonzalez-Schlegel step: half an arclength downhill along the gradient to a pivot point, then the constrained minimum of the energy on the sphere of that same half-radius about the pivot. The Hessian is computed at the saddle and carried along the path by Bofill updates, with optional periodic native finite-difference replacement before continuing steps. A direction stops when the mass-weighted gradient norm falls below a threshold, or when it runs out of steps; both trajectories are retained. Separately opt-in Hessian retention saves the supplied starting matrix and actual rebuilds, with no extra evaluations or path changes. Optional complete coverage implies retention and fills all missing Hessians, including endpoints, after both paths finish without changing propagation; existing samples are reused. Optional endpoint_opt then calls the existing unconstrained qemicore_opt::rfo optimizer independently from each saved endpoint. Its model-Hessian/BFGS refinements are separate outputs, never replacements for paths, original endpoint barriers or connectivity. After both refinements, optional endpoint_verify builds fresh native Hessians at converged refined geometries and applies the existing rigid-mode-projected vibration analysis. Unconverged refinements are skipped; imaginary modes are reported separately, without altering paths or refinement results.",
+    "equations": [
+      {
+        "latex": "\\frac{d\\mathbf{q}}{ds} = -\\frac{\\tilde{\\mathbf{g}}}{|\\tilde{\\mathbf{g}}|}, \\quad \\mathbf{q} = \\sqrt{m}\\,\\mathbf{x}, \\quad \\tilde{g}_i = \\frac{g_i}{\\sqrt{m_i}}",
+        "cites": "fukui1970"
+      },
+      {
+        "latex": "\\mathbf{q}^{*} = \\mathbf{q} - \\frac{s}{2}\\hat{\\tilde{\\mathbf{g}}}, \\quad \\min_{\\Delta} E(\\mathbf{q}+\\Delta) \\;\\; \\text{subject to} \\;\\; |\\mathbf{q} + \\Delta - \\mathbf{q}^{*}| = \\frac{s}{2}",
+        "cites": "gonzalez1990"
+      },
+      {
+        "latex": "(H + \\lambda I)\\Delta = -(\\mathbf{g} + \\lambda \\mathbf{P}) \\;\\Longrightarrow\\; (\\mathbf{P}+\\Delta)_i = \\frac{b_i P_i - F_i}{b_i + \\lambda}",
+        "cites": "gonzalez1990"
+      }
+    ],
+    "equation_source": "The path definition is Fukui's and the predictor-corrector is Gonzalez and Schlegel's; both are written here from those standard forms rather than transcribed. The third equation is this implementation's own rearrangement and is the reason no inner optimizer is needed: written that way, the sphere constraint becomes a single scalar equation in lambda whose left side falls monotonically from infinity to zero over lambda greater than minus the lowest curvature, so one eigendecomposition and a bisection replace a constrained minimization. The alternative - iterating the secular equation - has a pole between every pair of eigenvalues and needs bracketing to stay in the right interval."
+  },
+  "citations": [
+    {
+      "key": "fukui1970",
+      "reference": "K. Fukui, \"A formulation of the reaction coordinate\", J. Phys. Chem. 74, 4161 (1970).",
+      "covers": "The definition of the intrinsic reaction coordinate as the steepest-descent path in mass-weighted coordinates, and why the mass weighting is what makes the path intrinsic rather than an artefact of the axes."
+    },
+    {
+      "key": "gonzalez1990",
+      "reference": "C. Gonzalez and H. B. Schlegel, \"Reaction path following in mass-weighted internal coordinates\", J. Phys. Chem. 94, 5523 (1990).",
+      "covers": "The predictor-corrector: a half-step to a pivot followed by a constrained minimization on a hypersphere about it. Only the construction is taken; the closed form used to solve the constraint is derived here."
+    },
+    {
+      "key": "bofill1994",
+      "reference": "J. M. Bofill, \"Updated Hessian matrix and the restricted step method for locating transition structures\", J. Comput. Chem. 15, 1 (1994).",
+      "covers": "The Hessian update carried along the path, which must not force positive definiteness because the Hessian near the saddle the path starts from is indefinite by construction."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "endpoint_opt",
+      "summary": "Separate unconstrained RFO refinement from both IRC endpoints.",
+      "default": "None",
+      "units": "optimizer settings: Hartree/Bohr forces, Bohr displacements and trust radii, cycle count",
+      "allowed_range": "absent, or valid rfo::Settings; JSON object with cycle/force/displacement/trust controls",
+      "effect": "An empty JSON object enables compiled RFO defaults; omission disables refinement and preserves old canonical identities. Explicit defaults canonicalize identically to the empty object. Runs after both paths and any Hessian completion, preserving all original data. Refinement convergence alone does not verify minimum character; nested verify enables endpoint_verify below. Cycle exhaustion retains an explicitly unconverged refinement and warns; callback errors/cancellation fail the call. Constraints and saddle-only controls require separate jobs and are refused here.",
+      "code": {
+        "file": "crates/qemicore-opt/src/irc.rs",
+        "literal": "endpoint_opt: None,"
+      }
+    },
+    {
+      "name": "endpoint_verify",
+      "summary": "Fresh native Hessian character check at converged refined endpoints.",
+      "default": "None",
+      "units": "Bohr finite-difference displacement",
+      "allowed_range": "None, or a positive finite displacement with endpoint_opt enabled",
+      "effect": "JSON engine.irc.endpoint_opt.verify=true uses engine.hessian_step. After both refinements, each converged branch gets a fresh Hessian and rigid-mode-projected vibration analysis, including zero-cycle convergence. Unconverged branches are skipped. Existing path Hessians are not reused. Reports imaginary modes against expected zero, up to three lowest wavenumbers and displacement; nonzero count warns IRC_REFINEMENT_CHARACTER. Zero is consistent with a local minimum at requested thresholds, not proof of global minimality. Omitted/false preserves canonical identity; true changes it. Original path and refinement data are unchanged.",
+      "code": {
+        "file": "crates/qemicore-opt/src/irc.rs",
+        "literal": "endpoint_verify: None,"
+      }
+    },
+    {
+      "name": "arclength",
+      "summary": "Path length per step, in square-root electron-mass Bohr.",
+      "default": "5.0",
+      "units": "sqrt(m_e) * a0",
+      "allowed_range": "any positive finite value",
+      "effect": "Equivalent to about 0.12 amu^(1/2) bohr. It is inside the job's identity for a reason worth separating from an ordinary convergence knob: it does not merely set how finely a fixed path is sampled, it sets WHICH path is walked, since a step of a different length lands somewhere else and the path is then followed from there.",
+      "code": {
+        "file": "crates/qemicore-opt/src/irc.rs",
+        "literal": "pub const ARCLENGTH: f64 = 5.0;"
+      }
+    },
+    {
+      "name": "gradient_threshold",
+      "summary": "Mass-weighted gradient norm at which a direction is taken to have reached a basin.",
+      "default": "1e-4",
+      "units": "Hartree per sqrt(m_e) per Bohr",
+      "allowed_range": "any positive finite value",
+      "effect": "Where following the path stops paying, not where the minimum is: a steepest-descent path approaches its limit asymptotically and never arrives, so the endpoint is NEAR a minimum rather than at one. Tightening it walks further down the same valley at one gradient per step and moves the endpoint very little, because the path is nearly flat there.",
+      "code": {
+        "file": "crates/qemicore-opt/src/irc.rs",
+        "literal": "pub const GRADIENT_THRESHOLD: f64 = 1e-4;"
+      }
+    },
+    {
+      "name": "max_steps",
+      "summary": "Step ceiling per direction.",
+      "default": "100",
+      "units": "count",
+      "allowed_range": "at least one",
+      "effect": "Reaching it is reported rather than hidden: `reached_basin` is false for that direction, an IRC_INCOMPLETE warning fires, and the endpoint is somewhere on the way to a basin rather than in one - which makes the connectivity a guess and the barrier from that side a lower bound.",
+      "code": {
+        "file": "crates/qemicore-opt/src/irc.rs",
+        "literal": "pub const MAX_STEPS: usize = 100;"
+      }
+    },
+    {
+      "name": "recompute_hessian",
+      "summary": "Optional interval for native finite-difference Hessian replacement.",
+      "default": "None",
+      "units": "path steps per branch",
+      "allowed_range": "absent, or a positive integer interval with finite positive displacement",
+      "effect": "After each interval, rebuild at the current geometry only if another step is needed. Each refresh adds 6N gradient evaluations using engine.hessian_step; stencil geometries are not path points. Bofill updates continue between rebuilds. The interval is identity-bearing and actual rebuild counts are reported.",
+      "code": {
+        "file": "crates/qemicore-opt/src/irc.rs",
+        "literal": "recompute_hessian: None,"
+      }
+    },
+    {
+      "name": "retain_hessians",
+      "summary": "Retain actual Cartesian Hessians at their trajectory geometries.",
+      "default": "false",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "Saves the supplied starting Hessian and scheduled rebuilds, never Bofill estimates. Alone adds memory and result size but no gradient evaluations or path changes. Without recomputation only the starting Hessian is saved in both branches, unless complete_hessians is enabled. Omission and false preserve canonical defaults; true is identity-bearing. Complete coverage implies retention.",
+      "code": {
+        "file": "crates/qemicore-opt/src/irc.rs",
+        "literal": "retain_hessians: false,"
+      }
+    },
+    {
+      "name": "complete_hessians",
+      "summary": "Fill missing Cartesian Hessians after both paths finish.",
+      "default": "None",
+      "units": "Bohr (Rust API displacement); boolean in the JSON request",
+      "allowed_range": "absent, or a positive finite displacement; JSON true uses engine.hessian_step",
+      "effect": "Implies retention and samples every missing point, including endpoints, after propagation. Existing matrices are reused and neither path changes. Each missing sample costs 6N gradient evaluations. Counts are reported separately as hessian_completions. Omission/false preserves canonical defaults; true and the shared Hessian displacement are identity-bearing. Retention is canonicalized to true regardless of its explicitly supplied value.",
+      "code": {
+        "file": "crates/qemicore-opt/src/irc.rs",
+        "literal": "complete_hessians: None,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "The path lives in mass-weighted Cartesian coordinates: q = sqrt(m) x with masses in electron masses, so arclength is in sqrt(m_e) a0. The literature quotes amu^(1/2) bohr, which is 42.7 times larger. Structures are returned as ordinary Cartesians in Bohr; energies are Hartree; the transition wavenumber is cm^-1 and negative. Retained Hessians are unweighted, unprojected Cartesian matrices in Hartree/Bohr^2, serialized as rows with both axes indexed by 3 * atom + axis in input order. Missing Hessians are uncomputed/unretained, not zero matrices.",
+    "signs": "Forward means along the transition vector as the eigensolver returns it, and reverse means against it. Neither has physical meaning on its own - the eigenvector's sign is a convention of the solver, so which reactant is 'forward' is arbitrary and the two directions are only meaningful as a pair. The barrier reported for each endpoint is E(saddle) minus E(endpoint) and is positive for a genuine saddle.",
+    "orbital_phase_and_ordering": "Not applicable - no orbital enters. Atom order is the input order throughout, and the mass-weighted index of atom i axis a is 3i + a as everywhere else in this crate.",
+    "normalization": "The transition vector arrives normalized and phase-fixed from the eigensolver, which is what makes forward and reverse reproducible even though which is which is arbitrary. Rigid-body motion is projected out of the solver's gradient, Hessian and every step in MASS-WEIGHTED coordinates. The reported gradient_norm uses that projection. Retained gradient vectors instead preserve the actual Cartesian dE/dx in Hartree/Bohr, input atom/axis order, without weighting, projection or force-sign reversal. Every newly evaluated point has a gradient, including endpoints; old results may omit it.",
+    "frozen_core": "Not applicable. No coordinate is frozen and no atom is held fixed."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "No term reaches the section 14.1 budget. The endpoints are structures rather than energies, and the barrier is a difference of two energies this module did not compute - so an interval about it belongs to the method and basis that produced them, which report their own. The error this module DOES introduce is in the path: a finite arclength makes the endpoint approximate, and a Gonzalez-Schlegel step is second-order accurate in that arclength. That error is not bounded here and is not an energy; what is reported instead is the arclength itself, so a caller can halve it and see whether the endpoint moves - which the module's own tests do.",
+    "estimation": "Reported instead are the arclength, the step count, the path length travelled and whether each direction reached its threshold or its ceiling. The last is the one that matters: a direction that ran out of steps has an endpoint on the way to a basin rather than in one, which makes the connectivity a guess and the barrier from that side a lower bound, and an IRC_INCOMPLETE warning says so."
+  },
+  "validity": {
+    "domain": [
+      "First-order saddles. A structure with no negative curvature has no reaction path and is refused by name rather than descending an arbitrary mode.",
+      "Structures that are stationary. The unstable mode of a non-stationary point is not a reaction coordinate; the workflow warns when the residual gradient is above what a converged search leaves.",
+      "Any method whose energy and gradient this engine can produce, since the path takes a closure."
+    ],
+    "limitations": [
+      "The original path endpoints remain near minima, not at them. Optional endpoint_opt performs separate native RFO refinements without changing trajectory points. Convergence alone is not a minimum-character check; optional endpoint_verify checks converged refinements with fresh native Hessians, without proving global minimality. Constrained refinement still requires separate jobs. Refinement and verification do not repair incomplete paths or re-establish connectivity.",
+      "Trajectories retain geometry, energy, full Cartesian energy gradient, outward accumulated length and projected gradient norm at the saddle and every evaluated iterate, including endpoints. Hessian retention alone covers the start and actual periodic rebuilds. Optional completion fills every missing sample including endpoints after both paths finish. Reaction-path Hamiltonian couplings and variational transition-state theory are not provided.",
+      "Bofill updates remain the default and can drift. Optional periodic recomputation reduces reliance on them at additional native gradient cost; retaining matrices is a separate option and does not improve the path by itself.",
+      "Only the lowest mode is descended. A structure with more than one imaginary mode is not a transition state, and the path from it follows the softest without saying that the others exist; the frequency module is where that check belongs and it is a separate job.",
+      "Cartesian coordinates, mass-weighted. Gonzalez and Schlegel's paper works in mass-weighted INTERNAL coordinates, which converge in fewer steps on floppy systems for the same reasons internals help a minimizer."
+    ],
+    "failure_modes": [
+      "Endpoint refinement can exhaust its cycle budget: the separate result remains explicitly unconverged and IRC_REFINEMENT_INCOMPLETE warns per branch. Verification skips these results. A converged refinement with imaginary modes warns IRC_REFINEMENT_CHARACTER. Callback failures, malformed/non-finite gradients, ambiguous rigid-mode separation, memory exhaustion and cancellation fail the whole call without publishing partial success.",
+      "The two directions ending at the same structure. The path slid off one side of the saddle and back, which happens when the starting structure was not a saddle or the mode descended was not the reaction coordinate. `connects` is false and an IRC_ENDPOINTS_COINCIDE warning fires, because the barriers are then between a structure and itself.",
+      "Running out of steps while still descending. Reported per direction rather than hidden, since it changes what the endpoint means.",
+      "An arclength too large for the valley. Gonzalez-Schlegel is far more tolerant of this than explicit stepping, but a step much larger than the valley's width will still cut a corner and the endpoint moves. The remedy is to halve the arclength and compare, which is what the module's own convergence test does.",
+      "A drifted Hessian. Bofill updates accumulate error along a long path, and the corrector step degrades gradually with no symptom other than needing a smaller arclength than the surface warrants."
+    ]
+  },
+  "scaling": {
+    "formal_time": "6N gradient evaluations for the Hessian at the saddle, then one shared saddle evaluation and one gradient per step in each direction, plus one eigendecomposition of a 3N matrix per continuing step. Each optional refresh adds 6N gradients. Retention alone adds O(K N^2) matrix copying/serialization and no gradient evaluations, for K retained Hessians. Complete coverage adds 6N gradients per missing point after propagation and reuses existing samples. Optional refinement adds two RFO optimizations: an initial endpoint evaluation and accepted/rejected trial gradients plus dense eigensolves. Optional verification adds a fresh 6N-gradient Hessian and dense vibration analysis per converged refined branch; unconverged branches cost no verification gradients. Refinement and verification costs are separate from IRC step/Hessian counts.",
+    "formal_memory": "O(N^2 + S N) for dense workspace and retained trajectories, plus O(K N^2) for K optional retained Hessians; with complete coverage K equals S. Optional refinement adds dense optimizer workspace and O(C + N) retained endpoint results/cycle histories, for cycle ceiling C. Verification admits additional O(N^2) dense workspace, with a further conservative reservation inside the vibration solver. Conservative admission includes both branch capacities, vector growth for both histories, shared starting copy and JSON row metadata; size overflow, exhausted memory and cancellation are refused. Reservations last through the solver call; returned output is caller-owned.",
+    "measured": [
+      "H + H2 -> H2 + H at UHF/STO-3G from the converged saddle: 16 steps in each direction, both reaching the gradient threshold, total path length 75.2 sqrt(m_e) a0 per side. Under a second on this machine.",
+      "The forward endpoint is H...H-H with bonds of 2.0605 and 0.7126 Angstrom; the reverse is its mirror. The barrier is 0.035318 Hartree - 22.16 kcal/mol - identical from both sides to 1e-8 Hartree, as a symmetric reaction requires."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/src/irc.rs: refinement_verification_uses_fresh_final_geometries_and_preserves_results pins fresh stencil geometries, exact added cost and unchanged path/refinement results. verification_skips_unconverged_refinements_and_reports_negative_curvature covers skipped checks, positive/negative character and zero cycles. verification_validates_and_admits_before_callbacks and verification_failure_releases_completed_forward_check cover validation, memory and failure cleanup after a successful branch.",
+      "tests/tests/irc.rs: refinement_verification_matches_independent_native_frequencies checks independent native Hessians/modes at refined geometries, unchanged results, warnings, JSON and reports. refinement_verification_identity_and_thread_repeatability checks canonical false/true, displacement identity, malformed input, skipped unconverged checks and 1/2/4-thread character results. The standalone CLI executes verification with no external executables on PATH.",
+      "crates/qemicore-opt/src/irc.rs: endpoint_refinement_preserves_paths_and_matches_separate_optimization pins unchanged path/completion callbacks and data, exact separate RFO calls/results, and downhill refinement. refinement_admission_refuses_invalid_settings_before_callbacks and refinement_failure_releases_a_completed_forward_result cover budget/overflow validation and cancellation/invalid gradients after a completed branch.",
+      "tests/tests/irc.rs: refined_endpoints_match_native_optimization_without_rewriting_paths checks native RFO/gradient agreement, unchanged paths, JSON and reports. refinement_controls_are_canonical_and_reject_unsupported_options and refinement_limits_and_zero_cycle_results_are_explicit_and_repeatable cover identity, legacy JSON, refusals, warnings, zero cycles and 1/2/4-thread results.",
+      "crates/qemicore-opt/src/irc.rs: complete_hessians_preserve_paths_and_reuse_existing_samples pins unchanged propagation callbacks and point data, exact extra stencils/cost, unequal-mass Cartesian matrices, existing sample reuse and endpoints. completion_admission_and_displacement_are_checked_before_callbacks and completion_failures_release_already_completed_samples cover validation, memory, overflow, invalid gradients and cancellation after a completed sample.",
+      "tests/tests/irc.rs: complete_hessians_cover_native_endpoints_without_changing_paths and complete_hessian_policy_is_canonical_and_backward_compatible pin independent native Hessians at all points, unchanged results, identity/retention implication, reports and legacy JSON. Existing 1/2/4-thread tests include completion matrix bits; the standalone CLI requires endpoint Hessians with no external executable search path.",
+      "tests/tests/irc.rs: the_path_ends_at_a_real_hydrogen_molecule. The sharpest check available and it needs no reference value: the short bond at the endpoint, 0.71264 Angstrom, is compared against an INDEPENDENTLY optimized H2 at 0.71228. One route walks a mass-weighted reaction path from a saddle and the other minimizes a diatomic; they share nothing, so agreement is evidence the path descended to a real product rather than somewhere plausible.",
+      "tests/tests/irc.rs: the_path_connects_two_mirror_image_structures. The mirror relation is imposed nowhere - the integrator follows the gradient and knows nothing about the surface's symmetry - so the two ends carrying the same two bond lengths swapped is a statement about the path.",
+      "tests/tests/irc.rs: the_barrier_is_positive_and_symmetric, which pins the two barriers equal to 1e-6 Hartree.",
+      "tests/tests/irc.rs: a_minimum_has_no_reaction_path and a_non_stationary_start_warns.",
+      "crates/qemicore-opt/src/irc.rs: the_path_converges_as_the_step_shrinks. The property that makes an integrator an integrator: a four-fold change of arclength must barely move the endpoint, or the path is an artefact of the step.",
+      "crates/qemicore-opt/src/irc.rs: a_symmetric_surface_gives_mirror_image_endpoints, both_directions_descend, the_two_directions_reach_different_structures.",
+      "crates/qemicore-opt/src/irc.rs: a_minimum_has_no_reaction_path, a_mismatched_hessian_is_refused, settings_that_cannot_describe_a_path_are_refused.",
+      "crates/qemicore-opt/src/irc.rs: retained_gradients_preserve_cartesian_sign_and_rigid_components, gradient_storage_is_included_in_trajectory_admission and trajectories_retain_exact_evaluations_without_extra_callbacks pin actual gradients, units/sign, saddle/endpoint coverage, memory admission and evaluation counts. tests/tests/irc.rs checks native gradient agreement, legacy/mixed JSON availability and 1/2/4-thread gradient bits; the standalone CLI checks complete gradient arrays.",
+      "crates/qemicore-opt/src/irc.rs: refresh_schedule_uses_current_geometry_and_excludes_stencils_from_trajectory, refreshed_paths_converge_without_rebuilding_after_convergence, retained_hessians_are_exact_cartesian_samples_without_extra_work. Unequal masses expose incorrect weighting; enabled and disabled retention have identical paths and callback counts.",
+      "crates/qemicore-opt/src/irc.rs: retained_hessian_admission_counts_matrices_before_callbacks and cancellation_releases_already_retained_hessians cover memory, checked overflow and cleanup after a saved rebuild.",
+      "tests/tests/irc.rs: retained_hessians_match_independent_native_gradient_differences and hessian_retention_defaults_identity_and_legacy_results_are_explicit pin native Cartesian matrices, sample geometry, optional JSON, identity and reports. Refreshed trajectory thread checks include matrix bits at 1/2/4 threads. cli/qemicore-cli/tests/model_run.rs exercises retained samples with an empty environment and unavailable executable search path."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. A reaction-barrier set is the natural comparison and needs the calibration machinery; it would also need a chain-of-states method to produce transition-state guesses without hand-built structures."
+    },
+    "deviations": [
+      "No comparison against ORCA, Gaussian or PySCF reaction paths. The H3 path is validated by its own symmetry and by its endpoint agreeing with an independently optimized H2, neither of which needs a reference value.",
+      "No test on an asymmetric reaction, where the two barriers differ and the mirror check does not apply.",
+      "No test on a path that needs many steps or crosses a shallow shoulder, which is where an updated Hessian drifts and the corrector degrades."
+    ]
+  },
+  "reference_deviations": [
+    "Gonzalez and Schlegel work in mass-weighted internal coordinates; this works in mass-weighted Cartesians, with the same trade the minimizer records - fewer moving parts, more steps on a floppy system.",
+    "Retained trajectories with full Cartesian gradients and optional complete Hessian coverage are not a reaction-path Hamiltonian: path couplings and variational TST are absent.",
+    "Periodic native recomputation is optional; Bofill-only propagation remains the default. No external chemistry engine or runtime data source is required."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Endpoint refinement delegates to the existing RFO optimizer from the saved endpoint molecule and stores a separate result; optional verification runs afterward.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/irc.rs",
+          "function": "complete",
+          "literal": "end.refinement = Some(crate::rfo::run(&stage, &end.molecule, opt, |ctx, mol|"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/irc.rs",
+          "function": "complete",
+          "literal": "verify_refinements(ctx, &mut path, settings.endpoint_verify, energy_gradient)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/irc.rs",
+          "function": "verify_refinements",
+          "literal": "end.refinement.as_ref().filter(|r| r.converged)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/irc.rs",
+          "function": "verify_refinements",
+          "literal": "let hessian = rebuild(&stage, &refined.molecule, step, energy_gradient)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The post-propagation completion pass reuses existing samples and builds missing Cartesian Hessians at saved geometries.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/irc.rs",
+          "function": "complete",
+          "literal": "if point.hessian.is_some()"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/irc.rs",
+          "function": "complete",
+          "literal": "point.hessian = Some(rebuild(&stage, &mol, step, energy_gradient)?);"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "Path points preserve the original Cartesian gradient separately from the projected mass-weighted norm.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/irc.rs",
+          "function": "point",
+          "literal": "gradient: gradient.to_vec(),"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Only actual refreshed Cartesian matrices are attached to the current trajectory point when retention is enabled, before the next path step.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/irc.rs",
+          "function": "descend",
+          "literal": "trajectory.last_mut().expect(\"current path point\").hessian = Some(cartesian);"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "The rigid-body subspace is built in mass-weighted coordinates, not Cartesian ones, so the path cannot drift or turn while it descends.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/irc.rs",
+          "function": "run",
+          "literal": "RigidModes::mass_weighted(saddle, &masses)"
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "A structure whose lowest curvature is not negative is refused, because it is not a saddle and has no reaction path.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/irc.rs",
+          "function": "run",
+          "literal": "and not negative, so this is not a"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The first step in each direction is a displacement along the transition vector, because the gradient at a saddle names no direction.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/irc.rs",
+          "function": "descend",
+          "literal": "direction.sign() * settings.arclength * t"
+        }
+      ]
+    },
+    {
+      "field": "theory.equation_source",
+      "statement": "The sphere constraint is solved by bisection on a scalar equation rather than by an inner optimizer.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/irc.rs",
+          "function": "gonzalez_schlegel",
+          "literal": "for _ in 0..BISECTIONS {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Two endpoints that coincide produce a warning saying the connectivity is not established, rather than a barrier reported as though it were.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "function": "reaction_path",
+          "literal": "IRC_ENDPOINTS_COINCIDE"
+        }
+      ]
+    }
+  ]
+}

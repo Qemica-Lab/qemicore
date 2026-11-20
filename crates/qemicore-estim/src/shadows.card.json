@@ -1,0 +1,273 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Classical shadows from random Pauli measurements",
+    "aliases": [
+      "classical shadows",
+      "random Pauli measurements",
+      "local Clifford shadows",
+      "shadow tomography"
+    ],
+    "module_path": "qemicore_estim::shadows",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Each snapshot measures every qubit in the X, Y or Z basis chosen uniformly and independently, which is the measurement statistics of the local Clifford ensemble. A Pauli string of weight w is hit when the basis agrees with it on its whole support, with probability 3^-w, and its snapshot estimate is 3^w times the product of the outcomes on its support, zero otherwise: the inverted measurement channel traced against the string. An observable's snapshot value is the weighted sum over its strings, so the correlation between strings read from one snapshot is carried. Two estimates are returned from the same snapshots: the empirical mean with the standard error from the unbiased sample variance of the snapshot values, and the median of the means of K batches taken in the order drawn. Snapshots that drew the same basis are simulated together - the state is rotated once per distinct basis - which is the same distribution. sample_complexity reports the median-of-means bound, Bernstein's bound for the mean and, given variances, the central-limit estimate; exact_variances evaluates the single-snapshot variance of a combination on a known state from the pairwise formula.",
+    "equations": [
+      {
+        "latex": "\\hat\\rho = \\bigotimes_j \\big(3\\,U_j^\\dagger |b_j\\rangle\\langle b_j| U_j - \\mathbb{1}\\big),\\qquad X_P = \\mathrm{tr}(P\\hat\\rho) = 3^{w}\\,[\\text{basis agrees with } P]\\,(-1)^{|b \\wedge \\mathrm{supp}\\,P|}",
+        "cites": "huang2020"
+      },
+      {
+        "latex": "\\mathbb{E}[X_P] = \\langle P\\rangle,\\qquad \\mathrm{Var}(X_P) = 3^{w} - \\langle P\\rangle^2",
+        "cites": "huang2020"
+      },
+      {
+        "latex": "\\mathbb{E}[X_k X_l] = 3^{|s_k \\cap s_l|}\\,\\langle P_k P_l\\rangle \\ \\text{for compatible } k,l,\\ \\text{else } 0",
+        "cites": "huang2020"
+      },
+      {
+        "latex": "M_{\\mathrm{MoM}} = \\Big\\lceil \\frac{4V}{\\epsilon^2}\\Big\\rceil \\Big\\lceil 8\\ln\\frac{L}{\\delta}\\Big\\rceil,\\qquad M_{\\mathrm{B}} = \\Big\\lceil \\frac{(2V + 2b\\epsilon/3)\\ln(2L/\\delta)}{\\epsilon^2}\\Big\\rceil",
+        "cites": "jerrum1986"
+      }
+    ],
+    "equation_source": "The snapshot and its inversion are those of the cited paper for the random Pauli ensemble. The variance 3^w - <P>^2 and the pairwise second moment are derived in this module's documentation from the hit probabilities and are checked two ways: as an identity over all 27 bases of three qubits, and statistically. The sample counts are NOT the paper's Theorem 1: they are the median-of-means bound from Chebyshev and Hoeffding and Bernstein's inequality, both derived with their constants in crates/qemicore-estim/src/stats.rs. They have the theorem's scaling, log(L) 3^k / epsilon^2 for strings of weight at most k."
+  },
+  "citations": [
+    {
+      "key": "huang2020",
+      "reference": "H.-Y. Huang, R. Kueng and J. Preskill, \"Predicting many properties of a quantum system from very few measurements\", Nature Physics 16, 1050 (2020).",
+      "covers": "Classical shadows, the random Pauli-basis (local Clifford) ensemble, the inverted measurement channel, the median-of-means estimator and the scaling O(log(L) max ||O||_shadow^2 / epsilon^2) of Theorem 1. It does NOT cover the constants this module reports: those are derived in stats.rs and the paper's are not asserted."
+    },
+    {
+      "key": "jerrum1986",
+      "reference": "M. R. Jerrum, L. G. Valiant and V. V. Vazirani, \"Random generation of combinatorial structures from a uniform distribution\", Theoret. Comput. Sci. 43, 169 (1986).",
+      "covers": "The median-of-means construction. The constants 4 and 8 used here are those of the Chebyshev-plus-Hoeffding argument written out in crates/qemicore-estim/src/stats.rs, not constants quoted from this paper."
+    },
+    {
+      "key": "hoeffding1963",
+      "reference": "W. Hoeffding, \"Probability inequalities for sums of bounded random variables\", J. Am. Stat. Assoc. 58, 13 (1963).",
+      "covers": "The inequality behind every count labelled a bound for grouped measurement, and the second step of the median-of-means argument."
+    },
+    {
+      "key": "boucheron2013",
+      "reference": "S. Boucheron, G. Lugosi and P. Massart, \"Concentration Inequalities: A Nonasymptotic Theory of Independence\", Oxford University Press, 2013.",
+      "covers": "Bernstein's inequality for bounded independent variables in the form restated in crates/qemicore-estim/src/stats.rs."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "median_of_means_batch_factor",
+      "summary": "The 4 in the batch size 4V/epsilon^2 of the median-of-means design.",
+      "default": "4.0",
+      "units": "dimensionless",
+      "allowed_range": "not adjustable",
+      "effect": "By Chebyshev it makes a batch mean miss by epsilon with probability at most one quarter. It is the constant of that argument, not of the cited paper.",
+      "code": {
+        "file": "crates/qemicore-estim/src/stats.rs",
+        "literal": "ceil_count(4.0 * variance / (epsilon * epsilon))?.max(1);"
+      }
+    },
+    {
+      "name": "median_of_means_batch_count",
+      "summary": "The 8 in the batch count 8 ln(L/delta).",
+      "default": "8.0",
+      "units": "dimensionless",
+      "allowed_range": "not adjustable",
+      "effect": "By Hoeffding on the indicators it makes half the batches miss with probability at most delta/L. It is the constant of that argument, not of the cited paper.",
+      "code": {
+        "file": "crates/qemicore-estim/src/stats.rs",
+        "literal": "ceil_count(8.0 * (estimates as f64 / failure_probability).ln())?.max(1);"
+      }
+    },
+    {
+      "name": "batches",
+      "summary": "Number of batches of the median-of-means estimate returned beside the empirical mean.",
+      "default": "1",
+      "units": "batches",
+      "allowed_range": "1 to the number of snapshots",
+      "effect": "With one batch the median of means is the mean. More batches trade variance - a factor approaching pi/2 - for sub-Gaussian tails.",
+      "code": {
+        "file": "crates/qemicore-estim/src/snapshot.rs",
+        "literal": "batches: 1,"
+      }
+    },
+    {
+      "name": "seed",
+      "summary": "Seed of the setting and outcome streams; absent, the seed of the execution context.",
+      "default": "None",
+      "units": "dimensionless",
+      "allowed_range": "any u64",
+      "effect": "Selects the snapshots. Settings are drawn from one stream and each distinct setting's outcomes from its own.",
+      "code": {
+        "file": "crates/qemicore-estim/src/snapshot.rs",
+        "literal": "seed: None,"
+      }
+    },
+    {
+      "name": "max_qubits",
+      "summary": "Largest register the estimators sample from.",
+      "default": "20",
+      "units": "qubits",
+      "allowed_range": "0 to 20",
+      "effect": "Every distinct setting holds a rotated copy of the state while it is sampled.",
+      "code": {
+        "file": "crates/qemicore-estim/src/measure.rs",
+        "literal": "pub const MAX_QUBITS: usize = 20;"
+      }
+    },
+    {
+      "name": "pairwise_terms",
+      "summary": "Most terms of one observable for which the pairwise variance formulas are evaluated.",
+      "default": "2048",
+      "units": "terms",
+      "allowed_range": "not adjustable",
+      "effect": "The pairwise bound costs the square of the term count. Above this the variance bound falls back to the looser (sum |c_k| 3^(w_k/2))^2 and the exact variance is refused.",
+      "code": {
+        "file": "crates/qemicore-estim/src/shadows.rs",
+        "literal": "pub const PAIRWISE_TERMS: usize = 2048;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Occupations, expectation values and probabilities are dimensionless. Energies are in whatever unit the supplied integrals are in, Hartree throughout this workspace. Shot counts are numbers of state preparations. One snapshot is one preparation of the state.",
+    "signs": "A measurement outcome bit 1 is the eigenvalue -1. The basis change for X is H and for Y is S-dagger then H, both mapping the Pauli to +Z, so a hit string reads the unsigned product of outcomes on its support.",
+    "orbital_phase_and_ordering": "No orbitals. Qubit j is bit j of an outcome, least significant first. Snapshots are numbered in the order drawn and batch b holds the snapshots s with floor(s K / M) = b, so batch sizes differ by at most one.",
+    "normalization": "The inverse channel factor is 3 per qubit of the string's support and 1 elsewhere. The reported variance is the unbiased single-snapshot sample variance; the standard error is its square root over the square root of the snapshot count.",
+    "frozen_core": "Not applicable. The estimator sees a qubit register and Pauli strings. The field is present because the card schema requires it of every method."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "As for grouped estimation: each value carries a standard error in its own units, and no typed budget term is emitted because the statistical term kind and its composition are decided where a job is assembled.",
+    "estimation": "The empirical mean carries one standard deviation of its sampling distribution from the unbiased sample variance of the snapshot values. It is validated against the exact variance 3^w - <P>^2 and against the pairwise formula: reported over exact standard error in [0.8, 1.25] at 60000 snapshots, and empirical over predicted variance in [0.7, 1.3] over 300 seeds."
+  },
+  "validity": {
+    "domain": [
+      "Many low-weight observables at once: the cost grows as 3^weight and only logarithmically in their number.",
+      "Any observable with real Pauli coefficients on a statevector of at most 20 qubits, with the cost its weight implies."
+    ],
+    "limitations": [
+      "Exponential in the weight. Jordan-Wigner strings of a reduced density matrix reach weight n, so for fermionic observables on more than a few orbitals this ensemble is the wrong one; qemicore_estim::fermionic_shadows is the alternative.",
+      "The constant of the cited paper's Theorem 1 is not asserted. The reported bounds are this crate's own and are looser or tighter than the paper's as their derivations make them.",
+      "The global Clifford ensemble, derandomised shadows and locally biased shadows are not implemented.",
+      "Noiseless simulation; no robust-shadow calibration of a noisy channel.",
+      "The median of means is returned as a value without an error bar: the rigorous statement about it is the design bound, not a standard error."
+    ],
+    "failure_modes": [
+      "Fewer than two snapshots, or a batch count of zero or above the snapshot count: InvalidInput.",
+      "A state on a different register, or no observables: InvalidInput. More than 20 qubits or 65536 distinct strings: Unsupported.",
+      "A high-weight string with few snapshots may never be hit; its estimate is then exactly zero with a zero standard error, which understates the uncertainty. The bounds of sample_complexity say how many snapshots avoid this.",
+      "The snapshot table or a rotated state over the memory budget: MemoryExceeded; cancellation: Cancelled."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(min(M, 3^n) n 2^n) to rotate the state once per distinct basis, O(M n) to draw and sample, and O(T) per distinct basis to find the hit strings, for M snapshots and T strings.",
+    "formal_memory": "48 bytes a snapshot for the table, and 24 * 2^n bytes per setting sampled concurrently.",
+    "measured": {
+      "not_yet": "No timings have been taken in either profile. The test suite runs in the debug profile on four to eight qubits (sixteen for refusals and one one-body run) and says nothing about throughput."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-estim/src/shadows.rs: the_snapshot_is_unbiased_over_the_whole_ensemble - averaged over all 27 bases of three qubits with the exact outcome distribution, the estimate of each of the 63 Pauli strings equals its expectation to 1e-12.",
+      "crates/qemicore-estim/tests/shadows.rs: two_local_expectations_converge_at_the_predicted_rate - all 66, 105 and 165 one- and two-local Pauli expectations of random 4-, 5- and 6-qubit states at 2000, 20000 and 200000 snapshots: every error within five exact standard deviations, mean squared z-score in [0.6, 1.5], and a tenfold fall over the hundredfold range.",
+      "crates/qemicore-estim/tests/shadows.rs: snapshot_variances_match_the_exact_formulas_and_respect_the_bounds - the pairwise formula against the closed form, the bound above the exact variance for every element of the H2 matrices, and empirical variance over 300 seeds.",
+      "crates/qemicore-estim/tests/shadows.rs: a_density_matrix_from_shadows_lies_within_its_error_bars - the H2 matrices from 60000 snapshots, and the energy contracted from them equal to the Hamiltonian's own estimate to 1e-10.",
+      "crates/qemicore-estim/tests/shadows.rs: the_median_of_means_behaves_as_a_median_of_means - equal to the mean for one batch, RMS error 1.05 to 1.40 times the mean's for fifteen batches, and the designed failure rate met.",
+      "crates/qemicore-estim/tests/shadows.rs: the_sample_complexity_account_predicts_the_snapshots_to_precision - formulas by hand, the 3^k scaling, 16 to 64 failures in 400 runs at the central-limit count for delta = 0.1, at most 20 in 200 at the Bernstein count; a_run_is_bitwise_identical_at_one_two_and_eight_threads_and_seeded; refusals_ceilings_cancellation_and_memory."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no external benchmark set for measurement estimators in this repository. Every reference is exact: expectation values and variances from the statevector, closed forms, and enumeration over the whole measurement ensemble."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external package (OpenFermion, Qiskit, PennyLane) has been run, by design: nothing external is available at build or test time. Agreement is established against qemicore_ops and closed forms only."
+    }
+  },
+  "reference_deviations": [
+    "The sample bounds reported are not the constants of Huang, Kueng and Preskill's Theorem 1. They are derived here and stated with their derivations; anyone comparing with a count quoted from the paper will find a different constant and the same scaling.",
+    "Snapshots that drew the same basis are simulated from one rotated state. A device takes one basis per shot; the simulated statistics are identical."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "A hit string of weight w is scaled by 3^w, the inverse of its hit probability.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/shadows.rs",
+          "function": "setting",
+          "literal": "value: shadow_norm_squared(string.weight()),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/shadows.rs",
+          "function": "shadow_norm_squared",
+          "literal": "3.0f64.powi("
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Each qubit's basis is drawn uniformly from three with an unbiased integer.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/shadows.rs",
+          "function": "draw",
+          "literal": "match measure::uniform_below(rng, 3) {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/measure.rs",
+          "function": "uniform_below",
+          "literal": "let limit = u64::MAX - u64::MAX % bound;"
+        }
+      ]
+    },
+    {
+      "field": "theory.equation_source",
+      "statement": "The module says in its own documentation that the cited theorem's constant is not asserted.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-estim/src/shadows.rs",
+          "literal": "theorem is not asserted here."
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The median of means is the median of batch means over batches in the order drawn.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/snapshot.rs",
+          "function": "collect",
+          "literal": "stats::median(&mut means)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/snapshot.rs",
+          "function": "collect",
+          "literal": "snapshot as u128 * batches as u128 / snapshots as u128"
+        }
+      ]
+    },
+    {
+      "field": "parameters.pairwise_terms",
+      "statement": "Above the pairwise ceiling the exact variance is refused rather than approximated.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/shadows.rs",
+          "function": "exact_variances",
+          "literal": "if terms.len() > PAIRWISE_TERMS {"
+        }
+      ]
+    }
+  ]
+}

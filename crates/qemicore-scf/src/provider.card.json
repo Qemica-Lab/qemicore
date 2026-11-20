@@ -1,0 +1,244 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Molecular SCF on a caller-supplied two-electron interaction",
+    "aliases": [
+      "supplied-interaction RHF",
+      "supplied-interaction UHF",
+      "supplied-interaction ROHF",
+      "provider-path SCF"
+    ],
+    "module_path": "qemicore_scf::provider",
+    "entry_points": [
+      "run_rhf()",
+      "run_uhf()",
+      "run_rohf()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The molecular preparation of the native RHF/UHF/ROHF drivers without its integral stage: overlap, kinetic and nuclear-attraction matrices and the optional uniform-field term from the integral engine, the canonical orthogonalizer, the nuclear constant, stability admission and the named initial guess (atomic-density superposition by default). The native iteration loop is then entered unchanged with the caller's TwoElectron provider where the native integral handle would be: DIIS, level shift, density-difference builds when the provider permits them, Newton rescue and stability analysis all take their Coulomb and exchange contractions from that provider. The caller states three things about the provider and each gates something: whether its exchange is bare (the driver applies a contribution's exact-exchange fraction) or already weighted (the driver keeps it whole and refuses a contribution whose fraction is not one); whether its response contractions are those of its Fock builds (otherwise Newton and stability modes are refused); and whether it is the native Coulomb kernel (otherwise no molecular reference for analytic derivatives is handed out). States are returned as finite-basis states with a record of the interaction: identity string, who scaled exchange and by how much, the contribution's name, whether difference builds were permitted, and the second-order and stability modes in force.",
+    "equations": [
+      {
+        "latex": "F = h + J(P) - \\tfrac{a}{2} K(P) + V_c,\\qquad P = 2 C_{\\mathrm{occ}} C_{\\mathrm{occ}}^{T}",
+        "cites": "roothaan1951"
+      },
+      {
+        "latex": "F_\\sigma = h + J(P_\\alpha + P_\\beta) - a K(P_\\sigma) + V_{c,\\sigma},\\qquad E = \\tfrac12\\left[\\operatorname{Tr}((P_\\alpha+P_\\beta)h) + \\sum_\\sigma \\operatorname{Tr}(P_\\sigma (F_\\sigma - V_{c,\\sigma}))\\right] + E_c + E_{nn}",
+        "cites": "pople1954"
+      }
+    ],
+    "equation_source": "The Hartree-Fock and contributed-SCF equations of the native molecular cards, with J and K the supplied provider's contractions. For a bare provider a is the contribution's exact-exchange fraction (one without a contribution); for a weighted provider a is one and K is the provider's already-weighted exchange. The contribution's energy E_c is added once and is not half a potential trace. Nothing new is derived here: this module changes where J and K come from and nothing about what is done with them."
+  },
+  "citations": [
+    {
+      "key": "roothaan1951",
+      "reference": "C. C. J. Roothaan, \"New Developments in Molecular Orbital Theory\", Rev. Mod. Phys. 23, 69 (1951).",
+      "covers": "The closed-shell matrix SCF equations as implemented, including the spin-summed density and the one-half exchange factor that goes with it."
+    },
+    {
+      "key": "pople1954",
+      "reference": "J. A. Pople and R. K. Nesbet, \"Self-Consistent Orbitals for Radicals\", J. Chem. Phys. 22, 571 (1954).",
+      "covers": "The unrestricted equations as implemented: independent orbital sets per spin, a shared Coulomb term, and per-spin exchange."
+    },
+    {
+      "key": "roothaan1960",
+      "reference": "C. C. J. Roothaan, \"Self-Consistent Field Theory for Open Shells of Electronic Systems\" (1960).",
+      "covers": "The single effective Fock operator for an open shell, its block structure, and the coupling blocks that define the ROHF stationary point."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "convergence",
+      "summary": "Threshold on the SCF commutator norm, the native driver's, used unchanged on this path.",
+      "default": "1e-8",
+      "units": "atomic-unit matrix residual",
+      "allowed_range": "finite positive value",
+      "effect": "Tightening it costs iterations. A provider with internal screening sets a floor under the residual it can reach; below that floor the run ends in SCF_NO_CONV rather than converging.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "convergence: 1e-8,"
+      }
+    },
+    {
+      "name": "second_order.mode",
+      "summary": "When the iteration hands over to Newton steps; refused unless the interaction makes the response statement.",
+      "default": "OnStall",
+      "units": "dimensionless mode",
+      "allowed_range": "Off, OnStall, Always; anything but Off requires Capabilities::response",
+      "effect": "OnStall rescues runs DIIS cannot converge at the cost of several provider contractions per step. first_order() switches it and the stability analysis off explicitly.",
+      "code": {
+        "file": "crates/qemicore-scf/src/soscf.rs",
+        "literal": "    #[default]\n    OnStall,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units; energies in Hartree; covariant matrices in the run's ordered Gaussian basis.",
+    "signs": "Exchange enters the Fock matrix with a minus sign applied by the driver; the provider returns positive contractions. A weighted provider's exchange is used with fraction one.",
+    "orbital_phase_and_ordering": "The native iteration's: occupied block first, ascending within each block, deterministic eigenvector phases.",
+    "normalization": "Restricted density is spin-summed (two electrons per occupied orbital); unrestricted and restricted-open densities are per spin.",
+    "frozen_core": "No frozen-core approximation; all electrons of the molecule are occupied."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "The native convergence residue, max(residual, convergence), labelled a bound as on the native path. When the interaction does not declare a native kernel, the budget's omitted list names the supplied interaction's approximation and screening error; consumers that can measure or bound it (the seminumerical grid term, the screened-direct ledger bound) add their own term."
+  },
+  "validity": {
+    "domain": [
+      "Real closed-shell, unrestricted and restricted-open molecular SCF over a Gaussian basis, with any TwoElectron provider over the same ordered basis.",
+      "An optional FockContribution for the restricted and unrestricted entry points, with an exact-exchange fraction in [0, 1]."
+    ],
+    "limitations": [
+      "The three capability statements are the caller's; a trait object cannot be checked for them. A provider declared bare that in fact carries weights, or declared responsive when its general exchange is another operator, is not detected.",
+      "With a contribution present the Newton step uses the Hessian of the two-electron part alone, with the exact gradient and a trust region scored on the true energy, and no stability analysis is run, as on the native path.",
+      "The atomic-density guess converges isolated atoms on the native integrals; only the starting point depends on it.",
+      "No density fitting is performed or reported, and no four-index array is kept: non-default ScfSettings::fock and keep_integrals are refused.",
+      "ROHF takes no contribution. No complex, periodic or relativistic variant is provided on this path."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED naming the interaction for Newton or stability modes without the response statement, for a non-default native Fock build, for keep_integrals, and for a derivative consumer without a native kernel.",
+      "INVALID_INPUT for an empty identity, a fraction outside [0, 1], and a fraction other than one beside a weighted provider.",
+      "MEM_EXCEEDED when the declared workspace does not fit, before any contraction; the provider's own refusals, memory admission and cancellation propagate from every contraction. SCF_NO_CONV as on the native path."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N^3) dense matrix work per iteration plus the provider's contraction cost; one-electron integrals O(N^2) once.",
+    "formal_memory": "O(N^2) per stored Fock, density and DIIS vector, plus whatever the provider holds and admits for itself.",
+    "measured": {
+      "not_yet": "No timing has been recorded for this path; iteration counts for the consumers that use it are printed by their tests and are not benchmarks."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-scf/tests/provider_equivalence.rs: a provider that is the native dense or direct handle reproduces rhf::run, uhf::run, rohf::run_with and contributed rhf::run_with/uhf::run_with to the bit (energy, orbital energies, coefficients, densities, residual, iteration count, stability report), under defaults, a field with core guess and level shift, and forced Newton steps; energies are also held to four-index sums written out in the test support; 1/2/8-thread bit identity.",
+      "crates/qemicore-scf/tests/provider_refusals.rs: Newton and stability refusals by name, gradient/Hessian/polarizability refusals by name for RHF, UHF and ROHF states, the native-kernel route to a molecular reference with a bitwise-native analytic gradient, bare versus weighted exchange against four-index sums and the double-scaling refusal, native-storage settings and empty identities, cancellation before and inside a contraction, memory refusal at admission and from inside the provider.",
+      "crates/qemicore-dft/tests/provider_invariance.rs: energy and coefficient bits of rhf::run, uhf::run and a B3LYP rhf::run_with recorded before this module existed."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. The path changes where contractions come from, not the method; benchmark accuracy is that of the native drivers and of each provider."
+    },
+    "deviations": {
+      "not_yet": "No automated deviation feed. The equality with the native path is exact and asserted bitwise; nothing else is claimed."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "No comparison with an external engine has been run for this path. It is compared with the native drivers of this repository, bit for bit, and with independent four-index sums."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The three entry points enter the native iteration loops with the supplied provider.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider.rs",
+          "function": "run_rhf",
+          "literal": "rhf::iterate_operators("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider.rs",
+          "function": "run_uhf",
+          "literal": "uhf::iterate_operators("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider.rs",
+          "function": "run_rohf",
+          "literal": "rohf::iterate_operators("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider.rs",
+          "function": "run_rhf",
+          "literal": "core.operators(interaction.provider)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The native entry points are not rerouted through this module.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-scf/src/rhf.rs",
+          "literal": "provider::"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-scf/src/uhf.rs",
+          "literal": "provider::"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-scf/src/rohf.rs",
+          "literal": "provider::"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/driver.rs",
+          "function": "prepare_impl",
+          "literal": "Repulsion::Dense(engine.eri_dense("
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Newton and stability modes are refused without the response statement, and a weighted exchange is never scaled again.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider.rs",
+          "function": "admit",
+          "literal": "settings.second_order.mode != SecondOrderMode::Off"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider.rs",
+          "function": "admit",
+          "literal": "settings.stability.mode != StabilityMode::Off"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider.rs",
+          "function": "admit",
+          "literal": "capabilities.exchange == Exchange::Weighted && requested != 1.0"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider.rs",
+          "function": "admit",
+          "literal": "settings.fock != FockBuild::Dense"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider.rs",
+          "function": "admit",
+          "literal": "ctx.memory().check(interaction.workspace_bytes)?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A molecular reference for derivative consumers is handed out only under the native-kernel statement.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider.rs",
+          "function": "require",
+          "literal": "if self.native_kernel {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/provider.rs",
+          "function": "molecular",
+          "literal": "self.provider.require(consumer)?;"
+        }
+      ]
+    }
+  ]
+}

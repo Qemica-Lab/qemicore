@@ -1,0 +1,200 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Dipole correction of a slab in a periodic cell",
+    "aliases": [
+      "sawtooth potential",
+      "slab dipole correction",
+      "planar-averaged electrostatic profile"
+    ],
+    "module_path": "qemicore_pw::dipole",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A slab with a dipole moment M along its normal is computed in a cell that repeats along that normal. The periodic Poisson solution replaces the potential step 4 pi M / A of an isolated slab by a uniform field 4 pi M / Omega. Because the laterally averaged isolated and periodic potentials solve the same one-dimensional Poisson equation inside the cell, they differ by a linear function fixed by that step; inserting the difference into the electrostatic energy gives the energy 2 pi M^2 / Omega to add, and differentiating that energy with respect to the density gives the sawtooth potential -(4 pi M / Omega) zeta acting on the electrons, with zeta the height measured from the middle of the cell that starts at the jump. M is the ionic moment minus the grid sum of zeta times the valence density, rebuilt from every trial density, so the correction is self-consistent. The jump is placed in the middle of the widest gap between atomic planes, snapped to a grid plane or to the midpoint between two; a grid plane on the jump takes the mean of the two sides. `run` returns the planar averages of the electron potential energy (Hartree plus ionic local, plus the sawtooth when the state was computed with it) and of the density, the dipole, the energy term and the step.",
+    "equations": [
+      {
+        "latex": "M=\\sum_aZ_a\\zeta_a-\\int\\zeta(\\mathbf r)\\,n(\\mathbf r)\\,d^3r,\\qquad \\zeta\\in[-L/2,L/2)",
+        "cites": "bengtsson1999"
+      },
+      {
+        "latex": "E_{dip}=\\frac{2\\pi M^2}{\\Omega},\\qquad V_{dip}(\\mathbf r)=\\frac{\\delta E_{dip}}{\\delta n(\\mathbf r)}=-\\frac{4\\pi M}{\\Omega}\\,\\zeta(\\mathbf r)",
+        "cites": "bengtsson1999"
+      },
+      {
+        "latex": "\\mathbf F_a^{dip}=-\\frac{4\\pi M}{\\Omega}\\,Z_a\\,\\hat{\\mathbf n},\\qquad V(\\text{above})-V(\\text{below})=-\\frac{4\\pi M}{A}",
+        "cites": "neugebauer1992"
+      },
+      {
+        "latex": "E_{slab}=E_{3D}^{tin\\,foil}+\\frac{2\\pi M_z^2}{V}",
+        "cites": "yeh1999"
+      }
+    ],
+    "equation_source": "The sawtooth potential is Neugebauer and Scheffler (1992). Their energy expression was corrected by Bengtsson (1999); the form used here, 2 pi M^2 / Omega as a functional of the density with the potential as its derivative, was derived in this module from the one-dimensional Poisson equation and is the same term Yeh and Berkowitz (1999) add to the three-dimensional Ewald energy of point charges in slab geometry. Sign convention: M is positive when positive charge is displaced towards increasing height; the electrostatic potential is then higher by 4 pi M / A on the upper side, and the electron potential energy lower by the same amount."
+  },
+  "citations": [
+    {
+      "key": "neugebauer1992",
+      "reference": "J. Neugebauer and M. Scheffler, \"Adsorbate-substrate and adsorbate-adsorbate interactions of Na and K adlayers on Al(111)\", Phys. Rev. B 46, 16067 (1992).",
+      "covers": "The sawtooth potential that cancels the artificial field of a polar slab in a periodic cell."
+    },
+    {
+      "key": "bengtsson1999",
+      "reference": "L. Bengtsson, \"Dipole correction for surface supercell calculations\", Phys. Rev. B 59, 12301 (1999).",
+      "covers": "The energy expression consistent with the sawtooth potential, and the self-consistent determination of the dipole."
+    },
+    {
+      "key": "yeh1999",
+      "reference": "I.-C. Yeh and M. L. Berkowitz, \"Ewald summation for systems with slab geometry\", J. Chem. Phys. 111, 3155 (1999).",
+      "covers": "The term 2 pi M_z^2 / V that turns the three-dimensional Ewald energy of point charges into that of an isolated slab, and the two-dimensional Ewald sum it is compared with."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "plane_density_limit",
+      "summary": "Largest planar-averaged valence density tolerated on the grid planes beside the sawtooth's jump at the end of a run.",
+      "default": "1e-4",
+      "units": "electrons per cubic Bohr",
+      "allowed_range": "Fixed.",
+      "effect": "With density at the jump the dipole depends on where the jump is. Moving it by one grid plane changes M by the planar density times the cell volume times the plane spacing; at the limit that is 0.03 e Bohr for a 5 x 5 x 19 Bohr cell on 32 planes.",
+      "code": {
+        "file": "crates/qemicore-pw/src/dipole.rs",
+        "literal": "pub const PLANE_DENSITY_LIMIT: f64 = 1e-4;"
+      }
+    },
+    {
+      "name": "start_screen",
+      "summary": "Multiple of the limit at which the starting density is screened before any diagonalisation.",
+      "default": "10.0",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "Superposed atomic densities have longer tails than the self-consistent density; the screen only stops a cell whose vacuum is plainly too thin before it costs anything.",
+      "code": {
+        "file": "crates/qemicore-pw/src/dipole.rs",
+        "literal": "pub const START_SCREEN: f64 = 10.0;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: dipole moment in e Bohr per cell, energies and potential energies in Hartree, heights in Bohr, densities in electrons per cubic Bohr.",
+    "signs": "M > 0 means positive charge displaced towards increasing fractional coordinate along the open lattice direction. The energy term is non-negative and is added to the periodic total energy. The reported step is that of the electron potential energy from the lower to the upper vacuum side, -4 pi M / A; the electrostatic potential steps by the opposite amount.",
+    "orbital_phase_and_ordering": "Profiles are listed by grid plane along the open lattice direction, in grid order, with the sawtooth coordinate of each plane beside them.",
+    "normalization": "Planar averages are plain means over the grid points of a plane. The constant of the potential is the periodic one (zero cell average of the Hartree potential); eigenvalues are not referred to a vacuum level.",
+    "frozen_core": "Not applicable in the molecular sense: core electrons are not frozen orbitals but are replaced by the norm-conserving pseudopotential, and only the valence electrons its header declares are treated. Where a file carries a nonlinear core correction, its model core density enters the exchange-correlation functional only."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The correction is exact for the laterally averaged electrostatics of a neutral cell whose density vanishes at the jump. What remains of the periodic images is the interaction of laterally varying fields across the vacuum, which decays as exp(-2 pi d / a) for a gap d and lateral period a and is neither corrected nor estimated here.",
+    "estimation": "The planar density at the jump is returned with every profile; it bounds the ambiguity of the dipole. No estimate of the residual image interaction is made."
+  },
+  "validity": {
+    "domain": [
+      "Crystals with exactly one nonperiodic lattice direction, of any tilt, neutral, with a vacuum gap wide enough that the density is below the limit at its middle; any functional and occupation scheme the self-consistent driver accepts; collinear spin."
+    ],
+    "limitations": [
+      "The cell is still periodic: a vacuum too thin to separate the slab from its image is not repaired.",
+      "Monopoles are not handled: a charged slab is refused with or without the correction.",
+      "No stress, and so no relaxation of the in-plane lattice by the stress tensor.",
+      "The jump is placed automatically in the widest gap; it cannot be pinned by the caller.",
+      "Convergence of the density-functional total energy and forces with vacuum thickness is measured (see the deviations) but not asserted in the debug-mode suite: at the 3 Ha it can afford, the plane-wave set changes with the cell height and moves the energy by more than the dipole term. What the suite asserts there is the point-charge limit, a variational sandwich, the potential step and the dipole moment."
+    ],
+    "failure_modes": [
+      "A starting or final density above the limit at the jump returns UNSUPPORTED naming the density and the limit.",
+      "A charged slab, a wire and an isolated cell return UNSUPPORTED; a k mesh with more than one division along the open direction returns INVALID_INPUT from the mesh builder.",
+      "`run` on a cell that is not a slab or on an unconverged state returns INVALID_INPUT."
+    ]
+  },
+  "scaling": {
+    "formal_time": "One dot product over the grid per density evaluation inside the cycle; `run` costs one Poisson solve.",
+    "formal_memory": "One real grid array for the sawtooth coordinate.",
+    "measured": [
+      "Debug, 2026-10-13, a LiH layer in a 5 x 5 Bohr cell at 3 Ha: the corrected dipole is -0.396 e Bohr at a height of 19 Bohr and -0.388 at 28.5 Bohr, the uncorrected one -0.714 and -0.556; each self-consistent run takes 2 to 5 s.",
+      "Optimised build, 2026-10-14: the same layer at 40 Ha on a 32 x 32 x 120 grid converges in 21 cycles and 24 s at a height of 20 Bohr, and in 40 cycles and 69 s at 34 Bohr (32 x 32 x 200); long cells need more cycles."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-pw/tests/slab.rs: for four point charges with a net dipole, the bulk Ewald energy plus 2 pi M^2 / Omega equals the energy of the two-dimensional Ewald sum of `qemicore_pbc` (a different sum) to 1.6e-7, 3.6e-11 and 3e-16 Hartree at cell heights of 16, 24 and 36 Bohr, within the exp(-2 pi d / a) residual, while the uncorrected energies are off by -0.16, -0.11 and -0.07 Hartree, in proportion to 1/L; the bulk forces plus -(4 pi M / Omega) q along the normal equal the slab forces to the same residual.",
+      "crates/qemicore-pw/tests/slab.rs: a mirror-symmetric H2 layer has a dipole below 1e-6 e Bohr and a corrected energy equal to the uncorrected one to 1e-10 Hartree.",
+      "crates/qemicore-pw/tests/slab.rs: for a polar LiH layer at two cell heights, the corrected and uncorrected energies obey the variational sandwich 2 pi M_c^2 / Omega <= E_c - E_u <= 2 pi M_u^2 / Omega; the planar-averaged potential is flat on both vacuum sides and steps by -4 pi M / A to within 1 per cent (0.19503 against 0.19499 Hartree at 28.5 Bohr), while the uncorrected run shows the slope 4 pi M / Omega; the corrected dipole changes by 2 per cent between the two heights and the uncorrected one by 28 per cent.",
+      "crates/qemicore-pw/tests/slab.rs: the force on H in the corrected LiH slab equals a fourth-order finite difference of the corrected total energy (asserted to 5e-6, observed 1e-9 Hartree per Bohr), the dipole part being 0.0105 of a total 0.0139 Hartree per Bohr.",
+      "crates/qemicore-pw/tests/slab.rs: refusals of a vacuum too thin for the jump, charged slabs, sampling along the open direction, wires, the stress of a slab and the profile of a bulk cell."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published work function or adsorption energy is reproduced."
+    },
+    "deviations": [
+      "Measured once in an optimised build, outside the test suite, 2026-10-14: a LiH layer in a 5 x 5 Bohr cell, PBE, 40 Ha, Gamma point, at cell heights of 20, 26 and 34 Bohr. With the correction the total energy is -7.85910021, -7.85910557 and -7.85910588 Hartree (changes of 5e-6 and 3e-7), the force on H 0.0102280, 0.0101993 and 0.0102016 Hartree per Bohr, and the dipole -0.4196, -0.4166 and -0.4164 e Bohr. Without it the energy is -7.86280320, -7.86155483 and -7.86079755 Hartree (still 1.7e-3 below at 34 Bohr), the force 0.0088638, 0.0092250 and 0.0094994 (7e-4 off at 34 Bohr), and the dipole -0.699, -0.606 and -0.549. No tolerance is asserted on these and no literature value is imported; they are single measurements, not a benchmark.",
+      "The same scan at 16 Ha shows the forces and the dipole converging the same way but total energies that still move by 3e-3 Hartree with the cell height for reasons of basis, which is why no energy-against-vacuum assertion is made at the 3 Ha of the test suite."
+    ]
+  },
+  "reference_deviations": [
+    "Quantum ESPRESSO and VASP let the caller place the jump and, in VASP, choose the dipole origin; here the jump is always the middle of the widest gap between atomic planes.",
+    "Those codes apply the correction when asked; here a crystal flagged as a slab gets it by default and a run without it carries a warning.",
+    "A density reaching the jump is refused here rather than accepted."
+  ],
+  "claims": [
+    {
+      "field": "theory.equations",
+      "statement": "The energy term is 2 pi M^2 / Omega and the field coefficient -4 pi M / Omega.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/dipole.rs",
+          "function": "energy_and_field",
+          "literal": "2.0 * std::f64::consts::PI * moment * moment / volume,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/dipole.rs",
+          "function": "energy_and_field",
+          "literal": "-4.0 * std::f64::consts::PI * moment / volume,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The dipole is the ionic moment minus the grid sum of the sawtooth coordinate times the density.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/dipole.rs",
+          "function": "moment",
+          "literal": "slab.ion_dipole - element * reduce::dot(&slab.zeta, total)"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "The density at the jump is checked on the starting density and again on the final one.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "literal": "dipole::check_plane(&system, slab, &total_density(&rho_in), true)?;"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "literal": "dipole::check_plane(&system, slab, &total_density(&rho_out), false)?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "The profile is refused for an unconverged state.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/dipole.rs",
+          "function": "run",
+          "literal": "require_converged(ground, \"slab profiles\")?"
+        }
+      ]
+    }
+  ]
+}

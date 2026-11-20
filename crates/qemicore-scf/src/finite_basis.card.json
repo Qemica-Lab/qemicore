@@ -1,0 +1,244 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Shared real finite-basis Hartree–Fock and contributed SCF",
+    "aliases": [
+      "finite-basis RHF",
+      "finite-basis UHF",
+      "finite-basis ROHF"
+    ],
+    "module_path": "qemicore_scf::finite_basis",
+    "entry_points": [
+      "run_rhf()",
+      "run_uhf()",
+      "run_rohf()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Validate the supplied symmetric core and positive-semidefinite overlap, prune overlap eigenvalues below the caller's cutoff, build a metric-orthonormal core or supplied-orbital guess, and reuse the native RHF/UHF/ROHF matrix iteration loops through a borrowed TwoElectron operator view. Legacy HF retains DIIS, level shifting, Newton rescue, stability analysis/following and ROHF conventions. The contributed restricted/unrestricted API adds a checked FockContribution with its energy separate from the HF trace and a fixed exact-exchange fraction; it refuses Newton/stability without the missing contribution response. Provider ownership and molecular preparation/export remain outside those loops.",
+    "equations": [
+      {
+        "latex": "F = h + J(P) - \\tfrac12 K(P),\\qquad P=2C_{\\mathrm{occ}}C_{\\mathrm{occ}}^{T}",
+        "cites": "roothaan1951"
+      },
+      {
+        "latex": "F_\\sigma=h+J(P_\\alpha+P_\\beta)-K(P_\\sigma),\\qquad P_\\sigma=C_{\\sigma,\\mathrm{occ}}C_{\\sigma,\\mathrm{occ}}^T",
+        "cites": "pople1954"
+      },
+      {
+        "latex": "E=\\tfrac12\\left[\\operatorname{Tr}((P_\\alpha+P_\\beta)h)+\\operatorname{Tr}(P_\\alpha F_\\alpha)+\\operatorname{Tr}(P_\\beta F_\\beta)\\right]+E_0",
+        "cites": "szabo1996"
+      }
+    ],
+    "equation_source": "The same finite-basis Hartree–Fock energy/Fock equations as the existing molecular cards. Only the source of the ordered overlap/core and two-electron contractions changes; E0 is an explicit density-independent constant, not an inferred nuclear energy. Contributed SCF scales exact exchange by a supplied a in [0,1], adds the callback potential after the HF energy trace, and adds its returned energy once, not one-half of a potential trace. This is the existing in-tree contribution convention, not a new density functional; energy/potential consistency is the callback author's assertion."
+  },
+  "citations": [
+    {
+      "key": "roothaan1951",
+      "reference": "C. C. J. Roothaan, \"New Developments in Molecular Orbital Theory\", Rev. Mod. Phys. 23, 69 (1951).",
+      "covers": "The closed-shell matrix SCF equations as implemented, including the spin-summed density and the one-half exchange factor that goes with it."
+    },
+    {
+      "key": "szabo1996",
+      "reference": "A. Szabo and N. S. Ostlund, \"Modern Quantum Chemistry: Introduction to Advanced Electronic Structure Theory\" (Dover, 1996).",
+      "covers": "The energy expression used here, and the H2/STO-3G worked example that is the golden value in tests/tests/golden.rs."
+    },
+    {
+      "key": "pople1954",
+      "reference": "J. A. Pople and R. K. Nesbet, \"Self-Consistent Orbitals for Radicals\", J. Chem. Phys. 22, 571 (1954).",
+      "covers": "The unrestricted equations as implemented: independent orbital sets per spin, a shared Coulomb term, and per-spin exchange."
+    },
+    {
+      "key": "roothaan1960",
+      "reference": "C. C. J. Roothaan, \"Self-Consistent Field Theory for Open Shells of Electronic Systems\" (1960).",
+      "covers": "The single effective Fock operator for an open shell, its block structure, and the coupling blocks that define the ROHF stationary point."
+    },
+    {
+      "key": "davidson1973",
+      "reference": "E. R. Davidson, \"Spin-restricted open-shell self-consistent field theory\" (1973).",
+      "covers": "The alternative diagonal-block choice implemented as Convention::Davidson, and the fact that the conventions differ only in those blocks."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "convergence",
+      "summary": "Threshold on the measured SCF commutator norm, inherited from the native driver.",
+      "default": "1e-8",
+      "units": "atomic-unit matrix residual",
+      "allowed_range": "finite positive value",
+      "effect": "Tightens stationarity and may require more iterations; it is not an energy-error guarantee.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "convergence: 1e-8,"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Maximum outer SCF iterations, inherited from the native driver.",
+      "default": "60",
+      "units": "iterations",
+      "allowed_range": "positive u32",
+      "effect": "Raises the work ceiling without certifying a root or ground state.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "max_iterations: 60,"
+      }
+    },
+    {
+      "name": "linear_dependency_threshold",
+      "summary": "Absolute overlap eigenvalue cutoff, inherited from the native driver.",
+      "default": "1e-7",
+      "units": "overlap eigenvalue",
+      "allowed_range": "finite positive value retaining enough orbitals",
+      "effect": "Changes the retained variational space; supplied guesses must lie in that space.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "linear_dependency_threshold: 1e-7,"
+      }
+    },
+    {
+      "name": "diis_space",
+      "summary": "DIIS history depth, inherited from the native driver.",
+      "default": "8",
+      "units": "vectors per channel",
+      "allowed_range": "nonnegative usize subject to checked memory admission; zero/one disables extrapolation",
+      "effect": "Changes acceleration and the reserved matrix workspace, not the Hamiltonian.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "diis_space: 8,"
+      }
+    },
+    {
+      "name": "provider_workspace_bytes",
+      "summary": "Additional transient allowance beyond the separate eight-matrix provider region, independent of solver history capacity.",
+      "default": "0",
+      "units": "bytes",
+      "allowed_range": "nonnegative u64 subject to checked size and parent memory budget",
+      "effect": "Enlarges only the provider child region. Solver and provider classes are separately rounded and charged together; increasing DIIS history cannot grant provider workspace. Provider-owned inputs remain separately owned and budgeted.",
+      "code": {
+        "file": "crates/qemicore-scf/src/finite_basis.rs",
+        "literal": "provider_workspace_bytes: 0,"
+      }
+    },
+    {
+      "name": "contribution_workspace_bytes",
+      "summary": "Extra transient callback allowance for contributed SCF, beyond eight matrices and 4096 bytes, separately rounded to a MiB class.",
+      "default": "0",
+      "units": "bytes",
+      "allowed_range": "nonnegative u64 subject to checked size and parent admission",
+      "effect": "Enlarges only the contribution quota, independently of solver/DIIS and interaction-provider capacity. Persistent callback inputs remain caller owned. All three quotas are parent funded, including retained callback context clones; unaccounted callback allocations are not sandboxed.",
+      "code": {
+        "file": "crates/qemicore-scf/src/finite_basis/contributed.rs",
+        "literal": "contribution_workspace_bytes: 0,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Covariant matrices in atomic units, constant and level shift accepted as typed Energy. Separate finite-basis result types expose energy_constant, not an inferred nuclear repulsion, and do not implicitly convert to molecular references.",
+    "signs": "Real spin-independent chemists' J/K convention from TwoElectron. RHF density is spin-summed; UHF/ROHF densities carry one electron per occupied spin orbital.",
+    "orbital_phase_and_ordering": "Native canonical orthogonalization is retained. RHF/UHF preserve the converged occupied projector: matching Aufbau output is unchanged, otherwise occupied/virtual blocks are canonicalized separately and returned occupied-first, ascending within each block. The boundary independently checks density/frame coherence. This is not iterative root targeting. ROHF keeps its existing effective-Fock convention and coherence checks.",
+    "normalization": "C^T S C must agree with identity within 1e-8. Symmetric input tolerance is 1e-12 times max(1,max_abs(matrix)). Indefinite overlap below the corresponding negative tolerance is refused; null directions may be pruned. Supplied frames must span the complete retained space.",
+    "frozen_core": "No implicit frozen core, atom/electron inference or molecular charge model. Explicit alpha>=beta occupations must fit the retained space; empty/full spin channels are allowed."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "Only the native residual scale is retained, explicitly relabelled Heuristic rather than an energy bound. Provider approximation/screening, finite-basis/model error and root/global-minimum uncertainty are recorded as omitted, so the partial budget has no numerical total."
+  },
+  "validity": {
+    "domain": [
+      "Dense real finite-basis RHF/UHF/ROHF from caller-supplied overlap/core matrices and a fixed TwoElectron<Value=f64> provider in the same ordered basis.",
+      "Core guesses or complete metric-orthonormal retained orbital frames; independent alpha/beta guesses for UHF and shared frames for ROHF. Maximum trust radius and stability follow step must be positive and at most pi/2.",
+      "Contributed restricted/unrestricted SCF accepts a finite exact-exchange fraction in [0,1], finite energies and finite symmetric common-basis potentials. Restricted input is spin summed; unrestricted input is per spin. Spin-resolved potentials returned to restricted SCF must agree entrywise. Energy-only contributions are valid; Newton and stability modes must be off and default off only in the contributed settings."
+    ],
+    "limitations": [
+      "This low-level API does not implement a periodic Coulomb provider, complex or matrix-free SCF, a DFT grid, atomic SAD guesses, geometry derivatives or Hamiltonian exports. The separate native workflow offers opt-in engine.interaction energy jobs using spectral/THC providers; automatic interaction selection remains open.",
+      "Provider/basis/Hamiltonian identity and physical integral symmetries remain caller assertions; matrix checks do not certify a physical Hamiltonian or global SCF minimum.",
+      "Returned matrices follow admission-only ownership. Separate solver and provider MiB regions are reserved together in the parent. All nine contraction callbacks retain their specialized dispatch through one shared provider budget; provider-owned storage and retained concurrent results require additional caller budgeting.",
+      "The output density/frame mismatch limit is clamp(sqrt(convergence),1e-7,1e-3) times max(1,max_abs(density)). It is a consistency refusal, not iterative occupation tracking or an error certificate. Final RHF/UHF reconstruction admits one extra matrix on the ordinary path or sixteen on projector recovery, within the solver's existing 256-plus-DIIS matrix region.",
+      "Contributed SCF returns the numerical finite-basis state plus actual callback label and fixed exchange fraction. It does not call the mutable update hook: a callback must evaluate a fixed functional or solve its internal variables itself. Contribution approximation/integration error, energy/potential consistency, internal-variable convergence and response remain unestimated. No ROHF contribution path, generic XC grid, geometry derivative or physical certificate is supplied."
+    ],
+    "failure_modes": [
+      "INVALID_INPUT for malformed matrices/settings/occupations, indefinite metric, invalid guess or inconsistent output reference; native matrix errors propagate.",
+      "MEM_EXCEEDED for exhausted parent or bounded nested workspace; SCF_NO_CONV for exhausted iterations; CANCELLED for parent or nested cancellation; provider numerical failures propagate.",
+      "Contributed SCF additionally refuses invalid labels/fractions or unavailable response controls with INVALID_INPUT and malformed callback energy/potential/spin outputs with NUMERIC, before those outputs enter iteration. Callback errors propagate without a partial returned state."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per-iteration dense matrix algebra is O(n^3), plus provider-specific contraction cost and configured Newton/stability products; no Gaussian n^4 storage is required by this API.",
+    "formal_memory": "Separately round solver bytes (256 + 8*diis_space) n^2*8 + 32*(diis_space+1)^2 + 32*projection_window and provider bytes 8*n^2*8 + 4096 + provider_workspace_bytes to MiB classes. Reserve their sum once in the parent and confine solver/provider admission to distinct child budgets. Inputs/provider storage and caller-retained results are additional.",
+    "measured": {
+      "not_yet": "No performance benchmark or scalable periodic electronic cost claim is made for this shared dense-matrix boundary."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-scf/tests/finite_basis_contributed.rs supplies independent two-level and one-function energy/potential oracles, metric covariance, fractional exchange, nonlinear spin factors, projected/non-Aufbau guesses, empty/full channels, legacy bits, worker identity, malformed output/refusal, funded exact/short/occupied budgets, cancellation and retained callback-context ownership.",
+      "tests/tests/finite_basis_scf.rs compares contributed restricted/unrestricted states with native LDA/GGA/hybrid consumers under dense, direct and fitted interactions, using each provider's own Hamiltonian and unchanged molecular quadrature.",
+      "Same-interaction selected resource spaces (2026-09-25, bounded cohort verified): all 15 integration, 30 capability/digest unit and two standalone CLI tests pass, including all four selectors for both providers, independent dense/full-Fock projections, frozen-core/FNO independence, core/scalar restoration, canonical controls, memory admission, cache tampering/audit and thread identity. Scoped strict lint, documentation and workspace checks pass. Open-shell selection and active-space accuracy certification remain open; subsequent allocation work is a separate under-verification adapter.",
+      "Same-interaction full-space resource adapter (2026-09-25, implemented under verification): tests/tests/interaction_jobs.rs and its independent resource_oracle module cover classical/provider parity, actual orbital-frame transport, dense coefficient norms, scalar restoration, SF/DF/THC costs, classical-only frozen/FNO semantics, both ROHF conventions, admission, cache tampering/audit and thread identity. Standalone CLI coverage includes JSON/TOML resource requests. Verification is in progress: the native numerical cases, capability/digest units and standalone CLI suite pass, while the corrected integration rerun and final build gates are pending. Active-space/allocation integration, model-error certification and published compact-rank benchmarks remain open.",
+      "tests/tests/finite_basis_scf.rs compares native dense/direct/fitted RHF/UHF and both ROHF conventions, including dense export ownership, against the shared loops.",
+      "The independent non-Gaussian constant-interaction model checks metric covariance, closed/open/empty-spin energies, supplied-orbital Newton convergence, thread bits, projected spaces and invalid input/provider/resource/cancellation paths.",
+      "Existing SCF/DFT unit and second-order/stability integration suites remain regression gates for unchanged native iteration arithmetic.",
+      "Provider-region tests require RHF/UHF/ROHF refusal without extra allowance independently of DIIS history, explicit-extra success, no budget leaks, and unit-level preservation of all nine callbacks, orbital hints, density-difference opt-in and cancellation sources.",
+      "tests/tests/interaction_jobs.rs and cli/qemicore-cli/tests/interaction_jobs.rs: the native opt-in engine.interaction energy route passes nine integration tests and the standalone JSON/TOML workflow, with scoped strict lint, documentation and workspace checks (2026-09-25). Coverage includes same-retained-provider HF/MP2 dense oracles, both THC objectives with actual iterations, frozen-core/restricted FNO, canonical/legacy identities, empty-source wire conventions, cache tampering/audit, both-provider admission/cancellation and 1/2/8-thread determinism. This does not validate automatic model selection, resource/property integration or published compact-rank accuracy."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No physical general-basis or periodic electronic benchmark is added. Native molecular comparisons and independent finite-basis algebra do not certify production accuracy."
+    },
+    "deviations": {
+      "not_yet": "No automated CI deviation feed exists for this new entry point."
+    }
+  },
+  "reference_deviations": [
+    "No external chemistry engine or runtime data is used. Native arithmetic comparisons use each provider's own Hamiltonian rather than treating dense/direct/fitted Hamiltonians as bit-identical.",
+    "The constant interaction is an algebraic oracle with determinant energy N(N-1)/2, not a physical molecular or periodic Coulomb benchmark."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/finite_basis.rs",
+          "function": "run_rhf",
+          "literal": "rhf::iterate_operators("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/finite_basis.rs",
+          "function": "run_uhf",
+          "literal": "uhf::iterate_operators("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/finite_basis.rs",
+          "function": "run_rohf",
+          "literal": "rohf::iterate_operators("
+        }
+      ],
+      "statement": "All three finite-basis entry points invoke the same numerical iteration implementations as the native molecular wrappers."
+    },
+    {
+      "field": "error_term.estimation",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/finite_basis.rs",
+          "function": "honest_budget",
+          "literal": "ConfidenceBasis::Heuristic"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/finite_basis.rs",
+          "function": "honest_budget",
+          "literal": "budget.omitted.extend("
+        }
+      ],
+      "statement": "Finite-basis stationarity scales are heuristic and missing provider/model/root terms prevent a complete numerical error total."
+    }
+  ]
+}

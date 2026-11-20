@@ -1,0 +1,277 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Quantum complex exponential least squares",
+    "aliases": [
+      "QCELS",
+      "multi-level QCELS",
+      "complex exponential fit of the Hadamard-test signal"
+    ],
+    "module_path": "qemicore_estim::qcels",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A post-processor of the single-ancilla Hadamard-test signal for a state with weight above 0.71 on one level. With U = exp(-i(H - c) tau) the data are Z_n ~ <psi|U^n|psi>, n = 0..N-1, each the mean of N_s shots of both quadratures. One level fits r exp(-i theta n tau) to the data by least squares; eliminating r leaves the maximisation of f(theta) = |sum_n Z_n exp(i theta n tau)|^2, which is periodic with period 2 pi/tau. It is maximised on a uniform grid of 16 N points over one period, then by golden-section search in the two cells around the best grid point and Newton steps on f'. The multi-level scheme (the paper's Algorithm 1) doubles the time step, tau_(j+1) = 2 tau_j, and searches level j+1 in one period centred on the estimate of level j. The paper's schedule J = ceil(log2(1/eps)) + 1, tau_j = 2^(j-1-ceil(log2(1/eps))) delta/(N eps), stated for a spectrum inside [-pi, pi], is applied to pi (H - c)/radius, radius being the coefficient one-norm: the last time step is delta/(N eps) in the Hamiltonian's units and the deepest circuit has evolution time (N-1) delta/(N eps). Every level reads powers of one base unitary exp(-i H tau_1). The depth constant delta defaults to the smallest value that satisfies the paper's inequality (B3) at the overlap bound with no sampling error.",
+    "equations": [
+      {
+        "latex": "L(r,\\theta) = \\frac{1}{N}\\sum_{n=0}^{N-1} \\big| Z_n - r\\, e^{-i\\theta n\\tau} \\big|^2,\\qquad f(\\theta) = \\Big| \\sum_{n=0}^{N-1} Z_n e^{i\\theta n\\tau} \\Big|^2",
+        "cites": "ding2023"
+      },
+      {
+        "latex": "J = \\lceil \\log_2(1/\\epsilon) \\rceil + 1,\\qquad \\tau_j = 2^{\\,j-1-\\lceil \\log_2(1/\\epsilon)\\rceil}\\,\\frac{\\delta}{N\\epsilon},\\qquad T_{\\max} = N\\tau_J = \\frac{\\delta}{\\epsilon}",
+        "cites": "ding2023"
+      },
+      {
+        "latex": "\\frac{p_0}{(1+\\alpha)p_0 - \\alpha - \\xi} \\le \\frac{\\delta\\cos(\\delta/10)}{2\\sin(\\delta/2)},\\qquad \\alpha = 1 + \\max_{c\\in(0,\\pi/2]} \\frac{\\sin c}{\\pi + c} \\approx 1.217",
+        "cites": "ding2023"
+      },
+      {
+        "latex": "\\rho = \\frac{1}{\\delta}\\sqrt{\\frac{12 N}{N_s (N^2 - 1)}}",
+        "cites": "rife1974"
+      }
+    ],
+    "equation_source": "The loss, the reduced objective, the multi-level schedule, the overlap threshold 0.71, the constant alpha and inequality (B3) were read from arXiv:2211.11973 (Eqs. 9-13 and 35, Algorithm 1, Theorem 2, Appendix B Eq. B1 and Proposition 8, Appendix C Theorem 11). The rescaling of the schedule to a spectrum inside [c - radius, c + radius], the grid-plus-Newton maximiser and the shot-noise ratio rho are this module's; rho is derived in the module documentation from the Fisher information of a single exponential."
+  },
+  "citations": [
+    {
+      "key": "ding2023",
+      "reference": "Z. Ding and L. Lin, \"Even shorter quantum circuit for phase estimation on early fault-tolerant quantum computers with applications to ground-state energy estimation\", PRX Quantum 4, 020331 (2023).",
+      "covers": "Read as arXiv:2211.11973: the QCELS loss and objective, the multi-level Algorithm 1 and its schedule, the overlap condition p0 > 0.71, the depth constant delta = Theta(sqrt(1 - p0)) through inequality (B3), and the sample condition N N_s = Omega~(delta^-(2+o(1))) whose constants are not specified. Its Algorithm 2 for small overlap (a filter first) is not implemented."
+    },
+    {
+      "key": "ding2023b",
+      "reference": "Z. Ding and L. Lin, \"Simultaneous estimation of multiple eigenvalues with short-depth quantum circuit on early fault-tolerant quantum computers\", Quantum 7, 1136 (2023).",
+      "covers": "The multi-modal variant (MM-QCELS), which fits several exponentials to data at randomly drawn times. Named as the extension; it is not implemented here."
+    },
+    {
+      "key": "rife1974",
+      "reference": "D. C. Rife and R. R. Boorstyn, \"Single-tone parameter estimation from discrete-time observations\", IEEE Trans. Inf. Theory 20, 591 (1974).",
+      "covers": "The Cramer-Rao bound on the frequency of one complex exponential in white noise. The expression used here is derived in the module documentation, not transcribed from the paper."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "min_overlap",
+      "summary": "The overlap bound must exceed the paper's threshold: below it the fit of one exponential is not proven to find the level.",
+      "default": "0.71",
+      "units": "probability",
+      "allowed_range": "fixed",
+      "effect": "A design with an overlap bound at or below it is refused; the method is not attempted there.",
+      "code": {
+        "file": "crates/qemicore-estim/src/qcels.rs",
+        "literal": "pub const MIN_OVERLAP: f64 = 0.71;"
+      }
+    },
+    {
+      "name": "points",
+      "summary": "Data points N per level: the powers n = 0..N-1 of the level's unitary. Five is the value of the paper's experiments.",
+      "default": "5",
+      "units": "count",
+      "allowed_range": "2 to 4096, with delta/N below pi/4",
+      "effect": "More points lengthen the deepest circuit by the factor (N-1)/N only, add circuits, and lower the shot-noise ratio as 1/sqrt N.",
+      "code": {
+        "file": "crates/qemicore-estim/src/qcels.rs",
+        "literal": "pub const DEFAULT_POINTS: usize = 5;"
+      }
+    },
+    {
+      "name": "depth_constant",
+      "summary": "The constant delta = T_max eps. Left out, it is the smallest value inequality (B3) allows at the overlap bound for an exact signal.",
+      "default": "None => proven_depth_constant",
+      "units": "dimensionless",
+      "allowed_range": "(0, 4]",
+      "effect": "The deepest circuit is proportional to it. A value below the proven one is run and the result labelled Heuristic.",
+      "code": {
+        "file": "crates/qemicore-estim/src/qcels.rs",
+        "literal": "None => proven_depth_constant,"
+      }
+    },
+    {
+      "name": "min_depth_constant",
+      "summary": "Smallest depth constant the design uses: inequality (B3) allows any positive value for an exact eigenstate, and a zero evolution time gives no signal.",
+      "default": "1e-2",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "An overlap bound of one designs for this depth constant, not zero. This module's choice, not the paper's.",
+      "code": {
+        "file": "crates/qemicore-estim/src/qcels.rs",
+        "literal": "pub const MIN_DEPTH_CONSTANT: f64 = 1e-2;"
+      }
+    },
+    {
+      "name": "max_shot_noise_ratio",
+      "summary": "Largest estimated ratio of shot noise on the fitted energy to the precision asked for at which a sampled run is attempted.",
+      "default": "1.0",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "A sampled run above it is refused. The ratio is a single-exponential Cramer-Rao estimate, a heuristic and not the paper's condition.",
+      "code": {
+        "file": "crates/qemicore-estim/src/qcels.rs",
+        "literal": "pub const MAX_SHOT_NOISE_RATIO: f64 = 1.0;"
+      }
+    },
+    {
+      "name": "grid_per_point",
+      "summary": "Grid points per data point over one period of the objective in the global search before the local refinement.",
+      "default": "16",
+      "units": "count",
+      "allowed_range": "fixed",
+      "effect": "The objective is a trigonometric polynomial of degree N-1, so its main lobe spans about 32 grid cells; a coarser grid could start the refinement on a side lobe.",
+      "code": {
+        "file": "crates/qemicore-estim/src/qcels.rs",
+        "literal": "pub const GRID_PER_POINT: usize = 16;"
+      }
+    },
+    {
+      "name": "sampling",
+      "summary": "Analytic signal, or a fixed number of shots per quadrature per data point. A guaranteed count does not exist and is refused.",
+      "default": "Sampling::Analytic",
+      "units": "enumeration",
+      "allowed_range": "Analytic, or Fixed(n) with n >= 1 and a shot-noise ratio at most one",
+      "effect": "A sampled run is labelled Heuristic and states no error.",
+      "code": {
+        "file": "crates/qemicore-estim/src/qcels.rs",
+        "literal": "sampling: Sampling::Analytic,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies are in the unit of the Hamiltonian's coefficients, Hartree throughout this workspace, and evolution times in its inverse. Depth is a count of controlled applications of the base unitary in one circuit. Repetitions are shots: one preparation of the state, one circuit, one readout of the ancilla (or of every qubit for a Pauli measurement). Total evolution time is evolution time summed over shots.",
+    "signs": "The fitted model is r exp(-i theta n tau), so theta is the energy relative to the identity coefficient c. The engine's circuit carries the identity term; its measured pair is rotated by exp(+i c n tau_j) classically.",
+    "orbital_phase_and_ordering": "Qubit j is bit j of a basis-state index, least significant first, and spin orbital j is qubit j under the Jordan-Wigner mapping of qemicore_ops, spin orbital 2p being the alpha spin of spatial orbital p. The system occupies the lowest qubits of every simulated register; the ancilla and the registers of the unitary follow. No orbital phase is fixed here: the state is whatever vector the caller supplies.",
+    "normalization": "The stated error is the precision asked for. The paper's nominal maximal runtime N tau_J = delta/eps is reported beside the evolution time (N-1) tau_J of the deepest circuit actually run. Total evolution time counts both quadratures of every shot, twice the paper's sum over j of N(N-1) N_s tau_j / 2.",
+    "frozen_core": "Not applicable. The module works on a qubit Hamiltonian and a state vector and never sees orbitals; a frozen core, if any, was applied when the Hamiltonian was built. The field is present because the card schema requires it of every method."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The result carries its own error statement (a half-width with a failure probability, or a first-order standard-deviation bound), its assurance label and the product-formula term as separate fields of solver::Solution, but does not emit a typed budget term: how a statistical term composes with the algorithmic terms of a quantum energy is decided where the job is assembled, which this crate does not own.",
+    "estimation": "With exact evolution, the analytic signal and a depth constant at or above the proven one the result is a Bound: |E - E_dominant| < eps, the statement of Proposition 8 and Theorem 11 of Ding and Lin with every sampling term zero, conditional on the dominant level having weight at least eta and resting on the global maximiser found by the grid search. With a product formula it is an Estimate of the formula's eigenphase and the measured product-formula term is reported separately. Every sampled run, and every run with a smaller depth constant, is Heuristic and states no error: the paper's sample condition has unspecified constants. The fit residual, the fitted amplitude and the shot-noise ratio are diagnostics, not error bars."
+  },
+  "validity": {
+    "domain": [
+      "A prepared eigenstate, or a state with weight above 0.71 on one level, of a Hermitian Pauli sum that is not a multiple of the identity.",
+      "Exact evolution up to 10 qubits; product formulas within the register ceiling of the Hadamard test.",
+      "A precision below radius/(2 pi), the paper's eps < 1/2 in the unit where the spectrum fits [-pi, pi]."
+    ],
+    "limitations": [
+      "Not a low-overlap method: at or below an overlap bound of 0.71 it is refused. The paper's Algorithm 2, which filters the state first, is not implemented; that regime belongs to statistical phase estimation, the Gaussian filter, ODMD and the Krylov method of this crate.",
+      "It finds the level that dominates the state, which is the ground level only if the state is dominated by it.",
+      "At its proven depth constant the deepest circuit is shorter than that of robust phase estimation only above an overlap of about 0.97 (delta below pi/3); at 0.8 it is 3.0/eps against at most 2.1/eps. Smaller depth constants work in the paper's experiments and in this crate's runs but carry no statement.",
+      "No finite-sample guarantee: the paper's N N_s = Omega~(delta^-(2+o(1))) has no constants. The shot-noise floor is this module's heuristic.",
+      "The multi-modal variant MM-QCELS is not implemented.",
+      "The overlap bound is an assumption the method cannot check."
+    ],
+    "failure_modes": [
+      "An overlap bound not in (0.71, 1], a non-positive precision or one not below radius/(2 pi), fewer than 2 or more than 4096 points, a depth constant not in (0, 4], delta/N not below pi/4, a Hamiltonian that is a multiple of the identity, a fixed shot count of zero, a sampled run whose shot-noise ratio exceeds one: InvalidInput.",
+      "A guaranteed shot count, a schedule that needs a circuit of more than 2^20 applications, the exact evolution without a spectrum: Unsupported.",
+      "Data that vanish at the maximiser: Numeric. Cancellation: Cancelled."
+    ]
+  },
+  "scaling": {
+    "formal_time": "J = ceil(log2(radius/(pi eps))) + 1 levels of 2N circuits; deepest circuit (N-1) delta/(N eps); total evolution time N_s N(N-1) tau_1 (2^J - 1) = O(N N_s delta/eps) over both quadratures, with N N_s = Omega~(delta^-2) by the paper. Classical work O(N^2) per level for the grid.",
+    "formal_memory": "The register copies of the Hadamard-test engine and, for a circuit unitary, one complex number per power up to the deepest.",
+    "measured": {
+      "not_yet": "No timings have been taken in either profile. The test suite runs in the debug profile on four system qubits and says nothing about throughput."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-estim/tests/qcels.rs: the_exact_signal_gives_the_dominant_level_within_the_stated_precision - the estimate within the precision at three precisions on an eigenstate of H2, its Hartree-Fock determinant and an 80 percent state of the Ising ring, every level within delta/(N tau_j), and the schedule and cost against their closed forms.",
+      "crates/qemicore-estim/tests/qcels.rs: the_sampled_fit_lands_within_the_precision_and_claims_nothing - five seeds at 100 shots and five points, the Heuristic label, the shot and evolution-time accounts, and bitwise reproducibility.",
+      "crates/qemicore-estim/tests/qcels.rs: it_finds_the_dominant_level_and_labels_an_unproven_depth - a state dominated by the first excited level returns that level; a depth constant below the proven one is labelled Heuristic.",
+      "crates/qemicore-estim/tests/qcels.rs: a_product_formula_adds_its_own_labelled_term - the estimate within the precision plus the measured product-formula bound.",
+      "crates/qemicore-estim/tests/qcels.rs: the_deepest_circuit_against_robust_phase_estimation - the deepest circuit more than a hundred times shorter than robust phase estimation's on an eigenstate, and longer at an overlap bound of 0.8.",
+      "crates/qemicore-estim/tests/qcels.rs: refusals_ceilings_and_cancellation - every refusal above.",
+      "crates/qemicore-estim/src/qcels.rs: alpha_is_the_maximum_the_paper_defines - the constant of Eq. (B1) against a scan of its definition and the paper's quoted 1.217.",
+      "crates/qemicore-estim/src/qcels.rs: the_proven_depth_constant_solves_the_inequality - (B3) with equality at the returned value, its sqrt(1 - p0) limit, and the threshold 0.71.",
+      "crates/qemicore-estim/src/qcels.rs: the_fit_finds_the_dominant_frequency_within_the_proven_distance - the maximiser within delta/(N tau) of the dominant level for 200 random spectra."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no external benchmark set for early-fault-tolerant energy estimators in this repository. Every reference is exact and native: dense diagonalisation and exact evolution through qemicore_ops and qemicore_tensor, the closed-form ground energy of the transverse-field Ising ring, and the closed-form levels of minimal-basis H2."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external package has been run, by design: nothing external is available at build or test time. Agreement is established against qemicore_ops, qemicore_qir and closed forms only."
+    }
+  },
+  "reference_deviations": [
+    "The schedule is stated in the paper for a spectrum inside [-pi, pi]; it is applied here to pi (H - c)/radius, so the number of levels depends on radius/eps and the time steps are in the Hamiltonian's inverse units.",
+    "Every level reads powers of one base unitary exp(-i H tau_1) instead of a separate oracle exp(-i H tau_j) per level; with exact evolution the two are the same, with a product formula all levels then share one effective Hamiltonian.",
+    "The first level searches one full period centred on the identity coefficient, which contains the paper's initial interval; later levels search the paper's interval.",
+    "The global maximisation is a uniform grid followed by golden-section search and Newton steps, in place of the paper's gradient ascent from every grid point.",
+    "The depth constant is taken from inequality (B3) of the paper's Proposition 8 at zero sampling error; the paper's Theorem 1 states delta = Theta(sqrt(1 - p0)) with a sharper sample count that is not used.",
+    "A sampled run is refused when the single-exponential shot-noise estimate exceeds the precision; the paper has no such rule.",
+    "Total evolution time counts both quadratures."
+  ],
+  "claims": [
+    {
+      "field": "theory.equations",
+      "statement": "The depth constant is checked against the right side of (B3) minus its left side at zero sampling error.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/qcels.rs",
+          "function": "margin",
+          "literal": "delta * (delta / 10.0).cos() / (2.0 * (delta / 2.0).sin()) - beta"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The last time step is delta/(N eps) and the base time step is that divided by two to the number of doublings.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/qcels.rs",
+          "function": "design",
+          "literal": "let last_time_step = depth_constant / (points as f64 * epsilon);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/qcels.rs",
+          "function": "design",
+          "literal": "let tau = last_time_step / doublings.exp2();"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A depth constant per point at or above pi/4 is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/qcels.rs",
+          "function": "design",
+          "literal": "if depth_constant / points as f64 >= std::f64::consts::FRAC_PI_4 {"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A sampled run whose shot-noise ratio exceeds the ceiling is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/qcels.rs",
+          "function": "shot_noise_ratio",
+          "literal": "if ratio > MAX_SHOT_NOISE_RATIO {"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "An error is stated only for the analytic signal at a proven depth constant.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/qcels.rs",
+          "function": "run",
+          "literal": "let stated = exact_signal && design.proven;"
+        }
+      ]
+    }
+  ]
+}

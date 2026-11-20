@@ -1,0 +1,268 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Logical-level noiseless execution with resource trace",
+    "aliases": [
+      "logical FTQC simulation",
+      "Clifford+T execution",
+      "logical resource trace"
+    ],
+    "module_path": "qemicore_sim::logical",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A circuit is first validated as a program over the fault-tolerant gate set - Clifford gates, T, Tdg, Ccx, Ccz, measurement, reset and classically conditioned gates. A rotation whose angle is within angle_tolerance of k pi/4 is rewritten exactly: Phase(k pi/4) = T^k as the shortest of I, T, S, S T, Z, Z T, Sdg, Tdg; Rz as that with the global phase e^{-i k pi/8}; Rx as H Rz H; Ry as S Rx Sdg. Any other rotation is refused by name unless the caller asks for synthesis with an error bound epsilon (Options::synthesis): then it is replaced by the Clifford+T word qemicore_sim::synthesis finds - the fewest-T single-qubit Clifford+T operator within epsilon of Rz(theta) up to a global phase, by exhaustive search over the Matsumoto-Amano normal form to a stated depth - with Rx and Ry conjugated into Rz by H and S as above and Phase(theta) = e^{i theta/2} Rz(theta), and the phase that best aligns each word with its rotation added to the program's global phase; a rotation the search depth cannot bring within epsilon refuses the whole lowering. Each synthesised rotation is listed with its position, T count and achieved error, distinct angles are searched once, and the sum of the errors is reported as a bound on the operator-norm distance between the lowered program and the original. A classically conditioned Rx, Ry or Rz is refused, as is any conditioned rotation that would need synthesis, Phase included, because its lowering would carry a phase on one branch only. The lowered program is then executed without noise and without encoding - one simulated qubit per logical qubit - on the statevector backend, or on the stabilizer backend when the register is too large for amplitudes and the program is Clifford-only. Alongside the result the module reports the program's logical resources, counted on the lowered program: T count, Toffoli count (not converted to T), Clifford count, measurement, reset and conditioned-gate counts, logical depth, T depth and Toffoli depth by greedy layering of the circuit as written, and the peak number of live qubits with a reset ending one lifetime and beginning the next.",
+    "equations": [
+      {
+        "latex": "P(k\\pi/4) = T^{k},\\qquad R_z(\\theta) = e^{-i\\theta/2} P(\\theta),\\qquad R_x(\\theta) = H R_z(\\theta) H,\\qquad R_y(\\theta) = S R_x(\\theta) S^{\\dagger}",
+        "cites": "nielsen2000"
+      },
+      {
+        "latex": "\\ell(g) = \\max_{q \\in g} \\ell(q) + [\\,g \\in \\{T, T^{\\dagger}\\}\\,],\\qquad \\ell(q) \\leftarrow \\ell(g)\\ \\ \\forall q \\in g,\\qquad D_T = \\max_g \\ell(g)",
+        "cites": "bravyi2005"
+      },
+      {
+        "latex": "\\|U - V\\| \\le \\sum_i \\varepsilon_i,\\qquad \\varepsilon_i = \\min_\\varphi \\|R_i - e^{i\\varphi}W_i\\|",
+        "cites": "nielsen2000"
+      }
+    ],
+    "equation_source": "The lowering identities are elementary (Nielsen and Chuang, chapter 4) and each is verified against the statevector backend's own rotations for k from -9 to 17. The layering rule is a definition made here - the T depth of the circuit as written, with Clifford gates free but carrying dependencies and a conditioned gate waiting for the measurement that wrote its bit - and is cited to Bravyi and Kitaev only for why T gates are the thing to layer. The synthesis error bound is the linear accumulation of approximation errors in a product of unitaries (Nielsen and Chuang, chapter 4), each rotation R_i replaced by its aligned word e^{i phi_i} W_i; the words and their errors come from qemicore_sim::synthesis, whose card cites the normal form."
+  },
+  "citations": [
+    {
+      "key": "bravyi2005",
+      "reference": "S. Bravyi and A. Kitaev, \"Universal quantum computation with ideal Clifford gates and noisy ancillas\", Phys. Rev. A 71, 022316 (2005).",
+      "covers": "The fault-tolerant model this module assumes: Clifford operations are cheap, and universality comes from a non-Clifford gate consumed as a distilled magic state, so the count of such gates is the cost that matters. It does not cover the specific counting rules on this card, which are definitions made here."
+    },
+    {
+      "key": "nielsen2000",
+      "reference": "M. A. Nielsen and I. L. Chuang, \"Quantum Computation and Quantum Information\", Cambridge University Press, 2000.",
+      "covers": "The identities used to lower rotations (T^2 = S, S^2 = Z, Rz and the phase gate differing by a global phase, H Z H = X, S X S^dagger = Y) and the seven-T Toffoli of its Figure 4.9, which the tests use as a hand-counted circuit, and the linear accumulation of the errors of approximated gates in a product (chapter 4) used for synthesis_error_bound."
+    },
+    {
+      "key": "steele2014",
+      "reference": "G. L. Steele Jr., D. Lea and C. H. Flood, \"Fast splittable pseudorandom number generators\", Proceedings of the 2014 ACM International Conference on Object Oriented Programming Systems Languages and Applications (OOPSLA '14), 2014.",
+      "covers": "The SplitMix64 generator the measurement stream is drawn from (crates/qemicore-sim/src/rng.rs). The implementation is checked against the reference stream for seed 1234567 in rng.rs. It does not cover the draw discipline - one draw per Measure and per Reset whether or not the outcome was random - which is this crate's own rule."
+    },
+    {
+      "key": "matsumoto2008",
+      "reference": "K. Matsumoto and K. Amano, \"Representation of Quantum Circuits with Clifford and pi/8 Gates\", arXiv preprint (2008).",
+      "covers": "The normal form (T | empty)(HT | SHT)* C of single-qubit Clifford+T operators over which qemicore_sim::synthesis searches; this module only consumes the words. The completeness argument is restated and checked numerically on the synthesis card."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "angle_tolerance",
+      "summary": "How far, in radians, a rotation angle may be from a multiple of pi/4 and still be taken as exactly that multiple.",
+      "default": "1e-12",
+      "units": "radians",
+      "allowed_range": "0 inclusive to pi/8 exclusive",
+      "effect": "Raising it admits angles further from the Clifford+T grid and executes them as the grid angle, an error of up to the tolerance in the gate that is reported as largest_angle_snap. At pi/8 the nearest multiple stops being unique, so that is refused.",
+      "code": {
+        "file": "crates/qemicore-sim/src/logical.rs",
+        "literal": "pub const ANGLE_TOLERANCE: f64 = 1e-12;"
+      }
+    },
+    {
+      "name": "backend",
+      "summary": "Which simulator executes the lowered program.",
+      "default": "Auto",
+      "units": "choice",
+      "allowed_range": "Auto, Statevector, Stabilizer",
+      "effect": "Auto uses the statevector up to its 30-qubit ceiling and the stabilizer tableau above it for a Clifford-only program. The rule reads the circuit alone, never the memory available, and both backends read one measurement stream, so the outcomes do not depend on it.",
+      "code": {
+        "file": "crates/qemicore-sim/src/logical.rs",
+        "literal": "backend: Backend::Auto,"
+      }
+    },
+    {
+      "name": "synthesis",
+      "summary": "Whether, and to what operator-norm error, rotations off the pi/4 grid are synthesised into Clifford+T words instead of refused.",
+      "default": "None",
+      "units": "choice (an error bound epsilon and a search depth in T gates)",
+      "allowed_range": "None, or epsilon from 1e-9 with max_t_count 0 to 24; on the angles tried the search reaches no better than 1.6e-3 to 3.9e-3 at depth 24",
+      "effect": "None refuses every off-grid rotation by name. Some(options) replaces each by its fewest-T word within epsilon, adding that word's T gates to the trace and its error to synthesis_error_bound, or refuses the program when the depth cannot reach epsilon.",
+      "code": {
+        "file": "crates/qemicore-sim/src/logical.rs",
+        "literal": "synthesis: None,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Counts and depths are dimensionless integers. Angles are radians. No time, no physical qubits, no code distance: those belong to qemicore_resource.",
+    "signs": "As qemicore_qir: rotations are exp(-i theta P / 2) and Phase(theta) is diag(1, e^{i theta}). The lowered program carries the global phase of every lowered Rx, Ry and Rz, so its amplitudes equal the original's exactly.",
+    "orbital_phase_and_ordering": "Not applicable in the molecular sense: there are no orbitals here. The ordering that matters is of qubits: qubit j is bit j of a basis-state index, least significant first, the convention of qemicore_ops and qemicore_qir, so a Pauli sum and a circuit over one register agree without relabelling.",
+    "normalization": "Counts are of the lowered program, not the input: a lowered Ry contributes its Sdg, two H and S to the Clifford count. Toffolis are counted as Toffolis and never multiplied into T gates. The peak of live qubits is taken over instruction positions in program order, not over a schedule.",
+    "frozen_core": "Not applicable. Frozen core is a choice made when a Hamiltonian is built; a simulator executes the circuit it is given and never sees orbitals. The field is here because the card schema requires it of every method."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Execution is noiseless and the counts are exact integers of the lowered circuit, so there is no energy error to put an interval on. The approximations are gate errors, reported per run rather than budgeted: taking an angle within the tolerance of k pi/4 as exactly that (largest_angle_snap, default tolerance 1e-12 rad), and, when synthesis is asked for, replacing a rotation by a word within epsilon (synthesis_error_bound, the sum of the achieved errors, bounding the operator-norm distance of the whole program).",
+    "estimation": "Nothing is estimated. The resource trace is a count; the angle snap is the largest absolute deviation among the rotations lowered; the synthesis bound is the sum of errors each recomputed from its word's gate matrices."
+  },
+  "validity": {
+    "domain": [
+      "Circuits expressed in Clifford+T+Toffoli with rotations at multiples of pi/4, or with other rotations when synthesis is asked for at an error the exhaustive search reaches (1e-2 within 14 to 20 T gates on the angles tried, and no better than 1.6e-3 to 3.9e-3 for them at the 24-T ceiling): checking an algorithm's logic at the logical level and reading off the non-Clifford cost of the circuit as written.",
+      "Up to 30 qubits with T or Toffoli gates; up to 4096 qubits when Clifford-only."
+    ],
+    "limitations": [
+      "Synthesis is a brute-force search over single-qubit Clifford+T words, exponential in the T count and capped at 24 T gates per rotation, so it reaches errors of a few 1e-3 and no smaller (1.6e-3 to 3.9e-3 on the angles tried); the number-theoretic synthesis a compiler uses for 1e-10 (Ross-Selinger and its successors) is not implemented. No multi-qubit or ancilla-assisted synthesis, no repeat-until-success circuits, and the per-rotation errors are summed as a worst-case bound, not combined statistically.",
+      "No encoding and no noise: a logical qubit is one simulated qubit. Lattice surgery, magic-state distillation and decoding beneath a logical program are not simulated. The code underneath is simulated on its own, as a noisy rotated surface-code memory experiment with Pauli-frame sampling and union-find decoding (qemicore_sim::memory), which estimates a logical error per round but does not execute a logical program.",
+      "The depths are of the circuit as written under greedy layering. No commutation, no resynthesis, no ancilla-assisted parallelisation: the reported T depth is an upper bound on what an optimiser could reach, not an optimum.",
+      "The Toffoli count is not converted into T gates or factory rounds, and the trace is not connected to qemicore_resource's physical estimates.",
+      "Peak live qubits is measured in program order, so two operations that a scheduler would run in parallel are still counted at different positions.",
+      "A program with a T or Toffoli on more than 30 qubits cannot be executed; its resource trace is still available from resources()."
+    ],
+    "failure_modes": [
+      "A rotation further than the tolerance from every multiple of pi/4: refused as Unsupported, naming the gate and the deviation.",
+      "A classically conditioned Rx, Ry or Rz, or any conditioned rotation that needs synthesis: refused as Unsupported, because its lowering differs by a phase on the conditioned branch that a circuit's single global phase cannot carry.",
+      "No backend able to hold the program, or the stabilizer backend asked for a program with a T: refused as Unsupported.",
+      "A register that fits the statevector ceiling but not the memory budget: MemoryExceeded. The module does not switch simulators to avoid it.",
+      "Synthesis asked for at an error no word within its depth reaches: refused as Unsupported, naming the rotation and the closest error reached; invalid synthesis options are refused as InvalidInput even when no rotation needs them."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(instructions) for validation and the trace; execution as the chosen backend - O(2^n) per gate on the statevector, O(n) per gate and O(n^2 / 64) per measurement on the tableau.",
+    "formal_memory": "O(instructions) for the lowered program, plus the backend's state.",
+    "measured": {
+      "not_yet": "No timings have been taken. The trace is a single pass over the instruction list and has never been the cost of anything."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-sim/tests/logical.rs: rotations_by_multiples_of_a_quarter_pi_lower_exactly - Rx, Ry, Rz and Phase at k pi/4 for k from -9 to 17: the lowered program's amplitudes equal the rotation's to 1e-14, global phase included, with one T exactly when k is odd.",
+      "crates/qemicore-sim/tests/logical.rs: the_seven_t_toffoli_has_its_hand_counted_trace_and_is_a_toffoli - T count 7, Clifford count 8, T depth 4, depth 11, counted by hand; and the same amplitudes as Ccx.",
+      "crates/qemicore-sim/tests/logical.rs: the_ripple_carry_adder_has_its_hand_counted_trace_and_adds - the MAJ/UMA adder: 2n Toffolis, 4n + 1 Cliffords, Toffoli depth 2n, and b + a for all 64 pairs of three-bit inputs.",
+      "crates/qemicore-sim/tests/logical.rs: the_adder_compiled_to_clifford_plus_t_is_the_same_unitary - 14n T gates and the same state.",
+      "crates/qemicore-sim/tests/logical.rs: t_depth_follows_the_stated_layering_rule and peak_live_qubits_counts_a_reset_ancilla_once_per_lifetime - cases counted by hand.",
+      "crates/qemicore-sim/tests/logical.rs: magic_state_injection_applies_a_t_gate_on_both_branches - measurement and a conditioned S.",
+      "crates/qemicore-sim/tests/logical.rs: other_rotations_are_refused_by_name_and_the_tolerance_is_enforced, a_conditioned_rotation_with_a_branch_phase_is_refused, the_backend_follows_the_circuit_and_never_the_memory.",
+      "crates/qemicore-sim/tests/logical.rs: off_grid_rotations_are_synthesised_within_the_stated_bound - Rz, Rx, Ry and Phase off the grid at epsilon 0.05 in a three-qubit program with a Toffoli: the executed state is within the summed error of the statevector backend's run of the original rotations, global phase included; positions, T counts and the trace's totals add up; a repeated angle gets the same word.",
+      "crates/qemicore-sim/tests/logical.rs: each_rotation_kind_is_synthesised_with_its_phase - each kind alone on a non-stabilizer input within its own error, so a wrong conjugation or phase would show; synthesis_refuses_what_it_cannot_honour - unreachable epsilon, invalid options, conditioned Rz and Phase."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set. The traces have not been compared with a published resource count for any algorithm, nor with qemicore_resource's own counts, which describe block encodings and not gate lists."
+    },
+    "deviations": {
+      "not_yet": "No comparison with an external logical-resource tool (Azure Quantum Resource Estimator, Qualtran, pyLIQTR) has been made."
+    }
+  },
+  "reference_deviations": [
+    "T depth here is greedy layering of the circuit as written. Tools that report an optimised T depth after commuting and resynthesis will report lower numbers for the same circuit.",
+    "Toffolis are reported as Toffolis. Tools that report a single T count have already chosen a conversion (commonly four or seven T per Toffoli); this module makes no such choice.",
+    "Rotations are snapped to multiples of pi/4 only within 1e-12 rad by default. Other angles are refused, or, when asked for, synthesised by exhaustive search to at most 24 T gates each; tools with number-theoretic synthesis report T counts of about 3 log2(1/epsilon) at any epsilon, and at the errors this module reaches the T counts are of that size, but it cannot go below a few 1e-3."
+  ],
+  "claims": [
+    {
+      "field": "validity.failure_modes",
+      "statement": "A conditioned rotation whose lowering carries a global phase is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/logical.rs",
+          "function": "lower_inner",
+          "literal": "if carries_phase && condition.is_some() {"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "Toffolis are counted on their own and are not folded into the T count.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/logical.rs",
+          "function": "trace_of",
+          "literal": "toffoli_count: program.count(is_toffoli),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/logical.rs",
+          "function": "trace_of",
+          "literal": "let is_t = |g: Gate| matches!(g, Gate::T | Gate::Tdg);"
+        }
+      ]
+    },
+    {
+      "field": "parameters.backend",
+      "statement": "The backend is chosen from the circuit alone; the module never reads the memory budget.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-sim/src/logical.rs",
+          "literal": "memory()"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/logical.rs",
+          "function": "run",
+          "literal": "Backend::Auto if fits_statevector => Backend::Statevector,"
+        }
+      ]
+    },
+    {
+      "field": "parameters.angle_tolerance",
+      "statement": "The largest deviation among lowered rotations is carried into the trace, and a tolerance of pi/8 or more is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/logical.rs",
+          "function": "lower_inner",
+          "literal": "largest_angle_snap = largest_angle_snap.max(deviation);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/logical.rs",
+          "function": "lower_inner",
+          "literal": "if !(0.0..FRAC_PI_4 / 2.0).contains(&angle_tolerance) {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Rz carries its global phase into the lowered program.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/logical.rs",
+          "function": "lower_inner",
+          "literal": "program.add_global_phase(-sixteenth * FRAC_PI_4 / 2.0)?;"
+        }
+      ]
+    },
+    {
+      "field": "parameters.synthesis",
+      "statement": "Without synthesis an off-grid rotation is refused; with it, a conditioned off-grid rotation is still refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/logical.rs",
+          "function": "lower_inner",
+          "literal": "let Some(synthesiser) = synthesiser.as_mut() else {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/logical.rs",
+          "function": "lower_inner",
+          "literal": "return Err(conditioned_refusal(*gate, \"synthesised word\"));"
+        }
+      ]
+    },
+    {
+      "field": "error_term.no_budget_term",
+      "statement": "The synthesis bound in the trace is the sum of the per-rotation errors.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/logical.rs",
+          "function": "trace_of",
+          "literal": ".fold(0.0, |acc, r| acc + r.error),"
+        }
+      ]
+    }
+  ]
+}

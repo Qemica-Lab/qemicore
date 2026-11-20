@@ -1,0 +1,154 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "First-quantized grid wavepacket propagation as circuits",
+    "aliases": [
+      "split-operator circuit",
+      "first-quantized nuclear dynamics",
+      "Kassal grid propagation",
+      "nonadiabatic two-surface dynamics",
+      "Walsh diagonal"
+    ],
+    "module_path": "qemicore_qir::nuclear",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "One nuclear coordinate on 2^n periodic grid points is held in n qubits, with one more qubit for the electronic state when two diabatic surfaces are coupled. The Strang split-operator step exp(-iV dt/2) F^dagger exp(-iT dt) F exp(-iV dt/2) is applied classically with FFTs and, as a circuit, with exact diagonal phases and quantum Fourier transforms. A diagonal unitary diag(exp(-i phi_j)) is emitted exactly as a global phase and one Z-string exponential per non-zero Walsh-Hadamard coefficient of phi. The kinetic energy is quadratic in the two's-complement momentum bits, so its Walsh form has only one- and two-qubit strings. The quantum Fourier transform carries the inverse DFT's sign; the kinetic energy is even in momentum, so the circuit equals the classical step. With two surfaces the potential is a + bZ + cX per grid point, exponentiated exactly as R_y(theta) exp(-i tau (a + rZ)) R_y(-theta), the multiplexed R_y being a diagonal between single-qubit Cliffords.",
+    "equations": [
+      {
+        "latex": "U(\\delta) = e^{-iV\\delta/2}\\,\\mathcal F^{\\dagger} e^{-iT(p)\\delta}\\mathcal F\\, e^{-iV\\delta/2},\\qquad p_k = \\frac{2\\pi k_s}{N\\Delta x}",
+        "cites": "feit1982"
+      },
+      {
+        "latex": "\\mathrm{diag}(e^{-i\\phi_j}) = e^{-i\\theta_0}\\prod_{S\\neq0} e^{-i\\theta_S Z_S},\\qquad \\theta_S = 2^{-n}\\sum_j \\phi_j(-1)^{|j\\wedge S|}",
+        "cites": "kassal2008"
+      },
+      {
+        "latex": "e^{-i\\tau(a+bZ+cX)} = R_y(\\theta)\\,e^{-i\\tau(a+rZ)}\\,R_y(-\\theta),\\quad r=\\sqrt{b^2+c^2},\\ \\theta=\\mathrm{atan2}(c,b)",
+        "cites": "ollitrault2020nonadiabatic"
+      }
+    ],
+    "equation_source": "The split-operator step is Feit, Fleck and Steiger (1982); the first-quantized grid algorithm with Fourier-transformed kinetic and diagonal potential steps is Kassal et al. (2008), whose reversible-arithmetic potential oracle is replaced here by the exact Walsh decomposition; the two-state nonadiabatic setting follows Ollitrault, Mazzola and Tavernelli (2020). The Walsh and rotation identities are elementary and are checked by the tests."
+  },
+  "citations": [
+    {
+      "key": "feit1982",
+      "reference": "M. D. Feit, J. A. Fleck Jr., and A. Steiger, \"Solution of the Schrödinger equation by a spectral method\", J. Comput. Phys. 47, 412 (1982).",
+      "covers": "The split-operator propagation with FFTs between position and momentum."
+    },
+    {
+      "key": "kassal2008",
+      "reference": "I. Kassal, S. P. Jordan, P. J. Love, M. Mohseni, and A. Aspuru-Guzik, \"Polynomial-time quantum algorithm for the simulation of chemical dynamics\", Proc. Natl. Acad. Sci. USA 105, 18681 (2008).",
+      "covers": "First-quantized simulation of chemical dynamics on a position grid with quantum Fourier transforms between the potential and kinetic steps."
+    },
+    {
+      "key": "ollitrault2020nonadiabatic",
+      "reference": "P. J. Ollitrault, G. Mazzola, and I. Tavernelli, \"Nonadiabatic molecular quantum dynamics with quantum computers\", Phys. Rev. Lett. 125, 260511 (2020).",
+      "covers": "Nonadiabatic dynamics of a nuclear wavepacket on coupled electronic surfaces on a quantum computer, with the electronic state in its own qubit."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "WALSH_TOLERANCE",
+      "summary": "Relative magnitude below which a Walsh angle is not emitted.",
+      "default": "1e-14",
+      "units": "fraction of the largest angle",
+      "allowed_range": "fixed",
+      "effect": "Drops the transform's round-off; the sum of dropped angles bounds the operator change and is reported per step.",
+      "code": {
+        "file": "crates/qemicore-qir/src/nuclear.rs",
+        "literal": "pub const WALSH_TOLERANCE: f64 = 1e-14;"
+      }
+    },
+    {
+      "name": "MAX_POSITION_QUBITS",
+      "summary": "Most qubits in the position register.",
+      "default": "16",
+      "units": "qubits",
+      "allowed_range": "1 to 16",
+      "effect": "A Walsh diagonal past it would be tens of thousands of rotations; larger grids are refused.",
+      "code": {
+        "file": "crates/qemicore-qir/src/nuclear.rs",
+        "literal": "pub const MAX_POSITION_QUBITS: usize = 16;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Any consistent units: the mass, potential and time step enter as V dt and p^2 dt/(2m). The opt solvers use cm-1 and cm with mass 1/omega for a dimensionless normal coordinate.",
+    "signs": "The evolution is exp(-iHt); Rz(theta) = exp(-i theta Z/2); the electronic qubit 0 is the first diabatic state.",
+    "orbital_phase_and_ordering": "No orbitals. Grid index j on qubits 0..n-1, bit b on qubit b; the electronic qubit is qubit n, so the amplitude index is j + N e.",
+    "normalization": "The propagator is unitary; the classical step uses a forward FFT without normalisation and a normalised inverse.",
+    "frozen_core": "Not applicable: a nuclear coordinate on given surfaces."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The module builds the discretised propagator; the splitting and boundary errors belong to the propagation a solver runs and are reported there.",
+    "estimation": "No error is estimated here. The circuit and the classical step are tested equal to 1e-10, and the dropped Walsh angles are reported as a bound."
+  },
+  "validity": {
+    "domain": [
+      "One nuclear coordinate on a periodic grid of up to 2^16 points, one surface or two coupled diabatic surfaces with a common mass."
+    ],
+    "limitations": [
+      "More than one nuclear dimension is not built.",
+      "The reversible-arithmetic potential oracle of Kassal et al. is not built, so a generic potential costs 2^n - 1 rotations.",
+      "No absorbing boundary: the grid is periodic."
+    ],
+    "failure_modes": [
+      "Malformed grids, masses, steps or surfaces are refused with InvalidInput.",
+      "A packet reaching the grid edge wraps around without warning from this module; the solvers measure the probability near the edges."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(2^n n) gates for a generic potential diagonal, O(n^2) for the kinetic diagonal and the Fourier transforms; classical step O(N log N).",
+    "formal_memory": "The circuit's instructions, admitted against the gate ceiling and the budget.",
+    "measured": {
+      "not_yet": "Not timed beyond the tests."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-qir/src/nuclear.rs: a_walsh_diagonal_is_the_diagonal_it_was_given; the_circuit_is_the_classical_split_operator_step_on_one_surface (double well, ten steps, 1e-10); a_harmonic_period_returns_the_packet (overlap above 0.9999 after a period, mean position at half a period); the_coupled_circuit_is_the_classical_two_surface_step (1e-10, population transferred); malformed_propagations_are_refused.",
+      "crates/qemicore-opt/tests/anharmonic_quantum.rs: a wavepacket on a force field's mode and a nine-qubit two-surface avoided crossing, circuit against FFT to 1e-10."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published wavepacket benchmark, such as Tully's models with their transmission probabilities, has been reproduced."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external wavepacket code."
+    }
+  },
+  "reference_deviations": [
+    "The potential phase is emitted by an exact Walsh decomposition rather than the reversible-arithmetic oracle and phase kickback of Kassal et al."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The diagonal's angles are a normalised Walsh-Hadamard transform and the zeroth is a global phase.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/nuclear.rs",
+          "function": "diagonal",
+          "literal": "circuit.add_global_phase(-theta[0])?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The coupled potential is rotated by atan2(c, b).",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/nuclear.rs",
+          "function": "potential",
+          "literal": "angle.push(c.atan2(b));"
+        }
+      ]
+    }
+  ]
+}

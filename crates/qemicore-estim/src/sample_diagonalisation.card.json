@@ -1,0 +1,300 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Sample-based quantum diagonalisation",
+    "aliases": [
+      "SQD",
+      "sample-based quantum diagonalization",
+      "quantum-selected configuration interaction",
+      "QSCI",
+      "configuration recovery",
+      "SKQD",
+      "sample-based Krylov quantum diagonalisation"
+    ],
+    "module_path": "qemicore_estim::sample_diagonalisation",
+    "entry_points": [
+      "run()",
+      "run_with()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Computational-basis outcomes of a prepared state are read as determinants under the Jordan-Wigner mapping of this workspace (bit 2p is orbital p with alpha spin, 2p + 1 with beta spin). Round 1 postselects the outcomes with the sector's alpha and beta counts. Every later round repairs the others instead (configuration recovery): with n_p the spin-resolved average occupation of the previous round's states and h = N/n the filling, surplus electrons are removed from occupied orbitals drawn with weight w(1 - n_p; 1 - h) and missing ones added to empty orbitals drawn with weight w(n_p; h), without replacement; w(y; h) = delta y / h below h and delta + (1 - delta)(y - h)/(1 - h) above, delta = 0.01. Distinct outcomes that recover to one determinant pool their counts. Each of a round's batches draws up to samples_per_batch distinct determinants without replacement with probability proportional to their counts (exponential keys), and its space is the product A x B of the distinct alpha strings and beta strings it drew - or (A u B) x (A u B) with spin symmetrisation, for N_alpha = N_beta. The Hamiltonian is diagonalised in that space by the Davidson solver of qemicore_corr::sci on a stored sparse Slater-Condon matrix. The next round recovers with the occupations averaged over the batches. The energy is the lowest batch energy over every round: an eigenvalue of the Hamiltonian projected on a set of determinants, and so a variational upper bound to the sector's lowest energy. Three opt-in additions leave run() bit for bit unchanged. run_with() with Selection::Determinants diagonalises in exactly the determinants a batch drew (with the determinant of exchanged spin strings for each under spin symmetrisation) instead of in the product of their strings. sample_time_evolution() draws the samples from the real-time Krylov states psi_k = exp(-i k dt H) psi_0, k = 0..d-1, of Yu et al., evolved exactly in the particle-number sector by qemicore_estim::sector to a truncation bound of tolerance/d a step, with dt = pi / (E_upper - E_lower) over a proved enclosure of the spectrum by default. import_counts() reads counts produced elsewhere from the qemicore.sqd-counts/1 JSON format, which declares the key order and the spin-orbital layout. diagnose() reports, without changing the result: the distinct determinants and the fraction of the sector they are; the discovery curve (the expected distinct determinants in n shots drawn without replacement from the counts, and the expected new ones in the next shot - at the full sample the Good-Turing estimate, singletons over shots); the energy against the dimension over the k most frequent determinants, k doubling; heat-bath selected CI from the Aufbau determinant, truncated by amplitude to the dimension of the best batch and diagonalised, beside the sampled energy; the weight of a reference state on the sampled determinants and on the best space and the total-variation distance between the two distributions; and a statement of whether the distribution was produced classically, from the origin the caller declares.",
+    "equations": [
+      {
+        "latex": "E_{\\mathrm{SQD}} = \\min_{\\text{batches}}\\ \\lambda_{\\min}\\big(P_{\\mathcal S} H P_{\\mathcal S}\\big) \\ge E_0,\\qquad \\mathcal S = \\{|a\\rangle_\\alpha|b\\rangle_\\beta : a \\in A,\\ b \\in B\\}",
+        "cites": "kanno2023"
+      },
+      {
+        "latex": "w(y; h) = \\begin{cases} \\delta\\, y / h & y < h \\\\ \\delta + (1-\\delta)\\,\\dfrac{y - h}{1 - h} & y \\ge h \\end{cases},\\qquad p_{0\\to1}(p\\sigma) \\propto w(n_{p\\sigma}; h_\\sigma),\\quad p_{1\\to0}(p\\sigma) \\propto w(1 - n_{p\\sigma}; 1 - h_\\sigma)",
+        "cites": "robledo2025"
+      },
+      {
+        "latex": "|\\psi_k\\rangle = e^{-i k \\Delta t H} |\\psi_0\\rangle,\\quad k = 0,\\dots,d-1,\\qquad \\Delta t = \\pi / (E_{N-1} - E_0)",
+        "cites": "yu2025"
+      },
+      {
+        "latex": "\\mathbb{E}[\\text{distinct in } n \\text{ of } N \\text{ shots}] = \\sum_i \\Big[1 - \\binom{N - c_i}{n} \\Big/ \\binom{N}{n}\\Big],\\qquad \\hat p_{\\text{unseen}} = f_1 / N",
+        "cites": "good1953"
+      }
+    ],
+    "equation_source": "The sampled-subspace eigenproblem is that of Kanno et al.; configuration recovery, batching and the product space of spin strings are those of Robledo-Moreno et al., with the recovery weight written from their description and checked against the weight functions of qiskit-addon-sqd 0.12.1, which agree term for term. The variational inequality is the Rayleigh-Ritz theorem. The Krylov states and the time step are those of Yu et al. (arXiv HTML read 2026-11-16: the states of its Eq. 1 and the step of its main theorem); the step used here replaces the unknown spectral spread by a proved enclosure, which is wider. The rarefaction expectation is the hypergeometric identity, derived in the module documentation; the estimate f_1/N of the unseen probability is Good's, cited from memory and not re-read - unverified convention. The diagnostics are the quantities Reinholdt et al. report (abstract and journal reference read 2026-11-16; figures quoted in this repository's research notes)."
+  },
+  "citations": [
+    {
+      "key": "kanno2023",
+      "reference": "K. Kanno, M. Kohda, R. Imai, S. Koh, K. Mitarai, W. Mizukami and Y. O. Nakagawa, \"Quantum-selected configuration interaction: classical diagonalization of Hamiltonians in subspaces selected by quantum computers\", arXiv:2302.11320 (2023).",
+      "covers": "Selecting the configuration-interaction space by sampling a quantum state in the computational basis and diagonalising classically in it; the variational character of the result."
+    },
+    {
+      "key": "robledo2025",
+      "reference": "J. Robledo-Moreno, M. Motta, H. Haas, A. Javadi-Abhari, P. Jurcevic, W. Kirby, S. Martiel, K. Sharma, S. Sharma, T. Shirakawa, I. Sitdikov, R.-Y. Sun, K. J. Sung, M. Takita, M. C. Tran, S. Yunoki and A. Mezzacapo, \"Chemistry beyond the scale of exact diagonalization on a quantum-centric supercomputer\", Science Advances 11, eadu9991 (2025).",
+      "covers": "Sample-based quantum diagonalisation: self-consistent configuration recovery from average orbital occupations, subsampling into batches, the product space of the sampled alpha and beta strings, and spin symmetrisation by their union. The hardware circuit (an LUCJ ansatz) and the scale of the paper's runs are not reproduced."
+    },
+    {
+      "key": "yu2025",
+      "reference": "J. Yu, J. Robledo Moreno, J. T. Iosue, M. Amico, L. Bertels, D. Claudino, B. Fuller, P. Groszkowski, T. S. Humble, P. Jurcevic, W. Kirby, T. A. Maier, M. Motta, B. Pokharel, A. Seif, A. Shehata, K. J. Sung, M. C. Tran, V. Tripathi, A. Mezzacapo and K. Sharma, \"Quantum-centric algorithm for sample-based Krylov diagonalization\", arXiv:2501.09702 (2025).",
+      "covers": "Sampling the real-time Krylov states of a reference instead of a variational circuit, the time step pi over the spectral spread, and convergence under a ground state concentrated on polynomially many bitstrings and a reference that overlaps it. Their circuits are product formulas on hardware; the evolution here is exact and noiseless, and their guarantee is not evaluated for any run."
+    },
+    {
+      "key": "reinholdt2025",
+      "reference": "P. Reinholdt, K. M. Ziems, E. R. Kjellgren, S. Coriani, S. P. A. Sauer and J. Kongsted, \"Critical limitations in quantum-selected configuration interaction methods\", Journal of Chemical Theory and Computation 21, 6811 (2025).",
+      "covers": "The criticism the diagnostics answer to: sampling keeps returning determinants already seen, and the sampled expansions are less compact than classically selected ones. Their systems (N2, [2Fe-2S]) are not reproduced."
+    },
+    {
+      "key": "good1953",
+      "reference": "I. J. Good, \"The population frequencies of species and the estimation of population parameters\", Biometrika 40, 237 (1953).",
+      "covers": "The estimate of the probability of an unseen species as the fraction of the sample seen exactly once. Not re-read for this card."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "samples_per_batch",
+      "summary": "Distinct determinants each batch draws.",
+      "default": "300",
+      "units": "determinants",
+      "allowed_range": "at least 1; a batch takes every distinct determinant when fewer are available",
+      "effect": "A larger batch gives a larger product space - up to its square in determinants - and a lower energy, at the cost of a larger sparse matrix.",
+      "code": {
+        "file": "crates/qemicore-estim/src/sample_diagonalisation.rs",
+        "literal": "pub const DEFAULT_SAMPLES_PER_BATCH: usize = 300;"
+      }
+    },
+    {
+      "name": "batches",
+      "summary": "Batches drawn independently in each round.",
+      "default": "5",
+      "units": "count",
+      "allowed_range": "1 to 64",
+      "effect": "More batches average the occupations the next round recovers with over more independent draws; the energy is the lowest of them.",
+      "code": {
+        "file": "crates/qemicore-estim/src/sample_diagonalisation.rs",
+        "literal": "pub const DEFAULT_BATCHES: usize = 5;"
+      }
+    },
+    {
+      "name": "iterations",
+      "summary": "Rounds: the first postselects, every later one recovers.",
+      "default": "3",
+      "units": "count",
+      "allowed_range": "1 to 32",
+      "effect": "One round is postselection alone. Each further round repairs the outcomes with the wrong electron counts from the occupations of the round before; on noiseless samples every outcome is already valid and further rounds only redraw the batches.",
+      "code": {
+        "file": "crates/qemicore-estim/src/sample_diagonalisation.rs",
+        "literal": "pub const DEFAULT_ITERATIONS: usize = 3;"
+      }
+    },
+    {
+      "name": "recovery_floor",
+      "summary": "delta of the recovery weight.",
+      "default": "0.01",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "The weight an orbital keeps when its average occupation agrees with the outcome's bit, so that it can still be chosen when no other can.",
+      "code": {
+        "file": "crates/qemicore-estim/src/sample_diagonalisation.rs",
+        "literal": "pub const RECOVERY_FLOOR: f64 = 0.01;"
+      }
+    },
+    {
+      "name": "spin_symmetrise",
+      "summary": "Use the union of the alpha and beta strings for both spins; on by default exactly when N_alpha = N_beta.",
+      "default": "sector.alpha == sector.beta",
+      "units": "boolean",
+      "allowed_range": "true only for N_alpha = N_beta",
+      "effect": "The space then holds the spin-flipped partner of every determinant in it, contains the unsymmetrised space, and has an energy no higher.",
+      "code": {
+        "file": "crates/qemicore-estim/src/sample_diagonalisation.rs",
+        "literal": "spin_symmetrise: sector.alpha == sector.beta,"
+      }
+    },
+    {
+      "name": "krylov_dimension",
+      "summary": "Krylov states sampled by the time-evolution sampler: the reference and d - 1 evolved ones.",
+      "default": "8",
+      "units": "count",
+      "allowed_range": "1 to 256",
+      "effect": "More states reach determinants further from the reference; one state is the reference alone.",
+      "code": {
+        "file": "crates/qemicore-estim/src/sample_diagonalisation/time_evolution.rs",
+        "literal": "pub const DEFAULT_KRYLOV_DIMENSION: usize = 8;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies are in the unit of the Hamiltonian's integrals, Hartree throughout this workspace, with the supplied core energy included once. Repetitions are shots: one preparation of the state and one computational-basis readout of every qubit.",
+    "signs": "Determinants are products of creation operators in ascending spin-orbital order, the convention of qemicore_corr::casci, whose Slater-Condon phases the matrix uses. The returned amplitudes have their largest element positive.",
+    "orbital_phase_and_ordering": "Qubit j is bit j of an outcome and spin orbital j under the Jordan-Wigner mapping of qemicore_ops; spin orbital 2p is the alpha spin of spatial orbital p and 2p + 1 its beta spin. An alpha or beta string packs those bits as bit p of an n-bit integer.",
+    "normalization": "The state of each batch is normalised. Occupations are diagonal elements of the spin-resolved one-particle density, between 0 and 1, summing to N_alpha and N_beta.",
+    "frozen_core": "Not applied here. The Hamiltonian is taken as given, a frozen core folded into its one-body term and core energy by whoever built it (an FCIDUMP's core-energy record, or qemicore_corr::active)."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The energy is a variational upper bound with no stated distance to the ground energy: that distance depends on the ground state's weight outside the sampled space, which the samples do not reveal. The result is labelled heuristic and carries no error, and no budget term is emitted; when the space is the whole sector the result is full CI and the method is exact in the Hamiltonian's orbitals.",
+    "estimation": "None. The lowest batch energy over every round is returned with the energy of every batch and round, so a caller can see whether more rounds, batches or samples still move it."
+  },
+  "validity": {
+    "domain": [
+      "A real Hamiltonian over up to 32 spatial orbitals with any (N_alpha, N_beta), and outcomes over its 2n qubits.",
+      "Through the solve verb: an FCIDUMP; shots drawn from the initial state hold it as a statevector and stop at 20 qubits, while supplied counts reach 32 orbitals with a basis-state initial state and no classical default above 20 qubits.",
+      "The time-evolution sampler: a sector whose 16 bytes an amplitude and Hamiltonian tables fit the budget (qemicore_estim::sector), from a determinant or a normalised vector of determinants."
+    ],
+    "limitations": [
+      "The energy is only as good as the sampled space: a state whose ground-state weight is spread over many determinants needs many shots before the space holds most of it, and nothing in the result says how much is missing.",
+      "The product space grows as the square of the distinct spin strings; a batch above max_determinants (default 65536) is refused rather than truncated, and the sparse matrix is built by comparing every pair of its determinants.",
+      "Recovery repairs electron counts only. An outcome with the right counts but the wrong orbitals, as a bit flip on each spin leaves it, is kept as measured.",
+      "The first round has no occupations to recover with: outcomes with the wrong counts are discarded there, and a run with no valid outcome at all is refused instead of seeded from a guess.",
+      "No orbital optimisation, no extrapolation in the space size and no perturbative correction for the determinants left out.",
+      "The time-evolution sampler evolves exactly and without noise: its samples are produced classically, and neither the product-formula error nor the device noise of the published method is modelled.",
+      "The classical comparison starts heat-bath selection from the Aufbau determinant and so stays in that determinant's spatial symmetry; it may close on fewer determinants than the sampled space holds, and is then reported at its own dimension.",
+      "The diagnostics state no error on the energy: they say how the sample was spent, not how far the energy is from the ground energy.",
+      "Individual-determinant selection is not closed under the exchange of spin strings unless spin symmetrisation is on, so its state can be further from a spin eigenfunction than the product space's."
+    ],
+    "failure_modes": [
+      "No counts, a zero or repeated count, an outcome wider than the register, options out of range, spin symmetrisation with N_alpha != N_beta, or no outcome in the sector in the first round: InvalidInput.",
+      "More than 32 orbitals or a batch space above its ceiling: Unsupported.",
+      "An eigensolver that does not converge: Numeric. The sparse matrix over the budget: MemoryExceeded. Cancellation: Cancelled.",
+      "Imported counts that are not the documented format - not JSON, an unknown or missing field, another schema, a register that is not twice the orbitals, an undeclared key order or layout, a malformed key, a zero count, an outcome listed twice: InvalidInput with the field estim.sample_diagonalisation.import.<part>. A Krylov dimension, shot count, time step or tolerance out of range: InvalidInput under estim.sample_diagonalisation.krylov. A diagnostic reference that is not a state of the sector: InvalidInput."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per batch, D = |A||B| determinants: D^2/2 pairwise comparisons to build the sparse matrix, then Davidson iterations at the stored entries each; recovery and subsampling are linear in the distinct outcomes.",
+    "formal_memory": "The sparse Hamiltonian of one batch at a time (sixteen bytes per stored entry, both triangles) and the eigensolver's subspace of at most 24 vectors of D, admitted against the budget by qemicore_corr::sci.",
+    "measured": [
+      "Measured on 2026-11-16 (debug, tests only; no throughput figure).",
+      "skqd water cas44: From the Hartree-Fock determinant, 2000 shots a state, product selection: d = 1 gives 1 determinant and E - E_FCI = 7.4e-3 Eh; d = 2, 16 determinants, 9.9e-4; d = 4, 25 determinants, 1.1e-5; d = 8, all 36, full CI.",
+      "diagnostics water cas44: Samples of the full-CI state: 50 shots, 3 distinct, sampled space of 4 at 4.1e-3 Eh above full CI against 3.7e-4 for heat-bath CI truncated to 4; 500 shots, 5 distinct, space of 16 at 2.7e-4 against full CI from heat-bath at 16; 5000 shots, 7 distinct, space of 25 at 1.1e-5 against full CI from the 18 determinants heat-bath closes on.",
+      "how: crates/qemicore-estim/tests/sqd_extensions.rs, printed by the_time_evolution_sampler_reaches_full_ci and diagnostics_count_the_sample_and_compare_it_with_a_classical_selection"
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-estim/tests/sample_diagonalisation.rs: a_sample_holding_the_whole_sector_is_full_ci - every determinant of water/STO-3G once gives the full-CI energy of qemicore_corr::casci to 1e-10 and a singlet.",
+      "crates/qemicore-estim/tests/sample_diagonalisation.rs: samples_of_the_ground_state_give_energies_above_full_ci_that_fall_with_shots - 30, 300 and 3000 shots of the full-CI state give nested spaces and energies above full CI that never rise (4.9e-2, 5.1e-3 and 3.3e-4 above it), each equal to the dense eigenvalue of the Slater-Condon matrix over the reported space.",
+      "crates/qemicore-estim/tests/sample_diagonalisation.rs: recovery_repairs_noisy_outcomes_and_never_raises_the_energy - with a 2% bit-flip channel, the recovery rounds repair every invalid shot, keep occupations in [0, 1] summing to the electron count, and never return an energy above postselection alone.",
+      "crates/qemicore-estim/tests/sample_diagonalisation.rs: spin_symmetrisation_enlarges_the_space_and_lowers_the_energy - the symmetrised space contains both unsymmetrised string sets and its energy is no higher, batch by batch.",
+      "crates/qemicore-estim/tests/sample_diagonalisation.rs: the_result_does_not_depend_on_the_order_of_the_counts_or_the_threads - shuffled counts and a one-thread pool give bit-identical rounds and energies; another seed draws other batches.",
+      "crates/qemicore-estim/tests/sample_diagonalisation.rs: malformed_requests_are_refused - every input refusal of the failure modes.",
+      "crates/qemicore-estim/tests/sample_diagonalisation.rs: a_fixed_space_matches_qiskit_addon_sqd - the 49-determinant symmetrised space of the 15 heaviest full-CI determinants of water against qiskit_addon_sqd.fermion.solve_fermion (0.12.1, over PySCF 2.13.1): energy to 1e-9 and <S^2> to 1e-7, from a fixture recorded once.",
+      "crates/qemicore-corr/tests/sci_exact.rs: a_fixed_space_is_diagonalised_as_given - the subspace solver on a whole sector is full CI, and on a subset the lowest eigenvalue of the operator-algebra matrix, bit-identical to selected CI whose criterion adds nothing.",
+      "tests/tests/quantum_solve.rs: sample_based_diagonalisation_is_reachable_from_a_solve_request - the solve verb on minimal-basis H2, with samples drawn from the state and with supplied counts, and its refusals.",
+      "tests/tests/quantum_solve.rs: supplied_counts_run_above_the_statevector_ceiling - an eleven-site Hubbard chain (22 qubits) at U = 0 from counts over its whole sector reproduces the closed form -4t cos(pi/12), with no state held.",
+      "crates/qemicore-estim/tests/sqd_extensions.rs: the_product_selection_is_the_existing_run_to_the_bit - run_with(Product) equals run() in energy, rounds, space and amplitudes, bitwise.",
+      "crates/qemicore-estim/tests/sqd_extensions.rs: individual_determinants_give_a_subspace_of_the_product - the space is the sampled determinants (and their spin-flipped partners when asked), lies inside the product space, has an energy no lower and equal to the dense eigenvalue of the Slater-Condon matrix over it; full CI when the sample holds the sector; an open-shell (3,2) sector.",
+      "crates/qemicore-estim/tests/sqd_extensions.rs: time_evolved_samples_follow_the_exact_distribution - the counts of the first evolved state against spectral evolution of the Jordan-Wigner Hamiltonian, every determinant within five standard deviations.",
+      "crates/qemicore-estim/tests/sqd_extensions.rs: the_time_evolution_sampler_reaches_full_ci - water CAS(4,4) from Hartree-Fock: energies never rise with the Krylov dimension and reach full CI at eight states; minimal-basis H2 exactly; the open-shell cation to 1e-4 Eh by individual selection.",
+      "crates/qemicore-estim/tests/sqd_extensions.rs: the_sampler_is_deterministic_and_its_states_do_not_depend_on_their_number - equal results on 1 and 5 threads, another seed differs, and the first states of a longer space are those of a shorter one.",
+      "crates/qemicore-estim/tests/sqd_extensions.rs: diagnostics_count_the_sample_and_compare_it_with_a_classical_selection and diagnostics_state_what_they_cannot_know - every count recomputed, the discovery curve and the ladder monotone, the ladder's top rung equal to the run's energy bitwise, coverage recomputed from the full-CI amplitudes, the statement for each origin.",
+      "crates/qemicore-estim/tests/sqd_extensions.rs: counts_written_by_qiskit_are_read_in_its_conventions - a count dictionary written once by Qiskit 2.4.2 in the alpha-then-beta register against the sector simulator's probabilities for the same circuit.",
+      "crates/qemicore-estim/tests/sqd_extensions.rs: imported_counts_run_as_native_ones_in_every_spelling and malformed_counts_are_refused_by_name - both key orders, both layouts and hexadecimal keys give the native counts and a bitwise equal run; every refusal by field."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published SQD energy is reproduced: the paper's systems need hardware samples of an LUCJ circuit at a scale no test here runs."
+    },
+    "deviations": [
+      "Against qiskit-addon-sqd only the energy of a fixed product space is compared (agreement to 1e-9): its subsampling and configuration recovery draw from NumPy's generator, so whole runs cannot be compared draw for draw."
+    ]
+  },
+  "reference_deviations": [
+    "Recovery draws exactly the surplus or missing number of orbitals per spin, weighted, without replacement.",
+    "The reported energy is the lowest over every batch of every round, not only of the last round.",
+    "A first round with no valid outcome is refused; implementations that seed recovery from a guessed occupation (Hartree-Fock filling) run instead.",
+    "The time-evolution sampler uses exact evolution where Yu et al. run a product formula on hardware, and a time step from a spectral enclosure, shorter than pi over the true spectral spread.",
+    "The classical comparison is heat-bath CI truncated by amplitude to the sampled dimension, not the heat-bath run at matched cost of Reinholdt et al."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The first round postselects; later rounds recover with the previous round's occupations.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/sample_diagonalisation.rs",
+          "function": "round_pool",
+          "literal": "} else if let Some((alpha, beta)) = occupations {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Surplus electrons leave occupied orbitals with weight w(1 - n; 1 - h).",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/sample_diagonalisation.rs",
+          "function": "recover_string",
+          "literal": "weight(1.0 - occupations[p], 1.0 - filling)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "With spin symmetrisation both spins use the union of the alpha and beta strings.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/sample_diagonalisation.rs",
+          "function": "space",
+          "literal": "alpha.extend_from_slice(&beta);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Each batch's space is diagonalised by the fixed-space solver of qemicore_corr::sci.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/sample_diagonalisation.rs",
+          "function": "batch",
+          "literal": "sci::diagonalise_space(ctx, h, sector, &determinants, &options.space)?"
+        }
+      ]
+    },
+    {
+      "field": "error_term.no_budget_term",
+      "statement": "The result states no error and is labelled heuristic.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/sample_diagonalisation.rs",
+          "function": "run_with",
+          "literal": "assurance: Assurance::Heuristic,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "run() is run_with() with the product selection.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/sample_diagonalisation.rs",
+          "function": "run",
+          "literal": "run_with(ctx, h, sector, counts, options, Selection::Product)"
+        }
+      ]
+    }
+  ]
+}

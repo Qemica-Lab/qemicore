@@ -1,0 +1,246 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Direct-RPA correlation energy and sigma-functionals, closed-shell molecules",
+    "aliases": [
+      "RPA",
+      "dRPA",
+      "direct RPA",
+      "RI-RPA",
+      "RI-dRPA",
+      "random phase approximation",
+      "sigma-functional",
+      "σ-functional",
+      "RPA@PBE",
+      "EXX+RPA"
+    ],
+    "module_path": "qemicore_corr::rpa",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "Reached from a job as method.method = RPA with the optional method.rpa block (qemicore-workflow rpa), which supplies the reference, the exchange energy and the interaction. The correlation energy of the adiabatic-connection fluctuation-dissipation theorem with the Hartree kernel only (direct RPA), on the orbitals and orbital energies of a converged closed-shell mean-field reference supplied by the caller (Hartree-Fock or Kohn-Sham), over a three-index factorisation of the Coulomb interaction (density fitting or Cholesky, the Interaction of qemicore_corr::gw). The independent-particle response Pi(i nu) in the auxiliary basis is the polarisability of the G0W0 module (gw::screening::polarisability), evaluated on Gauss-Legendre nodes mapped to [0, inf) by nu = x0 (1 + t)/(1 - t) (gw::ac::grid). Pi is negative semidefinite; with sigma >= 0 the eigenvalues of -Pi, the integrand is sum_sigma [ln(1 + sigma) - sigma], evaluated without eigenvalues as ln det(1 - Pi) + Tr Pi from a Cholesky factor. A sigma-functional keeps the eigenvalues and adds to each the fitted correction -H(sigma), H(sigma) = int_0^sigma S(x) dx, with S a piecewise cubic whose knots and coefficients are published; the eigenvalues come from a tridiagonal QL diagonalisation of the symmetrised -Pi, H from the exact integrals of the pieces accumulated at construction. The direct-RPA part of a sigma-functional run is computed exactly as without a correction, so a vanishing spline returns the direct-RPA energy bit for bit. The spline is read as the reference implementations read it: a line through the origin on the first interval, cubic pieces between the interior knots, constant beyond the last; a table that sets a coefficient this reading ignores is refused. The total energy is the Hartree-Fock functional on the reference orbitals (EXX), supplied by the caller or computed by hartree_fock_energy over any factorisation, plus the correlation energy. Every run repeats the whole frequency integral on a rule of two thirds as many points; the difference is reported, budgeted as the numeric term, and above a tolerance per correlated occupied orbital the run is refused. Frozen core removes the lowest orbitals from the response.",
+    "equations": [
+      {
+        "latex": "E_c^{\\mathrm{RPA}} = \\frac{1}{2\\pi}\\int_0^\\infty d\\nu\\,\\mathrm{Tr}\\big[\\ln(1-\\Pi(i\\nu)) + \\Pi(i\\nu)\\big],\\qquad \\Pi_{PQ}(i\\nu) = -\\sum_{ia} B^P_{ia}B^Q_{ia}\\frac{4\\Delta_{ia}}{\\nu^2+\\Delta_{ia}^2}",
+        "cites": "ren2012"
+      },
+      {
+        "latex": "E_c^{\\sigma} = -\\frac{1}{2\\pi}\\int_0^\\infty d\\nu\\sum_{\\sigma}\\big[\\sigma - \\ln(1+\\sigma) + H(\\sigma)\\big],\\qquad H(\\sigma) = \\int_0^{\\sigma} S(x)\\,dx",
+        "cites": "trushin2021"
+      },
+      {
+        "latex": "S(x) = b_0 x\\ (x \\le x_1),\\quad a_m + b_m h + c_m h^2 + d_m h^3\\ (x_m < x \\le x_{m+1},\\ h = x - x_m),\\quad a_{n-1}\\ (x > x_{n-1})",
+        "cites": "sigma4pyscf"
+      },
+      {
+        "latex": "E^{\\mathrm{EXX}} = 2\\sum_i h_{ii} + \\sum_P\\Big[2\\Big(\\sum_i B^P_{ii}\\Big)^2 - \\sum_{ij}\\big(B^P_{ij}\\big)^2\\Big] + E_{\\mathrm{nuc}},\\qquad E = E^{\\mathrm{EXX}} + E_c",
+        "cites": "pyscfrpa"
+      }
+    ],
+    "equation_source": "The direct-RPA energy expression and its evaluation as ln det(1 - Pi) + Tr Pi were implemented from PySCF 2.13.0's pyscf/gw/rpa.py (kernel, make_dielectric_matrix, _get_scaled_legendre_roots, get_e_hf), read and not copied; its docstring cites Ren et al. 2012 and Zhu and Chan 2021. The sigma-functional's form (the correction -H(sigma) added per eigenvalue, the reading of the spline's first and last intervals, the interval convention) was taken from two implementations read on 2026-11-17 and not copied: cspline_integr and kernel of sigma4pyscf (https://github.com/EgorTrushin/sigma4pyscf, the method authors' reference implementation, MIT) and cubic_spline_integr of CP2K's src/rpa_sigma_functional.F, which agree with each other and with the TURBOMOLE manual's statement F^C = 1/2 tr[ln(1 + Q) - Q - H(sigma)]. The journal articles were not opened (the publisher's pages were not reachable); their bibliographic records are as listed by sigma4pyscf's README, and two of them (Erhard 2022, Neiss 2023) were checked against Crossref on 2026-11-17."
+  },
+  "citations": [
+    {
+      "key": "ren2012",
+      "reference": "X. Ren, P. Rinke, V. Blum, J. Wieferink, A. Tkatchenko, A. Sanfilippo, K. Reuter and M. Scheffler, \"Resolution-of-identity approach to Hartree-Fock, hybrid density functionals, RPA, MP2 and GW with numeric atom-centered orbital basis functions\", New J. Phys. 14, 053020 (2012), doi:10.1088/1367-2630/14/5/053020 (bibliographic record checked 2026-10-18; the paper was not read).",
+      "covers": "The RI polarisability and the RPA correlation energy from it, as cited in PySCF's rpa.py."
+    },
+    {
+      "key": "trushin2021",
+      "reference": "E. Trushin, A. Thierbach and A. Goerling, \"Toward chemical accuracy at low computational cost: Density-functional theory with sigma-functionals for the correlation energy\", J. Chem. Phys. 154, 014104 (2021), doi:10.1063/5.0026849 (record as listed by the sigma4pyscf README; the paper was not read).",
+      "covers": "The sigma-functional and the P1 parametrisation for PBE orbitals."
+    },
+    {
+      "key": "fauser2021",
+      "reference": "S. Fauser, E. Trushin, C. Neiss and A. Goerling, \"Chemical accuracy with sigma-functionals for the Kohn-Sham correlation energy optimized for different input orbitals and eigenvalues\", J. Chem. Phys. 155, 134111 (2021), doi:10.1063/5.0059641 (record as listed by the sigma4pyscf README; the paper was not read).",
+      "covers": "The W1 parametrisations for PBE, PBE0, B3LYP and TPSS orbitals."
+    },
+    {
+      "key": "erhard2022",
+      "reference": "J. Erhard, S. Fauser, E. Trushin and A. Goerling, \"Scaled sigma-functionals for the Kohn-Sham correlation energy with scaling functions from the homogeneous electron gas\", J. Chem. Phys. 157, 114105 (2022), doi:10.1063/5.0101641 (bibliographic record checked against Crossref 2026-11-17; the paper was not read).",
+      "covers": "One of the two articles the S1 and S2 parametrisations may first appear in (see neiss2023); the scaled functionals of this article are not implemented."
+    },
+    {
+      "key": "neiss2023",
+      "reference": "C. Neiss, S. Fauser and A. Goerling, \"Geometries and vibrational frequencies with Kohn-Sham methods using sigma-functionals for the correlation energy\", J. Chem. Phys. 158, 044107 (2023), doi:10.1063/5.0129524 (bibliographic record checked against Crossref 2026-11-17; the paper was not read).",
+      "covers": "The article the sigma4pyscf README's footnote attributes the S1 and S2 parametrisations to; which of this and erhard2022 first printed them was not settled."
+    },
+    {
+      "key": "sigma4pyscf",
+      "reference": "E. Trushin and co-workers, sigma4pyscf, https://github.com/EgorTrushin/sigma4pyscf (branch main, retrieved 2026-11-17, MIT): sigma/json/params.json (SHA-256 943c54a54fc01656346ebfba7ecddeec60e9781dc8b927693a41c716a69d594c) and sigma/sigma.py (read, not copied, not run).",
+      "covers": "The knots and coefficients of all nine parametrisations (data only), the reading of the spline, the default rule of 50 points at x0 = 2.5."
+    },
+    {
+      "key": "cp2ksigma",
+      "reference": "CP2K, src/rpa_sigma_functional.F (master, retrieved 2026-11-17, GPL-2.0-or-later; read, not copied).",
+      "covers": "A second source for the four S tables (PBE and PBE0, S1 and S2), identical to sigma4pyscf's to the last printed digit, and for the reading of the spline."
+    },
+    {
+      "key": "pyscfrpa",
+      "reference": "PySCF 2.13.0, pyscf/gw/rpa.py (Apache-2.0; read, not copied).",
+      "covers": "The direct-RPA energy as implemented, the fitted Hartree-Fock reference energy (get_e_hf), the rule of 40 points at x0 = 0.5; the fixture of tests/rpa.rs runs this module."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "quadrature",
+      "summary": "Gauss-Legendre points of the imaginary-frequency integral; the check rule has two thirds as many, rounded up.",
+      "default": "quadrature: 50,",
+      "units": "count",
+      "allowed_range": "At least 3.",
+      "effect": "Water/cc-pVDZ direct RPA: 6 points are 1.3e-6 Ha off, 12 points 2.9e-7, 24 points and above at the 5e-11 rounding floor. sigma(S1)@PBE0 on the same orbitals: 25 points are 3.1e-5 Ha and 50 points 2.2e-6 Ha from 100 points.",
+      "code": {
+        "file": "crates/qemicore-corr/src/rpa.rs",
+        "literal": "quadrature: 50,             // the sigma-functional reference implementation's nw"
+      }
+    },
+    {
+      "name": "scale",
+      "summary": "x0 of the map nu = x0 (1 + t)/(1 - t) from Legendre nodes to imaginary frequencies.",
+      "default": "scale: 2.5,",
+      "units": "Hartree",
+      "allowed_range": "Finite and positive.",
+      "effect": "Water/cc-pVDZ direct RPA: 50 points at 2.5 differ from 34 by 7e-12 Ha; PySCF's 40 points at 0.5 differ from 27 by 2.4e-7 Ha and from the converged value by 9e-10 Ha.",
+      "code": {
+        "file": "crates/qemicore-corr/src/rpa.rs",
+        "literal": "scale: 2.5,                 // and its x0"
+      }
+    },
+    {
+      "name": "quadrature_tolerance",
+      "summary": "Largest accepted difference between the correlation energies on the full and the two-thirds rule, per correlated occupied orbital; None selects RPA_QUADRATURE_TOLERANCE = 1e-7 without a correction and SIGMA_QUADRATURE_TOLERANCE = 5e-5 with one.",
+      "default": "quadrature_tolerance: None,",
+      "units": "Hartree per correlated occupied orbital",
+      "allowed_range": "None, or finite and positive.",
+      "effect": "A run whose two rules differ by more is refused with QError::Numeric. Measured spreads on the default rule (He, H2, LiH, water in cc-pVDZ): direct RPA at most 7e-12 Ha in total; sigma-functionals at most 2.8e-5 Ha in total, 6e-6 Ha per occupied orbital.",
+      "code": {
+        "file": "crates/qemicore-corr/src/rpa.rs",
+        "literal": "quadrature_tolerance: None, // 1e-7 (RPA) or 5e-5 (sigma) Ha per occupied orbital"
+      }
+    },
+    {
+      "name": "frozen_core",
+      "summary": "Lowest orbitals excluded from the response.",
+      "default": "frozen_core: None,",
+      "units": "count",
+      "allowed_range": "None or fewer than the occupied orbitals.",
+      "effect": "Water/cc-pVDZ direct RPA on Hartree-Fock orbitals: -0.231195 Ha all-electron, -0.228522 Ha with one frozen orbital.",
+      "code": {
+        "file": "crates/qemicore-corr/src/rpa.rs",
+        "literal": "frozen_core: None,          // all-electron, as PySCF"
+      }
+    },
+    {
+      "name": "correction",
+      "summary": "Direct RPA (None), a published sigma-functional parametrisation (Sigma: P1@PBE; W1@PBE, PBE0, B3LYP, TPSS; S1 and S2@PBE, PBE0), or a caller's spline (Spline).",
+      "default": "correction: Correction::None,",
+      "units": "none",
+      "allowed_range": "None, Sigma(Parametrisation), or Spline of a valid table.",
+      "effect": "Water/cc-pVDZ on Hartree-Fock orbitals: sigma(S1)@PBE0 adds -0.034572 Ha to the direct RPA's -0.231195 Ha. H2 on PBE orbitals: -0.063133 Ha (RPA), -0.084685 Ha (sigma(S1)@PBE). In this double-zeta basis every parametrisation makes the correlation energy more negative.",
+      "code": {
+        "file": "crates/qemicore-corr/src/rpa.rs",
+        "literal": "correction: Correction::None,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units; energies in Hartree; the frequency scale in Hartree.",
+    "signs": "Pi is negative semidefinite and sigma, the eigenvalues of -Pi, are non-negative; the direct-RPA correlation energy is non-positive. The sigma correction is -(1/2 pi) int sum_sigma H(sigma) and has either sign.",
+    "orbital_phase_and_ordering": "Zero-based MO indices in the order of the reference's coefficient columns, occupied block first; results are invariant to orbital phases.",
+    "normalization": "The interaction vectors carry the Coulomb metric, (pq|rs) = sum_P B^P_pq B^P_rs; the closed-shell spin sum and the resonant and antiresonant halves are the 4 of the polarisability.",
+    "frozen_core": "Optional and off by default: frozen orbitals leave the response; the reference (EXX) energy is all-electron and supplied by the caller."
+  },
+  "error_term": {
+    "budget_terms": [
+      "Method",
+      "Numeric",
+      "Factorization"
+    ],
+    "estimation": "On the total energy, all heuristic, none calibrated. Method: METHOD_FRACTION = 0.5 of the correlation energy's magnitude, the convention of the MP2 module; a statement about the absolute energy, while the merit of the direct RPA and of the sigma-functionals is in energy differences, which this term does not describe; no calibration of either exists here. Numeric: the difference between the correlation energies on the full and on the two-thirds rule (water/cc-pVDZ: 7e-12 Ha for the direct RPA, 1.8e-5 Ha for sigma(S1)@PBE0, whose 50-point energy is 2.2e-6 Ha from its 100-point one, so the term overstates the error of the rule used). Factorization: RI_ERROR_PER_OCCUPIED = 5e-5 Ha per correlated occupied orbital for a fitted interaction (the cc-pVDZ-RIFIT error of the water direct-RPA energy is 1.2e-4 Ha for five), or 10 x the Cholesky threshold. Orbital-basis incompleteness is not budgeted, nor is the fit error of a reference energy computed by hartree_fock_energy over a correlation-fitting set (1.1e-3 Ha on water)."
+  },
+  "validity": {
+    "domain": [
+      "Closed-shell molecules with a converged canonical Hartree-Fock or Kohn-Sham reference and a positive HOMO-LUMO gap.",
+      "Small molecules: the MO three-index tensor is held whole, and a sigma-functional diagonalises an N_aux x N_aux matrix at every frequency of both rules.",
+      "A sigma-functional parametrisation applies to orbitals and eigenvalues of the functional it was fitted for (Parametrisation::reference_functional), in large core-valence basis sets (aug-cc-pwCVQZ, tested by its authors with aug-cc-pwCVTZ), on the default rule."
+    ],
+    "limitations": [
+      "Not wired into jobs or reports.",
+      "Closed shells only; no unrestricted RPA.",
+      "Direct RPA and plain sigma-functionals only: no SOSEX, no exchange kernel, no scaled sigma-functionals, no A1/A2 or S1re parametrisations, no self-consistency, no gradients.",
+      "The module cannot check that the orbitals came from the functional a parametrisation was fitted for; the caller must.",
+      "A sigma-functional's frequency integral converges slowly (measured; the likely cause, not isolated, is that the spline is continuous with its first derivative only), so its energy depends on the rule at the 1e-6 to 1e-5 Ha level; the default rule is the reference implementation's.",
+      "Double-zeta results are far from the basis-set limit, and the parametrisations were not fitted for such sets."
+    ],
+    "failure_modes": [
+      "QError::Unsupported for an open-shell reference; QError::InvalidInput for inconsistent reference arrays, a non-finite reference energy, a virtual level at or below an occupied one, a frozen core that leaves no occupied orbital, fewer than three quadrature points, a non-positive scale or tolerance, and a malformed correction spline; QError::Numeric for two rules that differ by more than the tolerance, an eigenvalue of -Pi below zero beyond rounding, and a failed factorisation or diagonalisation; memory and cancellation errors propagate."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per imaginary frequency O(N_aux^2 ov) for the polarisability and O(N_aux^3) for the Cholesky factor, plus O(N_aux^3) for the eigenvalues of a sigma-functional; 5/3 of the rule's points are evaluated (the rule and its check). O(N_aux N_bf^2 N_mo) for the MO transformation.",
+    "formal_memory": "8 N_aux N_mo^2 bytes for the MO tensor during the transformation, then 8 N_aux ov for the occupied-virtual block and a few N_aux^2 arrays.",
+    "measured": [
+      "Debug build, 2026-11-17, water/cc-pVDZ (24 functions, 84 RIFIT functions), default rule: a sigma-functional run about 0.7 s; the nine tests of tests/rpa.rs 7 s together."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/tests/rpa.rs: direct_rpa_matches_pyscf_on_hartree_fock_orbitals compares He, H2, LiH and water in cc-pVDZ over cc-pVDZ-RIFIT with PySCF 2.13's pyscf.gw.rpa.RPA run over the same basis files (fixtures/RPA.md) on three rules (40 points at x0 = 0.5, 50 at 2.5, 200 at 0.5) and with one frozen orbital (LiH, water) to 2e-9 Ha (measured: He 7e-12, H2 1.2e-11, LiH 2.6e-11, water 1.6e-10), and hartree_fock_energy over the fit with PySCF's fitted reference energy to 1e-8 (measured 1e-12) and over a 1e-10 Cholesky decomposition with the SCF energy to 1e-8.",
+      "kohn_sham_orbitals_give_the_pyscf_rpa_and_the_sigma_functionals_made_for_them: H2 on PBE orbitals (fine grid against PySCF grid level 9, the references agree to 3e-10 Ha): EXX and RPA@PBE against PySCF to 1e-6 (measured 4e-13 and 9e-12).",
+      "sigma_functionals_match_the_independent_evaluation_on_hartree_fock_orbitals and the sigma lines of the Kohn-Sham test: against an independent NumPy evaluation, not an external sigma-functional program (none is installed; fixtures/RPA.md): all nine parametrisations on He and H2, four on LiH and water, the four PBE ones on H2/PBE orbitals, to 2e-9 Ha (measured at most 1.1e-10). the_spline_integrals_match_a_quadrature_of_the_published_function: H(sigma) of every parametrisation at eight points against quadrature of S, to 1e-13 relative.",
+      "a_vanishing_spline_is_the_direct_rpa_bit_for_bit: with Spline::zero() the direct-RPA energy, the correlation energy, the total and the quadrature spread are bitwise those of a run without a correction, and the eigenvalue sum reproduces the log-determinant to 1e-10 (measured at most 1e-11).",
+      "the_default_rule_is_converged_and_the_fit_error_is_inside_its_budget, the_frequency_check_refuses_a_rule_that_is_not_converged (a six-point rule is refused; the spread falls with the rule and stays above the rule's error; a sigma-functional passes its own tolerance and is refused at the RPA one), the_result_does_not_depend_on_the_thread_count (bitwise, 1 and 3 threads), refusals.",
+      "Unit tests in rpa/parameters.rs (every table sums to the source file's checksum and is a continuously differentiable spline to 3e-12 in value and 2e-10 in slope) and rpa/spline.rs (closed-form integrals of a known table, malformed tables refused)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set: the accuracy figures of the sigma-functionals (reaction energies near 1 kcal/mol) are their authors' and were not reproduced; they need quadruple-zeta core-valence basis sets."
+    },
+    "deviations": [
+      "Direct RPA against PySCF 2.13 on Hartree-Fock orbitals: at most 1.6e-10 Ha (water), 2.6e-11 Ha on the smaller three; on PBE orbitals (H2) 9e-12 Ha.",
+      "Sigma-functionals: no external reference was run. Against the independent NumPy evaluation at most 1.1e-10 Ha."
+    ]
+  },
+  "reference_deviations": [
+    "PySCF's RPA takes the logarithm of the determinant of 1 - Pi; this module sums the logarithms of its Cholesky pivots.",
+    "The sigma-functional reference implementations add the correction and the direct RPA from one eigenvalue loop; here the direct-RPA part is always the log-determinant, so that it does not depend on whether a correction is asked for, and the eigenvalue sum is reported beside it as a check.",
+    "The reference implementations integrate without a convergence check; this module repeats the integral on a two-thirds rule and refuses a difference above a tolerance.",
+    "PySCF's RPA.get_e_hf always fits the reference energy in the RPA's auxiliary basis; here the caller supplies it and chooses the interaction hartree_fock_energy runs over.",
+    "sigma4pyscf asserts that a non-positive eigenvalue is above -1e-14; here eigenvalues down to -1e-10 of the largest (or of one) are treated as zero and anything below is refused."
+  ],
+  "claims": [
+    {
+      "field": "validity.limitations",
+      "statement": "Open shells are refused by name.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/rpa.rs",
+          "function": "check_scope",
+          "literal": "what: \"open-shell RPA and sigma-functional correlation energies\".into(),"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A run whose two frequency rules differ by more than the tolerance is refused, and the direct-RPA part never depends on the correction.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/rpa.rs",
+          "function": "run",
+          "literal": "if quadrature_spread.is_nan() || quadrature_spread > tolerance {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/rpa.rs",
+          "function": "integrate",
+          "literal": "out.rpa += factor * (log_det + trace);"
+        }
+      ]
+    }
+  ]
+}

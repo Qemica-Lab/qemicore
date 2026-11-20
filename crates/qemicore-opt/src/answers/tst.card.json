@@ -1,0 +1,176 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Canonical transition-state-theory rate constant",
+    "aliases": [
+      "TST",
+      "Eyring equation",
+      "activated-complex theory"
+    ],
+    "module_path": "qemicore_opt::answers::tst",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "From the free energies of one or two reactant records and a saddle record at one temperature and one standard state, form the free energy, enthalpy and entropy of activation, the zero-point-corrected forward (and, with products, reverse) barrier, and the rate constant k = kappa sigma (k_B T/h) (c0)^(1-m) exp(-DeltaG/k_B T). The standard concentration c0 is that of the records as supplied and its factor is reported. Symmetry is counted once: either left inside the records' entropies, or divided out of every record and replaced by a supplied reaction-path degeneracy. The barrier's error sources are combined linearly with shared identities cancelling, then carried through the exponential by endpoint mapping. Arrhenius parameters follow analytically from the Gibbs-Helmholtz relation, with the tunnelling term analytic (Wigner) or by central difference (Eckart); a separate helper fits rate constants from a temperature scan.",
+    "equations": [
+      {
+        "latex": "k(T)=\\kappa(T)\\,\\sigma\\,\\frac{k_BT}{h}\\,(c^\\circ)^{1-m}\\,e^{-\\Delta G^\\ddagger(T)/k_BT}",
+        "cites": "eyring_1935"
+      },
+      {
+        "latex": "E_a=-k_B\\frac{d\\ln k}{d(1/T)}=\\Delta H^\\ddagger+k_BT+(m-1)k_BT\\,[\\text{gas}]+k_BT^2\\frac{d\\ln\\kappa}{dT},\\qquad A=k\\,e^{E_a/k_BT}",
+        "cites": "qemicore_answers_derivation_tst"
+      },
+      {
+        "latex": "\\sigma=\\frac{\\prod_R\\sigma_R}{\\sigma_{\\ddagger}}\\ \\text{(inside the partition functions)}\\quad\\text{or supplied once, never both}",
+        "cites": "fernandez_ramos_2007"
+      }
+    ],
+    "equation_source": "Eyring's thermodynamic formulation; the standard-state factor, the Arrhenius identity for this expression and the single-counting rule are written out in the module documentation."
+  },
+  "citations": [
+    {
+      "key": "eyring_1935",
+      "reference": "H. Eyring, The Activated Complex in Chemical Reactions, J. Chem. Phys. 3, 107 (1935).",
+      "covers": "The transition-state-theory rate expression k = (k_B T/h) K-double-dagger and its thermodynamic form in terms of the free energy of activation."
+    },
+    {
+      "key": "fernandez_ramos_2007",
+      "reference": "A. Fernandez-Ramos, B. A. Ellingson, R. Meana-Paneda, J. M. C. Marques and D. G. Truhlar, Symmetry numbers and chemical reaction rates, Theor. Chem. Acc. 118, 813 (2007).",
+      "covers": "How rotational symmetry numbers and reaction-path degeneracy enter a transition-state-theory rate constant, and the double-counting error."
+    },
+    {
+      "key": "qemicore_answers_derivation_tst",
+      "reference": "Qemicore native derivation, module documentation of crates/qemicore-opt/src/answers/tst.rs, 2026-10-14.",
+      "covers": "Standard-state factor from the records' own standard state, analytic Arrhenius parameters, single counting of symmetry and the propagated interval."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "TUNNELLING_TEMPERATURE_STEP",
+      "summary": "Relative temperature step of the central difference giving the Eckart correction's part of the activation energy.",
+      "default": "1e-4",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "Truncation error of the tunnelling term of E_a scales with the square of the step; the Wigner term is analytic and unaffected.",
+      "code": {
+        "file": "crates/qemicore-opt/src/answers/tst.rs",
+        "literal": "pub const TUNNELLING_TEMPERATURE_STEP: f64 = 1e-4;"
+      }
+    },
+    {
+      "name": "CONSISTENCY_TOLERANCE",
+      "summary": "Largest difference tolerated between a record's G and its H - TS.",
+      "default": "1e-6",
+      "units": "Hartree",
+      "allowed_range": "Fixed.",
+      "effect": "A record whose entropy is in the wrong units is refused instead of producing a rate; hand-typed records must agree to about 0.0006 kcal/mol.",
+      "code": {
+        "file": "crates/qemicore-opt/src/answers.rs",
+        "literal": "pub const CONSISTENCY_TOLERANCE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "CONDITION_TOLERANCE",
+      "summary": "Relative agreement required of temperatures and standard states meant to be equal.",
+      "default": "1e-9",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "Records at different temperatures or standard states are refused rather than mixed.",
+      "code": {
+        "file": "crates/qemicore-opt/src/answers.rs",
+        "literal": "pub const CONDITION_TOLERANCE: f64 = 1e-9;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies in Hartree per molecule, entropy in Hartree/K, temperature in Kelvin, pressure in Pascal, concentration in mol/L. Rate constants in 1/s (m = 1) or L/(mol s) (m = 2), with cm^3/(molecule s) on request. Wavenumbers in 1/cm.",
+    "signs": "An imaginary mode is a negative wavenumber, as elsewhere in the engine. Barriers are saddle minus reactants (or products). The interval on k is reported as minus and plus about k and is asymmetric.",
+    "orbital_phase_and_ordering": "No orbitals. Species and error sources keep the order they were supplied in; the dominant-term report is sorted by fraction, largest first.",
+    "normalization": "The standard-state factor is (c0)^(1-m) with c0 = p/(R T) for a gas record, never an implied 1 M. Symmetry numbers are counted exactly once.",
+    "frozen_core": "Not applicable: no electronic structure is evaluated; energies arrive as plain data."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The relation adds no error term of its own to the budget: it propagates the terms supplied on its input free energies and reports which dominates. Model error of the relation itself (see limitations) is not estimated.",
+    "estimation": "The barrier's interval is exact for the stated sources (shared identities coherent, distinct ones by the recorded Combination) and maps exactly through the exponential with kappa held fixed; qemicore_opt::answers::transmission carries kappa's dependence on the imaginary wavenumber and the Eckart barrier heights into a second interval."
+  },
+  "validity": {
+    "domain": [
+      "Unimolecular, bimolecular and termolecular elementary steps with every record at one temperature and one standard state, a saddle with one imaginary mode, and ideal-gas or ideal-solution standard states."
+    ],
+    "limitations": [
+      "Conventional TST at a fixed saddle: no variational optimisation of the dividing surface, no recrossing correction, no pressure dependence, no multi-structural or anharmonic partition functions beyond what the records contain.",
+      "The interval on k propagates the free-energy barrier only, kappa held fixed; the transmission coefficient's dependence on the barrier heights and the imaginary wavenumber is carried by qemicore_opt::answers::transmission, not here.",
+      "Which symmetry treatment is right for a given reaction (chiral saddles, identical reactants) is the caller's decision; the module only guarantees single counting.",
+      "The analytic activation energy assumes the records' H and G belong to one partition function; thermochemistry with independently scaled ZPE, thermal and entropy frequencies need not satisfy it, and the scan helper should be used then.",
+      "Arrhenius and Eyring parameters carry no interval."
+    ],
+    "failure_modes": [
+      "Molecularity zero or not matching the reactant records, records at different temperatures or standard states, duplicated labels, inconsistent or non-finite records, an imaginary wavenumber that is not negative, a non-positive path degeneracy, an Eckart correction without products or with a non-positive barrier, an underflowing or non-finite rate and cancellation return errors. Molecularity above three is refused as unsupported."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(records x sources) plus the tunnelling correction (three thermal averages for Eckart: one and two for the temperature derivative).",
+    "formal_memory": "O(records x sources).",
+    "measured": {
+      "not_yet": "No production timing is claimed; every call is arithmetic on a handful of records."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/tests/answers_tst.rs: the Eyring rate for a stated barrier from SI constants; the standard-state factor against RT/p; the factor 5.4 for +-1 kcal/mol with basis and dominant term; an end-to-end rate from the crate's own thermo records for a synthetic H + H2 model against the partition-function formulation in SI at three temperatures and two pressures; forward/reverse detailed balance against the equilibrium constant to 1e-12 with and without tunnelling; analytic activation energies against two-point fits of recomputed rates; single counting of symmetry; refusals; bitwise determinism."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No experimental or computed chemical benchmark set is run through this relation; the inputs of the end-to-end tests are synthetic and labelled so."
+    },
+    "deviations": {
+      "not_yet": "No comparison with measured rate constants. The end-to-end model uses typed-in geometry, frequencies and energies of the right size for H + H2 and is not a computed surface."
+    }
+  },
+  "reference_deviations": [
+    "Gaussian and ORCA print free energies and leave the rate to the user; standalone kinetics codes generally take partition functions. Here the standard-state factor is derived from the records' own standard state and reported, and supplying a path degeneracy removes the records' symmetry numbers instead of multiplying on top of them."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The rate's interval is the barrier's carried through the exponential by endpoint mapping.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/answers/tst.rs",
+          "function": "run",
+          "literal": "monotone::boltzmann(ctx, \"k\", &barrier, kt, prefactor)?"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "A supplied path degeneracy divides the rotational symmetry number out of every record.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/answers/tst.rs",
+          "function": "counted_once",
+          "literal": "state.without_rotational_symmetry()"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "The saddle's imaginary wavenumber is checked whether or not a tunnelling correction uses it.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/answers/tst.rs",
+          "function": "tunnelling_model",
+          "literal": "imaginary_wavenumber.is_finite() && imaginary_wavenumber < 0.0"
+        }
+      ]
+    }
+  ]
+}

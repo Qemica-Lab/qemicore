@@ -1,0 +1,234 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Stabilizer (Clifford) tableau simulator",
+    "aliases": [
+      "CHP",
+      "Aaronson-Gottesman tableau",
+      "Clifford simulator",
+      "stabilizer simulator"
+    ],
+    "module_path": "qemicore_sim::stabilizer",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A stabilizer state on n qubits is tracked as a 2n-row tableau: n destabilizer rows and n stabilizer generators, each a Pauli string in the symplectic representation (an x bit and a z bit per qubit, both set meaning Hermitian Y) packed 64 qubits to a word, with a sign bit. A Clifford gate conjugates every row: H, X, Y, Z, S, Sdg, Sx and Sxdg by a per-gate rule on the two bits at the gate's qubit, CX by the Aaronson-Gottesman rule, CZ as H CX H and CY as S CX Sdg on the target, SWAP by exchanging two columns. Measuring a Pauli string P: if a generator anticommutes with P the outcome is random - every other anticommuting row is multiplied by that generator, the generator becomes the destabilizer and P with the drawn sign takes its place; otherwise the outcome is determined, and is the sign of the product of the generators whose destabilizers anticommute with P. Row products track the power of i word-parallel. Canonical generators come from Gaussian elimination to reduced row-echelon form with signs carried through.",
+    "equations": [
+      {
+        "latex": "\\mathrm{CX}_{c\\to t}:\\quad r \\leftarrow r \\oplus x_c z_t (x_t \\oplus z_c \\oplus 1),\\quad x_t \\leftarrow x_t \\oplus x_c,\\quad z_c \\leftarrow z_c \\oplus z_t",
+        "cites": "aaronson2004"
+      },
+      {
+        "latex": "\\mathrm{H}:\\ r \\leftarrow r \\oplus x z,\\ x \\leftrightarrow z \\qquad \\mathrm{S}:\\ r \\leftarrow r \\oplus x z,\\ z \\leftarrow z \\oplus x",
+        "cites": "aaronson2004"
+      },
+      {
+        "latex": "P_i P_h = i^{\\,2r_i + 2r_h + \\sum_j g(x_{ij}, z_{ij}, x_{hj}, z_{hj})}\\,(\\ldots),\\qquad g \\in \\{0, \\pm 1\\}",
+        "cites": "aaronson2004"
+      },
+      {
+        "latex": "\\langle P \\rangle = \\begin{cases} 0 & \\exists\\, k:\\ \\{S_k, P\\} = 0 \\\\ \\pm 1 & \\pm P = \\prod_{k:\\ \\{D_k, P\\} = 0} S_k \\end{cases}",
+        "cites": "gottesman1998"
+      }
+    ],
+    "equation_source": "Aaronson and Gottesman for H, S, CNOT, rowsum and single-qubit measurement. The remaining one-qubit rules are the conjugation actions written on the symplectic bits (Sdg: X -> -Y, Y -> X; Sx: Z -> -Y, Y -> Z; Sxdg: Z -> Y, Y -> -Z) and are validated against the statevector backend, not cited. The packed phase function is checked against qemicore_ops' Pauli product table."
+  },
+  "citations": [
+    {
+      "key": "aaronson2004",
+      "reference": "S. Aaronson and D. Gottesman, \"Improved simulation of stabilizer circuits\", Phys. Rev. A 70, 052328 (2004).",
+      "covers": "The tableau with destabilizer rows, the update rules for H, the phase gate and CNOT, the rowsum phase function, and the measurement procedure with its deterministic and random cases. Also the count of n-qubit stabilizer states derived there, 2^n prod_{k=1..n}(2^k + 1), which a test reproduces. It does not cover measurement of an arbitrary Pauli string, which is the same procedure with the symplectic product in place of a single x bit, nor the rules for Sdg, Sx, Sxdg, X, Y and Z, which are derived on this card's module from the conjugation action."
+    },
+    {
+      "key": "gottesman1998",
+      "reference": "D. Gottesman, \"The Heisenberg representation of quantum computers\", arXiv:quant-ph/9807006 (1998).",
+      "covers": "The theorem that Clifford gates and Pauli measurements on stabilizer states can be simulated by tracking the stabilizer generators."
+    },
+    {
+      "key": "steele2014",
+      "reference": "G. L. Steele Jr., D. Lea and C. H. Flood, \"Fast splittable pseudorandom number generators\", Proceedings of the 2014 ACM International Conference on Object Oriented Programming Systems Languages and Applications (OOPSLA '14), 2014.",
+      "covers": "The SplitMix64 generator the measurement stream is drawn from (crates/qemicore-sim/src/rng.rs). The implementation is checked against the reference stream for seed 1234567 in rng.rs. It does not cover the draw discipline - one draw per Measure and per Reset whether or not the outcome was random - which is this crate's own rule."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_qubits",
+      "summary": "The largest register a tableau is built for: the largest a qemicore_qir circuit may declare.",
+      "default": "4096",
+      "units": "qubits",
+      "allowed_range": "0 to 4096",
+      "effect": "Memory grows as n^2 / 2 bytes and a measurement as n^2 / 64 word operations, so the ceiling is the circuit type's, not a cost wall.",
+      "code": {
+        "file": "crates/qemicore-sim/src/stabilizer.rs",
+        "literal": "pub const MAX_QUBITS: usize = 4096;"
+      }
+    },
+    {
+      "name": "random_outcome_threshold",
+      "summary": "A random measurement reads 1 when its draw is below this.",
+      "default": "0.5",
+      "units": "probability",
+      "allowed_range": "not adjustable",
+      "effect": "Fixed at one half because a random stabilizer measurement is exactly fair. It is the same comparison the statevector backend makes, which is why the two agree outcome for outcome on one seed.",
+      "code": {
+        "file": "crates/qemicore-sim/src/stabilizer.rs",
+        "literal": "const RANDOM_OUTCOME_THRESHOLD: f64 = 0.5;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Dimensionless throughout: bits, signs and expectation values in {-1, 0, +1}.",
+    "signs": "A row is (-1)^r times a tensor product of I, X, Y, Z with Y Hermitian. A measurement outcome true is the eigenvalue -1 of the measured operator, sign included, and the classical bit 1. Destabilizer signs are not maintained and mean nothing.",
+    "orbital_phase_and_ordering": "Not applicable in the molecular sense: there are no orbitals here. The ordering that matters is of qubits: qubit j is bit j of a basis-state index, least significant first, the convention of qemicore_ops and qemicore_qir, so a Pauli sum and a circuit over one register agree without relabelling.",
+    "normalization": "A stabilizer state is a ray: the tableau has no norm and no global phase, and the circuit's global phase is dropped. Nothing the module returns depends on it.",
+    "frozen_core": "Not applicable. Frozen core is a choice made when a Hamiltonian is built; a simulator executes the circuit it is given and never sees orbitals. The field is here because the card schema requires it of every method."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The simulation is exact integer arithmetic over GF(2) with no rounding and no approximation, and it produces outcomes and Pauli expectation values in {-1, 0, +1}, not an energy. There is nothing for an interval to describe.",
+    "estimation": "No error term is estimated; there is no numerical error to estimate. Correctness is established by agreement with the statevector backend on every random Clifford circuit the tests generate, up to ten qubits."
+  },
+  "validity": {
+    "domain": [
+      "Circuits of H, X, Y, Z, S, Sdg, Sx, Sxdg, CX, CY, CZ and SWAP with computational-basis measurement, reset and gates conditioned on one classical bit, on up to 4096 qubits.",
+      "Validation of quantum-error-correction circuits: encoders, syndrome extraction and Pauli error injection, where every syndrome bit is a determined or a fair outcome and the module says which."
+    ],
+    "limitations": [
+      "Clifford only. T, Tdg, Ccx, Ccz and every rotation are refused, a rotation even at a multiple of pi/2: deciding that from a float is a tolerance, and qemicore_sim::logical is where it is stated.",
+      "Noiseless. Pauli errors can be injected as gates, but the tableau itself has no stochastic noise model: it validates a QEC circuit and supplies the noiseless reference record. Stochastic Pauli noise, Pauli-frame sampling, detectors and observables are qemicore_sim::frame, union-find decoding is qemicore_sim::union_find, and the surface-code memory experiment that estimates a logical error rate is qemicore_sim::memory. There is still no Stim comparison (circuits export to Stim's format, but Stim is not installed in this build), no non-Pauli noise and no decoder other than union-find, unweighted or log-likelihood weighted.",
+      "The tableau is stored row-major, as in the original CHP: a gate costs O(n) and a measurement O(n^2 / 64). It is not the column-major, vectorised layout of a modern sampler and is far slower than one on deep circuits.",
+      "Not cross-checked against stim, an optional oracle this build does not bind.",
+      "One trajectory per run; no batch sampling of shots."
+    ],
+    "failure_modes": [
+      "A non-Clifford gate: refused as Unsupported, naming the gate, before the first instruction runs, so there is no partial execution.",
+      "More than 4096 qubits, or a tableau that does not fit the memory budget: refused as Unsupported or MemoryExceeded.",
+      "A Pauli string on a register of a different size: refused as InvalidInput.",
+      "A tableau whose generators fail to commute or to be independent would be reported as Internal; no operation here can produce one."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n) per gate; O(n^2 / 64) per measurement and per Pauli expectation value; O(n^3 / 64) for the canonical generators.",
+    "formal_memory": "4 n * ceil(n / 64) words: about n^2 / 2 bytes, 8 MiB at 4096 qubits.",
+    "measured": {
+      "not_yet": "No timings have been taken. The debug-profile test suite builds a 4096-qubit GHZ state and measures it in about a second, inside a test file that takes about a second in total, which is an observation about the test and not a benchmark."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-sim/tests/stabilizer.rs: random_unitary_clifford_circuits_agree_with_the_statevector - 120 random circuits on 1 to 10 qubits over all twelve gates: every canonical generator has expectation +1 in the amplitudes, random Pauli strings agree, and the measurement distribution has the support size and marginals the tableau implies.",
+      "crates/qemicore-sim/tests/stabilizer.rs: dynamic_clifford_circuits_agree_outcome_for_outcome - with measurement, reset and feed-forward, the same classical bits as the statevector on one seed.",
+      "crates/qemicore-sim/tests/stabilizer.rs: determinism_of_an_outcome_is_reported_correctly - the deterministic flag against the statevector's probabilities.",
+      "crates/qemicore-sim/tests/stabilizer.rs: the_clifford_orbit_of_the_zero_state_has_the_known_size - 6, 60 and 1080 stabilizer states on one, two and three qubits, the count given by Aaronson and Gottesman.",
+      "crates/qemicore-sim/tests/qec.rs: the three-qubit repetition code with every single bit flip located and corrected, and its two known failures; the Steane [[7,1,3]] encoder, its 21 distinct single-error syndromes, a weight-three logical operator and its transversal H and S; the distance-3 rotated surface code with projection, feed-forward, an all-+1 second round and every single-qubit Pauli error flipping exactly the adjacent checks.",
+      "crates/qemicore-sim/tests/qec.rs: a_thousand_qubit_ghz_state_has_its_known_stabilizers and a_ghz_state_at_the_qubit_ceiling - 1024 and 4096 qubits.",
+      "crates/qemicore-sim/src/stabilizer.rs: the_packed_phase_rule_matches_the_pauli_product_table and the_packed_phase_rule_matches_products_of_long_strings - against qemicore_ops::PauliString::mul."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set. A stabilizer-backend check against stim needs stim, which is not bound in this build."
+    },
+    "deviations": {
+      "not_yet": "No comparison against stim or any other stabilizer simulator has been run. Agreement is with this crate's statevector backend, which shares the circuit type and the measurement stream and none of the simulation code."
+    }
+  },
+  "reference_deviations": [
+    "Unlike CHP, a measurement of a determined outcome still consumes a random draw, so that the stream position is a function of the instruction count and the backends can be compared outcome for outcome.",
+    "Measurement of an arbitrary Pauli string is offered directly on the tableau; CHP measures single qubits in the computational basis only.",
+    "The canonical form orders columns x_0 ... x_{n-1}, z_0 ... z_{n-1}. Other simulators interleave x and z per qubit, so their canonical generators are a different basis of the same group."
+  ],
+  "claims": [
+    {
+      "field": "validity.failure_modes",
+      "statement": "A circuit is scanned for non-Clifford gates before any instruction is executed.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/stabilizer.rs",
+          "function": "run",
+          "literal": "refuse_unsupported(circuit)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/stabilizer.rs",
+          "function": "refuse_unsupported",
+          "literal": "return Err(refuse_non_clifford(*gate));"
+        }
+      ]
+    },
+    {
+      "field": "reference_deviations",
+      "statement": "A Pauli measurement draws once before the tableau is consulted, determined outcome or not.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/stabilizer.rs",
+          "function": "measure_pauli",
+          "literal": "let draw = rng.next_f64();"
+        }
+      ]
+    },
+    {
+      "field": "parameters.random_outcome_threshold",
+      "statement": "A random outcome is the comparison of the draw with one half.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/stabilizer.rs",
+          "function": "measure_with_draw",
+          "literal": "let outcome = draw < RANDOM_OUTCOME_THRESHOLD;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Each measurement reports whether its outcome was determined by the state.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/stabilizer.rs",
+          "function": "measure_with_draw",
+          "literal": "deterministic: true,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/stabilizer.rs",
+          "function": "measure_with_draw",
+          "literal": "deterministic: false,"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "The tableau backend never reads the circuit's global phase.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-sim/src/stabilizer.rs",
+          "literal": "global_phase"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The canonical generators are a reduced row-echelon form obtained by pivoting and signed row products.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/stabilizer.rs",
+          "function": "canonical_stabilizers",
+          "literal": "rows.swap(next, found);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/stabilizer.rs",
+          "function": "canonical_stabilizers",
+          "literal": ".product(row)"
+        }
+      ]
+    }
+  ]
+}

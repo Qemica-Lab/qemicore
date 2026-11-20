@@ -1,0 +1,384 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native SF-X2C-1e RHF/UHF/ROHF references",
+    "aliases": [
+      "bounded X2C-RHF",
+      "bounded X2C-UHF",
+      "bounded X2C-ROHF"
+    ],
+    "module_path": "qemicore_scf::x2c",
+    "entry_points": [
+      "run_rhf()",
+      "run_uhf()",
+      "run_rohf()",
+      "run_rhf_with_nuclei()",
+      "run_uhf_with_nuclei()",
+      "run_rohf_with_nuclei()",
+      "work_plan_with_nuclei()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Build native point-nuclear one-electron integrals in an explicitly expanded primitive basis, perform scalar X2C decoupling, and recontract into the original AO basis. Feed that Hamiltonian and overlap to the existing RHF/UHF/ROHF iterations using ordinary native dense or direct Coulomb/exchange integrals. The core guess and DIIS are fixed; second-order rescue, fields and DFT are not enabled, and the solve itself runs no stability analysis. Return a distinct result type with retained Hamiltonian, coefficient lifts and numerical diagnostics, without conversion to an ordinary nonrelativistic reference. The explicit X2C-RHF/X2C-UHF/X2C-ROHF JobSpec methods dispatch the same bounded energy solver through normal plan/run, JSON/TOML, Markdown and optional local SQLite paths. Canonical settings distinguish its Hamiltonian from ordinary HF, and unsupported properties, targets and calibrations are refused. Structural work planning counts shared primitives and reports conservative admission, without computing integrals or certifying spectral conditioning. UHF uses joint-spin DIIS with common extrapolation weights, separate alpha/beta orbitals and the existing spin-general Coulomb/exchange contraction; its S-squared value is a collinear two-component determinant diagnostic, not a picture-changed four-component observable. ROHF reuses the shared-orbital effective-Fock iteration with explicit Roothaan or Davidson diagonal convention. Canonical jobs materialize engine.rohf_convention; effective orbital energies are convention dependent, not ionization energies, and never populate generic HOMO/LUMO fields. Its S(S+1) is a collinear two-component determinant identity, not a measured four-component spin. Additive explicit-model APIs also accept validated finite Gaussian nuclei, retaining atom-ordered typed RMS radii and using their consistent V/W and Gaussian charge-charge pair energy (no nuclear self energy). Existing calls and omitted-model jobs retain point-nuclear defaults; explicit method.nuclei enables Gaussian jobs. Normal jobs retain explicit Gaussian RMS radii in atom order and Bohr in canonical identity and plan/result metadata. The model is part of the Hamiltonian fingerprint; cache guards verify the exact model/radii and Gaussian nuclear pair energy. Point defaults remain serialization-compatible. Reports label unvalidated radius/isotope suitability and omission of nuclear self energies. The separate gradient::rhf, gradient::uhf and gradient::rohf native APIs contract a stationary spin-general HF Lagrangian with analytic X2C decoupling response, fixed-radii nuclear derivatives, ordinary unscreened dual ERI derivatives and the energy-weighted Pulay multiplier. They consume one converged matching reference and do not run displaced SCF calculations. Normal RHF/UHF/ROHF gradient jobs use these analytic APIs with 48 MiB additional conservative admission, the standard gradient block and additive x2c.gradient provenance. ROHF rebuilds the physical spin Focks once and uses the symmetric shared-orbital multiplier rather than effective eigenvalues; its scaled antisymmetric multiplier must not exceed 1e-7. The separate native DFT adapter supplies KS gradients using the contributed stationary interface. Numerical-step controls remain unsupported. Public analytic harmonic jobs now consume the native Hessian APIs described below; minimum verification remains separate. The separate stability::rhf, stability::uhf and stability::rohf native APIs examine one converged matching HF reference after the fact. They rebuild the reference's own dense or direct two-electron operator and its Fock matrices from the returned densities, refuse when the rebuilt energy differs from the reference energy by more than 1e-8 Ha, and return the ordinary orbital-Hessian report: one lowest Davidson eigenvalue per examined rotation class (RHF real, spin, complex and spin-flip; UHF and ROHF real, complex and spin-flip). Because the X2C core is a fixed one-electron matrix the existing second-order probes apply unchanged; the restricted and restricted-open analyses are the ordinary drivers' own functions and the unrestricted one repeats their check-only sequence. Only check mode is accepted: follow is refused by name and no instability is followed. Normal X2C-RHF/UHF/ROHF energy, dipole and quadrupole jobs reach it with engine.stability.mode=check and publish additive x2c.stability with x2c.stability_analyzed true; omitted, empty and off requests keep their canonical identity and results, and Kohn-Sham, gradient, optimization, frequency and resource jobs refuse the request.",
+    "equations": [
+      {
+        "latex": "D=\\begin{pmatrix}V&T\\\\T&W/(4c^2)-T\\end{pmatrix},\\quad M=\\mathrm{diag}(S,T/(2c^2)),\\quad DC=MCE",
+        "cites": "orca_x2c_equations"
+      },
+      {
+        "latex": "X=C_S^+(C_L^+)^{-1},\\quad \\widetilde S=S+X^T T X/(2c^2),\\quad R=S^{-1/2}(S^{-1/2}\\widetilde S S^{-1/2})^{-1/2}S^{1/2}",
+        "cites": "orca_x2c_equations"
+      },
+      {
+        "latex": "h=R^T[V+TX+X^T T+X^T(W/(4c^2)-T)X]R",
+        "cites": "orca_x2c_equations"
+      },
+      {
+        "latex": "E = \\tfrac{1}{2}\\sum_{\\mu\\nu} P_{\\mu\\nu}\\left(H^{\\mathrm{core}}_{\\mu\\nu} + F_{\\mu\\nu}\\right) + E_{\\mathrm{nuc}}",
+        "cites": "szabo1996"
+      }
+    ],
+    "equation_source": "Restricted kinetic balance and the spin-free one-electron X2C working equations, independently implemented with Qemicore tensor operations. The ORCA manual supplies the mathematical specification, not code or runtime dependencies. The polar form follows from orthonormal electronic eigenvectors: if A is their large block, R in the orthonormal large basis equals sqrt(A A^T). The shared RHF Fock/energy expression follows Szabo and Ostlund with a spin-summed density and the X2C one-electron operator. The relaxed RHF Hessian composes the existing independently implemented stationary identity H_AB = L_AB at fixed P,W + P_B:F_exp,A - W_B:S_A with native mixed X2C and ordinary ERI/Pulay kernels. W_B uses the complete transported occupied Fock block; no external implementation or new numerical methodology is imported. The UHF extension uses the same spin-general stationary identity with summed alpha/beta relaxation and W = sum_s P_s F_s P_s, differentiated by the product rule using total density/Fock responses. It reuses the existing native coupled CPHF and weighted-density derivative implementations; no external implementation is imported. The ROHF extension reuses native shared-rotation response and W = C sym(Fa_MO na + Fb_MO nb) C^T with the complete shared-frame/transported-Fock derivative. At shared stationarity W also equals sum_s P_s F_s P_s, but individual-spin UHF stationarity and effective-spectrum multipliers cannot be assumed."
+  },
+  "citations": [
+    {
+      "key": "orca_x2c_equations",
+      "reference": "ORCA 6.1.1 Manual, section 2.12.5, Exact Two-Component Theory (X2C), equations 2.48-2.51. https://orca-manual.mpi-muelheim.mpg.de/contents/essentialelements/relativistic.html#exact-two-component-theory-x2c",
+      "covers": "The scalar one-electron X2C matrix transformation, renormalization and distinction from spin-dependent and two-electron corrections."
+    },
+    {
+      "key": "codata2018_x2c",
+      "reference": "CODATA recommended values of the fundamental physical constants: 2018, inverse fine-structure constant 137.035999084. https://physics.nist.gov/cuu/pdf/wall_2018.pdf",
+      "covers": "The speed of light in atomic units, pinned consistently with Qemicore's existing CODATA 2018 base constants."
+    },
+    {
+      "key": "szabo1996",
+      "reference": "A. Szabo and N. S. Ostlund, \"Modern Quantum Chemistry: Introduction to Advanced Electronic Structure Theory\" (Dover, 1996).",
+      "covers": "The energy expression used here, and the H2/STO-3G worked example that is the golden value in tests/tests/golden.rs."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_AOS",
+      "summary": "Maximum original AO dimension for the bounded SCF reference.",
+      "default": "32",
+      "units": "AO functions",
+      "allowed_range": "1 through 32; compiled domain",
+      "effect": "Bounds dense ERIs and SCF scratch before allocation; the primitive X2C limit remains 128 AOs.",
+      "code": {
+        "file": "crates/qemicore-scf/src/x2c.rs",
+        "literal": "pub const MAX_AOS: usize = 32;"
+      }
+    },
+    {
+      "name": "WORKSPACE_BYTES",
+      "summary": "Fixed dense/direct SCF workspace admission class.",
+      "default": "64",
+      "units": "MiB",
+      "allowed_range": "compiled 64 MiB workspace reservation",
+      "effect": "Reserves SCF scratch in addition to 1 MiB retained state and nested molecular Hamiltonian allocations; releases on every return.",
+      "code": {
+        "file": "crates/qemicore-scf/src/x2c.rs",
+        "literal": "const WORKSPACE_BYTES: u64 = 64 << 20;"
+      }
+    },
+    {
+      "name": "stability::ENERGY_CONSISTENCY",
+      "summary": "Largest admitted gap between the reference energy and the energy rebuilt from its densities before an orbital-Hessian analysis.",
+      "default": "1e-8",
+      "units": "Hartree",
+      "allowed_range": "compiled constant",
+      "effect": "Refuses an analysis whose molecule, basis or nuclear model is not the reference's own instead of probing a mismatched Fock matrix; it is an identity guard, not an accuracy bound.",
+      "code": {
+        "file": "crates/qemicore-scf/src/x2c/stability.rs",
+        "literal": "pub const ENERGY_CONSISTENCY: f64 = 1e-8;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units; electronic, nuclear and total energies in Hartree. Density and coefficients remain in the original two-component AO representation.",
+    "signs": "Rest mass is subtracted. Nuclear V is negative. Electronic states are the upper N roots even when their energies are negative.",
+    "orbital_phase_and_ordering": "Input AO order is preserved. Native eigensolvers fix phases and ascending eigenvalue ordering. Degenerate electronic rotations cancel from the polar transformation.",
+    "normalization": "R preserves the original overlap metric. Gaussian derivative factors retain the original AO normalization before the usual Cartesian-to-pure transform. Primitive expansion uses the stored normalized coefficients divided by normalized single-primitive coefficients, coalescing exact exponents only and preserving original AO columns.",
+    "frozen_core": "All physical electrons participate. RHF requires positive closed-shell occupation; UHF and ROHF require positive electron count and valid alpha/beta occupations fitting the original basis. No ECP or frozen-core model is used."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "Returns a heuristic SCF stationarity residual scale, not a certified energy bound. Basis, correlation, finite-nucleus, spin-orbit and two-electron picture-change errors are omitted. Primitive eigenproblem and metric diagnostics are retained separately, not converted to energy confidence."
+  },
+  "validity": {
+    "domain": [
+      "X2C Cartesian optimize with engine.opt.verify=true performs an independent unscreened analytic harmonic check at the exact final Bohr geometry after convergence. x2c.optimization.verification retains the complete final Hessian/modes, full Cartesian max/RMS forces, and energy/gradient agreement with the final trial. minimum_verified requires both references to pass force thresholds, energy/gradient differences at most 1e-7 Ha/2e-8 Ha per Bohr, and strictly positive non-rigid wavenumbers. Constraints are accepted but this is not constrained Lagrangian curvature; nonstationary constrained solutions and zero/negative modes are not verified. Finite-grid rotation, branch continuity, electronic stability and physical minima remain uncertified. Omitted/false verification preserves old identities; conservative admission and complete replay cover both history and harmonic evidence.",
+      "Public X2C-RHF/UHF/ROHF/RKS/UKS analytic frequencies preserve the actual point/Gaussian nuclear model, dense/direct ERIs, ROHF convention and KS functional/grid. One unscreened native reference supplies the energy and complete analytic Hessian; physical-mass mode analysis reuses native rigid-body projection. Additive x2c.frequencies metadata reports controls, raw gradient/Hessian, first/mixed counts, modes and energy/metric diagnostics. Combined construction, retained state/tables, Hessian/mode and bounded publication/cache replay are admitted before SCF. Complete native replay precedes cache reuse; no numerical fallback, extra SCF, external runtime, IR/Raman or minimum/physical certificate. Thermochemistry is opt-in on a frequency job: naming engine.thermo.temperature, pressure, entropy (harmonic or quasi-rrho) or a frequency/zpe/thermal/entropy scale evaluates the ordinary rigid-rotor/harmonic-oscillator kernel on the job's own harmonic wavenumbers, input geometry and plan masses and publishes the ordinary block as x2c.frequencies.thermochemistry, with the mass-preserving rotational symmetry number, the electronic term from the reference multiplicity only and the ordinary low-frequency warning. The block's masses_u holds explicit masses only, as in the ordinary block; the masses used are in the frequency plan. masses_u alone requests none and keeps previous identities. A vibrational wavenumber that is not strictly positive refuses the correction with X2C_THERMO_REFUSED and keeps the frequencies, and so do positive finite conditions at which the kernel reports no finite correction; conditions that are not positive and finite are refused before SCF. Named isotopes, isotope mixtures, rotor controls and thermochemical conditions on an optimization are refused. No anharmonic, hindered-rotor, low-lying-state or physical thermochemical accuracy is claimed.",
+      "response::restricted_open::Reference constructs one unscreened native X2C ROHF reference with explicit Roothaan/Davidson effective-Fock convention, dense/direct ERIs and point/Gaussian nuclei. Nuclear directional response solves the three nonredundant shared-orbital rotation blocks using complete X2C explicit spin perturbations. The physical multiplier C sym(Fa_MO na + Fb_MO nb) C^T retains closed/open terms and rejects a scaled antisymmetric residual above 1e-7; effective orbital energies are not substituted. hessian(ctx) differentiates the shared frame and transported physical Focks, composing them with mixed native X2C core/pair and stationary hyperdual ERI/Pulay contractions. Reference/direction/Hessian admission remains 12/48/194 MiB beyond existing/live state, with independent 3/1 MiB directional/Hessian output. Fixed contractions/radii and existing full-rank derivative-domain guards apply. Existing screened RHF/UHF/ROHF defaults and paths are unchanged. Cancellation returns no partial output. Native KS response/Hessians are supplied by the separate DFT adapter. Public harmonic jobs consume these references; optimization harmonic verification consumes the same route; broader domains and physical/stability certification remain open.",
+      "response::unrestricted::Reference constructs one unscreened native X2C UHF reference with dense/direct ERIs and point/Gaussian nuclei. directional(ctx, seeds) supplies complete explicit X2C core/metric and ordinary ERI derivatives to coupled alpha/beta metric-transport CPHF; both densities and total Focks enter W = sum_s P_s F_s P_s. hessian(ctx) combines those first responses with native mixed X2C core/pair and stationary hyperdual ERI/Pulay contractions, retaining pre-average asymmetry, translation, energy reconstruction, metric and coupled-response diagnostics. Existing fixed-basis/radii/full-rank/domain guards apply. Reference storage adds 12 MiB; a direction admits 48 MiB and retains 3 MiB; Hessian peak is 194 MiB beyond the live reference and output retains 1 MiB independently. No repeated SCF, displaced production evaluation, ordinary-core substitution or changed screening default. Failures/cancellation return no partial output. Public harmonic jobs consume these library APIs; they are not KS responses or minimum/stability/physical certificates.",
+      "response::Reference::hessian returns a relaxed native RHF Cartesian Hessian and same-reference gradient, reusing one unscreened X2C SCF state. Complete native mixed X2C core/point-Gaussian pair response, ordinary hyperdual ERI/Pulay contractions and first CPHF relaxation are combined with the complete transported occupied Fock block. No displaced production gradient or second SCF solve. It inherits all reference/domain guards, admits 186 MiB beyond the live reference before work, retains 1 MiB output independently, and reports pre-average asymmetry, translation, energy reconstruction, X2C metric and CPHF diagnostics. Energy reconstruction above 1e-7 Ha and nonfinite arithmetic are refused; cancellation returns no partial Hessian. The separate UHF extension is described below; this RHF API is not an KS Hessian, frequency job or minimum/stability/physical certificate.",
+      "response::Reference constructs a separate explicitly unscreened RHF reference with dense/direct ERIs and point/Gaussian nuclei; directional response combines complete native X2C core/metric derivatives with streamed ordinary ERI derivatives and symmetric metric-transport CPHF. No repeated SCF per direction, nonrelativistic substitution, displaced production evaluation or change to legacy screening defaults. Derivative domain: 32 atoms/AOs, s/p/d, 12 primitives/shell, full rank and 128 expanded AOs. Adds 12 MiB to existing SCF admission; per direction admits 48 MiB beyond the live reference and retains 2 MiB. The separate DFT adapter supplies KS response and the workflow supplies harmonic jobs; response residuals are not physical error or stability certificates.",
+      "Native point-nuclear SF-X2C-1e with positive closed-shell (RHF) or valid unrestricted (UHF) or restricted open-shell (ROHF) occupation, at most 32 original AOs and 128 expanded AOs; inherits bounded native s/p/d assembly and conditioning restrictions.",
+      "SCF convergence in [1e-12,1e-6], iteration count 1..256, absolute overlap cutoff in [1e-12,1e-4], DIIS history 2..16. Dense and direct ordinary ERIs are available; core guess and zero field are fixed.",
+      "Explicit-model native APIs additionally accept 1..=128 Gaussian RMS radii in atom order, each in [1e-8,1e3] Bohr. These numerical bounds are not a physical radius calibration. Normal JobSpec/CLI methods additionally accept explicit Gaussian nuclear models.",
+      "Native gradient::rhf/uhf/rohf APIs: at most 32 atoms/AOs and 12 primitives per contracted s/p/d shell, point or Gaussian nuclei, fixed exponents/contractions/radii and a smooth stationary reference branch. Includes full one-electron decoupling and Pulay response; ordinary two-electron integrals remain unchanged. The separate DFT adapter supplies KS gradients; these gradient APIs do not supply Hessians or stability certification; the separate RHF/UHF/ROHF Hessian APIs are described above.",
+      "stability::{rhf, uhf, rohf} accept a converged native X2C-RHF/UHF/ROHF reference with its own molecule, basis and point or Gaussian nuclear model, in check mode with a finite non-negative threshold, a positive finite Davidson tolerance and at least one iteration. A negative threshold, which the ordinary route accepts and which counts positive eigenvalues as instabilities, is refused. They reserve the 64 MiB SCF scratch class again after the SCF released it, so an analysis is admitted wherever its reference was, and release it on every return. Classes switched off are absent from the report rather than reported stable; an empty rotation space reports no eigenvalue. On RHF, spin_flip without real is refused: the closed-shell spin-flip class is the imaginary triplet alone and answers the non-collinear question only together with the real triplet that real switches."
+    ],
+    "limitations": [
+      "No specialized relativistic basis data, spin-orbit coupling, two-electron picture change or heavy-element accuracy certification. A separate native property consumer supplies scalar picture-changed electric dipoles from these densities; it is not a field-response derivative.",
+      "The caller must supply consistent V and W. The matrix API cannot infer which physical potential produced either matrix. Native assembly uses the supplied contractions unchanged.",
+      "Requires a branch gap of at least c squared, orthogonalized Dirac elements no larger than 100 c squared and inverse polar-factor Frobenius norm no larger than 1e4. These are conservative numerical-domain restrictions, not physical error bounds.",
+      "Point and Gaussian molecular Hamiltonian builders decontract and recontract; decouple and direct integral builders retain their direct finite-basis semantics. Primitive electronic roots are not contracted eigenvalues. Near-duplicate primitives and ill-conditioned original contractions are refused, not silently projected or pruned.",
+      "The stability report is curvature evidence about the returned determinant inside the spin-free one-electron model: the lowest orbital-Hessian eigenvalue of each examined class. It is not a ground-state, global-minimum or physical certificate. No spin-orbit or Kramers-unrestricted direction exists in this model, Kohn-Sham references are not analysed, ROHF never examines whether an unrestricted determinant lies lower, and an instability is reported without being followed: there is no follow mode and no broken-symmetry guess, so an unrestricted rerun from the core guess need not leave a restricted saddle. The RHF spin-flip class is the imaginary triplet, exactly half the complex eigenvalue, and not the whole non-collinear spectrum: that is the real and imaginary triplets together, so its lowest eigenvalue is the lower of spin and spin-flip. Eigenvalues are per squared radian of each class's own parameters, which are not normalized alike (RHF real and complex turn both spins by the angle, the two triplets turn them oppositely by the angle over sqrt 2; UHF parameters turn one spin-orbital pair), and one threshold is compared with all of them."
+    ],
+    "failure_modes": [
+      "Refuses malformed inputs, out-of-domain settings, invalid or empty spin occupations (and non-closed-shell RHF), unresolved X2C metrics, all overlap pruning, memory admission failures, cancellation and SCF nonconvergence.",
+      "These HF entry points do not accept DFT (the separate native KS/DFT adapter supplies it), ECP, fields, picture-changed properties/gradients, spin-orbit or two-electron relativistic corrections controls.",
+      "Native RHF/UHF/ROHF gradients refuse mismatched occupations, molecule/basis/core/lifts, an energy reconstruction discrepancy above 1e-7 Ha, failed response residual, cancellation or memory exhaustion. A completed GradientComponent event is emitted per direction; no partial gradient object is returned on failure.",
+      "A Davidson solve that misses its tolerance without finding an eigenvalue below the threshold establishes neither stability nor an instability; jobs report status unconverged with SCF_STABILITY_UNCONVERGED rather than stable. Two classes can be degenerate to the solver tolerance, as the real and spin-flip classes of a collapsed singlet UHF reference are by spin-rotation symmetry, so the class holding the lowest eigenvalue can be decided by rounding; the job warning therefore names every class below the threshold."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Dense decoupling O(N^3); point-nuclear integrals sum fixed-order primitive-pair, nucleus and Hermite contractions over shell pairs. Native RHF/UHF/ROHF gradients use 3*N_atom analytic directions, with bounded dense decoupling response and unscreened ordered shell-quartet contractions per direction; no extra SCF solve. ROHF rebuilds physical spin Focks once before derivative directions.",
+    "formal_memory": "Decoupling reserves max(1 MiB,8(4N^2+N)) retained bytes and max(1 MiB,640N^2) scratch. Integral assembly reserves max(1 MiB,32N^2) retained bytes and 1 MiB scratch. Caller-owned inputs are additional. Primitive expansion retains max(1 MiB,1024*limit) metadata bytes and max(1 MiB,8*N_u*N_c) mapping bytes. Molecular recontraction additionally retains max(1 MiB,16*(N_c^2+N_u*N_c)) bytes and reserves max(1 MiB,128*(N_u^2+N_c^2)) scratch; nested integral and decoupling reservations remain additive. Native gradients admit 48 MiB beyond the supplied live reference state and release all work storage on return.",
+    "measured": {
+      "not_yet": "No production scaling study; this is the bounded native reference implementation."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/x2c_ecp_thermo_jobs.rs: opt-in X2C thermochemistry against closed-form ideal-gas partition functions written out in SI units from the exact SI constants and CODATA 2018 (rigid diatomic rotor, one harmonic oscillator, Sackur-Tetrode atom, Grimme quasi-RRHO interpolation) and fed only the job's own wavenumber, the typed bond length and the reported masses, to 2e-8 relative: H2 at the standard state, HD at 500 K and one atmosphere with symmetry number one, a caller-scaled frequency, the H2+ doublet and the He atom; a soft heavy-isotopologue mode under both entropy models with the ordinary low-frequency warning; the H2+ doublet again through X2C-ROHF with analytic IR beside it and through X2C-UKS/LDA; refusal with the frequencies retained at a stretched geometry whose stretch is imaginary, and at a 1e-300 K temperature and a 1e-323 frequency scale where the retained harmonic block is the plain job's bit for bit; tabulated masses absent from the block and explicit ones present; cancellation entering or leaving the correction publishes no frequencies and stores nothing; canonical fixed points, run ids and admission of checked-in requests pinned from a binary built before the option, no-thermochemistry documents without a new key, forged-correction cache replay, every job run under exactly its planned memory limit, and identical bits at 1/2/8 workers on H2.",
+      "tests/tests/x2c_ecp_stability_jobs.rs: opt-in orbital-Hessian evidence. The lowest eigenvalue of every examined class is compared with that of a dense Hessian built by Richardson-extrapolated central differences of a brute-force generalized-determinant energy (explicit four-index contractions, complex two-component orbitals, Taylor-series exponential; none of the engine's Fock builders, rotations or Hessian operators) to 2e-7: X2C-RHF H2/6-31G and LiH/STO-3G in all four classes, X2C-UHF and both-convention X2C-ROHF LiH+ in all three. For RHF that is three independent numbers: the brute-force spin-flip rotations are the imaginary triplet the class is defined as, and its eigenvalue is half the complex one. Separately, the brute-force Hessian over the genuine spin-flip rotations of every closed-shell fixture (real and imaginary generators) must have the real- and imaginary-triplet spectra together as its spectrum and the lower of the report's spin and spin-flip as its lowest eigenvalue. On LiH+ a brute-force projection of the unrestricted Hessian onto shared rotations, which omits the shared-rotation curvature terms, misses the restricted-open lowest eigenvalue by 1.0e-5 (real) and 1.2e-6 (imaginary), on the X2C and on the ordinary reference, so the comparison resolves both. soscf::Rohf and soscf::RohfComplex are also applied to every unit rotation and compared element by element with that Hessian, with Fock matrices built by four-index contraction, at the converged ordinary LiH+ reference and at the same orbitals turned away from stationarity, where the spin-difference and the two gradient-carrying correction terms measure 3.5e-2, 9.3e-2 and 4.8e-1 Eh; the brute-force gradient is compared there too. Hydrogen (H2 at 1.4 and 4.8 Bohr, singlet and triplet) is compared with the ordinary RHF/UHF/ROHF reports to within four times the measured norm of the difference between the decoupled core and T+V (2.5e-4 Eh), and must not coincide with them; this is a consistency check of that order, not a precision one. A stretched-H2 X2C-RHF saddle must be flagged in the spin class, with a lower brute-force unrestricted energy along the finite-difference eigenvector and the same eigenvalue from the collapsed UHF reference's real class. The paired route reproduces the ordinary RHF/UHF/ROHF reports on all-electron H2 where no potential is assigned, and one valence electron reaches the closed form 2(e1-e0) with an exact spin-flip zero mode. Jobs: absent/empty/off requests keep canonical identity and results, check materializes its controls, changes the id and leaves energy, iterations and residual bit-identical; evidence equals the native report; unconverged Davidson is reported unconverged; an unstable result carries no typed remediation, since the ordinary follow patch is refused here; follow, Kohn-Sham, gradient/optimize/frequencies/resource, follow-only controls, a non-finite or negative threshold, a non-positive tolerance, zero iterations, classes.real=false on UHF/ROHF and classes.real=false with spin_flip left on for RHF are refused by field; 1/2/8-worker bits; X2C cache corruption and memory admission. crates/qemicore-common report::markdown::scf_stability unit tests cover the report paragraph.",
+      "crates/qemicore-scf/tests/x2c_rohf_response.rs and x2c_rohf_hessian.rs: both Roothaan/Davidson conventions; independent two-step native spin density/Fock/energy and every Cartesian Hessian column against existing analytic gradients, distorted multioccupied CH3 radical with nonzero physical cross multipliers, point/Gaussian dense/direct and pure/Cartesian d shells. Checks physical shared multiplier reconstruction, equivalence to sum_s P_s F_s P_s at shared stationarity, nonzero independent-spin UHF residual and ineffective effective-spectrum substitution; projected stationarity, metric/count identities, same-reference gradients, translation/nonstationary rotational covariance, closed-shell RHF and zero-beta UHF reduction, full/partly full spin spaces and Gaussian coincidence. Owned outputs, exact/short/parent/occupied admission, live cancellation without extra SCF and both-convention 1/2/8-worker bit identity are covered.",
+      "crates/qemicore-scf/tests/x2c_uhf_response.rs and x2c_uhf_hessian.rs: point/Gaussian dense/direct multioccupied open-shell response and all Cartesian Hessian columns versus independently reconverged states/analytic gradients at two steps; both spin density/Fock responses, metric/count identities, same-reference gradients, symmetry/translation/nonstationary rotational covariance, Cartesian/pure d shells, empty beta/full occupation, closed-shell RHF reduction, coincident Gaussian nuclei, independently owned outputs/admission, live cancellation without repeated SCF and 1/2/8-worker bits. crates/qemicore-ints/tests/supplied_response.rs additionally checks spin supplied-core contraction, ordinary agreement, core/pair shifts, closed-shell reduction and invalid beta/admission.",
+      "crates/qemicore-scf/tests/x2c_hessian.rs: every Cartesian column versus independently reconverged native analytic gradients at two steps (5e-6 Ha/Bohr^2), point/Gaussian dense/direct multioccupied water and Cartesian/pure d shells; same-reference gradients, pre-average symmetry, translation and nonstationary rotational covariance (2e-8); full occupation, coincident Gaussian nuclei, repeat reuse and independently owned output, exact/short/parent/occupied admission, six live cancellation edges with no extra SCF and 1/2/8-worker result bits.",
+      "crates/qemicore-scf/tests/x2c_response.rs and crates/qemicore-ints/tests/supplied_response.rs: independent two-step native density/Fock/energy reconvergence at a preset 5e-6 gate, point/Gaussian dense/direct references, Cartesian/pure d shells, stationary-gradient agreement, metric/electron-count identities, translation/scaling, coincidence/full occupation, reference reuse and owned outputs, admission/input failures and live entry/exit cancellation without repeated SCF, 1/2/8-worker identity. Supplied-core assembly agrees with ordinary kernels and independent core/pair shifts.",
+      "crates/qemicore-scf/src/x2c/tests.rs: independent one-AO helium energy/orbital formula; explicit four-index Fock and energy reconstruction for H2 and multioccupied H2O; dense/direct agreement; ordinary RHF isolation; settings, field, pruning, occupation, mutable-shell and memory refusals; nonconvergence and cancellation cleanup; bitwise energies, densities and orbitals at 1/2/8 threads.",
+      "crates/qemicore-scf/src/x2c.rs: compile-fail regression preventing implicit conversion to an ordinary RhfResult.",
+      "crates/qemicore-workflow/tests/x2c.rs and cli/qemicore-cli/tests/x2c.rs: native/workflow energy agreement, identity aliases and defaults, actual primitive planning, exact admission ceiling, dense/direct Hamiltonian fingerprints, unsupported controls, typed failures and live cancellation, stale-cache rejection, local campaign deduplication, additive schemas, reports and standalone JSON/TOML CLI runs with empty PATH and 1/2/8-thread bits.",
+      "crates/qemicore-scf/src/x2c/uhf/tests.rs: one-electron limit; independent spin-resolved Fock, energy, metric and S-squared reconstruction; dense/direct agreement; closed-shell reduction; resource and occupation refusals; nonconvergence, cancellation and 1/2/8-thread determinism. crates/qemicore-scf/src/x2c/uhf.rs: compile-fail guard against an ordinary UhfResult.",
+      "crates/qemicore-scf/src/x2c/rohf/tests.rs: independent spin Fock/energy, common-orbital projector, metric and effective-Fock eigenproblem reconstruction for both Roothaan/Davidson conventions; dense/direct agreement, UHF variational comparison, closed-shell and fully polarized limits, resource cleanup, nonconvergence, cancellation and bitwise 1/2/8-thread results. crates/qemicore-scf/src/x2c/rohf.rs: compile-fail guard against an ordinary RohfResult. Workflow and CLI X2C tests cover explicit/default convention identity, labelled effective spectra, spin identity, stale-cache rejection and standalone runs.",
+      "crates/qemicore-scf/src/x2c/tests.rs: finite Gaussian nuclear SCF reconstruction, coincident-center pair limit, point limits, RHF/UHF/ROHF reductions, explicit model retention, memory/cancellation/nonconvergence and thread determinism.",
+      "crates/qemicore-workflow/tests/x2c/nuclei.rs and cli/qemicore-cli/tests/x2c/nuclei.rs: all five native/job comparisons, point identity compatibility, ordered radius/hash changes, stale model/radius/pair-energy cache refusal, typed failures, JSON/TOML reports and standalone empty-PATH thread checks. crates/qemicore-common/src/schema/x2c.rs: typed Bohr radius round trips and unknown-field/unit refusals.",
+      "crates/qemicore-scf/src/x2c/gradient/tests.rs: point/Gaussian RHF water and UHF multioccupied/zero-beta two-step reconverged energy checks at a preset 5e-6 Ha/Bohr gate; dense/direct agreement, translation/torque identities, closed-shell reduction, coincident Gaussian centres, exact/short/live admission, changed-reference/occupation refusals, no extra SCF events, live cancellation and 1/2/8-thread bits. ROHF checks both effective-Fock conventions, physical off-diagonal multipliers, frozen-spin metric transport, occupied-block gauge invariance, closed-shell/zero-beta limits and two-step reconverged point/Gaussian dense/direct energies at the same preset gate. crates/qemicore-ints/src/autodiff/stationary/tests.rs checks the supplied-core spin-general contraction against an independent four-index oracle and refuses nonfinite derivative channels.",
+      "crates/qemicore-workflow/tests/x2c/gradient.rs and cli/qemicore-cli/tests/x2c.rs: native/job equality, independent two-step multioccupied job energies, point/Gaussian dense/direct results, analytic provenance and unsupported-method/step refusal, identity compatibility, exact/short/live cold/warm admission, structural cache tampering/full audit, no partial gradient on cancellation, standalone JSON/TOML/CLI and 1/2/8-thread determinism.",
+      "crates/qemicore-workflow/tests/x2c_frequencies.rs and x2c_frequencies/safety.rs: public/native equality for every family, point/Gaussian dense/direct and both ROHF conventions; actual custom mixtures, masses, monatomic limits, exact/short/parent/occupied warm admission, full tamper replay, early/late cancellation and 1/2/8-worker identity."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No validated heavy-element molecular benchmark set or specialized relativistic basis collection is bundled."
+    },
+    "deviations": {
+      "not_yet": "Analytic and independent native numerical checks only; no external-engine benchmark values are claimed."
+    }
+  },
+  "reference_deviations": [
+    "A bounded energy-only SF-X2C-1e reference with ordinary two-electron integrals, not validated production heavy-element chemistry. The solve analyses no stability and convergence does not certify the ground state; the opt-in analysis reports curvature per examined class and is not a ground-state certificate either.",
+    "The X2C-RHF/X2C-UHF/X2C-ROHF jobs support energy and opt-in scalar picture-changed dipole expectations, with analytic nuclear-gradient jobs additionally available for RHF/UHF/ROHF, always warn about unestimated physical errors and do not silently run nonrelativistic population/property/gradient or accuracy-contract machinery."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The reference uses the existing RHF iteration with a natively recontracted X2C Hamiltonian.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c.rs",
+          "function": "run_rhf_reference",
+          "literal": "hamiltonian(ctx, mol, basis, nuclei)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c.rs",
+          "function": "run_rhf_reference",
+          "literal": "crate::rhf::iterate("
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The SCF residual is explicitly heuristic rather than a certified molecular energy error.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c.rs",
+          "function": "run_rhf_reference",
+          "literal": "term.basis = ConfidenceBasis::Heuristic;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The unrestricted solver uses the same X2C Hamiltonian and spin-general HF loop, with coupled spin DIIS.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c.rs",
+          "function": "run_uhf_with_nuclei",
+          "literal": "uhf::run(ctx, mol, basis, settings, nuclei)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/uhf.rs",
+          "function": "run_reference",
+          "literal": "super::hamiltonian(ctx, mol, basis, nuclei)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/uhf.rs",
+          "function": "run_reference",
+          "literal": "crate::uhf::DiisMode::Coupled"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The restricted open-shell solver reuses the shared-orbital ROHF iteration and explicitly forwards its diagonal convention.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c.rs",
+          "function": "run_rohf_with_nuclei",
+          "literal": "rohf::run(ctx, mol, basis, settings, convention, nuclei)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/rohf.rs",
+          "function": "run_reference",
+          "literal": "super::hamiltonian(ctx, mol, basis, nuclei)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/rohf.rs",
+          "function": "run_reference",
+          "literal": "crate::rohf::iterate("
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "The relaxed RHF Hessian composes mixed X2C response with native stationary contractions and first orbital relaxation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/response/hessian.rs",
+          "function": "hessian",
+          "literal": "reference.mixed(ctx, &da, &db, &mixed_seed)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/response/hessian.rs",
+          "function": "hessian",
+          "literal": "stationary::hf_lagrangian("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/response/hessian.rs",
+          "function": "hessian",
+          "literal": "explicit + relaxation(&directions[a], &directions[b])"
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "The UHF response and Hessian reuse coupled native spin relaxation and the stationary mixed X2C functional.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/response/unrestricted.rs",
+          "function": "directional",
+          "literal": "coupled::solve("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/response/unrestricted/hessian.rs",
+          "function": "hessian",
+          "literal": "weighted_derivative("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/response/unrestricted/hessian.rs",
+          "function": "hessian",
+          "literal": "stationary::hf_lagrangian("
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "The ROHF response/Hessian use shared orbital stationarity and the complete physical multiplier derivative.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/response/restricted_open.rs",
+          "function": "new",
+          "literal": "shared::molecular::shared_multiplier("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/response/restricted_open.rs",
+          "function": "directional",
+          "literal": "shared::solve("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/response/restricted_open/hessian.rs",
+          "function": "hessian",
+          "literal": "mo_multiplier(&response.relaxed.mo_fock, self.state.occupation())?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/response/restricted_open/hessian.rs",
+          "function": "hessian",
+          "literal": "weighted_derivative(c, &response.relaxed.coefficients, &multiplier, &dm)?"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The opt-in stability analysis reuses the ordinary RHF and ROHF analyses and the ordinary unrestricted probes on rebuilt Fock matrices, guards the reference identity by energy and refuses follow mode, a negative threshold and the closed-shell spin-flip class without the real triplet.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/stability.rs",
+          "function": "closed",
+          "literal": "crate::rhf::analyse_stability("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/stability.rs",
+          "function": "restricted_open",
+          "literal": "crate::rohf::analyse_stability("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/stability.rs",
+          "function": "unrestricted",
+          "literal": "soscf::SpinFlip::new("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/stability.rs",
+          "function": "consistent",
+          "literal": "(rebuilt - reference).abs() <= ENERGY_CONSISTENCY"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/stability.rs",
+          "function": "validate",
+          "literal": "StabilityMode::Follow => {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/stability.rs",
+          "function": "validate",
+          "literal": "|| settings.threshold < 0.0"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/stability.rs",
+          "function": "closed_classes",
+          "literal": "if settings.classes.spin_flip && !settings.classes.real {"
+        }
+      ]
+    }
+  ]
+}

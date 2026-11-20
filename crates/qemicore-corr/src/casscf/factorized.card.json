@@ -1,0 +1,429 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "CASSCF from three-index integral factors",
+    "aliases": [
+      "DF-CASSCF",
+      "RI-CASSCF",
+      "CD-CASSCF",
+      "density-fitted CASSCF",
+      "Cholesky CASSCF"
+    ],
+    "module_path": "qemicore_corr::casscf::factorized",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "State-specific CASSCF by the dense module's two-step, second-order iteration, with the two-electron integrals supplied as three-index factors B^Q_{mu nu} (pivoted Cholesky vectors, or a density fit over a named auxiliary basis) instead of the nbf^4 array. The macro-iteration loop, the configuration solve, the densities, the generalised Fock matrix, the orbital gradient, the orbital Hessian at fixed densities, the trust-region step and the convergence test are the dense module's own functions, called, not copied; the Fock matrix and the Hessian read their integrals through accessor functions that the dense module points at its nmo^4 array and this module at two classes of o^2 n^2 integrals, J[q,s,m,k] = (qs|mk) and K[q,s,m,k] = (qm|ks), with q, s any orbital and m, k occupied (core or active). Those two classes and the integrals among occupied orbitals are everything the method contains, because the densities vanish outside the occupied orbitals; the Hessian is therefore the exact one at fixed densities and no approximation of it was needed. By default (Settings::hessian = Automatic) the Hessian is applied, not stored: its products with vectors are contracted from the two classes one orbital at a time and the step is solved over a Krylov subspace by the dense module's applied form, so neither the o^2 n^2 intermediate nor any r x r array is held and MAX_ROTATIONS does not apply; OrbitalHessian::Stored selects the stored form and its ceiling. Per evaluation the factors are transformed to orbital-by-occupied pairs, B^Q_{px}; the occupied-occupied block is made symmetric exactly by copying one triangle over the other; K is assembled as dot products over Q; J is assembled per occupied pair as sum_Q B^Q_{mk} B^Q_{mu nu} over the basis functions and transformed as one matrix, so B^Q over two general orbitals is never formed; the core is folded into the active Hamiltonian from the occupied integrals by the dense module's function. orbital_gradient() evaluates one point without optimising. The factors' own error measure is added to the budget. run_state_averaged minimises instead the weighted average of the lowest states of the sector's spin, with the dense module's own solver, weighted densities and relaxed-Hessian check and escape (shared code), every integral read from the factors. Settings::optimizer selects the dense module's quasi-Newton or second-order optimiser, the same code (casscf card): the secant correction reads only gradients and Hessian-vector products, and the second-order coupling reads its one-index-rotated occupied integrals (tq|rs), t any orbital, from the J class and evaluates its response gradient through the same Fock contraction, so neither needs an integral this module does not already hold. The second-order optimiser is refused with OrbitalHessian::Stored.",
+    "equations": [
+      {
+        "latex": "(pq|rs) \\approx \\sum_Q B^Q_{pq} B^Q_{rs}, \\qquad B^Q_{px} = \\sum_{\\mu\\nu} C_{\\mu p} B^Q_{\\mu\\nu} C_{\\nu x}",
+        "cites": "aquilante2008"
+      },
+      {
+        "latex": "F_{pq} = \\sum_r D_{pr} h_{qr} + \\sum_{rst} d_{prst}\\,(qr|st), \\qquad \\partial E/\\partial x_{ap} = 2\\,(F_{pa} - F_{ap})",
+        "cites": "siegbahn1981"
+      },
+      {
+        "latex": "Y_{pqrs} = \\sum_{mk}\\left[(d_{pmrk} + d_{pmkr})\\,K_{qsmk} + d_{prmk}\\,J_{qsmk}\\right], \\quad J_{qsmk} = (qs|mk), \\; K_{qsmk} = (qm|ks)",
+        "cites": "helgaker2000"
+      },
+      {
+        "latex": "J_{qsmk} = \\sum_{\\mu\\nu} C_{\\mu q}\\Big[\\sum_Q B^Q_{mk} B^Q_{\\mu\\nu}\\Big] C_{\\nu s}, \\qquad K_{qsmk} = \\sum_Q B^Q_{qm} B^Q_{sk}",
+        "cites": "aquilante2008"
+      }
+    ],
+    "equation_source": "The derivative formulas are the dense module's and their provenance is on its card (general-density expressions, established there by finite differences); they are shared as code. That every integral in them has at most two unoccupied indices, and so fits two o^2 n^2 classes, was read off those formulas for this implementation. Assembling the active integrals and Fock-like matrices from Cholesky or fitted vectors follows Aquilante et al. (2008) in outline; the arrangement here - the Coulomb class contracted over basis functions per occupied pair, the exchange class as dot products of orbital-by-occupied factors, the exact symmetrisation of the occupied block of the factors - was written for this implementation and is validated against the dense module element by element, not taken from a source."
+  },
+  "citations": [
+    {
+      "key": "siegbahn1981",
+      "reference": "P. E. M. Siegbahn, J. Almlof, A. Heiberg and B. O. Roos, \"The complete active space SCF (CASSCF) method in a Newton-Raphson formulation with application to the HNO molecule\", J. Chem. Phys. 74, 2384 (1981).",
+      "covers": "The CASSCF model and its second-order orbital optimisation: generalised Fock matrix, orbital gradient and Hessian. The algorithm run here is the dense module's."
+    },
+    {
+      "key": "helgaker2000",
+      "reference": "T. Helgaker, P. Jorgensen and J. Olsen, \"Molecular Electronic-Structure Theory\", Wiley, 2000.",
+      "covers": "The orbital-rotation gradient and Hessian of an energy that is a functional of general one- and two-particle densities; which integral classes they contain (chapters 10 and 12)."
+    },
+    {
+      "key": "aquilante2008",
+      "reference": "F. Aquilante, T. B. Pedersen, R. Lindh, B. O. Roos, A. Sanchez de Meras and H. Koch, \"Accurate ab initio density fitting for multiconfigurational self-consistent field methods\", J. Chem. Phys. 129, 024113 (2008).",
+      "covers": "CASSCF from Cholesky and density-fitted three-index integrals: the active integrals and the inactive and active Fock matrices assembled from the vectors without the four-index array."
+    },
+    {
+      "key": "beebe1977",
+      "reference": "N. H. F. Beebe and J. Linderberg, \"Simplifications in the generation and transformation of two-electron integrals in molecular calculations\", Int. J. Quantum Chem. 12, 683 (1977).",
+      "covers": "The Cholesky factorisation of the two-electron integral supermatrix that one kind of accepted factors comes from."
+    },
+    {
+      "key": "koch2003",
+      "reference": "H. Koch, A. Sánchez de Merás and T. B. Pedersen, \"Reduced scaling in electronic structure calculations using Cholesky decompositions\", J. Chem. Phys. 118, 9481 (2003).",
+      "covers": "Cholesky vectors as a controlled integral approximation whose threshold bounds the residual; the premise of the integral bound reported."
+    },
+    {
+      "key": "vahtras1993",
+      "reference": "O. Vahtras, J. Almlöf and M. W. Feyereisen, \"Integral approximations for LCAO-SCF calculations\", Chem. Phys. Lett. 213, 514 (1993).",
+      "covers": "The symmetric three-index form of a density fit, the other kind of accepted factors, and Coulomb and exchange matrices built from it."
+    },
+    {
+      "key": "weigend2002",
+      "reference": "F. Weigend, A. Köhn and C. Hättig, \"Efficient use of the correlation consistent basis sets in resolution of the identity MP2 calculations\", J. Chem. Phys. 116, 3175 (2002).",
+      "covers": "The correlation-fitting auxiliary sets and the per-atom size of the RI error budgeted for a fit."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "frozen_core",
+      "summary": "The dense module's setting: how many core orbitals stay exactly as supplied.",
+      "default": "0",
+      "units": "count of spatial orbitals",
+      "allowed_range": "0 to the number of core orbitals; more is refused",
+      "effect": "As in the dense module. Freezing removes rotations and with them the Hessian's storage and its diagonalisation, which is what sets this form's ceiling.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "frozen_core: 0, // every core orbital is optimised"
+      }
+    },
+    {
+      "name": "energy_tolerance",
+      "summary": "The dense module's setting: largest change of the energy in the last step at convergence.",
+      "default": "1e-9",
+      "units": "Hartree",
+      "allowed_range": "positive and finite",
+      "effect": "As in the dense module, to which the settings belong.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "energy_tolerance: 1e-9,"
+      }
+    },
+    {
+      "name": "gradient_tolerance",
+      "summary": "The dense module's setting: largest norm of the orbital gradient at convergence. The gradient is that of the factorised Hamiltonian.",
+      "default": "1e-6",
+      "units": "Hartree per radian",
+      "allowed_range": "positive and finite",
+      "effect": "As in the dense module, to which the settings belong.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "gradient_tolerance: 1e-6,"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "The dense module's setting: macro-iterations allowed.",
+      "default": "60",
+      "units": "count",
+      "allowed_range": "at least 1",
+      "effect": "Exceeding it is an error carrying the iteration history; no energy is returned from unconverged orbitals.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "max_iterations: 60,"
+      }
+    },
+    {
+      "name": "trust_radius",
+      "summary": "The dense module's setting: radius of the first trust sphere.",
+      "default": "0.3",
+      "units": "radians (norm of the rotation angles)",
+      "allowed_range": "positive, finite, at most max_trust_radius",
+      "effect": "As in the dense module, to which the settings belong.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "trust_radius: 0.3,"
+      }
+    },
+    {
+      "name": "max_trust_radius",
+      "summary": "The dense module's setting: largest radius the sphere may grow to.",
+      "default": "1.0",
+      "units": "radians",
+      "allowed_range": "positive and finite",
+      "effect": "As in the dense module, to which the settings belong.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "max_trust_radius: 1.0,"
+      }
+    },
+    {
+      "name": "hessian",
+      "summary": "Whether the orbital Hessian is applied to vectors in a Krylov subspace or stored and diagonalised; Automatic is applied here.",
+      "default": "Automatic",
+      "units": "choice",
+      "allowed_range": "Automatic, Stored or Applied",
+      "effect": "Applied (the default here) holds no o^2 n^2 intermediate and no r^2 array and has no rotation ceiling; Stored restores both and MAX_ROTATIONS. The converged energies agree to 1e-13 Eh on the same path in the tests.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "hessian: OrbitalHessian::Automatic, // stored in run, applied in factorized::run"
+      }
+    },
+    {
+      "name": "MAX_WORKSPACE_BYTES",
+      "summary": "Ceiling on the workspace the method is admitted for: the coupled-cluster module's, two 128^4 arrays of doubles.",
+      "default": "1 << 32",
+      "units": "bytes",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "A problem whose workspace_bytes exceeds it is refused by name before the factors are examined. A context with a smaller memory budget refuses earlier, by admission.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/factorized.rs",
+        "literal": "pub const MAX_WORKSPACE_BYTES: u64 = 1 << 32;"
+      }
+    },
+    {
+      "name": "MAX_ROTATIONS",
+      "summary": "Largest number of orbital rotations accepted with the stored Hessian (OrbitalHessian::Stored).",
+      "default": "2048",
+      "units": "count of rotations",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "Binds only the stored form; the default applied form has none.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "pub const MAX_ROTATIONS: usize = 2048;"
+      }
+    },
+    {
+      "name": "ORTHONORMALITY_TOLERANCE",
+      "summary": "The dense module's tolerance on C^T S C for the supplied orbitals and after every step.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Orbitals further from orthonormal are refused.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "pub const ORTHONORMALITY_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "DENSITY_ENERGY_TOLERANCE",
+      "summary": "The dense module's tolerance between the energy of the densities, through the Fock matrix built from the Coulomb class, and the configuration solver's eigenvalue, from the occupied integrals.",
+      "default": "1e-9",
+      "units": "relative to max(1 Eh, energy)",
+      "allowed_range": "fixed guard",
+      "effect": "A larger gap is an error: the two are assembled from the factors by different routes and must agree to rounding.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf.rs",
+        "literal": "pub const DENSITY_ENERGY_TOLERANCE: f64 = 1e-9;"
+      }
+    },
+    {
+      "name": "MAX_CHOLESKY_THRESHOLD",
+      "summary": "Largest Cholesky decomposition threshold a set of factors may state.",
+      "default": "1e-2",
+      "units": "Hartree",
+      "allowed_range": "a stated threshold must be positive, finite and at most this; the largest remaining diagonal supplied with the vectors must not exceed the stated threshold",
+      "effect": "Not a setting of this module: the threshold is chosen when the vectors are made. A tighter threshold gives more vectors and a smaller error.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/factorized.rs",
+        "literal": "pub const MAX_CHOLESKY_THRESHOLD: f64 = 1e-2;"
+      }
+    },
+    {
+      "name": "FACTOR_SYMMETRY_TOLERANCE",
+      "summary": "Largest asymmetry of a vector in its two basis-function indices, relative to the largest element of the factors (or 1, if that is larger).",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Vectors less symmetric than this are refused as invalid input; they are never symmetrised.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/factorized.rs",
+        "literal": "pub const FACTOR_SYMMETRY_TOLERANCE: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "CHOLESKY_ERROR_PER_OCCUPIED",
+      "summary": "Cholesky error budgeted per occupied orbital, in units of the decomposition's largest remaining diagonal: the coupled-cluster module's heuristic, counted here over every orbital that holds electrons.",
+      "default": "1.0",
+      "units": "dimensionless (Hartree of error per Hartree of residual, per occupied orbital)",
+      "allowed_range": "fixed heuristic",
+      "effect": "Sets the width of an uncalibrated interval only. Measured against the dense module, CAS(4,4) on water: the errors of the CASSCF energy and of the second-order totals are at least 5.8 times below the term for thresholds 1e-2 to 1e-8 in cc-pVDZ and at least 4.3 times in 6-31G.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/factorized.rs",
+        "literal": "pub const CHOLESKY_ERROR_PER_OCCUPIED: f64 = 1.0;"
+      }
+    },
+    {
+      "name": "RI_ERROR_PER_ATOM",
+      "summary": "Fitting error budgeted per atom when the factors are a density fit: the figure RI-MP2 budgets.",
+      "default": "1e-4",
+      "units": "Hartree per atom",
+      "allowed_range": "fixed heuristic",
+      "effect": "Sets the width of an uncalibrated interval only, and assumes a set made for what it is used for. Water/cc-pVDZ, CAS(4,4): def2-universal-JKFIT for everything, errors of 2e-5 to 4e-5 Eh against 3e-4 budgeted; cc-pVDZ-RIFIT for everything, 1.1e-3 Eh, above the budgeted figure.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mp2.rs",
+        "literal": "pub const RI_ERROR_PER_ATOM: f64 = 1e-4;"
+      }
+    },
+    {
+      "name": "MAX_SUBSPACE",
+      "summary": "Basis vectors the applied Hessian's Krylov subspace holds before it is collapsed.",
+      "default": "40",
+      "units": "count of vectors",
+      "allowed_range": "fixed",
+      "effect": "Sets the 2 x 40 r term of the workspace.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casscf/krylov.rs",
+        "literal": "pub(super) const MAX_SUBSPACE: usize = 40;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units, as the dense module: energies and tolerances in Hartree, rotation angles in radians, the gradient in Hartree per radian, thresholds of the factors in Hartree, storage in bytes.",
+    "signs": "As the dense module: chemists' notation, total energy electronic plus the caller's nuclear repulsion added once, the gradient dE/dx for the rotation of the pair (a, p). Factors are vector-major, B^Q_{mu nu} at Q*nbf^2 + mu*nbf + nu, each vector symmetric, as cc::factorized::Factors states; a Cholesky set carries its threshold and remaining diagonal, a fit its auxiliary basis name and atom count.",
+    "orbital_phase_and_ordering": "As the dense module: the partition names columns of the coefficient matrix and the returned orbitals keep the caller's column positions. Internally the columns are ordered frozen core, rotated core, active, virtual, and the integral classes are indexed ((q*n + s)*o + m)*o + k with q, s over all orbitals and m, k over the first o.",
+    "normalization": "As the dense module. The active two-electron integrals of the result have all eight permutation images bit for bit, and the active one-electron matrix is symmetric bit for bit, by construction from the factors.",
+    "frozen_core": "As the dense module: frozen orbitals are doubly occupied, enter the core energy and the mean field built from the factors, and carry no rotation."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric",
+      "factorization"
+    ],
+    "estimation": "Numeric: the dense module's convergence term, unchanged. Factorization, ConfidenceBasis::Heuristic in both cases, under the coupled-cluster module's label. Cholesky: CHOLESKY_ERROR_PER_OCCUPIED (1.0) times the decomposition's largest remaining diagonal times the number of occupied orbitals, core and active - the whole electronic energy is built from the factors here, so every orbital that holds electrons is counted. A scale, not a bound. Observed errors of the CASSCF energy lie below it by factors of 6 to 6900 on water/cc-pVDZ for thresholds 1e-2 to 1e-8 (the error is 1.1e-2 Eh at 1e-2 and under 1e-7 Eh from 1e-5 on) and of 4 to 64 on water/6-31G; that is an observation on one molecule, not a calibration. One rigorous figure is reported beside it and not budgeted: integral_bound, the largest w_pq w_rs over all orbital pairs, a bound on the error of every integral over the returned orbitals under the premise that the decomposition's residual is positive semidefinite. Density fitting: RI_ERROR_PER_ATOM times the number of atoms; not a bound, and adequate only for a set made for Coulomb and exchange matrices. Correlation outside the active space is named as omitted, as in the dense module."
+  },
+  "validity": {
+    "domain": [
+      "Real orthonormal orbitals, a closed core, one (N_alpha, N_beta) sector of an active space within the dense determinant ceiling, and the two-electron integrals as symmetric three-index factors: Cholesky vectors at a stated threshold of at most 1e-2 Eh, or a density fit. A workspace of at most 4 GiB; with the stored Hessian also at most 2048 orbital rotations."
+    ],
+    "limitations": [
+      "The Hessian is applied by default, so the ceiling that binds is the 4 GiB workspace, set by the two o^2 n^2 classes and the factors over orbital-by-occupied pairs: for a CAS(6,6) with six rotated core orbitals, four fitting vectors per basis function and eight threads, 831 orbitals, where the stored Hessian's MAX_ROTATIONS stopped the same problem at 179 (unit test the_cas66_ceiling_moves_from_the_rotation_count_to_the_workspace). The caller's factors, N nbf^2 doubles, are outside the workspace: at 831 orbitals and 4 n vectors they are 18 GiB, so they bind first in practice. Not measured at that size: no run above 130 orbitals has been made.",
+      "Two classes of o^2 n^2 integrals are held at the current and the trial orbitals. That is (o/n)^2 of the dense array and grows as the fourth power of the system all the same.",
+      "Every two-electron term is built from one set of factors. A correlation-fitting set (RIFIT) reproduces the mean field badly - measured, 1.1e-3 Eh on water/cc-pVDZ, above the budgeted term - and the module cannot tell which kind of set it was given.",
+      "The orbitals are stationary for the Hamiltonian the factors describe, not for the exact one; gradient_norm is measured in the factorised Hamiltonian.",
+      "The result has no all-orbital integral array: the dense perturbation theories cannot take it. mrpt::factorized takes the factors instead.",
+      "Convergence is linear, as in the dense module: the coupling between orbital rotations and configuration coefficients is left out of the Hessian. One sector; run optimises one state and run_state_averaged the weighted average of the lowest states of the sector's spin, exactly as the dense module's run_state_averaged (the same solver, weighted densities and relaxed-Hessian check, shared code).",
+      "Each macro-iteration costs a few tens of Hessian-vector products of O(n^2 o^3 + n o^4) each; the stored form's single O(o^4 n^2) build and O(r^3) diagonalisation can be cheaper for small r. The orbital-CI coupling is still absent: the applied form changes the memory, not the linear convergence."
+    ],
+    "failure_modes": [
+      "Refusals, all by name: malformed matrices, partition, sector or settings (InvalidInput); factors that are not finite, not symmetric, over another basis, or inconsistent with their stated origin (InvalidInput); more vectors than symmetric products of basis functions, more than MAX_ROTATIONS rotations with the stored Hessian, the determinant ceiling, a workspace above MAX_WORKSPACE_BYTES (Unsupported); a workspace above the memory budget (MemoryExceeded); no convergence within max_iterations or no step that lowers the energy, with the iteration history in the message, or a Krylov solve that stagnates or exceeds MAX_PRODUCTS products at one point (Numeric)."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per evaluation, for N vectors, nbf basis functions, n orbitals and o occupied: O(N nbf^2 o + N nbf n o) for the transformation, O(N n^2 o^2) for the exchange class, O(N o^2 nbf^2 + o^2 nbf^2 n) for the Coulomb class, plus the configuration solve. Per macro-iteration, with the default applied Hessian: a few tens of Hessian-vector products of O(n^2 o^3 + n o^4 + r n) each; with the stored form, O(o^4 n^2) for the intermediate and O(r^3) for the diagonalisation over r rotations. There is no O(n^5) transformation.",
+    "formal_memory": "O(o^2 n^2 + r + N n o) with the default applied Hessian: the two classes at two sets of orbitals, 4 o^2 n^2; the Krylov basis and images with one product's scratch, (2 x 40 + 12) r + 5 x 40^2 + n^2 + 4 n o + 2 o^4 + 2 t o^3; per evaluation 2 N n o for the transformed factors in two layouts, N o^2, o^4, o(o+1)/2 n^2 and t (nbf^2 + nbf n + nbf o) of scratch for t threads. The stored form adds o^2 n^2 and 4 r^2 in place of the Krylov terms (workspace_bytes_for). No nbf^4 and no nmo^4 array, and by default no r^2 term. The caller's factors, N nbf^2, are additional.",
+    "measured": [
+      "Ethylene/cc-pVTZ CAS(6,6) over def2-universal-JKFIT (116 orbitals, 5 core, 1185 rotations, 222 vectors), two release runs on a 14-core laptop that other jobs were also using, so wall times are upper figures: 15 macro-iterations, 33 s and 55 s, 131 MiB admitted; the dense module states 6973 MiB with its integral array. With a helium atom 100 bohr away (130 orbitals, above the dense ceiling of 128; 1452 rotations, 245 vectors): 15 iterations, 61 s and 77 s, 190 MiB. Water/aug-cc-pVDZ (41 orbitals, 113 vectors, CAS(4,4), frozen 1s): admitted in 8 MiB where one nmo^4 array is 21.6 MiB. Against the dense module where both run (release): water/cc-pVDZ CAS(6,6) 4.6 s against 4.8 s; N2/cc-pVDZ CAS(6,6) 1.0 s against 1.1 s.",
+      "Applied against stored Hessian, factorised N2/cc-pVDZ CAS(4,4), 28 orbitals, 191 rotations, Cholesky 1e-10 (debug build): 7 and 7 macro-iterations, energy difference 1.1e-13 Eh, 198 Hessian-vector products in all; workspace 6 MiB applied against 7 MiB stored, and the stored form refused under a limit of the applied figure. Water/cc-pVDZ CAS(4,4) frozen 1s, exact Cholesky: 22 and 22 iterations, 747 products, difference 1.4e-14 Eh."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/tests/mr_factorized_exact.rs: a_state_average_from_exact_factors_is_the_dense_one - a 2:1 average of two singlets of H2O/6-31G CAS(4,4) from Cholesky vectors at 1e-12 equals casscf::run_state_averaged within 1e-9 Eh in the average and 1e-8 in each state, with the same relaxed check (curvature within 1e-4) and the state-averaging omission; run_states from the factors equals the dense mrpt::run_states within 1e-9 in every correction of every state; run refuses an average and run_states a single state.",
+      "tests/tests/sa_mrpt_jobs.rs: the_factorised_routes_average_the_same_states - NEVPT2 with states on Cholesky vectors at 1e-10 equals the dense job within 1.7e-13 Eh in the average and every state; density-fitted CASPT2 with states (water cc-pVDZ) within 3.8e-5 Eh of Cholesky vectors at 1e-8 in every CASSCF and CASPT2 state.",
+      "crates/qemicore-corr/src/casscf/factorized.rs (unit): on a random Hamiltonian that is exactly its own factorisation, in randomly rotated orbitals and with random densities, the generalised Fock matrix and the Hessian built from the two classes equal the dense module's, from the transformed n^4 array, element by element to 1e-12; the occupied integrals have their eight images bit for bit.",
+      "crates/qemicore-corr/tests/mr_factorized_exact.rs: with Cholesky vectors at 1e-12 the energy, the natural occupations, <S^2> and the iteration count equal the dense casscf::run, whose default is the stored Hessian while this module's is the applied one, on LiH/STO-3G, water/6-31G CAS(4,4) singlet and triplet, and water/cc-pVDZ CAS(4,4) with a frozen core; the orbital gradient at the SCF orbitals equals the dense one element by element (1e-10) on three cases; the active integrals of a result are symmetric bit for bit.",
+      "crates/qemicore-corr/tests/mr_factorized_accuracy.rs: the error against the dense module falls with the Cholesky threshold and stays under the budgeted term; with the fitting sets it is reported and bracketed.",
+      "crates/qemicore-corr/tests/mr_factorized_contract.rs: refusals of malformed factors and references; the workspace ceiling; a run under a memory limit below one nmo^4 array where the dense module refuses, and one byte below the stated workspace refused; cancellation; non-convergence with its history; the same bits on 1, 2 and 8 threads.",
+      "crates/qemicore-corr/tests/mr_factorized_large.rs (ignored; release): the CAS(6,6) cases of the dense tests, a seven-point threshold table, and ethylene/cc-pVTZ with its consistency checks.",
+      "crates/qemicore-corr/tests/casscf_applied.rs: the factorised default is the applied form; under a memory limit equal to its workspace and below the stored form's it runs N2/cc-pVDZ CAS(4,4) while the stored form is refused, and equals the stored result to 1e-9 Eh on the same path; above MAX_ROTATIONS the stored form is refused by name and the applied form goes on to memory admission.",
+      "crates/qemicore-corr/src/casscf/factorized.rs (unit): the CAS(6,6) orbital ceiling from the workspace formula, 179 orbitals stored (rotation ceiling) and 831 applied."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set has been run. The reference is the dense implementation in this crate."
+    },
+    "deviations": [
+      "Exact factors (Cholesky 1e-12) against the dense module: total energy within 2e-13 Eh, natural occupations within 2e-14, the same number of macro-iterations, on every molecule tested.",
+      "Water/cc-pVDZ CAS(4,4), frozen 1s, Cholesky thresholds 1e-2 to 1e-8 (60, 78, 123, 148, 173, 201, 232 vectors): energy errors +1.1e-2, +6.1e-5, +4.0e-6, +1.0e-8, -2.1e-8, +4.7e-9, +2.4e-9 Eh; 22 macro-iterations at every threshold, as the dense module. Water/6-31G CAS(4,4) at 1e-3, 1e-5, 1e-7: 1.5e-3, 1.0e-6, 3.0e-8 Eh.",
+      "Water/cc-pVDZ CAS(4,4), frozen 1s: def2-universal-JKFIT (113 functions) +3.8e-5 Eh; cc-pVDZ-RIFIT (84 functions) -1.08e-3 Eh."
+    ]
+  },
+  "reference_deviations": [
+    "The exact fixed-density Hessian is applied to vectors by default, as production DF-CASSCF codes (Molcas, Molpro, ORCA, PySCF) apply theirs, but without the orbital-CI coupling those include or approximate, so convergence stays linear; the stored form remains selectable.",
+    "The orbital-by-occupied factors are rebuilt from the basis-function factors at every evaluation; nothing is cached between macro-iterations.",
+    "One set of factors serves every term; codes that fit conventionally use a JKFIT set here, which is what the module asks for and cannot check.",
+    "The factorisation error is budgeted by a scale, not a bound, as in the coupled-cluster module."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The macro-iteration is the dense module's own loop, handed this module's evaluation; the Hessian, applied unless the stored form is chosen, comes from the point.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/factorized.rs",
+          "function": "run_with",
+          "literal": "let converged = super::iterate("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/factorized.rs",
+          "function": "run_with",
+          "literal": "let stored = super::stores(settings, false)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf.rs",
+          "function": "at",
+          "literal": "let mut hessian = point.hessian(ctx, rotations)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The dense Fock matrix and Hessian are the same functions, pointed at the n^4 array.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/orbital.rs",
+          "function": "generalized_fock",
+          "literal": "generalized_fock_with(ctx, h, density, |q, r, s| {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/orbital.rs",
+          "function": "hessian",
+          "literal": "hessian_with(ctx, h, density, fock, rotations, g_at, g_at)"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The dense transformation is called only by the unit test that compares with it; no evaluation calls it.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-corr/src/casscf/factorized/factors.rs",
+          "literal": "ao2mo::"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/factorized.rs",
+          "function": "evaluate",
+          "literal": "} = classes(ctx, &reference.factors, &coefficients, o)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/factorized.rs",
+          "function": "evaluate",
+          "literal": "let h = ao2mo::one_electron(reference.core_hamiltonian, &coefficients)?;"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "The occupied block of the transformed factors is made symmetric by copying one triangle over the other.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/factorized.rs",
+          "function": "classes",
+          "literal": "vector[x * o + y] = vector[y * o + x];"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The factorisation term is pushed beside the convergence term.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casscf/factorized.rs",
+          "function": "run_with",
+          "literal": "budget.push(factorization.error_term());"
+        }
+      ]
+    }
+  ]
+}

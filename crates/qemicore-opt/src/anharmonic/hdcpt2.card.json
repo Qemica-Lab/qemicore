@@ -1,0 +1,172 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Degeneracy-corrected and hybrid degeneracy-corrected second-order vibrational perturbation theory",
+    "aliases": [
+      "DCPT2",
+      "HDCPT2",
+      "threshold-free VPT2",
+      "resonance-free anharmonic levels"
+    ],
+    "module_path": "qemicore_opt::anharmonic::hdcpt2",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The anharmonic constants of qemicore_opt::anharmonic::vpt2 with every resonance-prone term written N/D, D = omega_a + omega_b - omega_c: in x_ii N = phi_iik^2/32 with D = 2 omega_i - omega_k; in x_ij N = phi_ijk^2/8 with D = omega_i + omega_j - omega_k and N = -phi_ijk^2/8 with D = omega_i - omega_j + omega_k and -omega_i + omega_j + omega_k (denominators reducing to a single frequency are never resonant and kept). DCPT2 replaces each by sgn(N) sgn(D)[sqrt(|N| + D^2/4) - |D|/2], equal to N/D to leading order and finite at D = 0. HDCPT2 uses Lambda N/D + (1 - Lambda) DCPT2 with Lambda = [tanh(alpha (sqrt(k^2 epsilon^2) - beta)) + 1]/2, k^2 = |N| (cm-2) and epsilon = |D|/2 (cm-1), so the argument is alpha (sqrt|N| |D|/2 - beta). With the published defaults (alpha = 1 cm2, beta = 5e5 cm-2) the switch is a near-step at sqrt|N| |D| = 1e6 cm-2: the plain term is kept only when numerator and denominator are both large, where the two-level form (an expansion in |N|/D^2) no longer reproduces it, and the two-level term is taken near resonance. Every replaced term is reported with its Lambda. Fundamentals are omega_i + 2 x_ii + 1/2 sum x_ij; the zero-point energy is vpt2's sum-over-states value, which has no resonant denominator.",
+    "equations": [
+      {
+        "latex": "\\frac{N}{D}\\quad \\to\\quad \\mathrm{sgn}(N)\\,\\mathrm{sgn}(D)\\Big[\\sqrt{|N|+D^2/4}-|D|/2\\Big]",
+        "cites": "piccardo2015"
+      },
+      {
+        "latex": "\\Lambda=\\tfrac12\\Big[\\tanh\\Big(\\alpha\\Big(\\sqrt{|\\rho|^2\\Delta^2/4}-\\beta\\Big)\\Big)+1\\Big],\\quad |\\rho|^2=|N|,\\ \\Delta=D,\\qquad T=\\Lambda\\,\\frac{N}{D}+(1-\\Lambda)\\,T_{\\mathrm{DCPT2}}",
+        "cites": "piccardo2015"
+      }
+    ],
+    "equation_source": "The switch is eq. (73) of Piccardo, Bloino and Barone (2015), with eq. (71) for the DCPT2 replacement and the two-level problem of eqs. (56)-(57) identifying |rho|^2 as the numerator and Delta as the denominator; the same paper states the defaults alpha = 1.0, beta = 5.0e5 'with rho and Delta in cm-1'. Gaussian's Freq manual prints the same switch as [tanh(alpha (sqrt(k^2 epsilon^2) - beta)) + 1]/2, with k^2 the numerator and epsilon half the frequency difference of the DCPT2 form S k^2/(2 epsilon) -> S(sqrt(k^2 + epsilon^2) - epsilon). The original definition (Bloino, Biczysko and Barone, J. Chem. Theory Comput. 8, 1015 (2012)) is paywalled and was not read. Table 1 of Yang et al. (2021), from which an earlier version of this module was transcribed, prints tanh(alpha sqrt(|D| f^2/16) - beta), with alpha outside the bracket and a root of units cm^-3/2; it disagrees with both sources above and is no longer used. The generalisation of the term to every resonance-prone term of the constants (k^2 = |N| per term) was made for this module."
+  },
+  "citations": [
+    {
+      "key": "piccardo2015",
+      "reference": "M. Piccardo, J. Bloino, and V. Barone, \"Generalized Vibrational Perturbation Theory for Rotovibrational Energies of Linear, Symmetric and Asymmetric Tops: Theory, Approximations, and Automated Approaches to Deal with Medium-to-Large Molecular Systems\", Int. J. Quantum Chem. 115, 948-982 (2015), doi:10.1002/qua.24931.",
+      "covers": "The DCPT2 replacement of a possibly resonant term (eq. 71), the HDCPT2 mixing and its switch Lambda (eqs. 72-73) with the default alpha = 1.0, beta = 5.0e5 for rho and Delta in cm-1, and the observation that HDCPT2 equals DCPT2 for cyclopropane."
+    },
+    {
+      "key": "yang2021",
+      "reference": "Q. Yang, M. Mendolicchio, V. Barone, and J. Bloino, \"Accuracy and Reliability in the Simulation of Vibrational Spectra: A Comprehensive Benchmark of Energies and Intensities Issuing From Generalized Vibrational Perturbation Theory to Second Order (GVPT2)\", Front. Astron. Space Sci. 8, 665232 (2021), doi:10.3389/fspas.2021.665232.",
+      "covers": "The recommendation to use the threshold-free hybrid scheme for energy-only quantities while it can miss anharmonic effects by about 50 cm-1 on specific modes; its Table 1 prints a switch that disagrees with the 2015 paper and is not used."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "variant",
+      "summary": "Which threshold-free scheme: DCPT2 or HDCPT2.",
+      "default": "Variant::Hdcpt2",
+      "units": "enumeration",
+      "allowed_range": "Dcpt2, Hdcpt2",
+      "effect": "Dcpt2 replaces every resonance-prone term; Hdcpt2 mixes in the plain term by the switch.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/hdcpt2.rs",
+        "literal": "variant: Variant::Hdcpt2,"
+      }
+    },
+    {
+      "name": "alpha",
+      "summary": "alpha of the HDCPT2 switch.",
+      "default": "1.0",
+      "units": "cm2",
+      "allowed_range": "non-negative and finite",
+      "effect": "Steepness of the switch in sqrt|N| |D|/2; at the default the switch is a step a few cm-2 wide.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/hdcpt2.rs",
+        "literal": "pub const DEFAULT_ALPHA: f64 = 1.0;"
+      }
+    },
+    {
+      "name": "beta",
+      "summary": "beta of the HDCPT2 switch.",
+      "default": "5.0e5",
+      "units": "cm-2",
+      "allowed_range": "finite",
+      "effect": "Where the switch turns on: Lambda = 1/2 at sqrt|N| |D|/2 = beta. At the default only terms with sqrt|N| |D| > 1e6 cm-2 (soft modes with large cubic constants) keep the plain VPT2 value.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/hdcpt2.rs",
+        "literal": "pub const DEFAULT_BETA: f64 = 5.0e5;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Everything in cm-1 as the rest of the family; the switch's argument sqrt|N| |D|/2 is in cm-2, alpha in cm2, beta in cm-2.",
+    "signs": "Lambda = 1 weights the plain VPT2 term, Lambda = 0 the DCPT2 term.",
+    "orbital_phase_and_ordering": "Replaced terms in the order the constants are built: x_ii by i and k, then x_ij by i < j and k, three denominators each.",
+    "normalization": "Force constants in dimensionless normal coordinates with unrestricted sums.",
+    "frozen_core": "Not applicable to electrons. Coriolis coupling, the Watson pseudopotential and terms beyond quartic are omitted and listed on the result."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Vibrational levels and intensities are not the electronic total energy the budget describes.",
+    "estimation": "No error estimate; the spread between DCPT2, HDCPT2 and the resonance-treated variants is reported by qemicore_opt::anharmonic::ensemble."
+  },
+  "validity": {
+    "domain": [
+      "Zero-point energies, partition functions and thermochemistry of asymmetric tops: energy-only uses where a smooth dependence on the force field matters more than single-band accuracy."
+    ],
+    "limitations": [
+      "Not for reading individual bands: the hybrid scheme can miss anharmonic effects by about 50 cm-1 on specific modes.",
+      "The switch is a near-step: a term whose sqrt|N| |D|/2 crosses beta jumps between its VPT2 and DCPT2 values, which differ little that far from resonance (all switched terms together move a water fundamental by at most 0.43 cm-1), so the smoothness is that of a sharp step at alpha = 1; a smaller alpha widens it.",
+      "No intensities: the threshold-free scheme has no defined transition moments.",
+      "Degenerate modes are refused."
+    ],
+    "failure_modes": [
+      "A negative or non-finite alpha or a non-finite beta is refused as invalid input.",
+      "Exactly degenerate modes are refused as unsupported.",
+      "Cancellation is honoured."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(M^3), as vpt2.",
+    "formal_memory": "O(M^2) plus one record per replaced term, O(M^3).",
+    "measured": {
+      "not_yet": "Not timed; negligible beside the force field."
+    }
+  },
+  "validation": {
+    "tests": [
+      "src/anharmonic/hdcpt2.rs unit tests: far from resonance DCPT2 fundamentals are within 0.05 cm-1 of VPT2 and the zero-point energy is VPT2's bit for bit; at an exact Fermi resonance, where VPT2 is refused, DCPT2 is finite and the x_00 term is sqrt(phi^2/32); the two-level form has the signs of its expansion; the switch is 1/2 at sqrt|N| |D|/2 = beta, keeps the plain term (Lambda = 1) for a soft mode with phi = 4000 cm-1 and D = -1600 cm-1, takes the two-level term (Lambda = 0) 1 cm-1 from resonance, and with a softened alpha lands the term and the fundamental between VPT2 and DCPT2.",
+      "crates/qemicore-opt/tests/anharmonic_complete.rs, RHF/STO-3G water (release): fundamentals VPT2 2112.34, 4014.87, 4254.23; DCPT2 2112.88, 4016.05, 4254.55; HDCPT2 2112.88, 4015.62, 4254.23 cm-1 (selected VCI 2107.91, 4036.09, 4272.28); the largest sqrt|N| |D|/2 is 1.26e6 cm-2 and 2 of 21 replaced terms keep VPT2 (Lambda = 1), the rest DCPT2, every term and every fundamental lies between its VPT2 and DCPT2 values. Under the earlier, Yang-table transcription Lambda was 0 for every term and HDCPT2 equalled DCPT2.",
+      "Same file, RHF/STO-3G formaldehyde (ignored; release): largest sqrt|N| |D|/2 = 8.45e5 cm-2, 1 of 149 replaced terms keeps VPT2; HDCPT2 nu5 = 3557.43 against VPT2 3561.86 and DCPT2 3557.78 cm-1, nu4 3385.24 against 3373.17 and 3385.59; each term lies between its VPT2 and DCPT2 values, a fundamental need not since terms of both signs move separately."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published HDCPT2 values have been reproduced."
+    },
+    "deviations": {
+      "not_yet": "No comparison against another program; the switch may differ from Gaussian's."
+    }
+  },
+  "reference_deviations": [
+    "The HDCPT2 switch follows Piccardo et al. (2015) eq. (73) and Gaussian's manual; the 2012 original was not read, and no Gaussian output has been compared.",
+    "Coriolis contributions are omitted."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "At D = 0 or Lambda = 0 the two-level value is used.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/hdcpt2.rs",
+          "function": "run",
+          "literal": "let used = if d == 0.0 || lambda == 0.0 {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The zero-point energy is vpt2's.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/hdcpt2.rs",
+          "function": "run",
+          "literal": "let zero_point_energy = vpt2::zero_point(field);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The switch's argument is alpha (sqrt|N| |D|/2 - beta).",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/hdcpt2.rs",
+          "function": "switch",
+          "literal": "0.5 * ((alpha * (n.abs().sqrt() * 0.5 * d.abs() - beta)).tanh() + 1.0)"
+        }
+      ]
+    }
+  ]
+}

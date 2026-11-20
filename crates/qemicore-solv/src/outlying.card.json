@@ -1,0 +1,124 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Outlying-charge correction by separate renormalisation of nuclear and electronic surface charges",
+    "aliases": [
+      "outlying charge correction",
+      "escaped charge",
+      "charge renormalisation",
+      "Gauss's law correction"
+    ],
+    "module_path": "qemicore_solv::outlying",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "By linearity, the surface charge splits into the part induced by the nuclei and the part induced by the electrons. Each part is scaled to its own Gauss's-law value: -f Z for the nuclei and +f N for the electrons, with f the monopole factor (f(eps) for C-PCM/COSMO, (eps-1)/eps for IEF-PCM). The corrected energy is half the corrected charges times the solute potential. Scaling the parts separately works for neutral solutes, whose total target is zero. The correction is post-SCF and not variational. It is opt-in (OutlyingCorrection::None is the default), and the uncorrected energy stays the model's answer. The deficit, both scale factors and the energy change are always reported with it.",
+    "equations": [
+      {
+        "latex": "\\lambda_{\\text{nuc}} = \\frac{-fZ}{\\sum_k q^{\\text{nuc}}_k},\\quad \\lambda_{\\text{el}} = \\frac{fN}{\\sum_k q^{\\text{el}}_k},\\quad q'_k=\\lambda_{\\text{nuc}}q^{\\text{nuc}}_k+\\lambda_{\\text{el}}q^{\\text{el}}_k",
+        "cites": "herbert2022"
+      },
+      {
+        "latex": "\\sum_k q_k = -f(\\varepsilon)\\,Q_{\\text{in}}",
+        "cites": "herbert2022"
+      },
+      {
+        "latex": "E' = \\tfrac12\\sum_k q'_k V_k",
+        "cites": "barone1998"
+      }
+    ],
+    "equation_source": "The Gauss's-law normalisation of the surface charge, and the observation that ad hoc rescalings of the surface charge exist but that none is very satisfactory against exact Poisson solutions, are from Herbert's review. The separate nuclear/electronic scaling is written out here; it is not taken from a specific paper's equations."
+  },
+  "citations": [
+    {
+      "key": "herbert2022",
+      "reference": "J. M. Herbert, \"Dielectric continuum methods for quantum chemistry\", arXiv:2203.06846 (2022).",
+      "covers": "Escaped charge of roughly 0.1-0.2 e for small QM solutes; the normalisation condition relating the total surface charge to the enclosed charge (Gauss's law); the existence of ad hoc surface-charge rescaling schemes; and the finding that none is very satisfactory against exact Poisson results, and that rescaling complicates gradients."
+    },
+    {
+      "key": "barone1998",
+      "reference": "V. Barone and M. Cossi, \"Quantum Calculation of Molecular Energies and Energy Gradients in Solution by a Conductor Solvent Model\", J. Phys. Chem. A 102, 1995 (1998).",
+      "covers": "The C-PCM charges and half-interaction energy that are rescaled."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "correction",
+      "summary": "Whether to rescale; the default reports the deficit only.",
+      "default": "None",
+      "units": "enumeration",
+      "allowed_range": "None or Renormalise",
+      "effect": "Renormalise makes the total surface charge obey Gauss's law exactly and reports the energy change.",
+      "code": {
+        "file": "crates/qemicore-solv/src/outlying.rs",
+        "literal": "#[default]\n    None,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Elementary charges and Hartree.",
+    "signs": "The deficit is (sum q) - (-f Q): negative for an anion whose electronic charge escapes, as the surface then carries too little positive charge.",
+    "orbital_phase_and_ordering": "Only the total density is read; charges keep the cavity's order.",
+    "normalization": "The nuclear charge is the sum of atomic numbers and the electron count is that minus the molecular charge.",
+    "frozen_core": "Not applicable: the surface sees the total SCF density."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The correction is a diagnostic and an input for COSMO-RS-type tools, not a refinement whose residual this crate can bound. Herbert reports that charge rescalings are not reliably closer to exact Poisson solutions, so the energy change is reported as a number and enters no interval.",
+    "estimation": "Not applicable; see no_budget_term."
+  },
+  "validity": {
+    "domain": [
+      "Any density, cavity and continuum (C-PCM, COSMO, IEF-PCM) that qemicore_solv::surface solves."
+    ],
+    "limitations": [
+      "Post-SCF and non-variational: the density is not reconverged with the corrected charges, and no gradient exists.",
+      "On a coarse surface the nuclear scale factor carries the discretisation's own Gauss error as well as nothing physical: for OH- at frequency 3 lambda_nuc is 1.0032, comparable to the escaped electronic charge. The correction then mixes both.",
+      "Not applied by the SCF contributions; cpcm and smd still report the uncorrected deficit."
+    ],
+    "failure_modes": [
+      "Non-finite charge counts: INVALID_INPUT.",
+      "A potential that does not match the cavity: NUMERIC."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Two extra surface solves (nuclear and electronic potentials) on top of building the solver: O(K^2) after the O(K^3) factorisation.",
+    "formal_memory": "As qemicore_solv::surface: 8 K^2 bytes for C-PCM, 32 K^2 for IEF-PCM.",
+    "measured": {
+      "not_yet": "No timing recorded; negligible next to the SCF for the tested sizes."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-solv/src/outlying.rs: the_correction_restores_gauss_and_is_inert_without_escaped_charge. A classical charge inside a sphere gives a deficit below 1e-3 and scale factors of 1 to the discretisation. A charge placed outside, labelled electronic, gives a deficit of 0.066 e. The corrected total is then exact to 1e-13.",
+      "crates/qemicore-solv/tests/conductor.rs: an_anion_screens_its_charge_and_the_correction_restores_gauss_exactly. OH- RHF/STO-3G in C-PCM water: the deficit equals the SCF report's (surface - ideal) to 1e-12, the corrected total equals -f Q to 1e-12, and the energy change is -0.47 kcal/mol."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None: no comparison against exact Poisson solutions or experiment has been run."
+    },
+    "deviations": [
+      "OH- RHF/STO-3G, frequency 3: conductor deficit -5.36e-3 e, lambda_nuc 1.00320, lambda_el 1.00342, energy change -7.6e-4 Eh; in C-PCM water the deficit is -5.29e-3 e."
+    ]
+  },
+  "reference_deviations": {
+    "not_yet": "Not compared with the outer-cavity correction of TURBOMOLE's COSMO or with any other program's renormalisation; the schemes differ by construction."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The nuclear and electronic parts are scaled separately.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/outlying.rs",
+          "function": "correct",
+          "literal": ".map(|(n, e)| nuclear_scale * n + electronic_scale * e)"
+        }
+      ]
+    }
+  ]
+}

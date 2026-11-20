@@ -1,0 +1,198 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Multiconfiguration pair-density functional theory through the job layer",
+    "aliases": [
+      "MC-PDFT",
+      "tPBE, tBLYP, tSVWN",
+      "ftPBE, ftBLYP, ftSVWN",
+      "tPBE0, hybrid MC-PDFT",
+      "method.multireference.on_top"
+    ],
+    "module_path": "qemicore_workflow::mcpdft",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The pair-density functional energy of every state of a converged CASSCF. The job converges CASSCF exactly as a CASSCF job does - the job's own restricted reference, its active space and its controls, state-specific or state-averaged. run() builds the molecular quadrature, admits the on-top quadrature's workspace against the memory budget, and for each state forms the spin-summed active one- and two-particle densities: those of a state-specific CASSCF result, or, for a state average, each averaged state's own densities from its own configuration vector in the shared orbitals (never the averaged densities, whose energy belongs to no state). For each state the total atomic-orbital density is assembled, one Coulomb matrix is built from the dense two-electron integrals, the nuclear, one-electron and classical Coulomb energies are evaluated with the core Hamiltonian the CASSCF used, and the on-top functional of the density and the on-top pair density is integrated on the grid. The reported energy of a state mixes the fraction lambda of that state's CASSCF energy with the pair-density energy; lambda is zero for plain MC-PDFT and a quarter under the name tPBE0. States of an average do not interact through the functional.",
+    "equations": [
+      {
+        "latex": "E_{\\mathrm{PDFT}} = V_{nn} + \\sum_{\\mu\\nu} h_{\\mu\\nu} D_{\\mu\\nu} + \\tfrac12 \\sum_{\\mu\\nu} D_{\\mu\\nu} J_{\\mu\\nu}[D] + E_{\\mathrm{ot}}[\\rho, \\Pi]",
+        "cites": "limanni2014"
+      },
+      {
+        "latex": "E = \\lambda\\,E_{\\mathrm{CASSCF}} + (1-\\lambda)\\,E_{\\mathrm{PDFT}}",
+        "cites": "pandharkar2020"
+      }
+    ],
+    "equation_source": "The energy expression and the translated on-top functionals are those of qemicore_dft::mcpdft (its card states the sources actually read); the hybrid and its per-state use on a state-averaged reference follow Pandharkar et al. 2020 as restated in King et al. 2022."
+  },
+  "citations": [
+    {
+      "key": "limanni2014",
+      "reference": "G. Li Manni, R. K. Carlson, S. Luo, D. Ma, J. Olsen, D. G. Truhlar and L. Gagliardi, \"Multiconfiguration Pair-Density Functional Theory\", J. Chem. Theory Comput. 10, 3669 (2014).",
+      "covers": "The energy expression and the translated functionals. Not read (paywalled): the equations are taken as restated in mostafanejad2019."
+    },
+    {
+      "key": "pandharkar2020",
+      "reference": "R. Pandharkar, M. R. Hermes, D. G. Truhlar and L. Gagliardi, \"A New Mixing of Nonlocal Exchange and Nonlocal Correlation with Multiconfiguration Pair-Density Functional Theory\", J. Phys. Chem. Lett. 11, 10158 (2020).",
+      "covers": "Hybrid MC-PDFT and tPBE0. Not read (paywalled): the definition is taken as restated in king2022."
+    },
+    {
+      "key": "king2022",
+      "reference": "D. S. King, M. R. Hermes, D. G. Truhlar and L. Gagliardi, \"Large-Scale Benchmarking of Multireference Vertical-Excitation Calculations via Automated Active-Space Selection\", J. Chem. Theory Comput. 18, 6065 (2022); read at PMC9558375.",
+      "covers": "The hybrid energy lambda E_SA-CASSCF + (1 - lambda) E_tPBE with lambda = 0.25 for tPBE0, per state on state-averaged references, and the accuracy statement for vertical excitations quoted under validity."
+    },
+    {
+      "key": "mostafanejad2019",
+      "reference": "M. Mostafanejad and A. E. DePrince III, \"Combining Pair-Density Functional Theory and Variational Two-Electron Reduced-Density Matrix Methods\", read as arXiv:1810.00753 (the journal reference, J. Chem. Theory Comput. 15, 290 (2019), was not checked).",
+      "covers": "The source actually read for the on-top pair density, the translated and fully translated spin densities and gradients, R0, R1, A, B, C and the gradient of the on-top ratio."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "method_name",
+      "summary": "The name method.method takes for this route, as the canonical document spells it; read case-insensitively.",
+      "default": "MC-PDFT",
+      "units": "none",
+      "allowed_range": "fixed",
+      "effect": "Selects the route. The on-top functional is method.multireference.on_top - tPBE, tBLYP, tSVWN, ftPBE, ftBLYP, ftSVWN or tPBE0, with no default - and method.multireference.pdft_lambda in [0, 1] the fraction of the CASSCF energy mixed in (zero, or a quarter under the name tPBE0). tLDA is refused as ambiguous between programs. The canonical document carries the functional's own name and the fraction that ran.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/mcpdft.rs",
+        "literal": "pub const METHOD: &str = \"MC-PDFT\";"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Every energy is in Hartree, nuclear repulsion included. Geometries follow the ordinary job schema (Angstrom).",
+    "signs": "energy.total is the state's energy lambda E_CASSCF + (1 - lambda) E_PDFT: the state-specific one, the target's on a state average that names one, or the weighted average of the states'. energy.scf is the reference's SCF energy and energy.correlation their difference. Each state lists its pair-density energy, its CASSCF energy, the on-top energy and the classical energy (nuclear repulsion, one-electron and Coulomb).",
+    "orbital_phase_and_ordering": "The densities are spin-summed and indexed in the order of the CASSCF's active orbitals; the two-particle density is the one for which the two-electron energy is half its contraction with the integrals. Orbital phases do not enter.",
+    "normalization": "The two-particle density of each state traces to its one-particle density within the library's tolerance, which refuses densities of two different states. The quadrature's integral of the density is reported per state as the electron count.",
+    "frozen_core": "method.frozen_core is the CASSCF's: frozen orbitals are never rotated. They remain doubly occupied in the density the functional is evaluated on."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The on-top quadrature and the on-top functional's own error are not estimated; the budget names the omission instead of a term. A translated functional has a kink where the on-top ratio 4 Pi / rho^2 crosses one, and a fully translated gradient functional a sharper feature across 0.9 to 1.15.",
+    "estimation": "The CASSCF convergence terms pass through from the stage that emits them. Measured in the library's tests, not emitted as a term: translated functionals leave 2e-6 to 4e-6 Eh on the fine grid for an excited state of a state average; fully translated gradient functionals scatter by 1e-5 to 1e-4 Eh between grids on stretched bonds and open-shell singlets; a linear molecule lying on z is the worst case for both."
+  },
+  "validity": {
+    "domain": [
+      "All-electron, non-relativistic molecular single-point energies on one basis set over the dense two-electron integrals, on the CASSCF reference a CASSCF job runs: the job's own RHF or ROHF orbitals, task.active_space, method.frozen_core and the CASSCF controls of method.multireference (energy_tolerance, gradient_tolerance, max_iterations, ci_solver, states, weights, target).",
+      "method.multireference.on_top names the on-top functional and method.multireference.pdft_lambda the fraction of the CASSCF energy mixed in; engine.grid is the quadrature, resolved and written back as for a Kohn-Sham job.",
+      "A state-averaged reference is evaluated one state at a time, each from its own densities in the shared orbitals."
+    ],
+    "limitations": [
+      "Energies only. There is no on-top potential, hence no orbital optimisation of the pair-density energy, no nuclear gradient and no response: gradients, optimisations, frequencies, dipoles and every other property are refused by name.",
+      "No multi-state treatment: CMS-PDFT, XMS-PDFT, L-PDFT and MS-PDFT are refused by name, and the states of an average are not allowed to interact through the functional.",
+      "Dense integrals only: engine.fock = \"df\" or \"direct\" and engine.cholesky_threshold are refused, and the CASSCF's dense ceilings bound the size.",
+      "No selected-CI reference, no effective core potential, no X2C, no periodic cell, no environment, embedding or counterpoise, no basis-set ladder or accuracy contract, no functional or dispersion correction beside the method, no export.",
+      "The parent functionals are pure LDA and GGA: no meta-GGA, hybrid, range-separated or nonlocal parent. tLDA is refused because the local functional under that name differs between programs; this build's is tSVWN.",
+      "The on-top quadrature converges more slowly than a Kohn-Sham one; on stretched bonds and open-shell singlets a fully translated gradient functional needs a grid well past the fine level, and a linear molecule should not lie on the z axis."
+    ],
+    "failure_modes": [
+      "An unsupported member of the request is a typed refusal before any work. A CASSCF that does not converge is the ordinary numerical failure of that stage, carrying its history. A quadrature whose workspace does not fit the memory budget is refused before the first point. Densities that do not belong to one state are refused by the library."
+    ]
+  },
+  "scaling": {
+    "formal_time": "The CASSCF, then per state O(N_grid [N_bf (c + m) + (m(m+1)/2)^2]) for the quadrature with c core and m active orbitals, one Coulomb build over the dense integrals and O(N_bf^2 (c + m^2)) for the density.",
+    "formal_memory": "The dense four-index integrals of the CASSCF and, for the quadrature, what qemicore_dft::mcpdft::workspace_bytes quotes: three numbers per grid point, the folded pair matrix, the occupied orbital columns and the basis table of one slab of points.",
+    "measured": {
+      "not_yet": "No timing or scaling benchmark of the composite has been recorded."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/mcpdft_jobs.rs: a_job_is_casscf_and_the_pair_density_energy_called_directly_to_the_bit - H2 in 6-31G, two electrons in two orbitals, for tPBE, tBLYP, tSVWN, ftPBE, ftBLYP, ftSVWN and tPBE0: the job's energy, pair-density energy, on-top energy, classical energy and electron count equal CASSCF and qemicore_dft::mcpdft::run called directly on the job's grid, to the bit.",
+      "tests/tests/mcpdft_jobs.rs: a_state_average_evaluates_each_state_from_its_own_densities - the two-singlet average of LiH in STO-3G: each state's energy is the library's on that state's own densities in the shared orbitals, to the bit; the job reports the weighted average, or the target's energy.",
+      "tests/tests/mcpdft_jobs.rs: the_energies_agree_with_pyscf - against pyscf.mcpdft (PySCF 2.13.0, fixture crates/qemicore-corr/tests/fixtures/MCPDFT.md) on an unpruned (140, 53) grid: H2 at 1.4 Bohr in 6-31G with tPBE, ftPBE, tSVWN and tPBE0 within 1.1e-7 Eh (5e-7 asserted), and the two singlets of the LiH average with tPBE and tPBE0 within 5.6e-7 Eh (1e-6 asserted).",
+      "tests/tests/mcpdft_jobs.rs: everything_but_the_single_point_energy_is_refused_by_name and the_functional_the_fraction_and_the_grid_are_the_identity - derivatives, properties, factorised integrals, environments, ladders, exports, the multi-state names and tLDA are refused by name at the run, the plan and the canonical document; tPBE0 and tPBE at a quarter are one job; a CASSCF job gains no key."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set of excitation energies or bond dissociations has been run; the comparison with PySCF certifies the implementation of the energy expression on two-electron active spaces, not the published accuracy of MC-PDFT."
+    },
+    "deviations": [
+      "The canonical document carries the on-top functional under its own name and the fraction that ran, so tPBE0 is written as tPBE with pdft_lambda = 0.25.",
+      "A hybrid name other than tPBE0 is not accepted by the job layer, although the library would form one by the same rule: only tPBE0 is a published definition. Another fraction is given with pdft_lambda."
+    ]
+  },
+  "reference_deviations": [
+    "Native Rust throughout: the CASSCF, the densities, the quadrature and the functionals are this workspace's own; no author code or external executable is used."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The classical Coulomb energy of each state is taken from one Coulomb matrix of its own total density over the dense integrals, and the reported energy mixes that state's CASSCF energy with its pair-density energy.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/mcpdft.rs",
+          "function": "run",
+          "literal": "let coulomb = qemicore_ints::two_electron::build_j(ctx, &total_density, eri)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/mcpdft.rs",
+          "function": "run",
+          "literal": "let total = method.energy(*casscf_energy, energy.total)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Each state of a state average is evaluated from its own two-particle density, formed from its own configuration vector.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/mcpdft.rs",
+          "function": "state_densities",
+          "literal": "let two = casscf::two_particle_density_with("
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Everything outside the single-point energy is refused by a positive list, and the multi-state names in their own words.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/mcpdft.rs",
+          "function": "validate_request",
+          "literal": "crate::mp2_variants::outside_single_point_with(spec, &TASK, &METHOD_MEMBERS, &ENGINE)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/mcpdft.rs",
+          "function": "validate_request",
+          "literal": "if MULTISTATE.contains(&name.as_str()) {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "The quadrature's workspace is admitted against the memory budget before any point is evaluated.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/mcpdft.rs",
+          "function": "run",
+          "literal": "ctx.memory().check(pdft::workspace_bytes("
+        }
+      ]
+    },
+    {
+      "field": "error_term.no_budget_term",
+      "statement": "The budget of an MC-PDFT job names the on-top quadrature and the functional's error as not estimated.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/multireference.rs",
+          "function": "evaluate_optimised",
+          "literal": "budget.omitted.push(crate::mcpdft::NOT_ESTIMATED.into());"
+        }
+      ]
+    }
+  ]
+}

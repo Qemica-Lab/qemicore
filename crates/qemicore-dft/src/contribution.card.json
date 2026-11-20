@@ -1,0 +1,334 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Exchange-correlation Fock contribution",
+    "aliases": [
+      "XcContribution",
+      "Kohn-Sham DFT term",
+      "numerical XC quadrature"
+    ],
+    "module_path": "qemicore_dft::contribution",
+    "entry_points": [
+      "XcContribution",
+      "XcIntegrator",
+      "Coarse",
+      "WithKernel"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 0
+  },
+  "theory": {
+    "algorithm": "The bridge that turns a functional into a term the SCF driver can add. On construction it builds the molecular grid - Mura-Knowles radial rules per atom, Gauss-Legendre product rules on the sphere, combined by Becke's fuzzy-Voronoi partition with pruning - and precomputes the basis-function values (and gradients, if the functional needs them) at every surviving point. Per SCF iteration it splits the driver's density into two spin densities, evaluates the density and its gradient invariants at each point, calls the functional, and accumulates the energy and both spin potential matrices by quadrature in a fixed point order. The recovered electron count is reported alongside the energy, because it has a known exact value and is the cheapest available measure of whether the grid is adequate for this density. XcContribution::with_kernel offers the same term with its response as the density kernel, for a caller that needs the Kohn-Sham Hessian (certify mode); the term itself offers none, so ordinary solves keep their paths.",
+    "equations": [
+      {
+        "latex": "E_{xc} = \\int e_{xc}\\big(\\rho_\\alpha,\\rho_\\beta,\\sigma\\big)\\,\\mathrm{d}^3r \\approx \\sum_p w_p\\, e_{xc}(r_p)",
+        "cites": "kohn1965"
+      },
+      {
+        "latex": "V^{\\sigma}_{\\mu\\nu} = \\sum_p w_p \\left[\\frac{\\partial e}{\\partial \\rho_\\sigma}\\phi_\\mu\\phi_\\nu + 2\\left(2\\frac{\\partial e}{\\partial\\sigma_{\\sigma\\sigma}}\\nabla\\rho_\\sigma + \\frac{\\partial e}{\\partial\\sigma_{\\alpha\\beta}}\\nabla\\rho_{\\bar\\sigma}\\right)\\cdot\\left(\\phi_\\mu\\nabla\\phi_\\nu + \\phi_\\nu\\nabla\\phi_\\mu\\right)\\right]_{r_p}",
+        "cites": "pople1992"
+      },
+      {
+        "latex": "w_p^{\\mathrm{Becke}} = \\frac{P_A(r_p)}{\\sum_B P_B(r_p)},\\qquad P_A = \\prod_{B\\neq A} s\\big(\\nu_{AB}\\big),\\qquad \\mu_{AB} = \\frac{r_A-r_B}{R_{AB}}",
+        "cites": "becke1988grid"
+      },
+      {
+        "latex": "s(x) = \\tfrac{1}{2}\\left(1 - f^{(3)}(x)\\right),\\qquad f(x) = \\tfrac{3x-x^3}{2}",
+        "cites": "becke1988grid"
+      },
+      {
+        "latex": "r = -R\\ln\\!\\left(1-x^3\\right),\\qquad x \\in (0,1)\\ \\text{from Gauss-Legendre}",
+        "cites": "mura1996"
+      },
+      {
+        "latex": "N_{\\mathrm{elec}} = \\int \\rho\\,\\mathrm{d}^3 r \\approx \\sum_p w_p\\,\\rho(r_p)",
+        "cites": "becke1988grid"
+      }
+    ],
+    "equation_source": "Standard numerical Kohn-Sham quadrature. Two implementation decisions matter more than the formulas. First, the exchange-correlation energy enters the SCF *after* the two-electron energy expression, never folded into it: E_xc is not one half the trace of P V_xc, and folding it in that way is a standard and silent error. Second, a restricted density arriving from the driver is spin-summed, so each spin gets half of it - getting that factor wrong scales the exchange energy by 2^(4/3) and is invisible in anything but the total energy."
+  },
+  "citations": [
+    {
+      "key": "kohn1965",
+      "reference": "W. Kohn and L. J. Sham, \"Self-Consistent Equations Including Exchange and Correlation Effects\", Phys. Rev. 140, A1133 (1965).",
+      "covers": "The Kohn-Sham construction in which an exchange-correlation energy and its potential are added to the mean-field problem."
+    },
+    {
+      "key": "becke1988grid",
+      "reference": "A. D. Becke, \"A multicenter numerical integration scheme for polyatomic molecules\", J. Chem. Phys. 88, 2547 (1988).",
+      "covers": "The fuzzy-Voronoi partition of molecular space, the cell function and its iterated smoothing, and the atomic-size adjustment between unlike atoms."
+    },
+    {
+      "key": "mura1996",
+      "reference": "M. E. Mura and P. J. Knowles, \"Improved radial grids for quadrature in molecular density-functional calculations\", J. Chem. Phys. 104, 9848 (1996).",
+      "covers": "The radial mapping r = -R ln(1 - x^3) used for every atomic radial grid here, with the Gauss-Legendre rule supplying x."
+    },
+    {
+      "key": "slater1964",
+      "reference": "J. C. Slater, \"Atomic Radii in Crystals\" (1964).",
+      "covers": "The Bragg-Slater radii that key both the Becke size adjustment and the pruning regions, with Becke's documented exception for hydrogen."
+    },
+    {
+      "key": "pople1992",
+      "reference": "J. A. Pople, P. M. W. Gill and B. G. Johnson, \"Kohn-Sham density-functional theory within a finite basis set\", Chem. Phys. Lett. 199, 557 (1992).",
+      "covers": "The exchange-correlation potential matrix elements in a finite basis, including the gradient terms that a GGA contributes."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "GridSettings.radial",
+      "summary": "Radial shells per atom in the default (medium) grid.",
+      "default": "60",
+      "units": "points per atom",
+      "allowed_range": "1 or more; the presets are 35 (coarse), 60 (medium) and 90 (fine)",
+      "effect": "Measured on water: holding the angular degree at 17 and raising the radial rule from 35 to 130 points moved a test integral by nothing at all. Radial points past a modest count are wasted, which is why the default is 60 and why the angular degree is the knob that actually matters.",
+      "code": {
+        "file": "crates/qemicore-dft/src/grid/mod.rs",
+        "literal": "radial: 60,"
+      }
+    },
+    {
+      "name": "GridSettings.angular_degree",
+      "summary": "Largest spherical-harmonic degree integrated exactly, on the shells that need the full rule.",
+      "default": "29",
+      "units": "polynomial degree",
+      "allowed_range": "any degree the product rule can be built for; the presets are 17, 29 and 41",
+      "effect": "This is where grid error lives. Measured on water at 60 radial points: raising the degree from 11 to 35 moved a test integral from 5.8e-5 to 5.2e-9. The default integrates an atom-centred Gaussian on water to about 2e-8 in roughly 31000 points.",
+      "code": {
+        "file": "crates/qemicore-dft/src/grid/mod.rs",
+        "literal": "angular_degree: 29,"
+      }
+    },
+    {
+      "name": "GridSettings.prune",
+      "summary": "Whether to reduce the angular degree on shells that do not need the full one.",
+      "default": "true",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "Measured on water at 60 points and degree 29: pruning with the radius floor cost nothing in accuracy (2.0e-8 unpruned versus 2.0e-8 pruned on the oxygen-centred integral) while dropping 80248 points to 31464. Turning it off is the way to check that a result is not a pruning artefact.",
+      "code": {
+        "file": "crates/qemicore-dft/src/grid/mod.rs",
+        "literal": "prune: true,"
+      }
+    },
+    {
+      "name": "PRUNE_MIN_RADIUS",
+      "summary": "Floor on the atomic radius used to key the pruning regions - not a physical radius.",
+      "default": "1.5",
+      "units": "Bohr",
+      "allowed_range": "positive; it exists to stop small atoms from keying tight regions",
+      "effect": "Without it the pruning is catastrophic for hydrogen: its Bragg radius is 0.66 Bohr, so keying the regions on it alone puts the full-degree band inside 2.6 Bohr, well short of where a hydrogen valence function still has weight. Measured cost of omitting the floor: the hydrogen-centred test integral degrades from 2.3e-9 to 6.6e-6. The floor buys that back for 3% more points.",
+      "code": {
+        "file": "crates/qemicore-dft/src/grid/mod.rs",
+        "literal": "const PRUNE_MIN_RADIUS: f64 = 1.5;"
+      }
+    },
+    {
+      "name": "D_BLOCK",
+      "summary": "Elements (groups 3-12: Sc-Zn, Y-Cd, La, Hf-Hg) whose atoms keep the full angular degree inside half a Bragg radius.",
+      "default": "21..=30, 39..=48, 57..=57, 72..=80",
+      "units": "atomic numbers",
+      "allowed_range": "fixed; keyed on the element because the grid is built before there is a density",
+      "effect": "A transition metal's contracted valence d shell peaks inside 0.5 R (Fe 3d near 0.23 R), where the main-group bands cut the degree to L/3 and L/2. On the LANL2DZ FeCl2+ sextet at a fixed PySCF B3LYP density the fine preset was -5.5e-5 Eh off in B88 exchange (-2.6e-5 in PBE exchange) with Fe pruned as a main-group atom and +3.2e-7 with this rule, as unpruned; PySCF's B3LYP on qemicore's fine grid went from 3.4e-5 to 1.7e-8 Eh off its level-9 value. Closed or spherical d shells (AgH, AuH, Ag, Fe3+, Fe8+) moved by at most 2e-10 Eh. Fine-preset FeCl grows from 63794 to 103631 points.",
+      "code": {
+        "file": "crates/qemicore-dft/src/grid/mod.rs",
+        "literal": "pub const D_BLOCK: [std::ops::RangeInclusive<u32>; 4] = [21..=30, 39..=48, 57..=57, 72..=80];"
+      }
+    },
+    {
+      "name": "PARTITION_CUTOFF",
+      "summary": "Becke share of its own atom's cell below which a grid point is dropped entirely.",
+      "default": "1e-14",
+      "units": "dimensionless (Becke cell share, 0 to 1)",
+      "allowed_range": "positive and far below one; only points deep inside another atom's cell may fall under it",
+      "effect": "The cut is on the share alone, which does not shrink as the grid is refined, so a finer grid never drops more of the integrand. It replaced (2026-10-26) a cut at 1e-14 on the product weight, which shrinks with the grid and is smallest on the innermost shells, where the density is largest: on all-electron HBr in SVWN that cut lost 1.1e-5 Eh of exchange-correlation energy on a (150, 59) grid and 7.1e-5 Eh on (400, 89), so the energy rose away from PySCF's converged value as the grid grew. With the share cut the same grids agree with PySCF to 1.3e-8 and 5e-11 Eh.",
+      "code": {
+        "file": "crates/qemicore-dft/src/grid/mod.rs",
+        "literal": "const PARTITION_CUTOFF: f64 = 1e-14;"
+      }
+    },
+    {
+      "name": "SMOOTHING_PASSES",
+      "summary": "Iterations of Becke's cell function f(x) = (3x - x^3)/2 applied to the partition switch.",
+      "default": "3",
+      "units": "passes",
+      "allowed_range": "1 or more; 3 is Becke's own recommendation",
+      "effect": "Each pass flattens the switch further at the cell boundary. Past three the profile is so flat that quadrature accuracy stops improving while the partition starts to look like a hard Voronoi cell again, which is the failure the smoothing exists to avoid.",
+      "code": {
+        "file": "crates/qemicore-dft/src/grid/becke.rs",
+        "literal": "const SMOOTHING_PASSES: usize = 3;"
+      }
+    },
+    {
+      "name": "radial DEFAULT_SCALE",
+      "summary": "Radial mapping scale R for most elements, which sets where the Mura-Knowles points cluster.",
+      "default": "5.0",
+      "units": "Bohr",
+      "allowed_range": "positive; the alkali and alkaline-earth metals use 7.0 instead, because their valence density reaches much further out",
+      "effect": "Too small a scale wastes points inside the core and under-resolves the valence tail; too large does the reverse. It is a property of the element rather than of the calculation, which is why it is keyed on nuclear charge rather than exposed as a setting.",
+      "code": {
+        "file": "crates/qemicore-dft/src/grid/radial.rs",
+        "literal": "const DEFAULT_SCALE: f64 = 5.0;"
+      }
+    },
+    {
+      "name": "DENSITY_CUTOFF",
+      "summary": "Density below which a grid point is treated as empty space by every functional.",
+      "default": "1e-12",
+      "units": "electrons per cubic Bohr",
+      "allowed_range": "positive; must stay below any density that carries energy",
+      "effect": "Raising it biases the energy upward by discarding tail density; lowering it evaluates functionals with fractional and negative powers of the density where the result is grid noise multiplied by a diverging potential.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/mod.rs",
+        "literal": "pub const DENSITY_CUTOFF: f64 = 1e-12;"
+      }
+    },
+    {
+      "name": "BELOW_FLOOR_BUDGET",
+      "summary": "Iterations a restricted SCF may spend on the coarse-grid warm-up of a functional whose stated grid floor is above the coarse grid (SCAN, the r2SCAN family) before it drops the warm-up and iterates on the functional's own grid.",
+      "default": "40",
+      "units": "SCF iterations",
+      "allowed_range": "1 or more; applies only where the coarse twin is below the functional's floor, never to an LDA or a GGA",
+      "effect": "The warm-up changes the path to convergence and not the converged state: convergence is declared only on the functional's own grid. A functional with a floor is modelled more roughly by the coarse grid, so its warm-up takes more iterations (ethanol/cc-pVDZ: 15 plain iterations become 23 for r2SCAN and 34 for SCAN, for 9.6 s to 4.0 s and 20 s to 12 s). The bound keeps a case the coarse grid serves badly from spending the driver's iteration limit of 60 there.",
+      "code": {
+        "file": "crates/qemicore-dft/src/contribution.rs",
+        "literal": "const BELOW_FLOOR_BUDGET: u32 = 40;"
+      }
+    },
+    {
+      "name": "GridScheme",
+      "summary": "Which rules the molecular grid is built from. Product, the default, is the grid of every recorded number (MolecularGrid::build). Lebedev is opt-in (MolecularGrid::build_scheme, XcContribution::new_under): Lebedev spheres of the product rule's size (settings 17, 29 and 41 take 170, 434 and 974 points where the product rule has 162, 450 and 882), uniform Mura-Knowles shells with five sixths of them on hydrogen and helium, Becke's partition, each atom's points in Morton order, and the product scheme's coarse grid as the SCF warm-up twin.",
+      "default": "Product",
+      "units": "scheme",
+      "allowed_range": "Product or Lebedev. Under Lebedev a functional with a grid floor is integrated only at the floor it states for that scheme (Functional::lebedev_grid): the r2SCAN family at (90, 29), B97M at (75, 35); SCAN and wB97M-V are refused. The range-separated and VV10 routes build product grids and take no scheme.",
+      "effect": "Lebedev is more accurate per level and not cheaper. Self-consistent cc-pVDZ energies against an unpruned (250, 59) grid for water, methanol, H2S, N2, LiF and NH2 (examples/grid_study.rs levels), largest absolute error in Eh, Lebedev / product: coarse SVWN 7.8e-4 / 3.3e-3, PBE 8.6e-4 / 3.9e-3, B3LYP 6.9e-4 / 3.4e-3; medium 1.6e-6 / 2.7e-5, 6.7e-6 / 1.6e-4, 4.4e-6 / 1.9e-4; fine 4.4e-7 / 8.2e-6, 1.1e-7 / 2.2e-5, 2.7e-7 / 6.1e-6 - a factor of 5 to 30 on the medium and fine levels. Points against the product grid: +9 to +19 per cent (coarse), +1 to +15 (medium), +13 to +27 (fine); the molecules without hydrogen have the larger excess. A Gaussian on a hydrogen of water integrates to 1.4e-10 on the default level where the product grid gives 2.4e-9. Not validated under Lebedev: response properties (the TDDFT kernel of H2 and HeH+ with B3LYP stands 2e-6 to 5e-6 from its finite difference and the X2C nuclear response 1.9e-5 from its, where the product grid passes; cause not identified), SCAN, wB97M-V, the range-separated and VV10 routes.",
+      "code": {
+        "file": "crates/qemicore-dft/src/grid/mod.rs",
+        "literal": "    Product,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units. Grid points and radii in Bohr, weights in cubic Bohr, energies in Hartree. Angular weights sum to 4 pi; the r^2 Jacobian and the mapping Jacobian are folded into the radial weights so callers integrate f directly and cannot forget them.",
+    "signs": "The exchange-correlation energy is negative for any real density. The potential matrices are symmetric and are added to the Fock matrix, not subtracted. The reported electron count is positive and should equal the number of electrons; a deficit indicates an inadequate grid.",
+    "orbital_phase_and_ordering": "Basis-function values are tabulated in the basis crate's AO order, and the potential matrices are built in that same order, so they can be added to the Fock matrix directly. Orbital phase never enters: the quadrature sees densities, not orbitals.",
+    "normalization": "A restricted density arriving from the driver is spin-summed and is halved here to give each spin density; an unrestricted density is passed through unchanged. Getting that factor wrong scales exchange by 2^(4/3) and is invisible in anything but the total energy. Both spin potentials are always returned separately, even for a closed shell where they are equal, so the caller cannot forget the open-shell case.",
+    "frozen_core": "Not applicable: the quadrature integrates the total density over all space, with no core/valence partition."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric",
+      "method"
+    ],
+    "estimation": "Neither term is emitted today. The grid's numeric error is measurable in principle - the recovered electron count has a known exact value and is already reported as a diagnostic - but nothing converts it into an ErrorTerm, and the mapping from an electron-count deficit to an energy error is not one this code has calibrated. The functional's method error belongs to the functional cards and is likewise unquantified. So a DFT result today carries only the SCF convergence residue in its budget, which is an incomplete budget that does not say so at the schema level; that is a real gap, and closing it is the job of the error models."
+  },
+  "validity": {
+    "domain": [
+      "Molecules of elements 1-57 and 72-86 (H-La, Hf-Rn, qemicore_dft::grid::REVIEWED_ELEMENTS), the admitted part of the Bragg-Slater radius table the Becke partition and pruning are keyed on: Slater's 1964 values (Becke's 0.35 A for H), with Clementi's 1967 calculated radii for Ne, Ar, Kr, Xe, At and Rn, which Slater does not give. Rb-La and Hf-Rn carry the def2 ECP in every basis that reaches them, so this route (all-electron) still meets only H-Kr; the valence ECP Kohn-Sham routes use the heavier rows.",
+      "Local and gradient-corrected functionals, including hybrids: the exact-exchange fraction is declared to the driver, which keeps that fraction of Hartree-Fock exchange.",
+      "Restricted and unrestricted densities alike; the grid machinery is spin-polarized throughout with the closed shell as a special case."
+    ],
+    "limitations": [
+      "The angular rule is a Gauss-Legendre product rule rather than Lebedev, which needs roughly 1.4 to 1.5 times as many points for the same exactness (measured: 450 points versus 302 at degree 29). That is the honest price of a grid with no transcribed table in it, and Lebedev slots in behind the same interface if the point count starts to matter.",
+      "The lanthanides Ce-Lu and every element above radon are refused by the grid. The radial scale is the same for every element outside groups 1 and 2 through calcium (Rb, Sr, Cs and Ba take the default, measured better for their ECP valence densities) and the presets keep one radial count for every row; the fourth-row and ecp-ks fixtures measure what that gives.",
+      "The grid is built once per geometry and basis and never adapted to the density during the SCF.",
+      "A functional of the kinetic-energy density is integrated on the same blocked quadrature as a GGA, with tau and its term of the potential as six more matrix products per block; its response kernel, and so its stability analysis, analytic Hessian and excitations, are not available, and its nuclear gradient is a point loop over full basis tables.",
+      "Stability analysis of a Kohn-Sham solution is not supported: the SCF's stability code has no exchange-correlation kernel, so running it on a DFT result answers a Hartree-Fock question. The tests here switch it off for that reason."
+    ],
+    "failure_modes": [
+      "Grid error that looks like a converged result: the SCF converges tightly on an inadequate grid and reports a wrong energy. The recovered electron count is the diagnostic, which is why it is reported rather than discarded.",
+      "Folding E_xc into the two-electron energy expression as one half the trace of P V_xc - a standard and silent error, avoided here by adding the term after that expression rather than inside it.",
+      "Halving the wrong density, or failing to halve a restricted one, which scales exchange by 2^(4/3).",
+      "Pruning artefacts on hydrogen if the radius floor is removed, which degrades the hydrogen-centred integral by three orders of magnitude while the oxygen-centred one is unaffected - so a single test on a heavy atom would not catch it."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N_grid * nbf^2) per SCF iteration for the potential accumulation, which dominates the functional evaluation at O(N_grid). Grid construction is O(N_atoms^2 * N_grid) for the Becke partition and is done once, not per iteration. N_grid itself grows linearly with the number of atoms at fixed settings - about 31000 points for water at the medium preset.",
+    "formal_memory": "O(N_grid * nbf) for the precomputed basis-value table, times four when gradients are needed. That table is built once because it depends on the geometry and basis rather than on the density; rebuilding it every cycle would dominate the cost of a DFT calculation.",
+    "measured": {
+      "not_yet": "No timing has been recorded for any DFT path. The only performance harness in the tree exercises Hartree-Fock, so the claim above that the potential accumulation dominates the functional evaluation is an operation count rather than a measurement. Point counts *have* been measured (47840 unpruned versus 30732 pruned for water at the medium preset), and those are quoted in the parameters rather than here because they are grid sizes, not scaling."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/fourth_row_jobs.rs: pbe_on_hydrogen_bromide_matches_pyscf_to_grid_precision - HBr/6-31G PBE against PySCF 2.13 on its converged level-9 grid: 1.3e-5 Eh on the fine preset unpruned, 2.5e-6 on (150, 59); HCl measured the same way gives 5.2e-6 and 4.4e-6. crates/qemicore-dft/src/grid/becke.rs: every_reviewed_element_has_a_tabulated_radius holds the K-Kr radii to their Å values and three H-Ar entries to their bits; grid/mod.rs: unreviewed_elements_cannot_acquire_fallback_atomic_grid_metadata builds K, Fe and Kr and refuses Z = 37.",
+      "crates/qemicore-dft/src/contribution/tests/prepared.rs: prepared_traits_preserve_custom_functional_and_spin_conventions, prepared_integrator_and_ordinary_adapter_converge_identically and prepared_callback_preserves_response_admission_and_refusals - the retained integrator implements both SCF traits without rebuilding the functional by name; ordinary/prepared LDA and hybrid SCF energies and densities agree bitwise for both spin paths, with response memory and cancellation checks.",
+      "crates/qemicore-dft/src/xc.rs: the_quadrature_recovers_the_electron_count and the_electron_count_converges_with_the_grid - an exact known value, checked directly and as a function of grid quality.",
+      "crates/qemicore-dft/src/xc.rs: the_potential_is_the_derivative_of_the_energy and the_gradient_potential_is_the_derivative_of_the_energy - the potential matrix against a finite difference of the total energy, which tests the quadrature and the chain rule together rather than the functional alone.",
+      "crates/qemicore-dft/src/xc.rs: the_potential_matrix_is_symmetric, a_closed_shell_density_gives_equal_spin_potentials, quadrature_preserves_the_exchange_spin_scaling_relation - the last carries an exact identity through the whole grid machinery.",
+      "crates/qemicore-dft/src/xc.rs: the_gradient_path_does_not_disturb_the_electron_count and the_gradient_correction_changes_the_exchange_energy.",
+      "crates/qemicore-dft/src/contribution.rs: a_density_functional_calculation_converges, an end-to-end SVWN calculation on water.",
+      "crates/qemicore-dft/src/contribution.rs: a_null_contribution_reproduces_hartree_fock_exactly - bitwise, which is the guarantee that wiring DFT into the driver perturbed no Hartree-Fock result in the suite.",
+      "crates/qemicore-dft/src/grid/: the quadrature, radial, sphere and Becke tests, including angular exactness checked monomial by monomial against closed forms up to the claimed degree.",
+      "tests/tests/dft_gradient.rs: the_grid_response_is_measured, a_gga_and_a_hybrid_gradient_are_exact, an_open_shell_gradient_is_exact and the_gradient_is_exact_at_a_fixed_density. The last is the one that holds the formula rather than the SCF: an arbitrary spin-polarized density held fixed while the nuclei move, so no converged solution sits between the gradient and the derivative it claims to be (1.7e-10 for SVWN and PBE, 1.3e-10 for B3LYP). The first records what the basis term alone is worth against a finite difference with the grid rebuilt - 1.4e-4 coarse, 7.7e-7 medium, 2.6e-7 fine - and that with the grid response every grid reaches 1.5e-7, the finite difference's own floor."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. No DFT reference set is in CI, so grid quality has never been checked against another code's default grid for the same functional and molecule - which is the comparison that would matter most, since grids are where codes disagree even when functionals agree."
+    },
+    "deviations": {
+      "not_yet": "No golden DFT energy exists in this repository. The grid's accuracy is characterized by internal measurements (the electron-count recovery, and the integral of an atom-centred Gaussian on water to about 2e-8 at the medium preset) rather than by agreement with any external result."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "No comparison against PySCF, ORCA or Gaussian. Grids are the single most likely source of small disagreement between codes even when the functional is identical, and three differences here are known in advance: the angular rule is a Gauss-Legendre product rule rather than Lebedev, the radial rule is Mura-Knowles rather than Treutler-Ahlrichs or Gauss-Chebyshev, and the pruning regions and radius floor are this implementation's own. Any of the three can move a total energy in the seventh or eighth decimal, so an exact match with another code's default grid should not be expected."
+  },
+  "claims": [
+    {
+      "field": "theory.summary",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/contribution.rs",
+          "function": "scf_quadrature",
+          "literal": "total.axpy(-0.5, total)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/contribution.rs",
+          "function": "scf_quadrature",
+          "literal": "evaluate_closed"
+        }
+      ],
+      "statement": "A restricted density arriving from the driver is spin-summed and is halved before it reaches the functional."
+    },
+    {
+      "field": "scaling.formal_time",
+      "statement": "A closed-shell density is evaluated once, not once per spin, so the restricted path does half the quadrature work of the unrestricted one.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/xc.rs",
+          "function": "quadrature",
+          "literal": "XcPotential::Same(alpha)"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/xc.rs",
+          "literal": "Densities::Closed(p_half) => {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The exchange-correlation gradient is the exact derivative of the quadrature energy, not the basis-function term alone: the grid points translate with the atom they are centred on, and the Becke weights depend on every nuclear position through the partition, whose derivative is taken by forward-mode dual numbers through the same arithmetic that computes the weight.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/grid/becke.rs",
+          "literal": "pub fn weight_derivatives"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-dft/src/grid/becke.rs",
+          "literal": "fn partition_weight<T: Real>"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/xc.rs",
+          "function": "gradient_terms",
+          "literal": "self.weight_response(point, value.e, &mut grid_term)"
+        }
+      ]
+    }
+  ]
+}

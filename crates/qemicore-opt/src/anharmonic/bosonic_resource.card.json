@@ -1,0 +1,221 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Bosonic simulation resources for the Watson Hamiltonian",
+    "aliases": [
+      "vibrational qubit resource estimate",
+      "unary encoding",
+      "one-hot encoding",
+      "binary encoding",
+      "compact encoding",
+      "boson-to-qubit mapping"
+    ],
+    "module_path": "qemicore_opt::anharmonic::bosonic_resource",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Each mode's retained harmonic-oscillator levels are written into a contiguous block of qubits, either one qubit per level (unary) or as binary integers (compact). The qubit count is the sum of the block widths and is a definition. The Hamiltonian is a sum of products of one-mode matrices: the harmonic term of each mode and each anharmonic monomial, every factor the block of the exact operator in the truncated basis. Each factor is expanded in Pauli strings on its own block: in the unary encoding by the one-hot rules for diagonal and off-diagonal elements, in the binary encoding by embedding the matrix with zeros in a power-of-two space and applying the trace formula over all strings. A product over modes is the tensor product of its factors' sums. When the total number of expanded strings is within a ceiling and the register fits the string representation, the operator is constructed: all products are multiplied out, equal strings merged, strings whose merged coefficient falls below a relative tolerance dropped and counted, and the remaining non-identity strings, their one-norm and the identity coefficient reported together with the strings themselves. Otherwise nothing is constructed and the pre-merge string count and the product of factor one-norms are reported, labelled as upper bounds. The number of Pauli rotations in one first-order Trotter step is the number of non-identity strings, by definition. No gate counts beyond that are produced.",
+    "equations": [
+      {
+        "latex": "n_{\\mathrm{unary}} = \\sum_m d_m,\\qquad n_{\\mathrm{binary}} = \\sum_m \\lceil\\log_2 d_m\\rceil",
+        "cites": "sawaya2020"
+      },
+      {
+        "latex": "|n\\rangle\\langle n| \\mapsto \\tfrac12(1 - Z_n),\\qquad |m\\rangle\\langle n| + |n\\rangle\\langle m| \\mapsto \\tfrac12(X_m X_n + Y_m Y_n)",
+        "cites": "mcardle2019"
+      },
+      {
+        "latex": "O = \\sum_P c_P\\,P,\\qquad c_P = 2^{-b}\\,\\mathrm{Tr}(P\\,O),\\qquad \\lambda = \\sum_{P\\ne 1}|c_P|",
+        "cites": "sawaya2020"
+      },
+      {
+        "latex": "H = \\sum_m \\frac{\\omega_m}{2}(p_m^2+q_m^2) + \\sum_t c_t\\prod_m q_m^{n_{tm}}",
+        "cites": "ollitrault2020"
+      }
+    ],
+    "equation_source": "The encodings are the standard unary and binary maps of a d-level system; the citations cover them and their use for vibrational Hamiltonians. The Pauli decompositions are evaluated numerically from the explicit truncated matrices rather than taken from tabulated expressions, and the counts are properties of the constructed operator. The upper bounds are the triangle inequality and a union bound over products."
+  },
+  "citations": [
+    {
+      "key": "mcardle2019",
+      "reference": "S. McArdle, A. Mayorov, X. Shan, S. Benjamin, and X. Yuan, \"Digital quantum simulation of molecular vibrations\", Chem. Sci. 10, 5725 (2019).",
+      "covers": "Mapping truncated vibrational modes to qubits by unary and binary encodings and simulating the resulting Hamiltonian; the qubit counts of the two encodings."
+    },
+    {
+      "key": "sawaya2020",
+      "reference": "N. P. D. Sawaya, T. Menke, T. H. Kyaw, S. Johri, A. Aspuru-Guzik, and G. G. Guerreschi, \"Resource-efficient digital quantum simulation of d-level systems for photonic, vibrational, and spin-s Hamiltonians\", npj Quantum Inf. 6, 49 (2020).",
+      "covers": "Encodings of d-level operators into qubits and the dependence of operator cost on the encoding. No numerical resource figure is taken from it."
+    },
+    {
+      "key": "ollitrault2020",
+      "reference": "P. J. Ollitrault, A. Baiardi, M. Reiher, and I. Tavernelli, \"Hardware efficient quantum algorithms for vibrational structure calculations\", Chem. Sci. 11, 6842 (2020).",
+      "covers": "The pure-vibrational Hamiltonian in a truncated modal basis as the object of a qubit simulation."
+    },
+    {
+      "key": "watson1968",
+      "reference": "J. K. G. Watson, \"Simplification of the molecular vibration-rotation hamiltonian\", Mol. Phys. 15, 479 (1968).",
+      "covers": "The form of the nuclear kinetic operator in rectilinear normal coordinates for a nonlinear molecule, and therefore the identity of the two terms this implementation omits: the vibrational angular momentum coupling and the mass-dependent pseudopotential."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_pauli_terms",
+      "summary": "Largest number of expanded, pre-merge Pauli strings for which the operator is constructed.",
+      "default": "200_000",
+      "units": "strings",
+      "allowed_range": "at least one",
+      "effect": "Above it the counts returned are upper bounds rather than exact counts. Raising it buys exact counts for larger Hamiltonians at a memory cost of about a hundred bytes per expanded string.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/bosonic_resource.rs",
+        "literal": "pub const DEFAULT_MAX_PAULI_TERMS: usize = 200_000;"
+      }
+    },
+    {
+      "name": "coefficient_tolerance",
+      "summary": "Relative magnitude below which a merged coefficient counts as cancelled.",
+      "default": "1e-12",
+      "units": "fraction of the largest coefficient",
+      "allowed_range": "zero up to but excluding one",
+      "effect": "Strings that cancel between terms do so to round-off rather than exactly; this decides which are counted. The number dropped is reported. Zero keeps every string with a non-zero floating-point coefficient.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/bosonic_resource.rs",
+        "literal": "pub const DEFAULT_COEFFICIENT_TOLERANCE: f64 = 1e-12;"
+      }
+    },
+    {
+      "name": "register ceiling",
+      "summary": "Widest register for which an operator is constructed.",
+      "default": "128",
+      "units": "qubits",
+      "allowed_range": "fixed",
+      "effect": "Strings are stored as two 128-bit masks. A wider register, which the unary encoding reaches quickly, is reported with bounds only.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/bosonic_resource.rs",
+        "literal": "pub const MAX_QUBITS: usize = 128;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Pauli coefficients, the one-norm and the identity coefficient are in cm-1. Qubit, term and rotation counts are pure numbers.",
+    "signs": "A string is a tensor product of Hermitian Pauli matrices with a real coefficient. The one-norm sums absolute coefficients of non-identity strings; the identity coefficient is reported separately and is not part of it.",
+    "orbital_phase_and_ordering": "No orbitals. Modes occupy consecutive blocks of qubits, mode 0 on the lowest. Within a block qubit k is bit k: in the unary encoding level n is qubit n set, in the binary encoding level n is the integer n with its least significant bit on the block's first qubit. In a string, a qubit carries X if only its x bit is set, Z if only its z bit, Y if both. Strings are ordered by their two masks.",
+    "normalization": "Each factor is the block of the exact operator in the truncated basis, not a power of the truncated coordinate matrix. In the binary encoding a level count that is not a power of two leaves unused code words, which are decoupled zero-energy states. In the unary encoding the operator equals the Hamiltonian on states with exactly one qubit set per mode.",
+    "frozen_core": "Not applicable to electrons. The Hamiltonian is the pure-vibrational one: the vibrational angular momentum coupling and the Watson pseudopotential are absent, as is whatever the force field omitted, and the estimate lists them."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The figures are definitions and exact counts of a finite operator, or labelled upper bounds; none is an estimate with an uncertainty.",
+    "estimation": "No error is estimated. A count is exact for the operator constructed, up to the stated coefficient tolerance; a bound is rigorous. The physical errors of truncating the levels and the potential belong to the Hamiltonian and are not assessed here."
+  },
+  "validity": {
+    "domain": [
+      "Any Watson Hamiltonian of this family: up to 64 modes with 2 to 64 levels each and monomials of degree at most four.",
+      "Exact counts when the pre-merge expansion is within the ceiling and the register within 128 qubits; upper bounds otherwise."
+    ],
+    "limitations": [
+      "No Trotter step count, no error bound for a product formula and no T or Toffoli count: those need commutator norms and a synthesis precision that are not derived here.",
+      "Only first-order Trotterization of individual Pauli strings is costed; no term grouping, no qubitization or block-encoding cost, no state-preparation or measurement cost.",
+      "Only the unary and standard binary encodings; no Gray code or other encodings.",
+      "The one-norm excludes the identity and is specific to this Pauli decomposition; it is not minimized over representations."
+    ],
+    "failure_modes": [
+      "Invalid settings are refused. Memory refusal and cancellation return errors with no partial result.",
+      "Above the ceiling the figures silently become bounds only in the sense that the same fields carry them; the basis field distinguishes the two and the operator is absent.",
+      "With a zero coefficient tolerance, strings that cancel to round-off are counted as terms."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per factor, O(d^2) in the unary encoding and O(d^3) in the binary encoding for d levels; construction is linear in the number of expanded strings times the logarithm of the merged count.",
+    "formal_memory": "About 96 bytes per expanded string when the operator is constructed, admitted against the context's budget; negligible when only bounds are produced.",
+    "measured": {
+      "not_yet": "Not timed beyond the test suite, where three modes of ten levels expand to about eighty thousand binary strings in well under a second."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/anharmonic_bosonic.rs: for one to three modes with two and four levels, the Pauli-term count, one-norm and identity coefficient equal those of an exhaustive trace decomposition of the Hamiltonian built independently as a dense matrix, embedded by the binary code or by explicit raising and lowering operators on one-hot qubits; the returned strings rebuild that matrix element by element.",
+      "tests/anharmonic_bosonic.rs: the binary-encoded operator has the VCI spectrum of the same truncation for powers of two; the unary-encoded operator has it on the one-hot states and does not couple them to the rest of the register; unused binary code words are decoupled zero-energy states.",
+      "tests/anharmonic_bosonic.rs: qubit counts equal modes times levels and modes times the ceiling of the binary logarithm; harmonic modes give the counts written out by hand; above the ceiling and above 128 qubits the figures are labelled bounds and are not below the exact counts; memory admission and cancellation."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published vibrational resource estimate has been reproduced; counts depend on the force field, truncation and decomposition, and none has been matched term for term."
+    },
+    "deviations": {
+      "not_yet": "No comparison against another implementation's Pauli counts has been made."
+    }
+  },
+  "reference_deviations": [
+    "Counts are obtained by constructing the operator rather than from closed-form expressions for powers of the coordinate, and each factor is the truncated block of the exact operator rather than a product of truncated coordinate matrices; counts therefore differ from estimates built the other way.",
+    "No gate-level cost is quoted: the step cost stops at Pauli rotations."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Above the ceiling or the register width nothing is constructed and the result is labelled an upper bound.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/bosonic_resource.rs",
+          "function": "encode",
+          "literal": "if qubits > MAX_QUBITS || expanded > settings.max_pauli_terms {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/bosonic_resource.rs",
+          "function": "encode",
+          "literal": "basis: Basis::UpperBound,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The rotation count is the Pauli-term count and nothing more is derived from it.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/bosonic_resource.rs",
+          "function": "encode",
+          "literal": "rotations_per_trotter_step: operator.len(),"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-opt/src/anharmonic/bosonic_resource.rs",
+          "literal": "t_count"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-opt/src/anharmonic/bosonic_resource.rs",
+          "literal": "toffoli"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "Construction is admitted against the memory budget.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/bosonic_resource.rs",
+          "function": "encode",
+          "literal": "let _memory = Reservation::new(ctx, bytes)?;"
+        }
+      ]
+    },
+    {
+      "field": "conventions.frozen_core",
+      "statement": "The estimate repeats what the Hamiltonian omits.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/bosonic_resource.rs",
+          "function": "run",
+          "literal": "omitted: hamiltonian.omitted().to_vec(),"
+        }
+      ]
+    }
+  ]
+}

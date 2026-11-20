@@ -1,0 +1,64 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Plane-wave uniform-background Coulomb model interaction",
+    "aliases": ["Gamma-point plane-wave Coulomb provider", "homogeneous-background plane-wave two-electron model"],
+    "module_path": "qemicore_pbc::plane_wave::coulomb",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Closed-form Coulomb and exchange contractions in the native Gamma-point plane-wave basis, exposed through the shared two-electron density-contraction interface. A product of two plane waves is one plane wave, so the periodic Coulomb kernel conserves momentum and the four-index array has a single value per momentum transfer; it is never formed. Construction collects every ordered mode difference, sorts and deduplicates them, evaluates the kernel once per distinct difference from the Cartesian reciprocal vector, and tabulates the function index of every shifted mode by binary search over the sorted modes. A Coulomb build forms one Fourier sum of the density per distinct difference and scales it by the kernel; an exchange element is one sum over the intermediate function. Hermitian builds fill one triangle and conjugate it. The zero momentum transfer is excluded, which is a uniform neutralising background. This is a model interaction that proves a plane-wave basis can implement the shared interface. It is not a periodic electronic engine and no job dispatches it.",
+    "equations": [
+      {"latex": "(pq|rs)=\\frac{4\\pi}{V\\,|\\mathbf Q|^2}\\ \\text{if}\\ \\mathbf Q=\\mathbf G_p-\\mathbf G_q=\\mathbf G_s-\\mathbf G_r\\neq 0,\\ \\text{else}\\ 0", "cites": "babbush2018materials"},
+      {"latex": "J_{pq}=v(\\mathbf G_p-\\mathbf G_q)\\sum_{r:\\ \\mathbf G_r+\\mathbf Q\\in\\text{basis}}P_{r+Q,\\,r},\\qquad J_{pp}=0", "cites": "babbush2018materials"},
+      {"latex": "K_{pq}=\\sum_{r\\neq p}v(\\mathbf G_p-\\mathbf G_r)\\,P_{r,s},\\qquad \\mathbf G_s=\\mathbf G_q-(\\mathbf G_p-\\mathbf G_r)\\in\\text{basis}", "cites": "babbush2018materials"}
+    ],
+    "equation_source": "The momentum-conserving plane-wave form of the electron-electron operator with the zero momentum transfer removed is the homogeneous-electron-gas Hamiltonian of Babbush et al. (2018), used here without its electron-ion term. The J and K index maps are that tensor contracted under this workspace's density convention, J_pq = sum_rs (pq|rs) P_sr and K_pq = sum_rs (pr|sq) P_rs; they are derived here, and tested against a tensor built by an independent real-space route rather than taken from a source."
+  },
+  "citations": [
+    {"key": "babbush2018materials", "reference": "R. Babbush, N. Wiebe, J. McClean, J. McClain, H. Neven and G. K.-L. Chan, \"Low-Depth Quantum Simulation of Materials\", Phys. Rev. X 8, 011044 (2018).", "covers": "The second-quantized plane-wave electronic Hamiltonian with a momentum-conserving two-electron term summed over nonzero momentum transfers. Its electron-ion term and its dual basis are not implemented."},
+    {"key": "giuliani2005", "reference": "G. F. Giuliani and G. Vignale, Quantum Theory of the Electron Liquid, Cambridge University Press (2005).", "covers": "The jellium model: a uniform neutralising background cancels the zero momentum transfer, and the Hartree term of a uniform density vanishes. No finite-size correction from this source is applied."}
+  ],
+  "parameters": [
+    {"name": "maximum_functions", "summary": "Largest plane-wave basis for which the dense pair-difference and shift tables are built.", "default": "512", "units": "basis functions", "allowed_range": "Fixed. A basis with more functions is refused rather than truncated.", "effect": "A larger ceiling would admit cubic-work dense contractions that a matrix-free provider should perform instead; no such provider exists yet.", "code": {"file": "crates/qemicore-pbc/src/plane_wave/coulomb.rs", "literal": "const MAX_FUNCTIONS: usize = 512;"}},
+    {"name": "zero_transfer_kernel", "summary": "Kernel value assigned to the zero momentum transfer, fixing the uniform neutralising background convention.", "default": "0.", "units": "Hartree", "allowed_range": "Fixed. No Madelung, self-image or other finite-size constant can be selected.", "effect": "Energies are those of the background-neutralised model. They differ from an Ewald-consistent periodic treatment by terms this provider does not include.", "code": {"file": "crates/qemicore-pbc/src/plane_wave/coulomb.rs", "literal": "kernel.push(0.);"}}
+  ],
+  "conventions": {
+    "units": "Kernel values and returned matrices are in Hartree; reciprocal vectors are in inverse Bohr and the volume in cubic Bohr. Densities are dimensionless coefficient matrices.",
+    "signs": "The kernel is positive. J and K are returned unsigned under the shared convention J_pq = sum_rs (pq|rs) P_sr and K_pq = sum_rs (pr|sq) P_rs; the restricted build returns J minus half of K. Functions are exp(+iG.r)/sqrt(V), and the transfer is Q = G_p - G_q.",
+    "orbital_phase_and_ordering": "Functions keep the basis order, which is the FFT-box index order of the selected modes. The tensor is invariant under a translation of the coordinate origin, so J and K transform covariantly with the diagonal phase matrix. No orbital coefficients are produced.",
+    "normalization": "The basis is orthonormal over one cell. No inverse metric, occupation factor or spin sum is applied to the supplied density; a caller passing a spin-summed density gets the spin-summed contraction.",
+    "frozen_core": "Not applicable: there are no ions, cores or pseudopotentials in this model. Only a Gamma-point, spin-free interaction with a uniform background is represented."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "No job dispatches this provider, so no result carries an error budget that it could contribute to. The model's distance from a physical periodic calculation is a stated omission, not an estimated term.",
+    "estimation": "Nothing is estimated. The contractions are exact for the stated model up to ordinary f64 roundoff; cutoff, finite-size and missing-ion errors relative to a real material are not quantified and are not claimed."
+  },
+  "validity": {
+    "domain": ["Gamma-point plane-wave bases of at most 512 functions in a fully periodic three-dimensional cell of either handedness, with finite complex density matrices.", "Coulomb, exchange and restricted builds require exactly Hermitian input, which may be a signed density difference. The general exchange map accepts any finite square matrix of the basis dimension."],
+    "limitations": ["Model interaction only. It contains no ions, pseudopotential, Madelung or self-image constant, exchange finite-size correction, shifted k point, k mesh or spinor, and is not a periodic electronic engine.", "Dense tables and cubic-work contractions. There is no matrix-free, FFT-based or screened variant, and no density-fitting or range separation.", "No job, capability flag or result field uses this provider. It is reachable only as a native Rust API from the plane-wave basis.", "Slab and wire electrostatics are not represented: all three cell directions are Fourier-periodic."],
+    "failure_modes": ["More than 512 functions, a density of the wrong shape, nonfinite input, non-Hermitian input to the Coulomb, exchange or restricted builds, an unrepresentable kernel value, nonfinite output, memory exhaustion and cancellation return typed errors. No partial provider or matrix is returned."]
+  },
+  "scaling": {
+    "formal_time": "Construction sorts the n squared ordered differences and performs one binary search per distinct difference and function. A Coulomb build costs the number of distinct differences times n plus n squared; an exchange build costs n cubed.",
+    "formal_memory": "Retained tables hold n squared pair indices and one shift index per distinct difference and function, reserved in MiB classes until drop. Construction scratch holds the n squared differences. A build admits its returned matrices together with one complex value per distinct difference, and holds that scratch as a reservation until it returns. The budget does not charge a reservation below one MiB, which is the case for every fixture run, including the 485-function cube.",
+    "measured": {"not_yet": "No timing or memory measurement has been made; only small conformance fixtures have been run."}
+  },
+  "validation": {
+    "tests": ["crates/qemicore-pbc/tests/plane_wave/coulomb.rs compares every contraction with a literal four-index tensor built independently from pair densities sampled on a dense FFT grid, on cubic and skew left-handed cells, for Hermitian and non-Hermitian complex densities.", "The same file checks the closed-form 14-electron electron-gas energy and orbital energies in a 19-function cubic cell, linearity and signed differences, translation phase covariance, inverse-length scaling, thread-count bit identity, identity hashing, and the refusal, admission and cancellation paths.", "tests/tests/representation_coulomb.rs drives the provider through the complex finite-basis SCF driver, the representation-independent expectation and density-field evaluators, and the complex active projection, Jordan-Wigner mapping and sector diagonalisation, against closed forms and a hand-built three-configuration singlet matrix."],
+    "benchmark_sets": {"not_yet": "No published benchmark set is run. References are closed forms and an independent real-space construction of the same model."},
+    "deviations": {"not_yet": "No comparison with another code is recorded. An Ewald-consistent periodic code would differ by the constants this model omits."}
+  },
+  "reference_deviations": ["Unlike periodic Hartree-Fock in production codes, the exchange term carries no finite-size or singularity correction and the energy carries no Madelung constant. Results are those of the stated model and are not comparable with a converged periodic calculation."],
+  "claims": [
+    {"field": "theory.algorithm", "statement": "The zero momentum transfer is assigned a kernel of exactly zero before any division.", "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/plane_wave/coulomb.rs", "function": "run", "literal": "if *m == [0; 3] {\n            kernel.push(0.);\n            continue;\n        }"}]},
+    {"field": "theory.equations", "statement": "The kernel is four pi over the cell volume times the squared Cartesian transfer.", "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/plane_wave/coulomb.rs", "function": "run", "literal": "let value = 4. * std::f64::consts::PI / (volume * squared);"}]},
+    {"field": "validity.failure_modes", "statement": "A basis above the function ceiling is refused before any table is built.", "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/plane_wave/coulomb.rs", "function": "run", "literal": "if n > MAX_FUNCTIONS {\n        return Err(unsupported(\"more than 512 basis functions\"));\n    }"}]},
+    {"field": "theory.algorithm", "statement": "Hermitian builds fill one triangle and write its conjugate, with a real diagonal.", "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/plane_wave/coulomb.rs", "function": "hermitian", "literal": "out.set(q, p, z.conj());"}, {"kind": "within", "file": "crates/qemicore-pbc/src/plane_wave/coulomb.rs", "function": "hermitian", "literal": "out.set(p, p, Complex::real(z.re));"}]},
+    {"field": "validity.domain", "statement": "Signed density differences are declared valid inputs of this fixed linear map.", "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/plane_wave/coulomb.rs", "function": "supports_density_differences", "literal": "true"}]},
+    {"field": "validity.limitations", "statement": "No rayon parallel reduction or hashing container appears in the provider.", "evidence": [{"kind": "absent", "file": "crates/qemicore-pbc/src/plane_wave/coulomb.rs", "literal": "rayon"}, {"kind": "absent", "file": "crates/qemicore-pbc/src/plane_wave/coulomb.rs", "literal": "HashMap"}]}
+  ]
+}

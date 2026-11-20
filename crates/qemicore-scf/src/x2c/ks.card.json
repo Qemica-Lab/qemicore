@@ -1,0 +1,169 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native contributed SF-X2C-1e KS iteration",
+    "aliases": [
+      "X2C RKS/UKS bridge"
+    ],
+    "module_path": "qemicore_scf::x2c::ks",
+    "entry_points": [
+      "run()",
+      "run_with_nuclei()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Build the native point-nuclear recontracted X2C one-electron Hamiltonian, then reuse closed-shell or joint-DIIS unrestricted iteration with an explicit variational FockContribution. Scale ordinary exact exchange by the supplied finite fraction in [0,1] and add the contribution energy separately from the Coulomb/exchange trace. The contribution sees the untransformed two-component AO density. DFT/grid construction remains above the SCF layer. Return a distinct KohnSham result, retaining Hamiltonian/lifts, spin channels, declared contribution name, exchange fraction and heuristic residual budget. No ordinary HF result conversion is exposed. An additive explicit-model API also accepts Gaussian nuclei with caller-supplied RMS radii. The model is validated before reservations, retained in the Hamiltonian and used for both V/W and charge-charge pair energy without self energies. Existing calls and omitted-model jobs retain point-nuclear defaults; explicit method.nuclei enables Gaussian jobs. Normal jobs retain explicit Gaussian RMS radii in atom order and Bohr in canonical identity and plan/result metadata. The model is part of the Hamiltonian fingerprint; cache guards verify the exact model/radii and Gaussian nuclear pair energy. Point defaults remain serialization-compatible. Reports label unvalidated radius/isotope suitability and omission of nuclear self energies.",
+    "equations": [
+      {
+        "latex": "D=\\begin{pmatrix}V&T\\\\T&W/(4c^2)-T\\end{pmatrix},\\quad M=\\mathrm{diag}(S,T/(2c^2)),\\quad DC=MCE",
+        "cites": "orca_x2c_equations"
+      },
+      {
+        "latex": "X=C_S^+(C_L^+)^{-1},\\quad \\widetilde S=S+X^T T X/(2c^2),\\quad R=S^{-1/2}(S^{-1/2}\\widetilde S S^{-1/2})^{-1/2}S^{1/2}",
+        "cites": "orca_x2c_equations"
+      },
+      {
+        "latex": "h=R^T[V+TX+X^T T+X^T(W/(4c^2)-T)X]R",
+        "cites": "orca_x2c_equations"
+      },
+      {
+        "latex": "E=\\sum_\\sigma\\mathrm{Tr}(P_\\sigma h)+\\frac12\\sum_\\sigma\\mathrm{Tr}[P_\\sigma(J[P_\\alpha+P_\\beta]-a_x K[P_\\sigma])]+E_{xc}+E_{nuc}",
+        "cites": "kohn1965"
+      }
+    ],
+    "equation_source": "Native one-electron X2C equations combined with the existing variational spin-resolved HF/KS energy functional. XC energy is not half a density-potential trace. This explicit untransformed two-component density approximation omits density/XC and two-electron picture change."
+  },
+  "citations": [
+    {
+      "key": "orca_x2c_equations",
+      "reference": "ORCA 6.1.1 Manual, section 2.12.5, Exact Two-Component Theory (X2C), equations 2.48-2.51. https://orca-manual.mpi-muelheim.mpg.de/contents/essentialelements/relativistic.html#exact-two-component-theory-x2c",
+      "covers": "The scalar one-electron X2C matrix transformation, renormalization and distinction from spin-dependent and two-electron corrections."
+    },
+    {
+      "key": "codata2018_x2c",
+      "reference": "CODATA recommended values of the fundamental physical constants: 2018, inverse fine-structure constant 137.035999084. https://physics.nist.gov/cuu/pdf/wall_2018.pdf",
+      "covers": "The speed of light in atomic units, pinned consistently with Qemicore's existing CODATA 2018 base constants."
+    },
+    {
+      "key": "szabo1996",
+      "reference": "A. Szabo and N. S. Ostlund, \"Modern Quantum Chemistry: Introduction to Advanced Electronic Structure Theory\" (Dover, 1996).",
+      "covers": "The energy expression used here, and the H2/STO-3G worked example that is the golden value in tests/tests/golden.rs."
+    },
+    {
+      "key": "kohn1965",
+      "reference": "W. Kohn and L. J. Sham, \"Self-Consistent Equations Including Exchange and Correlation Effects\", Phys. Rev. 140, A1133 (1965).",
+      "covers": "The Kohn-Sham construction in which an exchange-correlation energy and its potential are added to the mean-field problem."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_AOS",
+      "summary": "Maximum original AO dimension for the bounded SCF reference.",
+      "default": "32",
+      "units": "AO functions",
+      "allowed_range": "1 through 32; compiled domain",
+      "effect": "Bounds dense ERIs and SCF scratch before allocation; the primitive X2C limit remains 128 AOs.",
+      "code": {
+        "file": "crates/qemicore-scf/src/x2c.rs",
+        "literal": "pub const MAX_AOS: usize = 32;"
+      }
+    },
+    {
+      "name": "WORKSPACE_BYTES",
+      "summary": "Fixed dense/direct SCF workspace admission class.",
+      "default": "64",
+      "units": "MiB",
+      "allowed_range": "compiled 64 MiB workspace reservation",
+      "effect": "Reserves SCF scratch in addition to 1 MiB retained state and nested molecular Hamiltonian allocations; releases on every return.",
+      "code": {
+        "file": "crates/qemicore-scf/src/x2c.rs",
+        "literal": "const WORKSPACE_BYTES: u64 = 64 << 20;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units; electronic, nuclear and total energies in Hartree. Density and coefficients remain in the original two-component AO representation.",
+    "signs": "Rest mass is subtracted. Nuclear V is negative. Electronic states are the upper N roots even when their energies are negative.",
+    "orbital_phase_and_ordering": "Input AO order is preserved. Native eigensolvers fix phases and ascending eigenvalue ordering. Degenerate electronic rotations cancel from the polar transformation.",
+    "normalization": "R preserves the original overlap metric. Gaussian derivative factors retain the original AO normalization before the usual Cartesian-to-pure transform. Primitive expansion uses the stored normalized coefficients divided by normalized single-primitive coefficients, coalescing exact exponents only and preserving original AO columns.",
+    "frozen_core": "All physical electrons participate. RKS requires positive closed-shell occupation; UKS requires valid positive alpha/beta occupation fitting the basis. No ECP or frozen-core model is used."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "Heuristic stationarity only; grid, functional, basis, finite-nucleus, spin-orbit, density/XC and two-electron picture-change errors are not estimated. No calibrated physical accuracy is claimed."
+  },
+  "validity": {
+    "domain": [
+      "Positive closed-shell or collinear unrestricted occupation, 32 original/128 expanded AOs in the native s/p/d integral domain; ordinary dense/direct ERIs, core guess and DIIS only.",
+      "Native convergence/settings bounds and finite exact-exchange fraction in [0,1]. The caller supplies a variationally consistent contribution and accounts for its storage.",
+      "Explicit-model APIs accept validated Gaussian nuclei with atom-ordered RMS radii in [1e-8,1e3] Bohr, without isotope defaults or physical accuracy certification."
+    ],
+    "limitations": [
+      "No specialized relativistic basis data, spin-orbit coupling, two-electron picture change, general property picture change, gradients or heavy-element accuracy certification.",
+      "The caller must supply consistent V and W. The matrix API cannot infer which physical potential produced either matrix. Native assembly uses the supplied contractions unchanged.",
+      "Requires a branch gap of at least c squared, orthogonalized Dirac elements no larger than 100 c squared and inverse polar-factor Frobenius norm no larger than 1e4. These are conservative numerical-domain restrictions, not physical error bounds.",
+      "Point and Gaussian molecular Hamiltonian builders decontract and recontract; decouple and direct integral builders retain their direct finite-basis semantics. Primitive electronic roots are not contracted eigenvalues. Near-duplicate primitives and ill-conditioned original contractions are refused, not silently projected or pruned.",
+      "The contribution's declared name is not a canonical hash of a custom functional composition. The SCF bridge does not verify the scientific correctness of a user-supplied functional."
+    ],
+    "failure_modes": [
+      "Refuses malformed occupations/settings/exchange fractions, overlap pruning, unresolved X2C metrics, memory failure, cancellation and SCF nonconvergence.",
+      "No restricted open-shell KS, spin-orbit, density/XC or two-electron picture change, properties, gradients, stability or second-order rescue."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Dense decoupling O(N^3); point-nuclear integrals sum fixed-order primitive-pair, nucleus and Hermite contractions over shell pairs.",
+    "formal_memory": "Decoupling reserves max(1 MiB,8(4N^2+N)) retained bytes and max(1 MiB,640N^2) scratch. Integral assembly reserves max(1 MiB,32N^2) retained bytes and 1 MiB scratch. Caller-owned inputs are additional. Primitive expansion retains max(1 MiB,1024*limit) metadata bytes and max(1 MiB,8*N_u*N_c) mapping bytes. Molecular recontraction additionally retains max(1 MiB,16*(N_c^2+N_u*N_c)) bytes and reserves max(1 MiB,128*(N_u^2+N_c^2)) scratch; nested integral and decoupling reservations remain additive.",
+    "measured": {
+      "not_yet": "No production scaling study; this is the bounded native reference implementation."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-workflow/tests/x2c/ks.rs: native/job agreement, named and ordered custom functionals, resolved grid identity, memory admission, typed failures and stale KS cache rejection.",
+      "cli/qemicore-cli/tests/x2c/ks.rs: standalone JSON/TOML plan/run, reports, local cache and bitwise 1/2/8-thread results with an empty executable PATH.",
+      "crates/qemicore-dft/src/x2c/tests.rs: independent four-index energy/Fock reconstruction for native LDA/GGA/hybrids, dense/direct agreement, RKS/UKS closed-shell reduction, nonrelativistic isolation, exact-exchange HF limit, empty beta occupation, grid/memory/cancellation/nonconvergence and bitwise 1/2/8-thread checks. Also covers polyatomic/multiorbital water and CH, native grid refinement, and live SCF cancellation.",
+      "crates/qemicore-scf/src/x2c/ks.rs: compile-fail guard against an ordinary UhfResult.",
+      "crates/qemicore-workflow/tests/x2c/nuclei.rs and cli/qemicore-cli/tests/x2c/nuclei.rs: all five native/job comparisons, point identity compatibility, ordered radius/hash changes, stale model/radius/pair-energy cache refusal, typed failures, JSON/TOML reports and standalone empty-PATH thread checks. crates/qemicore-common/src/schema/x2c.rs: typed Bohr radius round trips and unknown-field/unit refusals."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No validated heavy-element molecular benchmark set or specialized relativistic basis collection is bundled."
+    },
+    "deviations": {
+      "not_yet": "Analytic and independent native numerical checks only; no external-engine benchmark values are claimed."
+    }
+  },
+  "reference_deviations": [
+    "Energy-only SF-X2C-1e with ordinary two-electron and XC terms on the untransformed two-component AO density; no physical heavy-element validation or complete relativistic DFT.",
+    "Normal X2C-RKS/UKS energy jobs use this bridge with canonical native named or ordered custom functionals and resolved grids; reports/cache metadata label the auxiliary density/spin and unknown physical uncertainty. Properties other than opt-in scalar picture-changed dipole expectations, gradients, calibration targets and general heavy-element accuracy remain unsupported."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The contributed bridge uses the native recontracted X2C core and explicitly forwards the contribution to the existing variational iterations.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/ks.rs",
+          "function": "run_reference",
+          "literal": "super::hamiltonian(ctx, mol, basis, nuclei)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/ks.rs",
+          "function": "run_reference",
+          "literal": "Some(term)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/x2c/ks.rs",
+          "function": "run_reference",
+          "literal": "crate::uhf::DiisMode::Coupled"
+        }
+      ]
+    }
+  ]
+}

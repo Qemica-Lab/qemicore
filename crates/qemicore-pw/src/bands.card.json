@@ -1,0 +1,230 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Non-self-consistent band structure and band gaps",
+    "aliases": [
+      "band structure",
+      "k path",
+      "NSCF bands"
+    ],
+    "module_path": "qemicore_pw::bands",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The local potential of a converged ground state (and, with DFT+U, the Hubbard term of its converged occupations; with a functional of the kinetic-energy density, the field v_tau of its non-multiplicative term) is held fixed and the Hamiltonian is diagonalised at each requested k point with the same cutoff, grid and block Davidson solver, from seeded trial bands. Every requested band must meet the eigensolver tolerance or the call fails. `special_points` tabulates reciprocal fractional coordinates for simple cubic, face-centred cubic, body-centred cubic and hexagonal lattices and refuses a lattice not in the matching primitive setting; `path` samples the recommended path; `gap` reports band edges over the points it is given. For a hybrid ground state the exchange operator of the occupied states of the self-consistent mesh is applied at the requested k point (pairs shifted by k - q, kernel at the minimum image). At each k point and spin the bands of the semilocal part are found first; then, until every residual of the true Hamiltonian H_sl + alpha V_x meets the eigensolver tolerance, the full operator is applied to the current bands, they are rotated to the Ritz vectors of the true Hamiltonian in their span, the operator is compressed on them (ACE, exact on those bands, built per target k) and the Davidson solver runs again from them. Eigenvalues, residuals and convergence are always those of the full operator. For a non-collinear ground state (`run_noncollinear`) the converged potential v and field B of `qemicore_pw::noncollinear` are held fixed, with the L.sigma part of fully relativistic projectors when the state has spin-orbit coupling; the spinor Hamiltonian is applied by FFT on vectors of length 2 N_pw with the kinetic preconditioner on both components, from trial spinors pure along the run's quantisation axis (or z), and one channel of levels is returned per k point, each spinor state holding one electron.",
+    "equations": [
+      {
+        "latex": "H[\\rho_{scf}](k)\\,\\psi_{nk}=\\varepsilon_{nk}\\psi_{nk}",
+        "cites": "kohn1965"
+      },
+      {
+        "latex": "X_{fcc}=(\\tfrac12,0,\\tfrac12),\\ L=(\\tfrac12,\\tfrac12,\\tfrac12),\\ W=(\\tfrac12,\\tfrac14,\\tfrac34),\\ K=(\\tfrac38,\\tfrac38,\\tfrac34),\\ U=(\\tfrac58,\\tfrac14,\\tfrac58)",
+        "cites": "setyawan2010"
+      },
+      {
+        "latex": "\\bigl(H_{sl}[\\rho_{scf}](k)+\\alpha V_x[\\{\\psi_{mq}\\}_{occ}](k)\\bigr)\\psi_{nk}=\\varepsilon_{nk}\\psi_{nk},\\qquad V_{ACE}(k)=-\\xi\\xi^\\dagger,\\ V_{ACE}\\Phi_k=V_x\\Phi_k",
+        "cites": "lin2016"
+      }
+    ],
+    "equation_source": "Bands at fixed self-consistent density are the Kohn-Sham equations of Kohn and Sham (1965) solved away from the mesh. Special points, primitive-vector conventions and paths are those of Setyawan and Curtarolo (2010), tables for CUB, FCC, BCC and HEX; each tabulated point is tested against its textbook Cartesian position. For hybrids, the compression of the exchange operator on the bands being solved for is the ACE construction of Lin (2016), applied here per target k point with the occupied set held at the self-consistent one; the cycle and its stopping rule on the full operator's residual are this module's."
+  },
+  "citations": [
+    {
+      "key": "kohn1965",
+      "reference": "W. Kohn and L. J. Sham, \"Self-Consistent Equations Including Exchange and Correlation Effects\", Phys. Rev. 140, A1133 (1965).",
+      "covers": "The self-consistent single-particle equations and the density-functional total energy."
+    },
+    {
+      "key": "setyawan2010",
+      "reference": "W. Setyawan and S. Curtarolo, \"High-throughput electronic band structure calculations: Challenges and tools\", Comput. Mater. Sci. 49, 299 (2010).",
+      "covers": "Primitive-vector conventions, special-point coordinates and recommended paths for the Bravais lattices."
+    },
+    {
+      "key": "davidson1975",
+      "reference": "E. R. Davidson, \"The iterative calculation of a few of the lowest eigenvalues and corresponding eigenvectors of large real-symmetric matrices\", J. Comput. Phys. 17, 87 (1975).",
+      "covers": "Subspace expansion by preconditioned residuals with a Rayleigh-Ritz step."
+    },
+    {
+      "key": "lin2016",
+      "reference": "L. Lin, \"Adaptively Compressed Exchange Operator\", J. Chem. Theory Comput. 12, 2242 (2016).",
+      "covers": "Read as arXiv:1601.07159v2: the ACE operator, its exactness on the orbitals it is built from, the oversampling with empty bands, the inner/outer iteration (Algorithm 2) and the exchange energy from the compressed operator. The journal reference was supplied with the task and is not read from the preprint."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "standard_setting_tolerance",
+      "summary": "Relative tolerance within which a lattice must equal the standard primitive vectors of its Bravais type for special points to be issued.",
+      "default": "1e-8",
+      "units": "relative to the first vector's length",
+      "allowed_range": "Fixed.",
+      "effect": "A lattice in any other setting is refused rather than given coordinates that would mean something else.",
+      "code": {
+        "file": "crates/qemicore-pw/src/bands.rs",
+        "literal": "<= 1e-8 * scale"
+      }
+    },
+    {
+      "name": "max_exchange_cycles",
+      "summary": "Largest number of exchange cycles (full applications of the exchange operator to every band) per k point and spin of a hybrid band structure.",
+      "default": "30",
+      "units": "cycles",
+      "allowed_range": "Fixed.",
+      "effect": "A k point whose full-operator residual still misses the tolerance after this many cycles is an error. Silicon and H2, on and off the mesh at a tolerance of 1e-8 Hartree, converge in five to seven (measured).",
+      "code": {
+        "file": "crates/qemicore-pw/src/bands.rs",
+        "literal": "pub const MAX_EXCHANGE_CYCLES: u32 = 30;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: energies in Hartree, lengths in Bohr, wavevectors in inverse Bohr, densities in electrons per cubic Bohr. k points are reciprocal fractional coordinates of the supplied cell.",
+    "signs": "Eigenvalues are on the ground state's energy zero: the average electrostatic potential of the cell, not the vacuum level.",
+    "orbital_phase_and_ordering": "Bands ascend at each k point and spin. Path points are in the order of the recommended segments, with shared end points listed once per continuous segment.",
+    "normalization": "The path distance is the cumulative Cartesian length between consecutive k points in inverse Bohr.",
+    "frozen_core": "Not applicable in the molecular sense: core electrons are not frozen orbitals but are replaced by the norm-conserving pseudopotential, and only the valence electrons its header declares are treated. Where a file carries a nonlinear core correction, its model core density enters the exchange-correlation functional only."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A band structure carries no budget term here. Eigenvalue accuracy is bounded by the returned largest residual norm; the basis-set and density-sampling errors are those of the ground state.",
+    "estimation": "The largest eigenpair residual norm over all k points is returned. A gap is reported on the sampled points only; no interpolation or extremum search is done."
+  },
+  "validity": {
+    "domain": [
+      "Any converged ground state, semilocal or hybrid; any k points; band counts up to the smaller of 256 and the basis size.",
+      "Tabulated special points for simple cubic, fcc, bcc and hexagonal lattices in their standard primitive setting.",
+      "Any converged ground state of `qemicore_pw::noncollinear` (`run_noncollinear`), with or without spin-orbit coupling; spinor band counts up to twice the smallest basis and the eigensolver's ceiling of 256."
+    ],
+    "limitations": [
+      "No special points for other Bravais lattices and no automatic reduction to a standard setting; other lattices take explicit k points.",
+      "A gap extremum between sampled points is not found.",
+      "No band unfolding, projections or symmetry labels.",
+      "For a hybrid the occupied set that defines the exchange operator is that of the self-consistent mesh, so the bands carry its k-mesh error: off the mesh they are an interpolation of the operator, not a denser self-consistent run. Each k point costs five to seven full exchange applications to every band.",
+      "Spinor bands carry no spin expectation values or projections, and the path and gap helpers treat the single spinor channel as any other (gap() takes the number of occupied spinor states). A non-magnetic state with spin-orbit coupling has E(k) = E(-k) and Kramers pairs at time-reversal-invariant momenta by symmetry; with a field neither holds in general and nothing checks it."
+    ],
+    "failure_modes": [
+      "An unconverged ground state, an empty k list or more bands than plane waves return INVALID_INPUT.",
+      "A k point whose eigenpairs miss the tolerance returns NUMERIC with the residual, never partial bands; for a hybrid the residual is that of the full operator after at most 30 exchange cycles.",
+      "A lattice outside the standard setting returns UNSUPPORTED from `special_points`.",
+      "For a non-collinear state, more spinor bands than twice the plane waves at a k point return INVALID_INPUT; a k point that misses the tolerance returns NUMERIC."
+    ]
+  },
+  "scaling": {
+    "formal_time": "One eigensolve per k point and spin from seeded starts: several times the cost of one self-consistency cycle at that k point.",
+    "formal_memory": "One block of projectors and bands per k point in flight.",
+    "measured": [
+      "Debug, 2026-10-13: silicon at 5 Ha, 7 k points along Gamma-X with 6 bands, about 10 s including the eight-k-point self-consistent run before it."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-pw/tests/materials.rs: every tabulated special point of the four lattices sits at its textbook Cartesian distance from Gamma (for fcc 2 pi/a for X, sqrt(3)/2 of that for L, sqrt(5)/2 for W, 3 sqrt(2)/4 for K and U) to 1e-12; lattices in another setting are refused.",
+      "crates/qemicore-pw/tests/materials.rs: silicon is an insulator with an indirect gap, the valence maximum at Gamma threefold degenerate, the conduction minimum at 5/6 of Gamma-X, bands paired at X; bands recomputed at a mesh point reproduce the self-consistent eigenvalues to 1e-5.",
+      "crates/qemicore-pw/tests/materials.rs: refusal of an empty k list and of more bands than the basis holds.",
+      "crates/qemicore-pw/tests/hubbard.rs: with a Hubbard U the bands recomputed at a mesh point reproduce the self-consistent eigenvalues to 1e-6.",
+      "crates/qemicore-pw/tests/metagga.rs: with SCAN the bands recomputed at the mesh points reproduce the self-consistent eigenvalues to 1e-6, which they do not without v_tau (the expectation value of the multiplicative part alone is off by more than 1e-3 Hartree).",
+      "crates/qemicore-pw/tests/hybrid_derivatives.rs: for PBE0 silicon at Gamma and 2.2 Ha the bands at the mesh point reproduce the self-consistent eigenvalues to 1e-8 (observed 1e-13); at X, off the mesh, they equal the lowest eigenvalues of the explicit 40-plane-wave matrix H_sl + alpha V_x with the exchange summed over plane waves to 1e-9 (observed below 3e-16); PBE0 opens the gap at Gamma (0.089 to 0.181 Hartree), at X (0.152 to 0.201) and from Gamma to X (0.034 to 0.105) over PBE at the same cutoff.",
+      "crates/qemicore-pw/tests/hybrid_derivatives.rs: for PBE0 H2 on a 1x1x2 Monkhorst-Pack mesh the bands at the reduced point and at its time-reversal partner reproduce the self-consistent eigenvalues to 1e-8 (observed 1e-10), and bands at three k points are bitwise identical on 1, 2 and 3 threads.",
+      "crates/qemicore-pw/tests/noncollinear_derivatives.rs: hydrogen chloride with spin-orbit coupling and no moment in an oblique box without an inversion centre at 3 Ha: the spinor bands at Gamma reproduce the ten self-consistent levels to 1e-6 Hartree, every level at Gamma and at (1/2, 0, 0) is a Kramers pair to 1e-7, the bands at k and -k agree to 1e-7 at a generic k, where the pairs split by up to 4.4e-4 Hartree.",
+      "crates/qemicore-pw/tests/noncollinear_derivatives.rs: a hydrogen atom with a tilted moment and no spin-orbit coupling: the occupied level at Gamma reproduces the self-consistent one, E(k) = E(-k) to 1e-7 at a generic k and the field splits the spin pair. Spinor bands are bitwise identical on 1 and 3 threads; an unconverged state and an empty k list are refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No band-structure benchmark is run."
+    },
+    "deviations": [
+      "Observed, not asserted beyond a loose bracket: silicon at 5 Ha with a 2x2x2 mesh gives an indirect gap of 0.63 eV and a direct gap at Gamma of 2.47 eV."
+    ]
+  },
+  "reference_deviations": [
+    "Special points are issued only for a lattice already in the Setyawan-Curtarolo primitive setting; tools such as SeeK-path first standardise the cell, which is not done here."
+  ],
+  "claims": [
+    {
+      "field": "validity.failure_modes",
+      "statement": "An unconverged ground state is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/bands.rs",
+          "function": "run",
+          "literal": "require_converged(ground, \"band structures\")?"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A k point that misses the eigensolver tolerance is an error.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/bands.rs",
+          "function": "run",
+          "literal": "operation: \"qemicore_pw::bands::run\".into(),"
+        }
+      ]
+    },
+    {
+      "field": "parameters.standard_setting_tolerance",
+      "statement": "Special points are refused unless the lattice matches the standard primitive vectors.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/bands.rs",
+          "function": "special_points",
+          "literal": "<= 1e-8 * scale"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The band Hamiltonian applies the converged v_tau.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/bands.rs",
+          "function": "run",
+          "literal": "ground.kinetic_potential.as_ref().map(|p| p[s].as_slice()),"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A hybrid band's eigenvalue and residual are those of the full operator after a Rayleigh-Ritz step in the span of the bands.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/bands.rs",
+          "function": "hybrid",
+          "literal": "let (theta, [bands, total, images]) = ritz(ctx, &current, &total, &images)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The spinor band Hamiltonian is the converged potential and field with the run's spin-orbit couplings.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/bands.rs",
+          "function": "run_noncollinear",
+          "literal": "&ground.potential,"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A spinor k point that misses the eigensolver tolerance is an error.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/bands.rs",
+          "function": "run_noncollinear",
+          "literal": "operation: \"qemicore_pw::bands::run_noncollinear\".into(),"
+        }
+      ]
+    }
+  ]
+}

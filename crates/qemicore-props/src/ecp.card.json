@@ -1,0 +1,391 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Paired ECP frozen-core electric moments",
+    "aliases": [
+      "ECP dipole",
+      "ECP Buckingham quadrupole",
+      "ECP valence-model static polarizability",
+      "ECP valence-model Buckingham octupole",
+      "ECP valence-model Buckingham hexadecapole"
+    ],
+    "module_path": "qemicore_props::ecp",
+    "entry_points": [
+      "moments()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Translate physical nuclear and paired Gaussian centres to the physical nuclear-charge centre. Contract native overlap, position and second-moment matrices with the supplied total valence density, one matrix at a time. Check the actual metric electron count without normalization. Subtract electronic moments from effective-point-ion moments and remove the second-moment trace. Both moments are computed together; named workflow jobs publish only the explicitly requested rank. The separate directional API contracts dual overlap/position moments with a supplied density/tangent, checks charge conservation, and retains fixed/moving physical-origin dipole responses including actual metric-count residuals. It performs no electronic response solve. field_operators() builds the three position matrices of the explicit valence electrons about the same origin. That is the complete perturbation of a uniform field in this model: replaced electrons are absent and get no operator, the potentials are not differentiated with respect to the field, and the effective-ion field energy is linear. valence_polarizability() symmetrizes a raw response a caller solved with those matrices and keeps the largest raw asymmetry. Named ECP-RHF/UHF/ROHF jobs with engine.response=analytic rebuild the converged reference's physical Fock matrices from the kinetic matrix, the retained model attraction and dense native integrals, require the rebuilt energy to match the reported one, and solve the three directions with the shared coupled-perturbed Hartree-Fock solver. On the def2 pairs ECP-RKS/UKS jobs rebuild the reference's functional on the job's own molecular grid, form the physical Kohn-Sham Fock matrices (kinetic, model attraction, Coulomb, the functional's fraction of dense exchange and the valence exchange-correlation potential), require their energy to match the reported one, and solve with the shared coupled-perturbed Kohn-Sham solver and the valence exchange-correlation kernel. octupole() and hexadecapole() evaluate the next two ranks of the same valence model, one rank per call: the ten or fifteen native third- or fourth-moment matrices of the translated Gaussians are contracted with the supplied density one at a time, subtracted from the effective-point-ion moments about the physical nuclear-charge centre, and passed to the same Buckingham functions as the ordinary all-electron octupole and hexadecapole. The electrons are the explicit valence electrons in pseudo-orbitals; the replaced electrons enter only through the ion charges. Named jobs publish only the requested rank and refuse engine.response by name.",
+    "equations": [
+      {
+        "latex": "\\mu_i=\\sum_A (Z_A-N_A^{core})(R_{Ai}-O_i)-\\operatorname{Tr}(P r_i^O)",
+        "cites": "ecp_moment_definition"
+      },
+      {
+        "latex": "\\Theta_{ij}=\\tfrac12(3M_{ij}-\\delta_{ij}\\operatorname{tr}M)",
+        "cites": "ecp_moment_definition"
+      },
+      {
+        "latex": "\\alpha_{ij}=-\\partial^2E_{val}/\\partial F_i\\partial F_j,\\quad H_{val}(F)=H_{val}+\\sum_k F_k\\sum_{v\\in val}(r_{vk}-O_k)",
+        "cites": "ecp_moment_definition"
+      },
+      {
+        "latex": "\\Omega_{klm}=\\tfrac12\\left[5T_{klm}-(\\delta_{lm}W_k+\\delta_{km}W_l+\\delta_{kl}W_m)\\right],\\quad W_a=\\sum_d T_{dda},\\quad T_{klm}=\\sum_A (Z_A-N_A^{core})s_{Ak}s_{Al}s_{Am}-\\operatorname{Tr}(P\\,s_k s_l s_m),\\ s=r-O",
+        "cites": "ecp_moment_definition"
+      },
+      {
+        "latex": "\\Phi_{ijkl}=\\tfrac18\\left[35M_{ijkl}-5(\\delta_{ij}W_{kl}+\\text{five pairs})+(\\delta_{ij}\\delta_{kl}+\\delta_{ik}\\delta_{jl}+\\delta_{il}\\delta_{jk})U\\right],\\quad W_{ij}=\\sum_a M_{ijaa},\\ U=\\sum_a W_{aa}",
+        "cites": "ecp_moment_definition"
+      }
+    ],
+    "equation_source": "Direct electric charge-moment definition and Buckingham traceless convention, applied to the explicitly declared effective-point-ion/frozen-spherical-core model. The existing native position and second-moment kernels are reused, not an external chemistry implementation. The octupole and hexadecapole apply the traceless definitions already implemented for the ordinary all-electron moments in qemicore_props::octupole and qemicore_props::hexadecapole to the same effective-ion model; the native third- and fourth-moment kernels are reused."
+  },
+  "citations": [
+    {
+      "key": "ecp_moment_definition",
+      "reference": "NWChem documentation, Effective Core Potentials, https://nwchemgit.github.io/ECP.html; ORCA 6.1 Manual, Electrical Properties, https://www.faccts.de/docs/orca/6.1/manual/contents/spectroscopyproperties/electric.html",
+      "covers": "Core replacement and electric-moment context, including the static polarizability as the second field derivative of the energy; the explicit frozen-core charge-moment convention and the valence-only field perturbation are derived in the module, not copied from either implementation."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "electron_tolerance",
+      "summary": "Relative density/overlap valence-count acceptance threshold.",
+      "default": "1e-7",
+      "units": "electrons relative to max(1, valence electrons)",
+      "allowed_range": "Fixed numerical validation policy.",
+      "effect": "Refuses a wrong-count density without rescaling; it does not certify representability or physical property accuracy.",
+      "code": {
+        "file": "crates/qemicore-props/src/ecp.rs",
+        "literal": "pub const ELECTRON_TOLERANCE: f64 = 1e-7;"
+      }
+    },
+    {
+      "name": "polarizability_max_scf_convergence",
+      "summary": "Loosest SCF stationarity threshold a named polarizability job accepts.",
+      "default": "1e-9",
+      "units": "SCF stationarity residual",
+      "allowed_range": "Fixed ceiling; engine.convergence defaults to 1e-11 and may be tightened to 1e-12.",
+      "effect": "Refuses a reference whose first-order non-stationarity error the 1e-9 response solve could not see; it does not bound the polarizability error.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/ecp/polarizability.rs",
+        "literal": "pub(crate) const MAX_CONVERGENCE: f64 = 1e-9;"
+      }
+    },
+    {
+      "name": "polarizability_energy_consistency",
+      "summary": "Largest accepted difference between the reference energy rebuilt from the response operators and the reported SCF energy.",
+      "default": "1e-8",
+      "units": "Hartree",
+      "allowed_range": "Fixed numerical validation policy.",
+      "effect": "Refuses a response whose rebuilt Fock operator is not the converged one; a consistency check, not an accuracy bound.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/ecp/polarizability.rs",
+        "literal": "pub(crate) const ENERGY_CONSISTENCY: f64 = 1e-8;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Dipole e Bohr and Debye; quadrupole e Bohr squared and Debye Angstrom; polarizability e squared Bohr squared per Hartree; position matrices and origins in Bohr; Tr(PS) counts valence electrons. Nuclear directional dipole tangents are in e for dimensionless Cartesian seeds; origin tangents are dimensionless. Octupole e Bohr cubed and Debye Angstrom squared; hexadecapole e Bohr to the fourth and Debye Angstrom cubed.",
+    "signs": "Positive effective ions minus the spin-summed electron density. Buckingham Theta=(3M-I trace(M))/2, symmetric and traceless. A field F adds the sum over k of F_k times the k-th position matrix to the valence one-electron Hamiltonian, so the polarizability is the dipole derivative with respect to F and minus the second energy derivative; raw responses are field-row, dipole-column. The octupole and hexadecapole are the Buckingham tensors of the ordinary props.octupole and props.hexadecapole, fully symmetric and traceless in every index pair, with the same positive-ion-minus-electron sign.",
+    "orbital_phase_and_ordering": "Supplied density must follow the immutable pair's AO ordering; no density provenance or state identity is inferred from shape/count.",
+    "normalization": "Physical nuclear-charge-centre origin, not the effective-ion centre. Finite symmetric density must have the paired valence count. No normalization or representability repair is applied.",
+    "frozen_core": "Effective point ions Z-core with frozen spherical cores. Spherical intrinsic second moments are isotropic and cancel from the traceless tensor. No core reconstruction, polarization or effective property-operator correction. A uniform field couples only to the explicit valence electrons: the replaced electrons do not respond, so a polarizability built on these operators is the valence model's, and for a molecule that replaces no core (H/He alone in the composite) it is the ordinary Hartree-Fock polarizability of that basis. The octupole and hexadecapole are moments of the valence pseudo-density plus those effective ions: a frozen spherical core has the exterior field of a point charge at its nucleus, so the isotropic terms it would add to a raw third or fourth moment are exactly those the traceless forms remove, and no core term is added. The bare moment operator acts on the pseudo-orbitals; nothing restores the nodal structure they lack near a nucleus. Both tensors depend on the reporting origin, the physical nuclear-charge centre, unless every lower moment of the model vanishes."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The energy budget has Hartree units and does not bound electric-moment errors.",
+    "estimation": "Electron-count agreement is a numerical input check, not a calibrated property uncertainty or physical-accuracy certificate. The polarizability's raw asymmetry, CG recurrence residual and rebuilt-energy difference are solver diagnostics, not property error bounds."
+  },
+  "validity": {
+    "domain": [
+      "Immutable registered paired basis with finite symmetric real explicit-electron density; LANL2DZ covers Na/Cl/Fe, and the explicit LANL2DZ+6-31G composite adds all-electron H/He. Named HF jobs retain their four-atom/32-AO numerical envelope and core-guess conventions. Public ECP-RKS/UKS jobs reuse their actual returned alpha plus beta density, with reviewed H-Kr grid restrictions and separate moment request identity; no HF density fallback.",
+      "Since 2026-10-27 the def2-SVP/def2-TZVP pairs (all-electron H-Kr, def2 ECP on Rb-La and Hf-Rn; s-f projectors, f shells, no atom or AO envelope) take the same moments, the HF and KS static polarizability and the same block conventions through the def2 route (qemicore_workflow ecp::general); the effective ion of an all-electron centre is its full nuclear charge."
+    ],
+    "limitations": [
+      "Not an all-electron moment, a relaxed field derivative, a density-representability test or a physical calibration. The supplied nuclear dipole tangent alone does not establish electronic relaxation/state identity or produce an IR spectrum. The separate paired frequency workflow composes it with the actual retained HF/KS response and native mode projector for opt-in analytic IR; the def2 frequency jobs instead evaluate the dipole of every displaced reference of their differenced Hessian and project its central differences on the modes (engine.ir_response = finite-difference, no additional SCF). The property API's native AD domain is bounded to s/p/d, 32 atoms/AOs and 12 primitives per shell; public jobs retain their narrower paired limits.",
+      "No core polarization, spin-orbit, effective property-operator correction or transition moment. No broader element/basis coverage is inferred.",
+      "The polarizability is a valence-model quantity, not an all-electron or experimental one: no core polarization, core-polarization potential, correlation, nuclear-relaxation, vibrational or frequency-dependent contribution, and neither LANL2DZ pair has diffuse or polarization functions (Na and Cl carry s and p shells only, H and He s shells only); def2-SVP and def2-TZVP carry polarization but no diffuse functions. A field direction with no occupied-virtual matrix element in the basis therefore gives an exact zero that is a basis artefact: a job whose tensor has a principal value that is zero to the response tolerance relative to the largest publishes it unchanged under the warning RESPONSE_SPACE_EMPTY. This crate solves no response equation. Public LANL2DZ jobs are ECP-RHF/UHF/ROHF with engine.response=analytic only, ECP-RKS/UKS being refused (no valence XC kernel on that route); the def2 jobs also solve ECP-RKS/UKS with the shared coupled-perturbed Kohn-Sham solver and the valence XC kernel of the job's own functional and grid. On both routes the finite-field route (the paired SCF takes no external field), engine.field, SCF thresholds looser than 1e-9, hyperpolarizability, and stability analysis or file exports on the same job are refused by name. The shared solver refuses a nonstationary reference and nonpositive search curvature; neither is worked around.",
+      "The octupole and hexadecapole are valence-model expectation values, not all-electron moments: no core density, core polarization or effective property-operator correction, and no field-relaxed moment or field-gradient response. Named octupole and hexadecapole jobs refuse engine.response and engine.field, cube/Molden exports and the stability analysis; ranks above four are not implemented."
+    ],
+    "failure_modes": [
+      "Typed invalid-input for density shape/symmetry/count disagreement; numeric for nonfinite integral/contraction/report arithmetic; memory and cancellation failures propagate with no partial moment output.",
+      "A polarizability job fails with no tensor when the SCF does not converge, when the rebuilt reference energy differs from the reported one by more than 1e-8 Ha, or when the response solver refuses or does not converge."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Ten native one-electron matrix constructions for both static moments, or four dual moment matrices for a dipole direction, with fixed-order O(n^2) contractions; three position matrices for the field perturbation; no ERIs or SCF are performed by the property API. A polarizability job adds one dense native ERI build and three conjugate-gradient response solves, each iteration one Fock-like contraction. An octupole takes eleven and a hexadecapole sixteen native one-electron matrix constructions, one of them the overlap for the electron count, with fixed-order O(n^2) contractions.",
+    "formal_memory": "Static moments fund one native matrix/kernel bound plus copied molecular/Gaussian data. The directional API admits 3 MiB for one dual density and sequential moment output/scratch. Inputs are caller-funded; returned fixed-size values require no heap owner. field_operators() reserves the native moment workspace plus its three returned matrices while it runs; a caller that keeps the matrices keeps its own admission. A polarizability job plans its matrices, one kinetic matrix, the dense integrals and the shared solver's quote in addition to the SCF.",
+    "measured": {
+      "not_yet": "No production throughput or physical-error benchmark is claimed."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/ecp_infrared_jobs.rs and guards.rs: separate public retained-reference IR composition, all-family/two-ROHF two-step dipole checks, mass scaling, custom/empty-spin KS, worker bits, controls, atomic spectra, complete admission, cancellation and cache evidence.",
+      "crates/qemicore-props/src/ecp/tests.rs: independent spherical-density point charges, charged translation/rotation/atom order, Fe d-shell and off-diagonal density contractions, refusals, exact/short/live-parent admission and staged cancellation; field operators against unshifted native positions less origin times overlap and against the reported dipole, their exact/short admission and cancellation, and the tensor summary's symmetrization and nonfinite refusals.",
+      "tests/tests/ecp_polarizability_jobs.rs: public ECP-RHF/UHF/both-ROHF polarizability jobs against Richardson-extrapolated field differences of the job's own dipole and second differences of its own energy from an independent in-test field SCF with step-derived tolerances; NaCl with a potential on both atoms and sextet ECP-UHF FeCl against dipole differences; the bare sum over states for one valence electron; the ordinary all-electron route for H/He molecules that replace no core; rotation/translation covariance including an ion; closed-shell limits; the basis-made zeros of s-only H/He molecules against parity (an exactly zero tensor for a helium atom, a rank-one tensor along the bond of H2 and HeH, no response along the normal of H3+) with the RESPONSE_SPACE_EMPTY count, and its absence where every direction responds; named refusals, unchanged identities of other paired jobs, exact admission for each of the three families, cancellation, complete cache replay and worker bits for each of the three families.",
+      "crates/qemicore-workflow/src/ecp/polarizability.rs unit tests: the refusals no public request reaches — a reported energy or ion repulsion the rebuilt operators do not reproduce, a model attraction the orbitals are not stationary in or that is not in the pair's basis, a reference of another family, and a response without three converged finite directions — a quote that is zero unless the tensor is requested, and the count of vanishing principal values on tensors of known spectrum turned out of the Cartesian frame, small ones included.",
+      "cli/qemicore-cli/tests/ecp_jobs/polarizability.rs: the documented NaCl request through the standalone binary: pinned run identity, the valence-model block with no all-electron polarizability slot, child-worker identity, native cache replay, the report paragraph, and the refusal of a request without engine.response.",
+      "crates/qemicore-props/src/ecp/directional/tests.rs: independent effective point-charge derivatives, two-step native expectations, Fe d/off-diagonal metric product rule, origin/covariance/all-electron limits, retained count residuals, linearity, malformed/count refusals and exact/short/parent/staged cancellation.",
+      "tests/tests/ecp_dipole_response.rs: actual relaxed RHF/UHF/both-ROHF and curated/custom/open/empty-spin KS density responses against independently displaced native dipoles at two steps, plus full response worker-bit identity.",
+      "tests/tests/ecp_moments.rs: native HF-family parity, canonical identities and legacy behavior, resource/refusal paths, complete cache replay and reporting; CLI regression covers standalone requests and worker identity.",
+      "tests/tests/ecp_ks_moments.rs and modules: restricted/open/empty-beta native LDA/GGA/hybrid/custom KS densities, independent raw charge-moment contractions, charged translation/half-turn/atom order, memory and entry/exit cancellation, full cache replay, capabilities and reports; CLI covers JSON/TOML/worker/cache flows.",
+      "tests/tests/ecp_x2c_higher_moments.rs: octupole and hexadecapole property API against raw monomial moments about the coordinate origin shifted by the binomial theorem and detraced in Legendre form, for NaCl, sextet FeCl and a charged four-atom composite, with the physical-origin/effective-ion distinction, refusals, exact/short admission and cancellation; public ECP-RHF/UHF/ROHF/RKS/UKS jobs against the ordinary all-electron route for H/He molecules that replace no core, Kohn-Sham with the same functional and grid on both routes, each with a moment-job energy bit-identical to the energy job's and the plan and Hamiltonian hash of the energy job (Hartree-Fock) or of the dipole job (Kohn-Sham, which carries the moment request convention); bitwise parity with the native solver's density, quarter-turn/translation covariance of an ion, vanishing moments of a closed-shell atom, an ECP-RKS job on a replaced core, unchanged identities of other paired jobs, refusals asserted by field and wording (engine.response, engine.field, cube and Molden exports, the stability analysis, unknown ranks), complete cache replay and 1/2/8-worker bits.",
+      "tests/tests/def2_ecp_properties.rs against tests/fixtures/def2-ecp-props (PySCF 2.13 fed qemicore's def2 basis and ECP numbers, valence density plus effective ions about the physical nuclear charge centre): dipole to hexadecapole of HI, AgH, AuH, PbH4 (first nonzero rank the octupole), H2Te, HI def2-TZVP (RHF) and SrH (UHF, ROHF) within 6.6e-10 relative to max(1, |component|), and of HI (PBE), AuH (PBE0) and SrH (UKS PBE) on qemicore's own fine grid within 2.7e-9; static polarizabilities of HI, AgH, Xe, HI def2-TZVP (RHF) and SrH (UHF) within 4.4e-10 relative and of HI (PBE), AuH (PBE0) and SrH (UKS PBE) on the same grid within 9.0e-9 of an exact solve of PySCF's coupled-perturbed equations (themselves within 1.2e-6 of Richardson finite fields for the closed shells)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "Numerical identities and native parity are not experimental physical-property validation."
+    },
+    "deviations": {
+      "not_yet": "No physical dipole/quadrupole/octupole/hexadecapole deviation distribution has been calibrated."
+    }
+  },
+  "reference_deviations": [
+    "Original Apache-2.0 implementation reuses existing native kernels and reviewed BSD-3-Clause paired data with notices retained. No external runtime, imported implementation, new dataset or dependency; not universal patent clearance."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The field perturbation is the position operator of the explicit valence basis about the physical nuclear-charge centre, with no core or potential term.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/ecp.rs",
+          "function": "field_operators",
+          "literal": "OneElectronOperator::Dipole(axis),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/ecp.rs",
+          "function": "centred",
+          "literal": "let origin = crate::x2c::charge_centre(pair.molecule())?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Named polarizability jobs solve the response with the shared CPHF solver and refuse a rebuilt reference whose energy is not the reported one.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/ecp/polarizability.rs",
+          "function": "respond",
+          "literal": "let raw = operators::solve_rohf("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/ecp/polarizability.rs",
+          "function": "solve",
+          "literal": "reference_energy_change > ENERGY_CONSISTENCY"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Kohn-Sham references on the LANL2DZ pairs and requests without the analytic route are refused by name, and the published block states that the core does not respond.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/ecp/polarizability.rs",
+          "function": "validate",
+          "literal": "if super::ks::requested(spec) && !super::general::route(spec) {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/ecp/polarizability.rs",
+          "function": "validate",
+          "literal": "Some(route) if route.eq_ignore_ascii_case(\"analytic\") => {}"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/ecp/polarizability.rs",
+          "function": "block",
+          "literal": "core_response: false,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "def2 Kohn-Sham polarizability jobs require the rebuilt Kohn-Sham energy to match the reported one and solve with the shared coupled-perturbed Kohn-Sham solver and the sampled valence kernel.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/ecp/polarizability/ks.rs",
+          "function": "solve",
+          "literal": "let raw = operators::solve_uks("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/ecp/polarizability/ks.rs",
+          "function": "solve",
+          "literal": "reference_energy_change > ENERGY_CONSISTENCY"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A tensor with a principal value that is zero to the response tolerance relative to the largest is published under a named warning.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/ecp/polarizability.rs",
+          "function": "publish",
+          "literal": "code: EMPTY_RESPONSE.into(),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/ecp/polarizability.rs",
+          "function": "vanishing_principal_values",
+          "literal": ".filter(|v| v.abs() <= cphf::TOLERANCE * largest)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Directional fixed-origin reconstruction retains the actual metric count and its tangent, and ionic derivatives use paired effective charges.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/ecp/directional.rs",
+          "function": "calculate",
+          "literal": "let charge = Dual::constant(ion_charge) - count;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/ecp/directional.rs",
+          "function": "calculate",
+          "literal": "potential.local().effective_charge()"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The complete dipole-response workspace is reserved before its numerical stages.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/ecp/directional.rs",
+          "function": "evaluate",
+          "literal": "reserve_memory(bytes)?"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "Ionic moments use paired effective charges, not physical nuclear charges.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/ecp.rs",
+          "function": "evaluate",
+          "literal": "potential.local().effective_charge()"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "The actual overlap trace is checked against paired valence occupation without renormalization.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/ecp.rs",
+          "function": "evaluate",
+          "literal": "ELECTRON_TOLERANCE * expected.max(1.)"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "Complete native moment work remains parent funded through computation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/ecp.rs",
+          "function": "moments",
+          "literal": "reserve_memory(bytes)?"
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "Public KS moments contract the actual retained KS density inside the existing property admission.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/ecp/ks.rs",
+          "function": "run",
+          "literal": "super::solve::record_ks_moments(ctx, spec, pair, &input.exports, result, &got.state)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/ecp/solve.rs",
+          "function": "record_ks_moments",
+          "literal": "super::properties::record(ctx, spec, pair, result, || state.density())"
+        }
+      ]
+    },
+    {
+      "field": "conventions.frozen_core",
+      "statement": "Higher-moment ions use paired effective charges at the nuclei, and the reporting origin is the physical nuclear-charge centre shared with the lower ranks.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/ecp/higher.rs",
+          "function": "evaluate",
+          "literal": "let mut term = f64::from(potential.local().effective_charge());"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/ecp/higher.rs",
+          "function": "evaluate",
+          "literal": "let (origin, mol, basis) = super::centred(pair)?;"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "The valence-model octupole and hexadecapole are formed by the ordinary route's Buckingham functions.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/ecp/higher.rs",
+          "function": "octupole",
+          "literal": "traceless_au: crate::octupole::traceless(&moment),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-props/src/ecp/higher.rs",
+          "function": "hexadecapole",
+          "literal": "traceless_au: crate::hexadecapole::traceless(&crate::hexadecapole::symmetric(&sorted)),"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Published higher-moment blocks state that no core density or property-operator correction contributes, and the field-relaxed variant is refused by name.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/ecp/properties.rs",
+          "function": "record_higher",
+          "literal": "core_density: false,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/ecp/properties.rs",
+          "function": "record_higher",
+          "literal": "property_operator_correction: false,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-workflow/src/ecp/properties.rs",
+          "function": "validate",
+          "literal": "\"engine.response\","
+        }
+      ]
+    }
+  ]
+}

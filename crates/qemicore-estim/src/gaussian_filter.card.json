@@ -1,0 +1,271 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Gaussian-filtered energy estimation",
+    "aliases": [
+      "Gaussian derivative filter",
+      "low-depth ground-state energy estimation",
+      "gap-limited-depth energy estimation",
+      "filtered spectral derivative"
+    ],
+    "module_path": "qemicore_estim::gaussian_filter",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Refines a coarse estimate of the ground energy to precision epsilon with circuits whose depth is set by the spectral gap, not by epsilon. The spectral measure of the initial state is smoothed by a Gaussian of width sigma; the function estimated is D(x) = -sigma^2 times the derivative of the smoothed measure, a Fourier sum over the signal Z_n = <psi|U^n|psi>, U = exp(-i(H - c) tau), tau = pi/(3 radius), with weights n a_n that decay as exp(-sigma^2 tau^2 n^2/2), truncated at d = O(sqrt(log(1/epsilon))/(sigma tau)). Near the ground level, with the other supported levels a gap Delta >= sigma + w away, D(x) is p0 (x - E0) g(x - E0) plus terms bounded term by term: the levels a gap away, the periodic aliases, the truncated tail, and shot noise. One sample draws n with probability proportional to n a_n and runs one shot of each quadrature at depth n. The zero is located by a sign bisection over a fixed grid of spacing epsilon/2 across the prior interval [E_c - r, E_c + r]; a positive value proves the grid point is above E0 - u_tol and a non-positive one that it is at most E0 + u_tol, with u_tol = sqrt(e) times the total error over eta. The budget gives the filter bias epsilon/4, aliasing and truncation epsilon/8, statistics 3 epsilon/8 and the grid epsilon/4. Three assumptions are inputs: p0 >= eta, the gap Delta, and the prior |E_c - E0| <= r. When no width is given the widest whose bias fits epsilon/4 is used, by bisection.",
+    "equations": [
+      {
+        "latex": "\\tilde D(x) = 2\\sigma^2\\tau \\sum_{n=1}^{d} n\\,a_n\\,\\mathrm{Im}\\big(e^{in\\tau(x-c)} Z_n\\big),\\qquad a_n = \\frac{\\sigma\\tau}{\\sqrt{2\\pi}}\\, e^{-\\sigma^2\\tau^2 n^2/2}",
+        "cites": "wang2023"
+      },
+      {
+        "latex": "\\tilde D(x) = \\sum_k p_k \\sum_{m\\in\\mathbb{Z}} (u_k + mP)\\, e^{-(u_k + mP)^2/2\\sigma^2} + \\text{truncation},\\quad u_k = x - E_k,\\ P = 2\\pi/\\tau",
+        "cites": "wang2023"
+      },
+      {
+        "latex": "|\\hat E - E_0| \\le \\frac{h}{2} + \\frac{\\sqrt e}{\\eta}\\Big[(1-\\eta)(\\Delta - w)e^{-(\\Delta-w)^2/2\\sigma^2} + 6.02\\,R\\,e^{-9R^2/2\\sigma^2} + \\frac{2\\sigma}{\\sqrt{2\\pi}}e^{-\\sigma^2\\tau^2 d^2/2} + t\\Big]",
+        "cites": "wang2023"
+      },
+      {
+        "latex": "N = \\Big\\lceil \\frac{2A^2 \\ln(2M/\\delta_f)}{t^2} \\Big\\rceil,\\qquad A = 2\\sqrt2\\,\\sigma^2\\tau \\sum_n n\\,a_n,\\qquad t = \\frac{3\\eta\\epsilon}{8\\sqrt e}",
+        "cites": "hoeffding1963"
+      }
+    ],
+    "equation_source": "The mechanism - a Gaussian window on a short time series, a filtered spectral derivative whose zero is the energy, depth following the gap - is that of the cited Gaussian-filter paper. Every formula above is derived in the documentation of this module (Poisson summation for the periodised filter, monotonicity of u g(u) beyond sigma for the bias and alias bounds, an integral comparison for the truncated tail, Hoeffding for the sample count) and none is transcribed from the papers."
+  },
+  "citations": [
+    {
+      "key": "wang2023",
+      "reference": "G. Wang, D. S. Franca, R. Zhang, S. Zhu and P. D. Johnson, \"Quantum algorithm for ground state energy estimation using circuit depth with exponentially improved dependence on precision\", Quantum 7, 1167 (2023).",
+      "covers": "Ground-state energy estimation with a Gaussian derivative filter and circuit depth that depends on the gap, traded against the number of samples. Only the mechanism is taken; the paper's algorithm, constants and theorem are not reproduced."
+    },
+    {
+      "key": "ding2023",
+      "reference": "Z. Ding and L. Lin, \"Even shorter quantum circuit for phase estimation on early fault-tolerant quantum computers with applications to ground-state energy estimation\", PRX Quantum 4, 020331 (2023).",
+      "covers": "Short-depth phase estimation by fitting a complex exponential to a time series. Named as the neighbouring method of the same trade; it is not implemented here."
+    },
+    {
+      "key": "hoeffding1963",
+      "reference": "W. Hoeffding, \"Probability inequalities for sums of bounded random variables\", J. Am. Stat. Assoc. 58, 13 (1963).",
+      "covers": "The tail bound for the mean of bounded independent samples that gives the sample count."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "width",
+      "summary": "Filter width sigma: the depth-for-repetitions knob.",
+      "default": "None",
+      "units": "energy",
+      "allowed_range": "None (the widest the bias budget allows) or a value in [2r + epsilon/2, min(Delta - 2r - epsilon/2, radius/3)]",
+      "effect": "A wider filter gives shallower circuits (depth proportional to 1/sigma) and needs more samples (proportional to sigma^2); it is refused once its bias from the levels a gap away exceeds epsilon/4.",
+      "code": {
+        "file": "crates/qemicore-estim/src/gaussian_filter.rs",
+        "literal": "width: None,"
+      }
+    },
+    {
+      "name": "spacing",
+      "summary": "Spacing h of the search grid.",
+      "default": "0.5 * epsilon",
+      "units": "energy",
+      "allowed_range": "fixed fraction of the precision",
+      "effect": "Contributes h/2 = epsilon/4 to the error and sets the number of grid points in the union bound.",
+      "code": {
+        "file": "crates/qemicore-estim/src/gaussian_filter.rs",
+        "literal": "let spacing = 0.5 * epsilon;"
+      }
+    },
+    {
+      "name": "statistical_tolerance",
+      "summary": "Deviation t allowed between the estimate and the filtered derivative at every grid point.",
+      "default": "3.0 * eta * epsilon / (8.0 * root_e)",
+      "units": "energy",
+      "allowed_range": "fixed by the budget",
+      "effect": "The sample count is proportional to 1/t^2, so to 1/(eta epsilon)^2.",
+      "code": {
+        "file": "crates/qemicore-estim/src/gaussian_filter.rs",
+        "literal": "let t = 3.0 * eta * epsilon / (8.0 * root_e);"
+      }
+    },
+    {
+      "name": "filter_budget",
+      "summary": "Share of the error given to aliasing and truncation together, in units of the filtered derivative.",
+      "default": "eta * epsilon / (8.0 * root_e)",
+      "units": "energy",
+      "allowed_range": "fixed by the budget",
+      "effect": "Sets the harmonic count through the truncation bound; the dependence on epsilon is the square root of a logarithm.",
+      "code": {
+        "file": "crates/qemicore-estim/src/gaussian_filter.rs",
+        "literal": "let filter_budget = eta * epsilon / (8.0 * root_e);"
+      }
+    },
+    {
+      "name": "failure_probability",
+      "summary": "Probability with which the stated precision may fail in sampled mode.",
+      "default": "0.01",
+      "units": "probability",
+      "allowed_range": "strictly between 0 and 1",
+      "effect": "Enters the sample count logarithmically.",
+      "code": {
+        "file": "crates/qemicore-estim/src/gaussian_filter.rs",
+        "literal": "failure_probability: 0.01,"
+      }
+    },
+    {
+      "name": "sampling",
+      "summary": "Analytic Fourier sum, the Hoeffding sample count, or a fixed count.",
+      "default": "Sampling::Guaranteed",
+      "units": "enumeration",
+      "allowed_range": "Analytic, Guaranteed, or Fixed(n) with 1 <= n <= 2^32",
+      "effect": "A fixed count below the Hoeffding count returns a result labelled Heuristic with no error stated.",
+      "code": {
+        "file": "crates/qemicore-estim/src/gaussian_filter.rs",
+        "literal": "sampling: Sampling::Guaranteed,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies are in the unit of the Hamiltonian's coefficients, Hartree throughout this workspace, and evolution times in its inverse. Depth is a count of controlled applications of the base unitary in one circuit. Repetitions are shots: one preparation of the state, one circuit, one readout of the ancilla (or of every qubit for a Pauli measurement). Total evolution time is evolution time summed over shots.",
+    "signs": "D(x) is minus sigma^2 times the derivative of the filtered measure: negative below the ground level and positive above it within one width. U = exp(-i(H - c) tau) and the engine's measured pair is rotated by exp(+i c n tau) classically.",
+    "orbital_phase_and_ordering": "Qubit j is bit j of a basis-state index, least significant first, and spin orbital j is qubit j under the Jordan-Wigner mapping of qemicore_ops, spin orbital 2p being the alpha spin of spatial orbital p. The system occupies the lowest qubits of every simulated register; the ancilla and the registers of the unitary follow. No orbital phase is fixed here: the state is whatever vector the caller supplies.",
+    "normalization": "The Gaussian g(u) = exp(-u^2/(2 sigma^2)) is not normalised to unit area: the filtered measure at an isolated level equals its weight. The half-range A of one sample is about 1.13 sigma.",
+    "frozen_core": "Not applicable. The module works on a qubit Hamiltonian and a state vector and never sees orbitals; a frozen core, if any, was applied when the Hamiltonian was built. The field is present because the card schema requires it of every method."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The result carries its own error statement (a half-width with a failure probability, or a first-order standard-deviation bound), its assurance label and the product-formula term as separate fields of solver::Solution, but does not emit a typed budget term: how a statistical term composes with the algorithmic terms of a quantum energy is decided where the job is assembled, which this crate does not own.",
+    "estimation": "With exact evolution and analytic or guaranteed sampling the result is a Bound: |E - E0| <= precision with probability at least 1 - failure_probability, conditional on all three input assumptions (overlap, gap, prior), none of which the method can check. The design reports the budget term by term: bias, filter error and statistical error in energy units. With a product formula the result is an Estimate and the measured product-formula term is reported separately; with fewer samples than the Hoeffding count it is Heuristic."
+  },
+  "validity": {
+    "domain": [
+      "A ground level separated by a known gap from every other level the state has weight on, a state with a known lower bound on its ground weight, and a coarse energy estimate with a known error radius of at most half the filter width.",
+      "Exact evolution up to 10 qubits; product formulas within the register ceiling of the Hadamard test."
+    ],
+    "limitations": [
+      "A second-stage method: it needs a prior from elsewhere, for example statistical phase estimation at a precision of about half the filter width. The prior's own failure probability is not composed into the stated one.",
+      "The gap is between levels the state has weight on, and is an input. A gap overstated by the caller voids the bound with no warning.",
+      "Samples grow as (sigma/(eta epsilon))^2: precision is bought with repetitions, and at fixed gap the total evolution time is worse than the Heisenberg-limited estimator's by a factor of order sigma/epsilon.",
+      "Not the algorithm of either cited paper: no peak search of its own, no least-squares fit, and none of their constants.",
+      "The spectral radius is the coefficient one-norm; the aliasing bound requires sigma at most a third of it."
+    ],
+    "failure_modes": [
+      "A precision, overlap, failure probability, gap or prior out of range; a width outside its interval; a width whose bias exceeds epsilon/4; a gap too small for any width; a Hamiltonian that is a multiple of the identity; a fixed sample count of zero: InvalidInput naming the field.",
+      "A filter of more than 2^20 harmonics, a precision below what the aliasing bound resolves, the exact evolution without a spectrum: Unsupported.",
+      "Per-harmonic tables over the memory budget: MemoryExceeded. Cancellation: Cancelled."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Deepest circuit d tau = O(sqrt(log(sigma/(eta epsilon)))/sigma). Samples N = O(sigma^2 log(M/delta_f)/(eta epsilon)^2); total evolution time O(N/sigma). Classical work O(d) per grid evaluation and O(N) to draw.",
+    "formal_memory": "80 bytes per harmonic, reserved while the run holds its tables.",
+    "measured": {
+      "not_yet": "No timings have been taken in either profile. The test suite runs in the debug profile on one to six system qubits (fifteen for one thread-identity run and for refusals) and says nothing about throughput."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-estim/tests/gaussian_filter.rs: the_exact_signal_gives_the_ground_energy_within_the_stated_precision - error at most epsilon at three precisions and three prior offsets on the Ising ring at ground weight 0.3, the budget terms within their shares, and the depth growing by less than two for a sixteenfold precision.",
+      "crates/qemicore-estim/tests/gaussian_filter.rs: depth_is_traded_for_repetitions_through_the_width - the deepest circuit below a twentieth of statistical phase estimation's at the same precision with a larger total evolution time, and halving the width doubling the depth and quartering the samples.",
+      "crates/qemicore-estim/tests/gaussian_filter.rs: the_sampled_estimator_meets_its_guarantee_from_a_coarse_prior - three seeds at the Hoeffding count from a prior supplied by statistical phase estimation.",
+      "crates/qemicore-estim/tests/gaussian_filter.rs: a_product_formula_adds_its_own_labelled_term - the estimate within epsilon plus the measured product-formula bound.",
+      "crates/qemicore-estim/tests/gaussian_filter.rs: malformed_designs_are_refused - thirteen malformed designs, among them a width whose bias is over budget.",
+      "crates/qemicore-estim/tests/gaussian_filter.rs: eigenstates_fixed_counts_missing_spectra_and_cancellation - an infinite gap, a fixed sample count, a system without its spectrum, cancellation.",
+      "crates/qemicore-estim/src/gaussian_filter.rs: the_truncation_and_aliasing_bounds_hold - both analytic tail bounds against direct sums."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no external benchmark set for early-fault-tolerant energy estimators in this repository. Every reference is exact and native: dense diagonalisation and exact evolution through qemicore_ops and qemicore_tensor, the closed-form ground energy of the transverse-field Ising ring, and the closed-form levels of minimal-basis H2."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external package has been run, by design: nothing external is available at build or test time. Agreement is established against qemicore_ops, qemicore_qir and closed forms only."
+    }
+  },
+  "reference_deviations": [
+    "The prior interval is an input; Wang et al. locate the relevant peak of the filtered spectrum within their algorithm.",
+    "The zero of the filtered derivative is found by a sign bisection on a fixed grid with a union bound, with constants derived here.",
+    "Ding and Lin's method fits r exp(-i theta t) to the time series by least squares over doubling time steps; no such fit is performed.",
+    "The spectrum is periodised with period 6 times the one-norm radius and the aliasing is bounded explicitly instead of being excluded by a continuous-time filter."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The default width is the widest whose bias fits a quarter of the precision, found by bisection.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/gaussian_filter.rs",
+          "function": "choose_width",
+          "literal": "None if bias(widest, eta, distance) <= budget => widest,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/gaussian_filter.rs",
+          "function": "choose_width",
+          "literal": "if bias(mid, eta, distance) <= budget {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A width whose bias exceeds its budget is refused, not narrowed silently.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/gaussian_filter.rs",
+          "function": "choose_width",
+          "literal": "if bias_term > budget {"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The aliasing bound is 6.02 radius exp(-9 radius^2 / (2 sigma^2)).",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/gaussian_filter.rs",
+          "function": "design",
+          "literal": "let alias = 6.02 * radius * (-4.5 * (radius / width).powi(2)).exp();"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The half-range of one sample is 2 sqrt 2 sigma^2 tau B.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/gaussian_filter.rs",
+          "function": "design",
+          "literal": "let sample_range = 2.0 * std::f64::consts::SQRT_2 * width * width * tau * b;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The search bisects on the sign of the estimate.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/gaussian_filter.rs",
+          "function": "run",
+          "literal": "if value > 0.0 {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The harmonic count is at least one over sigma tau, where the truncation bound is valid.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/gaussian_filter.rs",
+          "function": "design",
+          "literal": "let harmonics = ceil_count(reach.max(1.0) / (width * tau))?;"
+        }
+      ]
+    }
+  ]
+}

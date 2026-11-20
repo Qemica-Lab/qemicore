@@ -1,0 +1,268 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native tensor hypercontraction",
+    "aliases": [
+      "THC",
+      "factor-space variable projection",
+      "full-integral variable projection"
+    ],
+    "module_path": "qemicore_resource::thc",
+    "entry_points": [
+      "fit_thc()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Fits each supplied real symmetric Cholesky vector to shared rank-one orbital products. For unit leaf columns X, the product Gram matrix is G_mu,nu=(x_mu dot x_nu)^2 and b_mu,l=x_mu^T W_l x_mu. An admitted native eigensolve gives Y=G^-1 b. Normal equations eliminate the derivative of Y from the factor-space objective; normalized leaves move along its tangent gradient with Armijo backtracking. Each trial refits Y; a metric below the relative conditioning cutoff is rejected, never silently rank-truncated. The resulting THC core is Z=Y Y^T and is positive semidefinite. The default remains Qemicore's factor-space least-squares variant. The explicit residual avoids subtraction of large nearly equal Gram norms. Backtracking tries at most 30 halvings with Armijo coefficient 1e-4; accepted steps grow by 1.5 up to 100. Stopping reason, residual, history and a separate energy-replacement bound are retained. Optional integral-objective fitting minimizes half the squared full ordered-pair ERI Frobenius residual divided by the target tensor norm squared. For fixed leaves the same Y gives the optimal positive-semidefinite Z=Y Y^T. Explicit reconstructed factors B and residuals R=W-B form H=B^T B, K=R^T R, C=B^T R. The loss uses 2 tr(HK)+2 tr(C²)+4 tr(CK)+tr(K²), avoiding subtraction of the large target and fitted tensor norms; the leaf gradient uses E B=R H+W C^T. This is native variable projection for the unregularized Eq. (6) objective, not the paper's optimizer or lambda penalty. Optional native ascending rank search independently fits every integer rank from a supplied minimum through a maximum using pair_leaves and identical local-fit controls. Selection tests the measured fixed-normal-ordered-h replacement bound against a positive Hartree allowance, not the relative residual or local stop. The first passing candidate is retained; exhaustion retains the smallest measured bound, ties favoring the earlier rank, with met=false. Candidate order, local stops, residuals and bounds are recorded. Any fit failure or cancellation aborts without partial success.",
+    "equations": [
+      {
+        "latex": "(pq|rs)\\approx\\sum_{\\mu\\nu}X_{p\\mu}X_{q\\mu}Z_{\\mu\\nu}X_{r\\nu}X_{s\\nu},\\quad Z=YY^T",
+        "cites": "lee2021"
+      },
+      {
+        "latex": "\\widehat W_l=X\\,\\mathrm{diag}(Y_l)X^T,\\quad F=\\frac{\\sum_l\\|W_l-\\widehat W_l\\|_F^2}{2\\sum_l\\|W_l\\|_F^2}",
+        "cites": "lee2021"
+      },
+      {
+        "latex": "\\|\\Delta H\\|\\le 2\\sum_l\\|W_l-\\widehat W_l\\|_1(\\|W_l\\|_1+\\|\\widehat W_l\\|_1)",
+        "cites": "lee2021"
+      },
+      {
+        "latex": "F_{ERI}=\\frac{\\|WW^T-BB^T\\|_F^2}{2\\|WW^T\\|_F^2},\\quad B=AY,\\quad A_{pq,\\mu}=X_{p\\mu}X_{q\\mu}",
+        "cites": "lee2021"
+      }
+    ],
+    "equation_source": "Lee et al. Eqs. (4) and (6) supply the representation and full integral least-squares objective. Both normalized objectives, variable projection, residual-Gram evaluation, deterministic initializer, native descent and replacement-bound implementation are Qemicore derivations, not ISDF/L-BFGS-B/AdaGrad/JAX transcriptions. Normalizing Eq. (6) by a constant positive target norm and one half preserves its minimizers. Published compact-rank performance and lambda-regularized fits are not claimed."
+  },
+  "citations": [
+    {
+      "key": "lee2021",
+      "reference": "J. Lee, D. W. Berry, C. Gidney, W. J. Huggins, J. R. McClean, N. Wiebe and R. Babbush, \"Even More Efficient Quantum Computations of Chemistry Through Tensor Hypercontraction\", PRX Quantum 2, 030305 (2021).",
+      "covers": "THC representation and the unregularized full-integral least-squares objective, Eqs. (4) and (6). The native variable-projection solver is distinct from the paper's optimization protocol; https://arxiv.org/abs/2011.03494."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "objective",
+      "summary": "Select factor or full-integral relative residual for optimization and stopping.",
+      "default": "Factors",
+      "units": "dimensionless objective",
+      "allowed_range": "factors or integrals",
+      "effect": "Integrals optimizes the tensor reconstructed from the supplied factors, not the factor residual. No Hartree tolerance, rank selection or lambda penalty is inferred.",
+      "code": {
+        "file": "crates/qemicore-resource/src/thc.rs",
+        "literal": "objective: Objective::Factors"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Maximum accepted nonlinear steps; zero evaluates the supplied starting leaves only.",
+      "default": "500",
+      "units": "steps",
+      "allowed_range": "0 through 10000",
+      "effect": "More steps can improve a local fit but do not guarantee a global optimum.",
+      "code": {
+        "file": "crates/qemicore-resource/src/thc.rs",
+        "literal": "max_iterations: 500"
+      }
+    },
+    {
+      "name": "residual_target",
+      "summary": "Requested relative Frobenius residual of the selected objective.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "finite in [0,1)",
+      "effect": "Tighter targets require more optimization; this is not a Hartree accuracy target.",
+      "code": {
+        "file": "crates/qemicore-resource/src/thc.rs",
+        "literal": "residual_target: 1e-8"
+      }
+    },
+    {
+      "name": "gradient_tolerance",
+      "summary": "Tangent-gradient norm below which a fit is stationary, possibly with a large residual.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "positive finite",
+      "effect": "A larger threshold can stop earlier without meeting the residual target.",
+      "code": {
+        "file": "crates/qemicore-resource/src/thc.rs",
+        "literal": "gradient_tolerance: 1e-8"
+      }
+    },
+    {
+      "name": "metric_cutoff",
+      "summary": "Minimum admitted product-Gram eigenvalue ratio.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "1e-14 through 1e-2",
+      "effect": "An ill-conditioned start is refused; ill-conditioned trial points are backtracked without changing rank.",
+      "code": {
+        "file": "crates/qemicore-resource/src/thc.rs",
+        "literal": "metric_cutoff: 1e-10"
+      }
+    },
+    {
+      "name": "replacement_target_ha",
+      "summary": "Optional THC-only replacement allowance enabling ascending rank search in task.encoding.thc resource jobs.",
+      "default": "none",
+      "units": "Hartree",
+      "allowed_range": "positive finite when present",
+      "effect": "Rank becomes a search ceiling and the workflow starts at the actual full/active spatial dimension. The selected operator, not the ceiling, is costed. A missed allowance is explicit; prior and omitted errors are not allocated.",
+      "code": {
+        "file": "crates/qemicore-common/src/schema/job.rs",
+        "literal": "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub replacement_target_ha: Option<crate::units::Energy>,"
+      }
+    },
+    {
+      "name": "engine.interaction.replacement_target_ha",
+      "summary": "Optional replacement allowance selecting one retained THC interaction for SCF, MP2, reference properties and full/active resource consumers.",
+      "default": "none",
+      "units": "Hartree",
+      "allowed_range": "positive finite when present; full-rank overlap required",
+      "effect": "Rank is a ceiling, with search starting at the full AO dimension in a checked canonical orthonormal frame. The same selected fit is inverse-transported for molecular consumers and composed into resource frames without refitting; actual selected rank is costed. Omission/null preserves explicit AO fitting. Exhaustion reports THC_RANK_TARGET_NOT_REACHED. This is not automatic family choice, a correlated-energy guarantee or a quantum precision allocation.",
+      "code": {
+        "file": "crates/qemicore-common/src/schema/interaction.rs",
+        "literal": "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n        replacement_target_ha: Option<Energy>,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Factors and mixing coefficients are square-root Hartree; the core and replacement error are Hartree. Leaves, relative residual and normalized loss are dimensionless.",
+    "signs": "Factor coefficients may have either sign. The core is Y Y^T, not an entrywise-positive matrix. Replacement bounds add absolute residual contributions without cancellation.",
+    "orbital_phase_and_ordering": "Common orthonormal spatial basis and original factor order. Unit leaf signs do not affect orbital products. Initialization is deterministic Householder-rotated coordinate columns followed by pair sums, not a stochastic or globally optimal guess.",
+    "normalization": "Every accepted leaf column has unit Euclidean norm. The full pair rank n(n+1)/2 spans symmetric matrices; larger or zero ranks are refused. No truncation of the product-metric eigenspace is hidden.",
+    "frozen_core": "One-body operators and nuclear/electronic-core constants remain caller-owned. The replacement bound assumes these stay fixed; no automatic core folding or fixed-T-prime correction is performed here."
+  },
+  "error_term": {
+    "budget_terms": [
+      "factorization"
+    ],
+    "estimation": "The explicit reconstructed-factor difference gives 2 sum_l ||W_l-Wfit_l||_1 (||W_l||_1+||Wfit_l||_1), bounding replacement of the spin-free two-electron operator by triangle inequality and Weyl at fixed normal-ordered h and constants. Prior Cholesky/basis/active-space and finite-register errors are excluded. The bound is evaluated in ordinary f64, not an outward-rounded enclosure. The relative fit residual and projected gradient are diagnostics, not energy certificates."
+  },
+  "validity": {
+    "domain": [
+      "Finite real symmetric factors and finite nonzero initial leaf columns in a common spatial basis; positive rank no larger than the symmetric pair dimension; admitted well-conditioned product metric."
+    ],
+    "limitations": [
+      "The opt-in engine.interaction replacement allowance belongs to the full canonical overlap fitting frame, not AO coefficient residuals. The workflow checks metric/inverse identities at 1e-8, refuses overlap-rank loss and records frame hashes, all candidate decisions and met/unmet status. The same selected fit reaches SCF/MP2/reference properties and full/active resource consumers without refitting. Native f64 evaluation does not certify outward bounds, local SCF roots, correlated energies or total physical accuracy. Automatic interaction-family choice remains open.",
+      "Factorization::transform explicitly transports the retained interaction with X_new=C^T X, borrowing unchanged mixing/core matrices. This is not a refit: rectangular maps may retain dependent or zero leaves without normalization or a product-metric test. Original fit diagnostics and replacement bounds remain original-frame quantities. Callers own target one-body terms, constants and overlap/orthonormality checks. encoding::thc::analyze_transformed uses the transported J/K and leaf norms, retaining every source column in its cost and the circuit requirement rank >= target spatial dimension. This Rust API is not automatic same-interaction resource-job dispatch or a new accuracy certificate.",
+      "Local variable projection with factor-space (default) or full-integral least squares. Results depend on the initial leaves; no global optimum, chemically sufficient rank, complete automatic accuracy allocation, lambda regularization or published compact-rank performance is claimed. The integral target is the tensor reconstructed from the supplied factors, so prior Cholesky/DF error remains separate.",
+      "Stationary, iteration-limit and line-search-stalled fits retain their measured residual and bound; none claims the residual target was reached. The opt-in task.encoding.thc resource workflow uses deterministic pair leaves and either an explicit rank or ascending search against an allocated THC-only replacement bound. Search records every tested rank and distinguishes the first passing fit from an exhausted interval; it does not guarantee a globally minimal rank over other starts/optimizers. Explicit fits implement real TwoElectron for finite-basis SCF and active-Hamiltonian projection; ordinary molecular jobs do not automatically select this interaction. Consumer budgets retain provider/model omissions rather than silently attaching the fit's fixed-one-body replacement bound.",
+      "Shared J/K/G accepts signed symmetric densities within 1e-12 times max(1,max_abs(P)); general exchange accepts arbitrary finite densities. Both original fits and transported views use the same implementation; the transported-view extension passes a 95-test bounded cohort. No leaf normalization, fitter rank gate or product-metric test is introduced for transported views. Orbital hints use default density contractions. Paired calls run two sequential contractions; single J or exchange calls also compute their unused partner. Existing contraction arithmetic is preserved, without a speedup claim.",
+      "New normalization/product/residual arithmetic is scalar-generic; the native metric eigensolve and discrete conditioning/line-search decisions are value-only. No differentiated optimizer or orbital-response API is claimed.",
+      "Ordinary f64, without certified roundoff enclosures or production compact-rank benchmark claims."
+    ],
+    "failure_modes": [
+      "Malformed/nonfinite inputs, invalid controls, ill-conditioned initial metrics, memory exhaustion, cancellation and arithmetic/size overflow are refused. A bad trial metric is backtracked and cannot silently lower rank."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per linear-refit/gradient evaluation O(M^3 + L M^2 + L n^2 M + n M^2); at most 30 trial evaluations per accepted step. Reconstruction O(n^2 M), core formation O(M^2 L), J/K O(n^2 M+n M^2). Integral objective adds O(L² n² + L n² M) per evaluation and O(L² n²) for target normalization. Rank search costs the sum of independently fitted candidates from the minimum rank through the first passing rank or supplied ceiling.",
+    "formal_memory": "O(n^2+M^2+n M+L M+iteration limit) additional storage; no four-index tensor or all reconstructed factors. Retained leaves/mixing/core/history are separately reserved until drop; temporary fit/contraction work is admitted before allocation. Shared mean-field calls reserve a fixed MiB class for existing contraction scratch plus four n^2 output matrices, then confine nested contraction admission to its scratch region. Outputs are caller-owned/admission-only on return. mean_field_workspace_bytes exposes the shared-call admission requirement, excluding retained fit storage. Integral mode additionally admits O(L n² + L²) scratch for explicit fitted/residual factors and Gram contractions; it still allocates no four-index tensor. This scratch is not retained in the returned fit. Search additionally admits current/best fits, generated initial leaves and the maximum candidate history before starting; it does not retain all candidate fits.",
+    "measured": {
+      "not_yet": "No published compact-rank timing or chemical-accuracy benchmark is claimed; the coverage is native synthetic and molecular regression tests."
+    }
+  },
+  "validation": {
+    "tests": [
+      "tests/tests/ecp_enclosed_resource_jobs/thc.rs and thc/{replay,safety}.rs cover restricted paired-source fits for both objectives and all selectors, fixed/ascending-rank routes, coefficient-only versus finite-orbital/preparation evidence, literal AO/core/ion and integer-control replay through 64 bits, unchanged classical/SF/DF rows, maximum frame/rank, admission, cancellation and mandatory cache replay. THC precision allocation and complete physical/circuit certification remain unsupported.",
+      "Opt-in retained THC rank selection (2026-09-25, bounded cohort verified): 108 distinct cases pass: seven native rank/frame, seven frame/selection adapter, six existing resource-rank workflow, 44 retained-job integration, 36 focused-unit and eight standalone CLI cases. Strict lint, documentation and workspace gates pass. Independent orthonormal/inverse reconstruction and full-Fock comparisons retain 1e-10 tolerances; native candidate replay covers both objectives, first/later/unmet decisions, actual nonlinear and omitted/default controls, open-shell/zero sources, full/active selected-rank costs, provenance and warning tampering, full audit, admission/cancellation and standalone JSON/TOML 1/2/8-thread identity. Capability publication checks are tracked separately. No automatic family choice, total physical-error certificate or published compact-rank benchmark is claimed.",
+      "Transported TwoElectron consumers (2026-09-25, bounded cohort verified): all six mean-field, eight transport, three SCF/MP2, 37 retained-job integration, 34 focused unit and seven standalone CLI tests pass, with strict lint, documentation and workspace gates. Independent factor contractions cover every callback, signed/general densities, zero/dependent leaves, admission, cancellation and concurrent consumers. Dense RHF/MP2, UHF/MP2 and both ROHF comparisons cover nonorthogonal/projected frames, full-rank energy/density covariance and 1/2/8-thread identity. This prerequisite cohort alone does not verify retained-rank requests or certify physical accuracy; the subsequent retained-rank workflow has its own bounded verification recorded above.",
+      "Same-interaction selected resource spaces (2026-09-25, bounded cohort verified): all 15 integration, 30 capability/digest unit and two standalone CLI tests pass, including all four selectors for both providers, independent dense/full-Fock projections, frozen-core/FNO independence, core/scalar restoration, canonical controls, memory admission, cache tampering/audit and thread identity. Scoped strict lint, documentation and workspace checks pass. Open-shell selection and active-space accuracy certification remain open; subsequent allocation work is a separate under-verification adapter.",
+      "Same-interaction full-space resource adapter (2026-09-25, implemented under verification): tests/tests/interaction_jobs.rs and its independent resource_oracle module cover classical/provider parity, actual orbital-frame transport, dense coefficient norms, scalar restoration, SF/DF/THC costs, classical-only frozen/FNO semantics, both ROHF conventions, admission, cache tampering/audit and thread identity. Standalone CLI coverage includes JSON/TOML resource requests. Verification is in progress: the native numerical cases, capability/digest units and standalone CLI suite pass, while the corrected integration rerun and final build gates are pending. Active-space/allocation integration, model-error certification and published compact-rank benchmarks remain open.",
+      "crates/qemicore-resource/tests/thc_transport.rs checks independent C^T W C reconstruction, general-density J/K, rectangular and zero/dependent leaves, quadratic/quartic scaling, full-Fock scalar restoration and logical costs, checked memory ownership/refusals, cancellation and overflow. Its tiled-reduction case emits a complete numerical fingerprint for cross-process 1/2/8-thread comparison and checks concurrent consumers. These tests are not physical basis or compact-rank accuracy validation.",
+      "crates/qemicore-resource/tests/thc.rs validates nonlinear signed rank-one recovery, exact full-pair reconstruction, the THC core identity, general-density Coulomb/exchange contractions, all full-Fock eigenvalues against the replacement bound, explicit stopping reasons, scale/gauge invariance and domain/memory/cancellation/overflow refusals.",
+      "The scalar-generic residual kernel is checked with dual derivatives and the variable-projection tangent gradient against central differences. A 128-orbital memory test retains reservations without allocating a four-index tensor.",
+      "tests/tests/thc.rs compares full-pair reconstruction and J/K against native water/STO-3G integrals transformed to an orthonormal MO basis, checks compact-rank loss reduction without claiming accuracy, and pins bitwise fit/contraction output at one and three threads.",
+      "crates/qemicore-resource/src/thc/integral_objective/tests.rs checks the full objective against independent four-index loops, fixed-mixing dual derivatives, refitted tangent finite differences, factor/integral residual distinction, rank-one optimization, full-rank reconstruction, zero/scale cases and additional memory/cancellation refusal.",
+      "crates/qemicore-resource/tests/thc_rank.rs replays candidate fits, checks first-passing and exhausted selection, independent full-Fock eigenvalue bounds, input/memory/retention guards and cancellation from candidate progress. Workflow and standalone CLI thc_rank tests cover actual-rank costs, full/active backends, canonical controls, cache tampering, reports, JSON/TOML and 1/2/8-thread equality.",
+      "tests/tests/interaction_jobs.rs and cli/qemicore-cli/tests/interaction_jobs.rs: the native opt-in engine.interaction energy route passes nine integration tests and the standalone JSON/TOML workflow, with scoped strict lint, documentation and workspace checks (2026-09-25). Coverage includes same-retained-provider HF/MP2 dense oracles, both THC objectives with actual iterations, frozen-core/restricted FNO, canonical/legacy identities, empty-source wire conventions, cache tampering/audit, both-provider admission/cancellation and 1/2/8-thread determinism. This does not validate automatic model selection, resource/property integration or published compact-rank accuracy."
+    ],
+    "benchmark_sets": {
+      "not_yet": "Native synthetic and molecular validation does not establish the paper's compact-rank/accuracy or timing benchmarks."
+    },
+    "deviations": [
+      "Native variable projection and tangent-gradient descent rather than the paper's ISDF initialization, lambda-regularized objectives or external JAX optimization protocol. Both factor and full-integral objectives are explicit; the factor objective remains the legacy default."
+    ]
+  },
+  "reference_deviations": [
+    "All fitting and contractions run natively; no Python, JAX, PySCF or downloaded runtime resources. The fitter does not itself evaluate quantum costs; the separate encoding::thc module validates published cost-input fixtures without claiming published fitting performance."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Each trial is accepted only by the stated Armijo decrease test.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/thc.rs",
+          "function": "fit_thc",
+          "literal": "next.loss <= state.loss - 1e-4 * step * g2"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "The THC core is the positive-semidefinite product of the mixing coefficients with their transpose.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/thc.rs",
+          "function": "fit_thc",
+          "literal": "state.mixing.matmul(&state.mixing.transpose())?"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Ill-conditioned trial metrics return no candidate rather than a silently truncated eigenspace.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/thc.rs",
+          "function": "evaluate_objective",
+          "literal": "if ratio <= cutoff"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Integral-objective fitting uses residual-factor contractions and separately budgeted workspace.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/thc.rs",
+          "function": "fit_workspace_bytes",
+          "literal": "integral_objective::workspace_bytes(n, factors)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/thc.rs",
+          "function": "evaluate_objective",
+          "literal": "integral_objective::loss_gradient(ctx, vectors, x, &mixing, scale, norm)?"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Rank search selects against the measured replacement bound, not the local objective residual.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/thc/rank.rs",
+          "function": "select",
+          "literal": "let bound = fit.replacement_error.magnitude();"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/thc/rank.rs",
+          "function": "select",
+          "literal": "if bound <= target"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,323 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Projection-based wavefunction-in-DFT embedding",
+    "aliases": [
+      "WFT-in-DFT",
+      "projection embedding",
+      "Manby-Miller embedding",
+      "concentric localization"
+    ],
+    "module_path": "qemicore_embed::projection",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "From a converged closed-shell low-level determinant (Kohn-Sham with the supplied exchange-correlation term, or Hartree-Fock when none is given). The occupied orbitals are localised by Pipek-Mezey with Löwdin charges: cyclic Jacobi sweeps over pairs in a fixed order, each pair rotated by the closed-form angle maximising its share of the sum of squared atomic populations, until no rotation exceeds LOCALIZATION_TOLERANCE; pairs whose share of the functional is flat are left alone. A localised orbital is assigned to the subsystem when more than half of its Löwdin population is on the subsystem's atoms, and a population within AMBIGUITY_BAND of one half is refused. The low-level two-electron operator g (Coulomb, the low level's fraction of exchange, and the exchange-correlation potential) is evaluated for the full density and for the subsystem density; their difference is the embedding potential. The embedded one-electron operator adds the level shift times the projector onto the environment's occupied orbitals. The subsystem's electron pairs are converged in that operator by a DIIS-accelerated self-consistent field in the basis of the reference's own orbitals, where the projector is diagonal, using Hartree-Fock for a wavefunction high level or the low level itself for the same-level check. The chosen wavefunction method (MP2, CCSD, CCSD(T) or exact diagonalisation from qemicore-corr) then runs on that determinant with the embedded operator as its one-electron Hamiltonian over all orbitals. The energy is assembled from the embedded high-level energy, the low-level energies of the full and subsystem densities and the trace of the subsystem density with the embedding potential; the first-order estimate of the finite-shift error is reported and added in a separate field. With run_concentric the correlated method does not receive all orbitals: the environment's level-shifted orbitals are removed (recognised by an energy above SHIFTED_ORBITAL_CUT times the shift, refused when their number is not the environment's occupied count) and the remaining virtual orbitals are rebuilt as concentric shells. Shell 0 is spanned by the right singular vectors, with singular value above the threshold, of the virtuals projected onto the basis functions of the subsystem's atoms; each later shell is spanned by the right singular vectors of the embedded Fock operator's coupling between the last shell and the remaining kernel, and a kernel the last shell does not couple to is taken whole as a final shell. The first shells requested are kept, diagonalised in the Fock operator (pseudo-canonical) and handed to the correlated method with the subsystem's occupied orbitals; retained and total virtuals and the shell sizes are reported.",
+    "equations": [
+      {
+        "latex": "v_{emb}=g[\\gamma_A+\\gamma_B]-g[\\gamma_A],\\qquad g[\\gamma]=J[\\gamma]-\\tfrac{x}{2}K[\\gamma]+v_{xc}[\\gamma]",
+        "cites": "manby2012"
+      },
+      {
+        "latex": "h^{A\\text{-in-}B}=h+v_{emb}+\\mu P_B,\\qquad P_B=S\\,C_BC_B^{T}\\,S",
+        "cites": "manby2012"
+      },
+      {
+        "latex": "E=E_{high}[\\Psi_A;h^{A\\text{-in-}B}]-\\mathrm{tr}[\\gamma_A v_{emb}]+E_{low}[\\gamma_A+\\gamma_B]-E_{low}[\\gamma_A]+E_{nuc}",
+        "cites": "manby2012"
+      },
+      {
+        "latex": "E(\\mu\\to\\infty)\\approx E(\\mu)+\\mu\\,\\mathrm{tr}[\\gamma^{emb}_A P_B]",
+        "cites": "manby2012"
+      },
+      {
+        "latex": "\\max\\sum_i\\sum_{atoms}q_{atom}(i)^2,\\qquad 4\\theta_{ij}=\\mathrm{atan2}(b_{ij},a_{ij})",
+        "cites": "pipek1989"
+      },
+      {
+        "latex": "\\left(S_{AA}^{-1}S_{A\\cdot}C_{vir}\\right)^{T}S_{A\\cdot}C_{vir}=V\\Sigma V^{T},\\qquad C_0=C_{vir}V_{span},\\quad C_{ker,0}=C_{vir}V_{ker}",
+        "cites": "claudino2019"
+      },
+      {
+        "latex": "C_n^{T}F\\,C_{ker,n}=U_n\\Sigma_nV_n^{T},\\qquad C_{n+1}=C_{ker,n}V_{span,n},\\quad C_{ker,n+1}=C_{ker,n}V_{ker,n}",
+        "cites": "claudino2019"
+      }
+    ],
+    "equation_source": "The embedded operator and the energy are derived in the module documentation from the decomposition E_low[gamma_A + gamma_B] = E_low[gamma_A] + E_low[gamma_B] + E_nad of Manby et al., written with the high-level energy evaluated in the embedded operator so that the first-order response of the interaction to the subsystem's density is contained in it. The first-order level-shift estimate is derived there from dE/dmu = tr[gamma P_B] and checked numerically; its sign and size are established by the tests, not by the citation. The projector is the projector itself (eigenvalues 0 and 1), not S gamma_B S with a spin-summed density, which would double the shift. The concentric-localisation equations are those of the Q-Chem manual's account of Claudino and Mayhall's method (section 11.6.1, equations 11.111 to 11.117), read in full; the article itself could not be read, so coupling each new shell to the last shell only and appending a decoupled kernel are unverified conventions against it. The projection basis is the working basis restricted to the subsystem's atoms; the decomposition is taken of the factor S_AA^{-1/2} S_A. C_vir, whose right vectors are the same and whose singular values are the square roots."
+  },
+  "citations": [
+    {
+      "key": "manby2012",
+      "reference": "F. R. Manby, M. Stoll, J. D. Goodpaster and T. F. Miller III, A Simple, Exact Density-Functional-Theory Embedding Scheme, Journal of Chemical Theory and Computation 8, 2564-2568 (2012), doi:10.1021/ct300544e.",
+      "covers": "Projection-based embedding: the partition of the occupied orbitals, the level-shift projector, the embedded Fock operator, the wavefunction-in-DFT energy expression and the perturbative treatment of a finite level shift."
+    },
+    {
+      "key": "pipek1989",
+      "reference": "J. Pipek and P. G. Mezey, \"A fast intrinsic localization procedure applicable for ab initio and semiempirical linear combination of atomic orbital wave functions\", J. Chem. Phys. 90, 4916 (1989).",
+      "covers": "The population-based localisation functional and its maximisation by pairwise orbital rotations with a closed-form angle."
+    },
+    {
+      "key": "lowdin1950",
+      "reference": "P.-O. Lowdin, \"On the non-orthogonality problem connected with the use of atomic wave functions in the theory of molecules and crystals\", J. Chem. Phys. 18, 365 (1950).",
+      "covers": "Symmetric orthogonalisation of an atomic-orbital basis and the populations defined in the orthogonalised basis."
+    },
+    {
+      "key": "claudino2019",
+      "reference": "D. Claudino and N. J. Mayhall, Simple and Efficient Truncation of Virtual Spaces in Embedded Wave Functions via Concentric Localization, Journal of Chemical Theory and Computation 15, 6085 (2019), doi:10.1021/acs.jctc.9b00682.",
+      "covers": "The shells of virtual orbitals built from the projection of the virtual space onto the embedded atoms' basis functions and from repeated coupling through the Fock operator, and the truncation of the embedded correlated calculation to the first of them."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "level_shift",
+      "summary": "The shift mu applied to the environment's occupied orbitals through the projector, keeping the subsystem's orbitals orthogonal to them.",
+      "default": "1e6",
+      "units": "Hartree",
+      "allowed_range": "[1e2, 1e8]",
+      "effect": "The uncorrected energy approaches its limit from below as 1/mu (measured 8.5e-6 Eh at 1e4 and 8.5e-9 Eh at 1e7 for Hartree-Fock-in-PBE on methanol); the corrected energy is stable to 2.4e-9 Eh from 1e4 and to 1e-10 Eh from 1e5. Larger shifts cost digits in every other number through the eigensolver's absolute accuracy, about 1e-16 times the shift.",
+      "code": {
+        "file": "crates/qemicore-embed/src/projection.rs",
+        "literal": "level_shift: 1e6,"
+      }
+    },
+    {
+      "name": "AMBIGUITY_BAND",
+      "summary": "Half-width of the band around a subsystem population of one half inside which a localised orbital is refused instead of assigned.",
+      "default": "0.01",
+      "units": "dimensionless (fraction of an orbital)",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Widening it refuses more boundaries that cut polar bonds; narrowing it lets round-off decide which side a symmetric bond falls on.",
+      "code": {
+        "file": "crates/qemicore-embed/src/projection.rs",
+        "literal": "pub const AMBIGUITY_BAND: f64 = 0.01;"
+      }
+    },
+    {
+      "name": "LOCALIZATION_TOLERANCE",
+      "summary": "Largest pair rotation a localisation sweep may still make when it is declared converged.",
+      "default": "1e-10",
+      "units": "radians",
+      "allowed_range": "fixed implementation constant",
+      "effect": "A looser value leaves a residual rotation between subsystem and environment orbitals, to which the wavefunction-in-DFT energy is sensitive in first order; this value keeps the energy rotationally invariant below 1e-8 Eh in the tests.",
+      "code": {
+        "file": "crates/qemicore-embed/src/projection.rs",
+        "literal": "pub const LOCALIZATION_TOLERANCE: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "MAX_LOCALIZATION_SWEEPS",
+      "summary": "Jacobi sweeps the localisation may take before it is declared unconverged and refused.",
+      "default": "2000",
+      "units": "sweeps",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Raising it allows slower localisations to finish; it does not change a converged result. Methanol in STO-3G takes eight sweeps.",
+      "code": {
+        "file": "crates/qemicore-embed/src/projection.rs",
+        "literal": "pub const MAX_LOCALIZATION_SWEEPS: usize = 2000;"
+      }
+    },
+    {
+      "name": "scf.convergence",
+      "summary": "Largest element of the commutator FD - DF at convergence of the embedded self-consistent field, in the reference-orbital basis.",
+      "default": "1e-8",
+      "units": "Hartree",
+      "allowed_range": "positive finite",
+      "effect": "Tighter values cost iterations and approach the eigensolver's shift-limited accuracy; looser ones leave a Brillouin violation that the (T) correction refuses above 1e-6 Eh.",
+      "code": {
+        "file": "crates/qemicore-embed/src/projection.rs",
+        "literal": "convergence: 1e-8,"
+      }
+    },
+    {
+      "name": "concentric.shells",
+      "summary": "Shells of virtual orbitals handed to the correlated method by run_concentric, counted from the zeroth, the projection shell.",
+      "default": "2",
+      "units": "shells",
+      "allowed_range": "at least 1",
+      "effect": "More shells recover more correlation energy, monotonically in every measurement, until the virtual space is exhausted. Measured correlation-energy errors against the untruncated calculation, CCSD(T) with a Hartree-Fock low level in 6-31G: one H2 of four stacked, 2.19e-4 Eh with one shell (4 of 12 virtuals), 7.4e-7 with two (8 of 12), 2.5e-9 with three (all); the hydroxyl of methanol, 8.95e-4 with one (11 of 17), 4.1e-9 with two (all); the donor of the water dimer, 8.4e-7 with one (13 of 16), 1.3e-9 with two (all). The default of two is the double-zeta shell model of the Q-Chem manual and is not a calibrated recommendation.",
+      "code": {
+        "file": "crates/qemicore-embed/src/projection/concentric.rs",
+        "literal": "shells: 2,"
+      }
+    },
+    {
+      "name": "concentric.threshold",
+      "summary": "Singular values at or below this are the kernel: of the projected overlap for shell 0 (dimensionless) and of the Fock coupling for later shells (Hartree).",
+      "default": "1e-10",
+      "units": "dimensionless for shell 0, Hartree for later shells",
+      "allowed_range": "(0, 1e-2]",
+      "effect": "It separates directions that are numerically zero (1e-16 and below) from the span; raising it moves weakly coupled directions to later shells. Only the default was run in the tests; the sensitivity of the energy to it was not measured.",
+      "code": {
+        "file": "crates/qemicore-embed/src/projection/concentric.rs",
+        "literal": "threshold: 1e-10,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units. The level shift is in Hartree.",
+    "signs": "gamma_A and gamma_B are spin-summed atomic-orbital densities, 2 C C^T. The level-shift correction mu tr[gamma_emb P_B] is non-negative and is added to obtain the shift-corrected energy; the density correction is -tr[gamma_A v_emb]. The exchange-correlation term is taken through the SCF driver's FockContribution interface, with the potential it returns for a restricted density.",
+    "orbital_phase_and_ordering": "Localised orbitals keep the order the Jacobi sweeps leave them in; the subsystem's come first, then the environment's. Embedded orbitals are returned ascending in energy, so the environment's level-shifted orbitals are the last n_B columns. Orbital phases follow the native eigensolver's convention. With run_concentric the correlated method's orbitals are the subsystem's occupied ones followed by the retained virtuals ascending in their pseudo-canonical energy; the level-shifted columns are absent.",
+    "normalization": "Reference orbitals must be orthonormal in the supplied overlap within 1e-8. The projector has eigenvalues 0 and 1. The low-level energy recomputed from the reference orbitals is returned so the caller can compare it with the SCF's.",
+    "frozen_core": "Optional, through the coupled-cluster settings' frozen-core count, applied by every correlated method to the lowest embedded orbitals of the subsystem. The environment is not a frozen core of the wavefunction calculation: it enters through the potential and the projector."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The embedding error of a wavefunction-in-DFT total energy is not measurable from one calculation: the environment's energy is the functional's, so only an energy difference between two molecules or geometries has an embedding error against the high level. No term is emitted here and none is invented; the high-level method's own budget is not re-emitted.",
+    "estimation": "The level-shift correction and the polarisation energy tr[(gamma_emb - gamma_A) v_emb] are reported as diagnostics. Measured on the O-H stretch of methanol (STO-3G, 0.2 Angstrom): CCSD(T)-in-PBE differs from CCSD(T) by 3.8e-4 Eh where PBE differs by 1.2e-3 Eh; that is one measurement, not a calibration."
+  },
+  "validity": {
+    "domain": [
+      "Closed-shell molecules with a converged low-level determinant (Hartree-Fock, or Kohn-Sham with a functional that returns a potential through the FockContribution interface), dense two-electron integrals, and a subsystem of whole atoms whose boundary does not cut a localised orbital symmetrically."
+    ],
+    "limitations": [
+      "run keeps the full virtual space, so the wavefunction calculation costs as much per electron pair as on the whole molecule; run_concentric truncates it by concentric localisation, opt-in. The truncation has been measured only on molecules of at most 26 basis functions in a double-zeta basis, where shell 0 is already a third to four fifths of the virtual space: the limit and the monotone convergence are established, the accuracy of two shells on a large environment is the literature's claim and is not reproduced here. The projection basis is the working basis on the subsystem's atoms; a smaller projection basis is not offered.",
+      "The module cannot verify that the orbitals it is given were converged with the functional it is given; the recomputed low-level energy is returned for the caller to check against the SCF.",
+      "Pipek-Mezey with Löwdin charges only, started from the canonical orbitals; no check that the localisation found the global maximum. The assignment threshold is one half of an orbital's population.",
+      "Total energies are not comparable with the high level's when the low level is a density functional; only differences are. Open-shell references and energy-only low-level terms are refused; the low level is whatever the supplied contribution implements and nothing beyond it.",
+      "With every shell kept run_concentric differs from run by the correlation contribution of the environment's level-shifted orbitals, which run correlates and run_concentric removes: measured 1e-9 to 4e-9 Eh at the default shift, and between 30 and 300 times as much at 1e4 Eh (asserted; 1/mu predicts a hundred)."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED for an open-shell reference, a subsystem boundary through the middle of a localised orbital, an energy-only low-level term, and whatever the high-level method refuses (size ceilings, a non-canonical reference for (T)). INVALID_INPUT for an inconsistent reference, an empty subsystem, atoms out of range or named twice, a subsystem holding no occupied orbital, a level shift outside [1e2, 1e8] and SCF settings out of range. NUMERIC for a localisation that does not converge and a converged density that is not the aufbau determinant of its Fock matrix. SCF_NO_CONV from the embedded self-consistent field. MEM_EXCEEDED on admission; CANCELLED propagates without a partial result. From run_concentric also INVALID_INPUT for no shells, a threshold outside (0, 1e-2] and a high level that is not a correlated wavefunction method, and NUMERIC when the level-shifted orbitals do not separate from the subsystem's virtuals."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(nbf^4) per Coulomb and exchange build (two for the potential, one per embedded SCF iteration) plus one exchange-correlation quadrature each, O(n_occ^2 nbf) per localisation sweep, and the high-level method's cost over n_A occupied and nmo - n_A virtual orbitals. With run_concentric the virtual count is the retained one, plus one singular value decomposition of an n_A-functions by n_vir matrix and one per shell.",
+    "formal_memory": "Forty nbf x nbf matrices are admitted, rounded up to a mebibyte; the caller's nbf^4 integrals and the high-level method's workspace are additional. run_concentric admits twelve more nbf x nbf matrices, and the high-level method is admitted for the truncated space.",
+    "measured": {
+      "not_yet": "No performance benchmark is claimed. Methanol in STO-3G with CCSD(T) on the hydroxyl group takes a fraction of a second in an unoptimised build."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-embed/tests/projection.rs: Hartree-Fock-in-Hartree-Fock and PBE-in-PBE reproduce the SCF energy to 5e-7 Eh uncorrected and 1e-10 Eh with the level-shift correction; a subsystem equal to the molecule reproduces Hartree-Fock, MP2 and CCSD(T) run independently from the Hartree-Fock reference; the energy is insensitive to the shift from 1e4 to 1e7 Eh at 1e-5 uncorrected and 1e-8 corrected, and the correction equals the distance to the large-shift limit to a percent; the O-H stretch of methanol against CCSD(T) on the whole molecule; rotation and translation invariance with a Hartree-Fock low level; bitwise identity for 1, 2 and 8 workers; refusals of malformed subsystems and settings, a symmetric bond cut, an energy-only low level and a high level past its ceiling; memory admission and cancellation.",
+      "crates/qemicore-embed/src/scf.rs: the embedded self-consistent field on a one-electron problem, its linear solve, its refusals, and its refusal of a stationary point that is not the aufbau determinant.",
+      "crates/qemicore-embed/tests/concentric.rs: with every shell kept the correlation energy is the untruncated one to 1e-8 Eh for MP2 and CCSD(T) on one H2 of four and the hydroxyl of methanol and for MP2 on the donor of the water dimer, in 6-31G; the error is positive and falls strictly with the shell count, with the measured values of the hydrogen stack pinned; the all-shell gap grows by between 30 and 300 times when the shift is lowered from 1e6 to 1e4 Eh; shell 0 has as many orbitals as the subsystem has basis functions and everything but the correlation energy equals the untruncated calculation to the bit; under an 8 MiB budget the untruncated CCSD of the dimer's donor is refused and the truncated one runs; bitwise identity for 1, 2 and 8 workers; refusals of no shells, thresholds out of range and mean-field high levels; cancellation."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published embedding benchmark is reproduced; the tests are exactness properties and one measured bond stretch in a minimal basis."
+    },
+    "deviations": [
+      "Measured at the default shift, methanol STO-3G with the hydroxyl group as subsystem: same-level energies fall below the SCF energy by 1.0e-7 Eh (Hartree-Fock) and 6.2e-8 Eh (PBE) before the level-shift correction and agree to 3e-13 and 6e-14 after it."
+    ]
+  },
+  "reference_deviations": [
+    "The projector is S C_B C_B^T S with eigenvalues 0 and 1; implementations that write it as S gamma_B S with a spin-summed density apply twice the shift for the same number.",
+    "The headline energy does not include the first-order level-shift correction; it is reported and added in a separate field. Programs differ on whether they add it.",
+    "Programs that implement this method typically offer several localisation schemes; only Pipek-Mezey with Löwdin charges is here.",
+    "Concentric localisation here removes the environment's level-shifted orbitals from the correlated space and uses the working basis on the subsystem's atoms as the projection basis; a kernel that no shell couples to is appended as a last shell when shells are still requested."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Orbitals are localised by Jacobi rotations at the closed-form angle and an orbital within the ambiguity band of one half is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/projection.rs",
+          "function": "partition",
+          "literal": "let theta = 0.25 * b.atan2(a);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/projection.rs",
+          "function": "partition",
+          "literal": "if (population - 0.5).abs() < AMBIGUITY_BAND {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The level shift is applied on the diagonal of the environment block in the reference-orbital basis, and as mu S C_B C_B^T S in atomic orbitals for the correlated method.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/projection.rs",
+          "function": "embed",
+          "literal": "h_work.set(b, b, h_work.get(b, b) + settings.level_shift);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/projection.rs",
+          "function": "embed",
+          "literal": "symmetrized(&h_bare_embedded.axpy(settings.level_shift, &projector)?)"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The total energy adds the embedded mean-field energy, the correlation energy and the low-level add-back, and the level-shift correction is reported apart from it.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/projection.rs",
+          "function": "add_back",
+          "literal": "self.density_correction + self.low_full - self.low_subsystem"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/projection.rs",
+          "function": "embed_and_correlate",
+          "literal": "energy_shift_corrected: energy_total + embedded.leak,"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A low-level term that returns no potential is refused, not treated as a functional.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/projection.rs",
+          "function": "evaluate",
+          "literal": "let Some(potential) = evaluated.fock else {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Shell 0 keeps the right vectors whose squared singular value of the projection factor exceeds the threshold, later shells those of the Fock coupling above it, and a decoupled kernel is appended whole.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/projection/concentric.rs",
+          "function": "shells",
+          "literal": ".filter(|s| **s * **s > settings.threshold)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/projection/concentric.rs",
+          "function": "shells",
+          "literal": ".filter(|s| **s > settings.threshold)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/projection/concentric.rs",
+          "function": "shells",
+          "literal": "built.push(kernel);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The level-shifted orbitals are separated at half the shift and the retained shells are diagonalised in the Fock operator.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/projection/concentric.rs",
+          "function": "truncate",
+          "literal": "let cut = SHIFTED_ORBITAL_CUT * level_shift;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/projection/concentric.rs",
+          "function": "truncate",
+          "literal": "let (shell_energies, rotation) = linalg::eigh(ctx, &fock)?;"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,126 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Density of states by Gaussian broadening",
+    "aliases": [
+      "DOS",
+      "integrated density of states"
+    ],
+    "module_path": "qemicore_pw::dos",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Every level contributes a normalised Gaussian of the chosen width to the density of states and the exact integral of that Gaussian, half a complementary error function, to the integrated density of states, each weighted by its k weight and spin degeneracy. The two curves are therefore consistent by construction, and the integrated one tends to the number of states. The width is a plotting parameter independent of any smearing used in the self-consistent run.",
+    "equations": [
+      {
+        "latex": "g(E)=\\sum_{nk}\\frac{w_kg_s}{\\sigma\\sqrt\\pi}e^{-((E-\\varepsilon_{nk})/\\sigma)^2},\\qquad N(E)=\\sum_{nk}w_kg_s\\,\\tfrac12\\mathrm{erfc}\\Bigl(\\frac{\\varepsilon_{nk}-E}{\\sigma}\\Bigr)",
+        "cites": "methfessel1989"
+      }
+    ],
+    "equation_source": "Gaussian broadening is the zeroth-order member of the Methfessel-Paxton (1989) family, with the same width convention as the Gaussian smearing of the self-consistent cycle, so the integrated curve evaluated at the Fermi level with the smearing width returns the electron count exactly."
+  },
+  "citations": [
+    {
+      "key": "methfessel1989",
+      "reference": "M. Methfessel and A. T. Paxton, \"High-precision sampling for Brillouin-zone integration in metals\", Phys. Rev. B 40, 3616 (1989).",
+      "covers": "Hermite-polynomial smearing, its occupation function and generalised entropy."
+    },
+    {
+      "key": "monkhorst1976",
+      "reference": "H. J. Monkhorst and J. D. Pack, \"Special points for Brillouin-zone integrations\", Phys. Rev. B 13, 5188 (1976).",
+      "covers": "Regular reciprocal meshes for Brillouin-zone sums."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_points",
+      "summary": "Largest number of energy samples.",
+      "default": "1 << 20",
+      "units": "samples",
+      "allowed_range": "Fixed; at least two samples are required.",
+      "effect": "A longer energy grid returns UNSUPPORTED.",
+      "code": {
+        "file": "crates/qemicore-pw/src/dos.rs",
+        "literal": "pub const MAX_POINTS: usize = 1 << 20;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies in Hartree; the density of states in states per Hartree per cell; the integrated density in states per cell.",
+    "signs": "The integrated density of states increases with energy.",
+    "orbital_phase_and_ordering": "Arrays are indexed [spin][energy]; an unpolarised run has one spin channel counted twice.",
+    "normalization": "The integral of the density of states over all energies is the number of bands times the spin degeneracy.",
+    "frozen_core": "Not applicable in the molecular sense: core electrons are not frozen orbitals but are replaced by the norm-conserving pseudopotential, and only the valence electrons its header declares are treated. Where a file carries a nonlinear core correction, its model core density enters the exchange-correlation functional only."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A broadened density of states is a rendering of eigenvalues, not an energy; it emits no budget term.",
+    "estimation": "None. The broadening width and the k mesh set the resolution; no tetrahedron or extrapolation estimate is made."
+  },
+  "validity": {
+    "domain": [
+      "Eigenvalues for one or two spin channels at any set of weighted k points, from the self-consistent mesh or from a band calculation on a denser one."
+    ],
+    "limitations": [
+      "Gaussian broadening only; the tetrahedron method is not implemented.",
+      "No projected or local density of states."
+    ],
+    "failure_modes": [
+      "Mismatched or empty inputs, a nonpositive width, a reversed window or fewer than two samples return INVALID_INPUT; more than 2^20 samples returns UNSUPPORTED.",
+      "Memory beyond the budget returns MEM_EXCEEDED; cancellation returns CANCELLED."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(levels x samples).",
+    "formal_memory": "Two real arrays of the sample count per spin.",
+    "measured": {
+      "not_yet": "Not timed; negligible in every test."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-pw/tests/materials.rs: for silicon the integrated density of states at mid-gap is 8.000000 electrons, the density there is below 1e-6, and a trapezoid sum of the broadened curve reproduces the analytic integral to 1e-6.",
+      "crates/qemicore-pw/tests/materials.rs: for aluminium with the smearing width the integrated curve at the Fermi level is 3 electrons to 1e-8 and the density of states there is finite.",
+      "crates/qemicore-pw/tests/materials.rs: refusal of a zero width, mismatched weights, a reversed window and an oversized grid."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No density-of-states benchmark is run."
+    },
+    "deviations": {
+      "not_yet": "No comparison with another code is recorded."
+    }
+  },
+  "reference_deviations": [
+    "Many codes offer tetrahedron integration as the default for densities of states; only Gaussian broadening exists here."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The integrated curve is the exact integral of each Gaussian, not a numerical sum of the density.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/dos.rs",
+          "function": "run",
+          "literal": "integrated[spin][i] += weight * degeneracy * 0.5 * erfc(-x);"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "An energy grid above the ceiling is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/dos.rs",
+          "function": "run",
+          "literal": "if points > MAX_POINTS {"
+        }
+      ]
+    }
+  ]
+}

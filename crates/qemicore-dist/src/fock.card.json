@@ -1,0 +1,259 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Distributed integral-direct Coulomb/exchange build and restricted and unrestricted SCF over worker processes",
+    "aliases": [
+      "distributed JK",
+      "multi-node direct SCF",
+      "DistributedJk",
+      "single-calculation distribution"
+    ],
+    "module_path": "qemicore_dist::fock",
+    "entry_points": [
+      "run_rhf()",
+      "run_uhf()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "The integral-direct J/K build of qemicore_ints::direct, split over worker processes. Its task list (one task per canonical shell pair, heaviest first, a pure function of the basis) is cut into tiles of a fixed number of consecutive tasks. The coordinator prepares the direct handle itself and on every worker (basis exponents, coefficients, centres and the Schwarz threshold sent as f64 bit patterns), refuses a worker whose handle fingerprint (task order and Schwarz bounds by bits) differs from its own, sends each build's densities, and hands out runs of tiles from one queue. A worker digests a tile's tasks with Direct::task_partials, the in-process build's own per-task accumulators, folds them in task order and returns the sum with heartbeats while it computes. The coordinator places each returned tile in a slot keyed by its index and folds the slots into J and K in tile order, never in arrival order. A worker that closes, sends a malformed or failed reply, or is silent past the timeout is dropped and its tiles return to the queue; with no worker left the coordinator computes the rest by the same function. At one task per tile the fold is the in-process build's, so J and K are bitwise Direct::coulomb_exchange's. The provider implements every TwoElectron contraction this way (J, K, G, paired, general and antisymmetric exchange); run_rhf hands it to qemicore_scf::provider::run_rhf declared bare, responsive and native-kernel, so the SCF iteration, Newton rescue and stability analysis are the native ones on distributed contractions. run_uhf hands the same provider to qemicore_scf::provider::run_uhf: each iteration's alpha and beta builds are one paired pass, both densities in every tile, so a build costs one sweep of the task list and the SCF is bitwise the native integral-direct UHF.",
+    "equations": [
+      {
+        "latex": "J_{pq} \\mathrel{+}= (pq|rs)\\,D_{rs},\\qquad K_{pr} \\mathrel{+}= (pq|rs)\\,D_{qs},\\qquad |(ab|cd)|\\le Q_{ij}Q_{kl}",
+        "cites": "haser1989"
+      },
+      {
+        "latex": "J = \\Big(\\big(0 + T_0\\big) + T_1\\Big) + \\dots + T_{m-1},\\qquad T_t = \\Big(\\big(0 + A_{tL}\\big) + A_{tL+1}\\Big) + \\dots + A_{tL+L-1}",
+        "cites": "almlof1982"
+      },
+      {
+        "latex": "F = h + J(P) - \\tfrac{1}{2} K(P),\\qquad P = 2 C_{\\mathrm{occ}} C_{\\mathrm{occ}}^{T}",
+        "cites": "roothaan1951"
+      },
+      {
+        "latex": "F^{\\alpha} = h + J(P^{\\alpha} + P^{\\beta}) - K(P^{\\alpha}),\\qquad F^{\\beta} = h + J(P^{\\alpha} + P^{\\beta}) - K(P^{\\beta})",
+        "cites": "pople1954"
+      }
+    ],
+    "equation_source": "The digestion and the Schwarz bound are those of the direct card, cited as there. The second line is this module's: A_k is task k's accumulator, L the tile length, T_t tile t's sum, each fold left to right in index order; L = 1 reduces it to the in-process fold, and no other quantity of the distribution enters it. The cited direct-SCF paper is the build being distributed, not a source for the fold. The Fock matrix is the closed-shell one of the RHF card with J and K from this provider. The unrestricted Fock matrices are those of the UHF card, with the two densities' J and K from one paired pass of this provider."
+  },
+  "citations": [
+    {
+      "key": "haser1989",
+      "reference": "M. Häser and R. Ahlrichs, \"Improvements on the direct SCF method\", J. Comput. Chem. 10, 104 (1989).",
+      "covers": "The Schwarz screening of the shell quartets each tile digests, unchanged from the in-process direct build."
+    },
+    {
+      "key": "almlof1982",
+      "reference": "J. Almlöf, K. Faegri Jr. and K. Korsell, \"Principles for a direct SCF approach to LCAO-MO ab-initio calculations\", J. Comput. Chem. 3, 385 (1982).",
+      "covers": "The integral-direct Fock build that is split into tiles here."
+    },
+    {
+      "key": "roothaan1951",
+      "reference": "C. C. J. Roothaan, \"New Developments in Molecular Orbital Theory\", Rev. Mod. Phys. 23, 69 (1951).",
+      "covers": "The closed-shell matrix SCF equations run on the distributed contractions."
+    },
+    {
+      "key": "pople1954",
+      "reference": "J. A. Pople and R. K. Nesbet, \"Self-Consistent Orbitals for Radicals\", J. Chem. Phys. 22, 571 (1954).",
+      "covers": "The unrestricted matrix SCF equations run on the distributed paired contractions."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "tile_tasks",
+      "summary": "Consecutive shell-pair tasks per tile: the unit a worker returns and the coordinator folds.",
+      "default": "1",
+      "units": "tasks",
+      "allowed_range": "at least 1; zero is refused",
+      "effect": "At 1 the matrices are bitwise the in-process direct build's and the network carries 2n^2 values per surviving shell pair. Longer tiles carry proportionally fewer values and change the last bits relative to the in-process build, never between worker counts; the value is part of the provider identity.",
+      "code": {
+        "file": "crates/qemicore-dist/src/fock.rs",
+        "literal": "pub const EXACT: Self = Self { tile_tasks: 1 };"
+      }
+    },
+    {
+      "name": "heartbeat",
+      "summary": "Interval at which a computing worker reports that it is alive.",
+      "default": "500",
+      "units": "milliseconds",
+      "allowed_range": "positive; well below the silence limit",
+      "effect": "Shorter costs a few bytes per interval; it changes when a lost worker is noticed, never a number.",
+      "code": {
+        "file": "crates/qemicore-dist/src/coordinator.rs",
+        "literal": "heartbeat: Duration::from_millis(500),"
+      }
+    },
+    {
+      "name": "silence",
+      "summary": "Time without a reply or heartbeat after which a worker is dropped and its tiles reassigned.",
+      "default": "10",
+      "units": "seconds",
+      "allowed_range": "several heartbeat intervals",
+      "effect": "Shorter recovers from a hung node sooner and risks dropping a worker on a congested network; either way the result is the same bits, only the time to it changes.",
+      "code": {
+        "file": "crates/qemicore-dist/src/coordinator.rs",
+        "literal": "silence: Duration::from_secs(10),"
+      }
+    },
+    {
+      "name": "Schwarz threshold",
+      "summary": "The direct handle's quartet screening threshold, sent to every worker by bits.",
+      "default": "1e-12",
+      "units": "Hartree: bound on one integral times the largest density element",
+      "allowed_range": "as the in-process direct build",
+      "effect": "As the in-process direct build; part of the provider identity.",
+      "code": {
+        "file": "crates/qemicore-ints/src/engine.rs",
+        "literal": "Self { threshold: 1e-12 }"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units; J, K and G in Hartree for a dimensionless density; energies in Hartree.",
+    "signs": "J and K are the plain positive contractions of the direct build; the driver applies the exchange sign and fraction.",
+    "orbital_phase_and_ordering": "Basis-function order of the run's basis, which the coordinator checks is the prepared one; the SCF's phases and ordering are the native driver's.",
+    "normalization": "Densities are used as given; the restricted SCF density is spin-summed.",
+    "frozen_core": "No frozen-core approximation; all electrons are occupied."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "The native convergence residue, as on the supplied-interaction path. Distribution adds no error of its own: at one task per tile the contractions are bitwise the native direct build's, and at longer tiles they differ from it only by the reassociation of the same floating-point additions, which is not budgeted. The Schwarz screening error is the direct build's and is not budgeted there either."
+  },
+  "validity": {
+    "domain": [
+      "Real Gaussian bases the native direct handle accepts, closed-shell SCF through run_rhf, unrestricted SCF through run_uhf, and any consumer of a TwoElectron provider over the same basis.",
+      "Workers reachable over TCP that run the same build of the integral code, started with the coordinator's session token."
+    ],
+    "limitations": [
+      "Only the integral-direct J/K build is distributed. One-electron integrals, diagonalisation, DIIS, the atomic guess and the stability eigenproblem run on the coordinator.",
+      "At one task per tile every build moves 2n^2 values per surviving shell pair, the price of bitwise equality with the in-process build; longer tiles trade that equality for traffic.",
+      "Density-weighted screening with a recorded bound is refused by the task API, and range-separated handles are not reachable.",
+      "No ROHF entry point is provided here, no MPI, no encryption or authentication (the session token guards against cross-talk only), and no recovery from losing the coordinator.",
+      "A worker serves one coordinator at a time; the coordinator's out-of-order tiles are held in memory until the tile before them arrives."
+    ],
+    "failure_modes": [
+      "INVALID_INPUT naming the worker for a refused session token, a protocol-version mismatch (both by name), a peer that does not speak the protocol, or a worker that prepared a different handle; for a zero tile length; for a run whose basis is not the prepared one.",
+      "IO naming the worker when it cannot be reached at connection time. Workers lost after that are dropped and recorded in the ledger, not reported as errors.",
+      "CANCELLED from the coordinator's Ctx at every wait; a cancelled build drops the workers that had work in flight. MEM_EXCEEDED when buffered out-of-order tiles do not fit the budget. Then as the native supplied-interaction RHF."
+    ]
+  },
+  "scaling": {
+    "formal_time": "The direct build's O(N^4) quartet work divided over the workers, plus O(T n^2) for the coordinator's fold of T tiles and O(W n^2) to send the densities to W workers, per build.",
+    "formal_memory": "O(n^2) per worker for its densities and one tile batch's accumulators; O(n^2) on the coordinator plus whatever tiles arrive ahead of the next one in order.",
+    "measured": {
+      "not_yet": "No timing has been recorded. The tests run water in STO-3G and 6-31G over loopback, where the network dominates and nothing about speed-up can be read off."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dist/tests/loopback.rs: J, K, G, paired, general and antisymmetric exchange bitwise equal to the in-process direct build at 0, 1, 2 and 3 thread-hosted workers; a 4-task tile bitwise identical across 0, 1 and 3 workers and within 1e-13 of the in-process build; RHF/STO-3G water bitwise equal (energy, iterations, coefficients) to rhf::run with FockBuild::Direct at 2 and 3 workers; UHF/STO-3G water cation (doublet) bitwise equal (energy, iterations, <S^2>, alpha and beta coefficients) to uhf::run with FockBuild::Direct at 2 and 3 workers, every build on the workers; and the native direct energy within 1e-9 of the dense one; a worker abandoning mid-build, a silent worker dropped after its timeout, and every worker lost, each with unchanged bits; wrong token and protocol mismatch refused by name in both directions; cancellation before and during a build.",
+      "crates/qemicore-dist/tests/processes.rs: two and three qemicore-dist-worker processes reproduce the in-process J/K and the native direct RHF to the bit; a worker process exiting mid-build and one killed between builds leave the bits unchanged.",
+      "crates/qemicore-ints/src/direct/tasks.rs: folding every task's partial in order, over ranges of 1, 4 and all tasks, is Direct::coulomb_exchange bit for bit."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. The method is the direct build; what is validated is that distribution leaves its numbers unchanged."
+    },
+    "deviations": {
+      "not_yet": "No automated deviation feed. Equality with the in-process build is exact and asserted bitwise."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "No comparison with an external engine. The comparison is with this repository's in-process direct build and native RHF, bit for bit."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Tiles are folded in tile order from index-keyed slots, never in arrival order.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/coordinator.rs",
+          "function": "execute",
+          "literal": "while let Some(partial) = slots.remove(next) {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/coordinator.rs",
+          "function": "execute",
+          "literal": "slots.insert(tile, partial);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A worker and the coordinator compute a tile by the same task API, the in-process build's accumulators.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/worker.rs",
+          "function": "work",
+          "literal": ".task_partials(ctx, &densities, build.parts, start..end)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/fock.rs",
+          "function": "build",
+          "literal": "self.direct.task_partials(ctx, densities, parts, tasks)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/direct/tasks.rs",
+          "function": "task_partials",
+          "literal": ".partials(ctx, &order[tasks], &flat, want, dmax, threshold)?"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A worker with a different handle is refused, and the protocol version and token are checked before anything else.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/coordinator.rs",
+          "function": "prepare",
+          "literal": "fingerprint != handle.fingerprint"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/worker.rs",
+          "function": "greet",
+          "literal": "let refusal = if protocol != PROTOCOL_VERSION {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/worker.rs",
+          "function": "greet",
+          "literal": "} else if !options.token.matches(&token) {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The RHF and UHF entry points are the native supplied-interaction drivers with this provider declared bare, responsive and native-kernel.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/fock.rs",
+          "function": "run_rhf",
+          "literal": "provider::run_rhf("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/fock.rs",
+          "function": "interaction",
+          "literal": "native_kernel: true,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dist/src/fock.rs",
+          "function": "run_uhf",
+          "literal": "provider::run_uhf("
+        }
+      ]
+    }
+  ]
+}

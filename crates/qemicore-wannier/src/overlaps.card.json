@@ -1,0 +1,214 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Finite-difference vectors, overlap matrices and trial-function projections",
+    "aliases": [
+      "b vectors",
+      "Mmn and Amn",
+      "Wannier90 inputs"
+    ],
+    "module_path": "qemicore_wannier::overlaps",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "`shells` finds vectors b that are integer combinations of the mesh steps B_i/N_i, with weights w_b satisfying sum_b w_b b_a b_b = delta_ab. It first searches shells of equal length in increasing order inside a box of three steps per axis, taking a shell when its tensor sum_b b b^T is linearly independent of those already taken and solving a small least-squares problem for one weight per shell; the result is accepted when the relation holds with positive weights. Otherwise it falls back to the six vector pairs of an obtuse superbase of the supercell lattice (four vectors summing to zero with no positive mutual scalar product, reached by Selling's reduction), for which sum_{i<j} (-v_i.v_j) e_ij e_ij^T = (2 pi)^2 with e_ij the reciprocal vector orthogonal to the other two superbase vectors: positive weights for any lattice. The relation is then evaluated numerically from the returned vectors and the mesh is refused if it is not met. `run` computes M_mn(k,b) = <u_mk|u_n,k+b> as a sum over plane waves, with the neighbour's coefficient index shifted by the reciprocal vector G0 when k+b leaves [0,1), and A_mn(k) = <psi_mk|g_n> for trial functions that are real linear combinations of normalised real-harmonic Gaussians r^l exp(-r^2/2 sigma^2) Y_lm and pseudo-atomic orbitals, both through their closed plane-wave forms.",
+    "equations": [
+      {
+        "latex": "\\sum_b w_b\\, b_\\alpha b_\\beta=\\delta_{\\alpha\\beta}",
+        "cites": "marzari1997"
+      },
+      {
+        "latex": "M^{(k,b)}_{mn}=\\langle u_{mk}|u_{n,k+b}\\rangle=\\sum_G c^{k\\,*}_{m}(G)\\,c^{k'}_{n}(G+G_0),\\quad k+b=k'+G_0",
+        "cites": "marzari1997"
+      },
+      {
+        "latex": "A^{(k)}_{mn}=\\langle\\psi_{mk}|g_n\\rangle,\\quad \\langle k+G|g\\rangle=\\frac{4\\pi}{\\sqrt\\Omega}(-i)^l R_{lm}(q)\\,\\tilde g(|q|)\\,e^{-iq\\cdot\\tau}",
+        "cites": "marzari1997"
+      },
+      {
+        "latex": "\\sum_{i<j}(-v_i\\cdot v_j)\\,e_{ij}e_{ij}^{T}=(2\\pi)^2\\,\\mathbb{1}",
+        "cites": "conway1992"
+      }
+    ],
+    "equation_source": "Completeness relation, overlaps and projections: Marzari and Vanderbilt (1997), Appendix B and section IV. The superbase and its reduction: Conway and Sloane (1992). The tensor identity for the superbase is Selling's formula applied to the identity matrix; it is not taken from a cited source and is verified numerically on every call by the completeness check."
+  },
+  "citations": [
+    {
+      "key": "marzari1997",
+      "reference": "N. Marzari and D. Vanderbilt, \"Maximally localized generalized Wannier functions for composite energy bands\", Phys. Rev. B 56, 12847 (1997).",
+      "covers": "The spread functional and its decomposition, the finite-difference formulas with their completeness condition (Appendix B), and the gradient of the spread with respect to the gauge."
+    },
+    {
+      "key": "conway1992",
+      "reference": "J. H. Conway and N. J. A. Sloane, \"Low-dimensional lattices. VI. Voronoi reduction of three-dimensional lattices\", Proc. R. Soc. Lond. A 436, 55 (1992).",
+      "covers": "Obtuse superbases of three-dimensional lattices and Selling's reduction to one."
+    },
+    {
+      "key": "marzari2012",
+      "reference": "N. Marzari, A. A. Mostofi, J. R. Yates, I. Souza and D. Vanderbilt, \"Maximally localized Wannier functions: Theory and applications\", Rev. Mod. Phys. 84, 1419 (2012).",
+      "covers": "Review of the method, its conventions and Wannier interpolation."
+    },
+    {
+      "key": "mostofi2008",
+      "reference": "A. A. Mostofi, J. R. Yates, Y.-S. Lee, I. Souza, D. Vanderbilt and N. Marzari, \"wannier90: A tool for obtaining maximally-localised Wannier functions\", Comput. Phys. Commun. 178, 685 (2008).",
+      "covers": "The reference implementation whose conventions and file layouts the field uses; no code of it is used here."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "completeness",
+      "summary": "Largest accepted deviation of sum_b w_b b_a b_b from the identity, evaluated from the vectors actually returned.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "A mesh whose vectors miss it is refused; the measured deviation is returned.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/overlaps.rs",
+        "literal": "pub const COMPLETENESS: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "max_wannier",
+      "summary": "Largest number of trial functions, and so of Wannier functions.",
+      "default": "64",
+      "units": "functions",
+      "allowed_range": "Fixed.",
+      "effect": "More are refused: every matrix of the later stages is dense in this number.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/overlaps.rs",
+        "literal": "pub const MAX_WANNIER: usize = 64;"
+      }
+    },
+    {
+      "name": "search_radius",
+      "summary": "Half-width, in mesh steps per axis, of the box of candidate vectors in the shell search; only shells whose sphere lies inside the box are used.",
+      "default": "3",
+      "units": "mesh steps",
+      "allowed_range": "Fixed.",
+      "effect": "Meshes that need longer vectors fall back to the superbase construction.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/overlaps.rs",
+        "literal": "const SEARCH_RADIUS: i32 = 3;"
+      }
+    },
+    {
+      "name": "max_shells",
+      "summary": "Largest number of shells of equal length the search examines.",
+      "default": "12",
+      "units": "shells",
+      "allowed_range": "Fixed.",
+      "effect": "Beyond it the superbase construction is used.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/overlaps.rs",
+        "literal": "const MAX_SHELLS: usize = 12;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: energies in Hartree, lengths in Bohr, wavevectors in inverse Bohr, spreads in Bohr squared. k points are reciprocal fractional coordinates; a mesh of N1 x N2 x N3 holds k = (i/N1, j/N2, l/N3) at index (i N2 + j) N3 + l. Weights w_b are in Bohr squared.",
+    "signs": "M(k,b) = <u_k|u_{k+b}>, so M(k+b,-b) is the adjoint of M(k,b). A(k) has bands as rows and trial functions as columns.",
+    "orbital_phase_and_ordering": "Real harmonics are indexed as the plane-wave engine indexes them: l = 1 is x, y, z; l = 2 is xy, yz, 2z^2-x^2-y^2, xz, x^2-y^2. The factor (-i)^l makes every trial function real in real space with its positive lobe along the positive axis.",
+    "normalization": "Gaussian primitives are normalised to one over all space; pseudo-atomic orbitals are used as tabulated. Norms matter only for the relative weight of the terms of a hybrid: the projection is orthonormalised afterwards.",
+    "frozen_core": "Not applicable in the molecular sense: the states come from norm-conserving pseudopotentials, so only the valence electrons the pseudopotential declares exist here; no orbital is frozen by this module."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Overlaps and projections are inputs, not results with an error of their own; the finite-difference error they imply is that of the mesh and appears downstream as the mesh dependence of the spread and of the interpolation.",
+    "estimation": "The completeness deviation is returned with the vectors. Nothing else is estimated here."
+  },
+  "validity": {
+    "domain": [
+      "Any lattice and any full mesh up to 4096 points, including directions with a single mesh point; band groups of any size inside the Bloch set; up to 64 trial functions with l up to 2."
+    ],
+    "limitations": [
+      "No guiding-centre search and no automatic trial functions: the caller supplies trial functions near the expected centres.",
+      "Trial functions are atom- or point-centred real combinations; no rotated local axes, no spinor trial functions.",
+      "Pseudo-atomic trial functions exist only for states computed by `bloch::run`."
+    ],
+    "failure_modes": [
+      "An empty or out-of-range band group, no trial function, more trial functions than bands or than 64, a nonpositive width, l above 2 or a nonfinite centre return INVALID_INPUT.",
+      "A pseudo-atomic trial function for supplied states returns UNSUPPORTED.",
+      "A mesh without a complete positive-weight vector set returns NUMERIC with the measured deviation."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N_k N_b N_bands^2 N_pw) for the overlaps and O(N_k N_bands N_trials N_pw) for the projections.",
+    "formal_memory": "O(N_k N_b N_bands^2) complex numbers retained, admitted against the memory budget before allocation.",
+    "measured": [
+      "Debug, 2026-10-14: silicon at 5 Ha, 4 bands, 4x4x4 mesh, 8 vectors per point: 6 ms."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-wannier/tests/shells.rs: completeness to 1e-12, recomputed in the test from the returned vectors, for simple cubic (6 vectors, w = 1/2b^2), fcc (8, w = 3/8b^2), bcc (12, w = 1/4b^2), hexagonal (8), orthorhombic, single-point directions, three meshes on a triclinic lattice and a strongly sheared cell; positivity, pairing with -b and integer steps for every vector.",
+      "crates/qemicore-wannier/tests/analytic.rs: M(k+b,-b) equals the adjoint of M(k,b) to 1e-14 and no row of M exceeds unit length; for Bloch states built from Lowdin-orthonormalised Gaussians the projection onto those Gaussians recovers the generating eigenvectors to 1e-10.",
+      "crates/qemicore-wannier/src/overlaps.rs (unit): each of the nine Gaussian trial functions with l up to 2, rebuilt in real space from its plane-wave column, equals N r^l exp(-r^2/2 sigma^2) Y_lm at three points to 1e-8, and the nine are orthonormal to 1e-8.",
+      "crates/qemicore-wannier/tests/robustness.rs: every malformed band range and trial function is refused; results are bitwise identical in pools of 1, 2 and 8 threads; cancellation and a 512-byte memory limit are reported."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set is run for this module."
+    },
+    "deviations": [
+      "None recorded: no Wannier90 `.mmn`/`.amn` files are available in this repository to compare element by element."
+    ]
+  },
+  "reference_deviations": [
+    "Wannier90 searches shells only and can return negative weights; here weights are required positive and a superbase construction replaces the search when it fails, so a general lattice may get twelve vectors that are not its twelve shortest.",
+    "A direction with one mesh point uses the whole reciprocal vector as its step, as Wannier90's Gamma-only mode does, but inside the general code path.",
+    "No `.mmn`, `.amn` or `.nnkp` file is written here; reading and writing them is `qemicore-interop`'s job."
+  ],
+  "claims": [
+    {
+      "field": "parameters.completeness",
+      "statement": "The completeness relation is evaluated from the returned vectors and a mesh that misses it is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/overlaps.rs",
+          "function": "shells",
+          "literal": "if !paired || !positive || measured.is_nan() || measured > COMPLETENESS {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "More trial functions than bands or than the ceiling are refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/overlaps.rs",
+          "function": "run",
+          "literal": "if trials.is_empty() || trials.len() > count || trials.len() > MAX_WANNIER {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A shell that completes the relation only with a nonpositive weight is left out.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/overlaps.rs",
+          "function": "shell_search",
+          "literal": "if weights.iter().any(|&w| w <= 1e-12) {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The neighbour's coefficient index is shifted by the reciprocal vector of the fold.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/overlaps.rs",
+          "function": "run",
+          "literal": "let moved = [n[0] + shift[0], n[1] + shift[1], n[2] + shift[2]];"
+        }
+      ]
+    }
+  ]
+}

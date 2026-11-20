@@ -1,0 +1,66 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native guarded strain-compatible rotation candidates",
+    "aliases": ["bounded integer rotation pool"],
+    "module_path": "qemicore_pbc::symmetry::candidates",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Enclose the stored binary64 lattice and its cofactor inverse with finite adjacent-number endpoints. Derive necessary integer column boxes and length/Gram ranges for any exact isometry after bounded positive Cartesian strain. Enumerate complete boxes, retain columns whose norm intervals overlap their necessary ranges, and enumerate every retained-column triple. Require exact determinant +1 or -1 and interval-compatible Gram entries. Return a lexicographically ordered conservative pool, not a group, fitted metric or physical symmetry assignment.",
+    "equations": [
+      {"latex": "\\rho=(1+s)/(1-s),\\quad |v_i|\\leq\\|b_i^*\\|\\rho L_j", "cites": "qemicore_guarded_rotation_bounds"},
+      {"latex": "L_j/\\rho\\leq\\|B^T v\\|\\leq\\rho L_j,\\quad |(R^T G R-G)_{ij}|\\leq(\\rho^2-1)L_iL_j", "cites": "qemicore_guarded_rotation_bounds"}
+    ],
+    "equation_source": "Native norm and Gram inequalities, derived from principal-strain bounds. Adjacent-number enclosures use the existing pinned Rust standard-library contracts, not an imported interval or symmetry-search implementation."
+  },
+  "citations": [
+    {"key": "qemicore_guarded_rotation_bounds", "reference": "Qemicore contributors, Candidate-search bounds and adopted arithmetic contract (2026-09-23), derived for this implementation.", "covers": "Native derivation, numerical domain, conservative-candidate semantics and work/admission policy; not independent physical validation."},
+    {"key": "rust_binary64_endpoints", "reference": "Rust 1.97.1 standard-library f64 sqrt and core f64 next_up/next_down contracts; library/std/src/num/f64.rs and library/core/src/num/f64.rs. Public API reference: https://doc.rust-lang.org/std/primitive.f64.html.", "covers": "Existing standard-library square-root precision and adjacent-representable-number semantics. No implementation source is imported; the licensing was reviewed."}
+  ],
+  "parameters": [
+    {"name": "maximum_principal_strain", "summary": "Hard maximum supported dimensionless strain; callers still provide an explicit strain.", "default": "0.25", "units": "dimensionless", "allowed_range": "Explicit requested strain in 0 through 0.25 inclusive; finite only.", "effect": "Controls the conservative singular-value ratio and necessary column/Gram bounds.", "code": {"file": "crates/qemicore-pbc/src/symmetry/candidates.rs", "literal": "pub const MAX_STRAIN: f64 = 0.25;"}},
+    {"name": "maximum_rotation_coefficient", "summary": "Shared integer rotation domain, not a silently truncated search box.", "default": "1024", "units": "dimensionless integer", "allowed_range": "Every possible integer component in the enclosed boxes must be at most 1024 in absolute value.", "effect": "Refuses boxes that could require unsupported coefficients; no clipping or partial search.", "code": {"file": "crates/qemicore-pbc/src/symmetry/lifted.rs", "literal": "pub const MAX_ROTATION_COEFFICIENT: u32 = 1024;"}}
+  ],
+  "conventions": {
+    "units": "Lattice Cartesian components in Bohr; strain and fractional integer rotations dimensionless.",
+    "signs": "Stored basis vectors are rows B; rotations act on fractional columns. Both determinant signs and lattice handednesses are supported.",
+    "orbital_phase_and_ordering": "No orbitals/sites. Candidates are distinct and sorted lexicographically as row-major integer matrices; enumeration does not depend on thread count.",
+    "normalization": "Bounds enclose arithmetic on the stored lattice, not experimental uncertainty. Default IEEE round-to-nearest and gradual underflow are required, without fast-math or concurrent floating-control changes.",
+    "frozen_core": "No electronic calculation, geometry, charges, species, origin, translations or energy is transformed."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Conservative candidate enumeration only; no energy or uncertainty budget is modified.",
+    "estimation": "Necessary interval bounds may retain false positives. This is not an accuracy certificate for a fitted geometry, automatic search, measured lattice or calculation."
+  },
+  "validity": {
+    "domain": ["Validated three-dimensional stored lattice metrics, explicit finite strain in 0..=0.25, positive vector/triple work limits and resolvable finite interval bounds."],
+    "limitations": [
+      "Candidates need not form a closed or finite-order group, preserve any common strained metric, or match any sites. An infinite-order shear can pass the necessary bounds. Physical validation, compatible group selection, noisy translations and primitive-aware fitting remain separate requirements.",
+      "This routine has no periodic-axis flags or sites and does not enforce slab/wire boundary symmetry, find translations, classify Hall settings or change a source cell. It does not replace the existing approximate-metric detector or expand that detector's tolerance.",
+      "The arithmetic contract assumes Rust's supported floating environment; representative runtime rounding/subnormal checks are not an exhaustive hardware certificate."
+    ],
+    "failure_modes": ["Refuses malformed controls, zero-containing inverse determinant enclosures, nonfinite endpoints, unsupported coefficient boxes, exhausted complete-search ceilings, memory exhaustion and cancellation. No partial pool or identity fallback."]
+  },
+  "scaling": {
+    "formal_time": "O(V+T+K log K), where V counts complete integer vector boxes, T is the Cartesian product of retained column counts and K is the returned pool size. Limits count V and T, not bound construction or final sorting.",
+    "formal_memory": "Scratch admission 128*V+4096 bytes, retained worst-case output admission 64*T+4096 bytes. Existing sub-1-MiB reservation exemption applies. Bounds and column geometry use fixed-size private endpoint arrays.",
+    "measured": {"not_yet": "No production performance measurement."}
+  },
+  "validation": {
+    "tests": [
+      "Exact cubic pool compared with all 48 independently constructed signed permutations; known rotations retained under shear, left/right handedness and requested strain boundaries.",
+      "Independent i128 dyadic/rational checks of endpoint operations and square roots; subnormal/zero/overflow/nonfinite and inverse/coefficient refusal cases.",
+      "Explicit infinite-order false-positive example, exact/one-short complete work and large memory admission, retained output, intermediate/final cancellation and 1/2/8-thread identity."
+    ],
+    "benchmark_sets": {"not_yet": "Native analytic/integer fixtures only, not an independent experimental benchmark of automatic space-group fitting."},
+    "deviations": ["No empirical fixed epsilon, adaptive tolerance, rounded reciprocal-basis oracle, upstream interval solver or silent search truncation."]
+  },
+  "reference_deviations": ["Adoption review 2026-09-23: native inequalities and reviewed existing Rust APIs, with no source/paper/data/parameter import, new dependency, runtime or script. Existing notices remain; this review is not universal patent clearance."],
+  "claims": [
+    {"field": "validity.failure_modes", "statement": "Cancellation is checked before returning the complete pool.", "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/symmetry/candidates.rs", "function": "run_with", "literal": "child.check_cancelled()?;"}]}
+  ]
+}

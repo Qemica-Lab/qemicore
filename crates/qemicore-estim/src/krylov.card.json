@@ -1,0 +1,261 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Quantum Krylov subspace diagonalisation",
+    "aliases": [
+      "QKSD",
+      "quantum filter diagonalization",
+      "real-time Krylov",
+      "quantum Lanczos from qubitization moments",
+      "Chebyshev Krylov"
+    ],
+    "module_path": "qemicore_estim::krylov",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Rayleigh-Ritz in a subspace whose matrices H_jk = <phi_j|H|phi_k> and S_jk = <phi_j|phi_k> are measured element by element with Hadamard tests, followed by a thresholded generalised eigenproblem (canonical orthogonalisation: eigenvalues of S above threshold times the largest are kept). Two bases. Real time: phi_k = U^k psi for k = 0..D-1 with U the exact evolution or a product formula. S is Toeplitz for any unitary U and is filled from D-1 measured overlaps. H is filled from D elements by the Toeplitz structure only when U commutes with H (the exact evolution), each element a sum over Pauli strings of Hadamard tests of P_l U^m; for a product formula every pair j <= k is measured through tests of (U-dagger)^j P_l U^k of depth j + k, and the projected operator is still H itself. Chebyshev: phi_k = T_k(H/lambda) psi, with both matrices assembled from the 2D-1 real moments <T_k(H/lambda)> = <L,psi|W^k|L,psi> of the qubitization walk by the product rule of Chebyshev polynomials. The elements z_0 = m_0 = 1 are exact and never measured. In sampled mode the shots of a Hamiltonian element are divided among its strings in proportion to |c_l|, at least one each. The result reports every eigenvalue of S, those dropped, both condition numbers, the lowest Ritz value at every truncation rank, and a first-order bound on the standard deviation of the lowest Ritz value from shot noise.",
+    "equations": [
+      {
+        "latex": "S_{jk} = \\langle\\psi|U^{k-j}|\\psi\\rangle,\\qquad H_{jk} = \\sum_l c_l\\,\\langle U^{j}\\psi|P_l|U^{k}\\psi\\rangle",
+        "cites": "parrish2019"
+      },
+      {
+        "latex": "S_{jk} = \\tfrac12\\big(m_{j+k} + m_{|j-k|}\\big),\\quad H_{jk} = \\tfrac{\\lambda}{4}\\big(m_{j+k+1} + m_{|j+k-1|} + m_{|j-k|+1} + m_{||j-k|-1|}\\big)",
+        "cites": "kirby2023"
+      },
+      {
+        "latex": "S = V\\Lambda V^\\dagger,\\quad X = V_{\\lambda_i > \\epsilon\\lambda_{\\max}}\\Lambda^{-1/2},\\quad X^\\dagger H X\\, y = E\\, y,\\quad c = Xy",
+        "cites": "epperly2022"
+      },
+      {
+        "latex": "\\mathrm{sd}(\\delta E) \\le \\sum_{jk} |c_j||c_k|\\big(\\sigma^H_{jk} + |E|\\,\\sigma^S_{jk}\\big)",
+        "cites": "epperly2022"
+      }
+    ],
+    "equation_source": "The real-time matrices are those of the cited quantum Krylov papers in the notation of this module. The Chebyshev formulas follow from T_a T_b = (T_{a+b} + T_{|a-b|})/2 applied twice and are re-derived in the module documentation. The first-order bound is derived in crates/qemicore-estim/src/subspace.rs from dE = c^dagger (dH - E dS) c and Minkowski's inequality; it is this crate's own statement and is not a theorem of the cited thresholding paper."
+  },
+  "citations": [
+    {
+      "key": "parrish2019",
+      "reference": "R. M. Parrish and P. L. McMahon, \"Quantum filter diagonalization: quantum eigendecomposition without full quantum phase estimation\", arXiv:1909.08925 (2019).",
+      "covers": "A subspace of real-time-evolved states with the generalised eigenproblem solved classically."
+    },
+    {
+      "key": "stair2020",
+      "reference": "N. H. Stair, R. Huang and F. A. Evangelista, \"A multireference quantum Krylov algorithm for strongly correlated electrons\", J. Chem. Theory Comput. 16, 2236 (2020).",
+      "covers": "The real-time Krylov basis for electronic structure and its measurement by Hadamard-type tests. The multireference construction of the paper is not implemented: one reference state is used."
+    },
+    {
+      "key": "kirby2023",
+      "reference": "W. Kirby, M. Motta and A. Mezzacapo, \"Exact and efficient Lanczos method on a quantum computer\", Quantum 7, 1018 (2023).",
+      "covers": "The Chebyshev (polynomial) Krylov basis from block-encoding moments, without real-time evolution. This module measures the moments by Hadamard tests on walk powers; the paper's measurement scheme is not reproduced."
+    },
+    {
+      "key": "epperly2022",
+      "reference": "E. N. Epperly, L. Lin and Y. Nakatsukasa, \"A theory of quantum subspace diagonalization\", SIAM J. Matrix Anal. Appl. 43, 1263 (2022).",
+      "covers": "Thresholding the overlap spectrum as the regularisation of a noisy subspace problem. Only the procedure is taken; no error theorem of the paper is asserted."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "threshold",
+      "summary": "Relative threshold on the eigenvalues of the overlap matrix: those above threshold times the largest are kept.",
+      "default": "subspace::DEFAULT_THRESHOLD",
+      "units": "dimensionless",
+      "allowed_range": "0 (inclusive) to 1 (exclusive); the default is 1e-10",
+      "effect": "Raising it drops more directions: the Ritz value rises (in exact arithmetic) and the amplification of element noise, at most the reciprocal of the smallest kept eigenvalue, falls. Sampled matrices need a threshold near their noise level, which the caller must supply.",
+      "code": {
+        "file": "crates/qemicore-estim/src/krylov.rs",
+        "literal": "threshold: subspace::DEFAULT_THRESHOLD,"
+      }
+    },
+    {
+      "name": "default_threshold_value",
+      "summary": "The value of the default relative threshold, suited to matrices exact to rounding.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "A constant: it is what the threshold parameter defaults to, and a caller with noisy matrices overrides the parameter, not this value.",
+      "code": {
+        "file": "crates/qemicore-estim/src/subspace.rs",
+        "literal": "pub const DEFAULT_THRESHOLD: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "readout",
+      "summary": "Whether matrix elements are exact expectation values or sample means.",
+      "default": "Readout::Analytic",
+      "units": "enumeration",
+      "allowed_range": "Analytic or Sampled { shots }",
+      "effect": "Sampled spends about shots per quadrature on each overlap element and on each Hamiltonian element (divided among its strings), and returns the first-order sampling bound.",
+      "code": {
+        "file": "crates/qemicore-estim/src/krylov.rs",
+        "literal": "readout: Readout::Analytic,"
+      }
+    },
+    {
+      "name": "max_dimension",
+      "summary": "Largest number of basis vectors.",
+      "default": "subspace::MAX_DIMENSION",
+      "units": "vectors",
+      "allowed_range": "1 to 64",
+      "effect": "The solve computes one eigenproblem per truncation rank for the ladder, so its cost is quartic in the dimension.",
+      "code": {
+        "file": "crates/qemicore-estim/src/krylov.rs",
+        "literal": "pub const MAX_DIMENSION: usize = subspace::MAX_DIMENSION;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies are in the unit of the Hamiltonian's coefficients, Hartree throughout this workspace, and evolution times in its inverse. Depth is a count of controlled applications of the base unitary in one circuit. Repetitions are shots: one preparation of the state, one circuit, one readout of the ancilla (or of every qubit for a Pauli measurement). Total evolution time is evolution time summed over shots.",
+    "signs": "Basis vector k is U^k psi with U = exp(-iH time), so S_jk = <psi|U^(k-j)|psi> and the lower triangle is the conjugate of the upper. Ritz values are energies of H including its identity term; for the Chebyshev basis lambda includes that term and nothing is added back.",
+    "orbital_phase_and_ordering": "Qubit j is bit j of a basis-state index, least significant first, and spin orbital j is qubit j under the Jordan-Wigner mapping of qemicore_ops, spin orbital 2p being the alpha spin of spatial orbital p. The system occupies the lowest qubits of every simulated register; the ancilla and the registers of the unitary follow. No orbital phase is fixed here: the state is whatever vector the caller supplies.",
+    "normalization": "Ritz vectors are returned in the measured, non-orthogonal basis and normalised c^dagger S c = 1. The diagonal of S is exactly one.",
+    "frozen_core": "Not applicable. The module works on a qubit Hamiltonian and a state vector and never sees orbitals; a frozen core, if any, was applied when the Hamiltonian was built. The field is present because the card schema requires it of every method."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The result carries its own error statement (a half-width with a failure probability, or a first-order standard-deviation bound), its assurance label and the product-formula term as separate fields of solver::Solution, but does not emit a typed budget term: how a statistical term composes with the algorithmic terms of a quantum energy is decided where the job is assembled, which this crate does not own.",
+    "estimation": "With analytic elements no error is stated: the Ritz value is a Rayleigh quotient of H, at or above the lowest level the state overlaps in exact arithmetic, and its distance from that level is not bounded by anything the method can compute. With sampled elements the reported error is the first-order bound on one standard deviation of the shot noise of the lowest Ritz value, labelled an estimate; it ignores the change of the kept subspace under noise and says nothing about subspace truncation. The effect of the threshold is reported as data: the energy at every rank and the shift from the full-rank answer."
+  },
+  "validity": {
+    "domain": [
+      "An initial state with nonzero weight on the target level; no lower bound on the weight is assumed.",
+      "Real-time bases with exact evolution (up to 10 qubits) or product formulas, and Chebyshev bases from the walk operator, up to 64 vectors."
+    ],
+    "limitations": [
+      "No a-priori convergence statement: how many vectors a given accuracy needs is not predicted.",
+      "The first-order sampling bound holds only while the noise is small against the smallest kept overlap eigenvalue; with a threshold below the noise the returned energy can lie far below the true one, which the ladder shows and nothing prevents.",
+      "With a product formula the cost is quadratic in the dimension (every pair is measured) and the deepest circuit has depth 2D - 2.",
+      "The Chebyshev basis needs walk powers up to 2D - 1 and a register enlarged by the selection and scratch qubits of the block encoding.",
+      "Multireference bases, time grids other than uniform, and shot allocation optimised for the Ritz value are not implemented."
+    ],
+    "failure_modes": [
+      "A dimension of zero, a threshold outside [0, 1), zero shots: InvalidInput.",
+      "A dimension above 64: Unsupported; the refusals of the Hadamard-test engine.",
+      "A threshold that leaves no direction, or an overlap matrix with no positive eigenvalue: Numeric, with no energy returned.",
+      "Cancellation: Cancelled; register copies over budget: MemoryExceeded."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Exact-evolution basis: D overlap tests and D * L Hamiltonian tests for L Pauli strings. Product-formula basis: D(D+1)/2 * L tests. Chebyshev: 2D - 1 tests. Classical solve O(D^4) for the ladder.",
+    "formal_memory": "O(D^2) for the matrices; the register copies of the Hadamard-test engine.",
+    "measured": {
+      "not_yet": "No timings have been taken in either profile. The test suite runs in the debug profile on one to six system qubits (fifteen for one thread-identity run and for refusals) and says nothing about throughput."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-estim/tests/krylov.rs: exact_real_time_matrices_reproduce_classical_ritz_values - Ritz values against an explicit Gram-Schmidt Rayleigh-Ritz on fock::evolve_exact vectors, to 1e-10, on H2 and four- and six-site Ising rings.",
+      "crates/qemicore-estim/tests/krylov.rs: chebyshev_moments_reproduce_lanczos_ritz_values - Ritz values against Rayleigh-Ritz on the Chebyshev recurrence vectors, to 1e-10, including complex random Pauli sums.",
+      "crates/qemicore-estim/tests/krylov.rs: a_product_formula_basis_is_not_toeplitz_and_stays_variational - pairwise measurement against Rayleigh-Ritz on fock::evolve_trotter vectors; the Ritz value stays at or above the exact ground energy.",
+      "crates/qemicore-estim/tests/krylov.rs: the_regularisation_report_matches_the_dropped_singular_values - the reported overlap spectrum, dropped values, cut and ladder against an independent diagonalisation of the exact Toeplitz matrix.",
+      "crates/qemicore-estim/tests/krylov.rs: ritz_values_converge_with_the_dimension_at_low_overlap - strictly decreasing error at D = 2, 4, 7 from a state of ground weight 0.2, both bases.",
+      "crates/qemicore-estim/tests/krylov.rs: sampled_matrices_stay_within_the_first_order_bound - three shot counts within four bounds of the analytic value, the bound falling as the inverse square root of the shots.",
+      "crates/qemicore-estim/tests/krylov.rs: refusals_ceilings_and_cancellation - the refusals above and the eigenstate case of a rank-one subspace.",
+      "crates/qemicore-estim/tests/low_overlap.rs: textbook_qpe_collapses_to_the_overlap_and_the_new_estimators_do_not - the ground energy to 1e-6 at ground weight 0.2 where the simulated textbook QPE circuit succeeds with probability 0.2."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no external benchmark set for early-fault-tolerant energy estimators in this repository. Every reference is exact and native: dense diagonalisation and exact evolution through qemicore_ops and qemicore_tensor, the closed-form ground energy of the transverse-field Ising ring, and the closed-form levels of minimal-basis H2."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external package has been run, by design: nothing external is available at build or test time. Agreement is established against qemicore_ops, qemicore_qir and closed forms only."
+    }
+  },
+  "reference_deviations": [
+    "One reference state, not the multireference family of Stair, Huang and Evangelista.",
+    "Hamiltonian elements are measured as Hadamard tests of Pauli strings between evolutions, one string at a time; the cited papers also describe measuring a superposition of two basis states in a grouped Pauli basis, which is not implemented.",
+    "Chebyshev moments are read from Hadamard tests on powers of the walk operator; Kirby, Motta and Mezzacapo describe a scheme that avoids the controlled walk for part of the moments, which is not reproduced.",
+    "The regularisation is an explicit eigenvalue threshold with the whole ladder reported; implementations that add a diagonal shift or pick the threshold automatically return different numbers on noisy data."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The Hamiltonian matrix uses the Toeplitz structure only when the engine says the unitary commutes with H.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/krylov.rs",
+          "function": "real_time",
+          "literal": "let toeplitz = meter.engine().commutes_with_hamiltonian();"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The shots of a Hamiltonian element are shared among its strings in proportion to the coefficient magnitude, at least one each.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/krylov.rs",
+          "function": "share",
+          "literal": "shots: ((shots as f64 * c.abs() / radius).ceil() as usize).max(1),"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The Chebyshev matrices are the half-sum and the lambda-quarter-sum of moments.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/krylov.rs",
+          "function": "chebyshev",
+          "literal": "s.set(j, k, Complex::real(0.5 * sum(&pair, 0)));"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/krylov.rs",
+          "function": "chebyshev",
+          "literal": "h.set(j, k, Complex::real(0.25 * lambda * sum(&quad, 0)));"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The sampling error reported is the first-order bound for the lowest Ritz value.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/krylov.rs",
+          "function": "run",
+          "literal": "Some(solved.first_order_error(0, &measured.sigma_h, &measured.sigma_s)?)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Overlap eigenvalues are kept when they exceed the relative threshold times the largest.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/subspace.rs",
+          "function": "solve",
+          "literal": "let cut = relative_threshold * largest;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/subspace.rs",
+          "function": "solve",
+          "literal": "let kept = order.iter().take_while(|&&i| ascending[i] > cut).count();"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The regularisation shift is measured against the energy with every positive overlap eigenvalue kept.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/subspace.rs",
+          "function": "solve",
+          "literal": "regularisation_shift: energies[0] - ladder[positive - 1].energy,"
+        }
+      ]
+    }
+  ]
+}

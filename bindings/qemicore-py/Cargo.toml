@@ -1,0 +1,55 @@
+[package]
+name        = "qemicore-py"
+description = "PyO3 bindings. Works in an environment with zero quantum frameworks installed."
+version     = "0.1.0"
+edition     = "2024"
+rust-version = "1.97"
+license     = "Apache-2.0"
+publish     = false
+
+# Excluded from the workspace default build: this is a cdylib that links against
+# a Python interpreter, and `cargo build` at the root should not require one.
+# Build with maturin from this directory.
+
+[lib]
+name       = "qemicore"
+crate-type = ["cdylib", "rlib"]
+
+[lints.rust]
+# `deny`, not `forbid`, and this is the one crate in the workspace where that
+# distinction matters. `forbid` cannot be lifted by any `allow`, and PyO3's
+# `#[pymodule]` / `#[pyfunction]` macros expand to `unsafe` — so under `forbid`
+# this crate cannot compile at all. `deny` keeps hand-written `unsafe` a build
+# failure while letting the macro expansion through, which is the honest
+# statement: no `unsafe` is written here, and some is generated.
+unsafe_code  = "deny"
+missing_docs = "warn"
+
+[features]
+# maturin enables this; a plain `cargo build`/`cargo test` must not, because
+# `extension-module` tells PyO3 to leave the Python symbols unresolved for the
+# interpreter to supply, and a standalone link then fails. Off by default is
+# what makes `cargo test -p qemicore-py` work without an interpreter.
+extension-module = ["pyo3/extension-module"]
+
+[dependencies]
+qemicore = { path = "../../crates/qemicore" }
+# The error estimator's trait and boundary; the facade does not re-export
+# `qemicore-uq`, and the bindings adapt its `ErrorEstimator`.
+qemicore-uq = { path = "../../crates/qemicore-uq" }
+serde = "1"
+serde_json = "1"
+# abi3-py310 builds one wheel for every CPython from 3.10 up, matching
+# `requires-python` in pyproject.toml. Without it a wheel is needed per minor
+# version, which is a release matrix nobody maintains.
+pyo3 = { version = "0.25", features = ["abi3-py310"] }
+
+# Cargo reads profiles only from the manifest at the workspace root, and this
+# crate is its own root (the main workspace excludes it), so the engine's
+# release settings are restated here. Without them a wheel is built with
+# Cargo's default release profile rather than the one the CLI ships with.
+[profile.release]
+opt-level     = 3
+lto           = "thin"
+codegen-units = 1
+debug         = 1

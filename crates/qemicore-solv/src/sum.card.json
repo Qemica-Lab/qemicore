@@ -1,0 +1,132 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Sum of Fock contributions",
+    "aliases": [
+      "composite contribution",
+      "Kohn-Sham plus environment"
+    ],
+    "module_path": "qemicore_solv::sum",
+    "entry_points": [
+      "Sum"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Presents several FockContributions to an SCF driver, which accepts one, as a single contribution. Members are evaluated in the order given; energies are added, Fock terms are added spin by spin (the sum is spin-resolved as soon as one member is), and a member with no Fock term contributes energy only. The fraction of exact exchange the driver is told to keep is the one reported by the single member that differs from 1, if any; two such members are refused at construction.",
+    "equations": [
+      {
+        "latex": "E = \\sum_i E_i[P], \\qquad F^{\\sigma} = \\sum_i \\frac{\\partial E_i}{\\partial P^{\\sigma}} = \\sum_i F_i^{\\sigma}",
+        "cites": "roothaan1951"
+      },
+      {
+        "latex": "a_x = \\begin{cases} a_x^{(j)} & \\text{one member } j \\text{ with } a_x^{(j)} \\neq 1 \\\\ 1 & \\text{none} \\end{cases}",
+        "cites": "becke1993"
+      }
+    ],
+    "equation_source": "Linearity of differentiation applied to the Fock matrix as the density derivative of the energy (Roothaan 1951); the exact-exchange fraction is a property of a hybrid functional (Becke 1993) and is passed through unchanged."
+  },
+  "citations": [
+    {
+      "key": "roothaan1951",
+      "reference": "C. C. J. Roothaan, \"New Developments in Molecular Orbital Theory\", Rev. Mod. Phys. 23, 69 (1951).",
+      "covers": "The Fock matrix as the derivative of the energy with respect to the density matrix, which is what makes the Fock term of a sum of energies the sum of their Fock terms."
+    },
+    {
+      "key": "becke1993",
+      "reference": "A. D. Becke, \"Density-functional thermochemistry. III. The role of exact exchange\", J. Chem. Phys. 98, 5648 (1993).",
+      "covers": "A hybrid functional keeps a fraction of exact exchange; that fraction is the one number a contribution reports to the driver and the reason a sum may contain only one term that changes it."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "exact_exchange passthrough",
+      "summary": "The fraction of exact exchange reported to the driver when no member asks for anything else. It is the trait's own default, so a sum of environment terms leaves Hartree-Fock exchange alone.",
+      "default": "1.0",
+      "units": "dimensionless fraction",
+      "allowed_range": "whatever the single rescaling member reports, else 1",
+      "effect": "It is not a setting of the sum: a hybrid or pure functional among the members sets it, and a second such member is refused.",
+      "code": {
+        "file": "crates/qemicore-solv/src/sum.rs",
+        "literal": "let exact_exchange = rescaling.first().map_or(1.0, |term| term.exact_exchange());"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Whatever its members use; every contribution in this workspace returns Hartree.",
+    "signs": "None of its own: energies and Fock matrices are added with unit weight.",
+    "orbital_phase_and_ordering": "Not applicable: densities and Fock matrices pass through in the members' basis-function order. Members are evaluated in the order given, which fixes the floating-point summation order.",
+    "normalization": "A restricted Fock term stands for both spins; adding it to a spin-resolved one adds it to each spin.",
+    "frozen_core": "Not applicable: the sum adds what its members computed and never sees orbitals."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The sum introduces no approximation: it adds numbers its members computed. Any budget term belongs to a member.",
+    "estimation": "None. Addition is exact to rounding, in a fixed order."
+  },
+  "validity": {
+    "domain": [
+      "Combining an exchange-correlation term with one environment term (continuum or embedding) for a Kohn-Sham calculation in an environment.",
+      "Any set of contributions whose energies are additive functionals of the density."
+    ],
+    "limitations": [
+      "Additivity is assumed, not checked. A continuum and a point-charge embedding summed here do not see one another: the external charges do not polarise the continuum, so that pair is not a model of QM/MM in solvent.",
+      "The name reported to provenance is the fixed string sum; the members' names are available from names() and must be recorded by the caller.",
+      "A combinator of contributions belongs beside the trait in qemicore-scf; it is in this crate because a second contribution first exists here.",
+      "The members' update hooks are not forwarded: the sum holds shared references, and no member in this workspace has inner state to advance."
+    ],
+    "failure_modes": [
+      "An empty list: INVALID_INPUT.",
+      "More than one member reporting an exact-exchange fraction other than 1: UNSUPPORTED, naming them."
+    ]
+  },
+  "scaling": {
+    "formal_time": "The sum of its members' costs plus O(n^2) per member for the matrix addition.",
+    "formal_memory": "One Fock matrix (two when spin-resolved) beyond what the members return.",
+    "measured": {
+      "not_yet": "Not timed; the addition is negligible beside any member."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-solv/src/sum.rs: energies_and_fock_terms_add_spin_by_spin; empty_sums_two_exchange_owners_and_cancellation_are_refused.",
+      "crates/qemicore-solv/tests/embedding.rs: a_sum_of_contributions_is_what_its_members_add_to runs SCF through a sum of one (bitwise the member alone), a vacuum continuum plus an embedding (bitwise the embedding alone), and checks energy and Fock additivity for a real pair."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None, and none applies: the sum has no numerical content of its own."
+    },
+    "deviations": [
+      "No Kohn-Sham calculation in an environment has been run through it from this crate, which cannot depend on qemicore-dft; the exchange passthrough is tested with fixtures only."
+    ]
+  },
+  "reference_deviations": {
+    "not_yet": "Nothing to compare: other programs combine these terms inside their SCF drivers."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Two members that both rescale exact exchange are refused at construction.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/sum.rs",
+          "function": "new",
+          "literal": "if rescaling.len() > 1 {"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Members are evaluated in the order given and a member without a Fock term contributes energy only.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/sum.rs",
+          "function": "evaluate",
+          "literal": "if let Some(extra) = evaluated.fock {"
+        }
+      ]
+    }
+  ]
+}

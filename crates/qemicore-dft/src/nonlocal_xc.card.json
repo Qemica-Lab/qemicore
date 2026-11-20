@@ -1,0 +1,188 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "A functional with VV10 nonlocal correlation and no range separation as a Kohn-Sham term",
+    "aliases": [
+      "VV10 Kohn-Sham contribution",
+      "B97M-V single point",
+      "semilocal plus nonlocal correlation"
+    ],
+    "module_path": "qemicore_dft::nonlocal_xc",
+    "entry_points": [
+      "NonlocalXcContribution"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A functional such as B97M-V is a semilocal exchange-correlation energy on a grid plus the VV10 nonlocal correlation energy, with no exact exchange over a second operator. NonlocalXcContribution is that sum as one term of the SCF: the semilocal quadrature of the functional on one grid and the VV10 double sum on another, coarser one, with the nonlocal Kohn-Sham matrix - the same for both spins, the functional depending on the total density - added to each spin's semilocal one. It implements the SCF driver's contribution trait and reports the functional's own global fraction of exact exchange (zero for B97M-V), so it runs beside any two-electron provider the ordinary drivers accept: dense, direct or density-fitted Coulomb. The assembly of the two parts is one function, shared with the range-separated driver, which called the same lines before this module existed; wB97M-V, wB97X-V and B97M-V add their nonlocal term through it. The constructor refuses a range-separated hybrid, whose exchange needs the range-separated driver, and a functional without nonlocal correlation, which is complete as an ordinary contribution. The term offers no density kernel and no coarse-grid warm-up.",
+    "equations": [
+      {
+        "latex": "E = \\mathrm{Tr}[Ph] + \\tfrac12\\mathrm{Tr}[PJ] + E_{xc}^{sl}[\\rho_\\sigma,\\nabla\\rho_\\sigma,\\tau_\\sigma] + E_c^{nl}[\\rho] + E_{nn}",
+        "cites": "mardirossian2015"
+      },
+      {
+        "latex": "F^\\sigma = h + J + V_{xc}^\\sigma + V_{nl}",
+        "cites": "mardirossian2015"
+      },
+      {
+        "latex": "V_{nl,\\mu\\nu} = \\int\\left[F_n\\chi_\\mu\\chi_\\nu + 2F_\\gamma\\nabla n\\cdot\\nabla(\\chi_\\mu\\chi_\\nu)\\right]d\\mathbf r",
+        "cites": "vydrov2010"
+      }
+    ],
+    "equation_source": "The partition of the exchange-correlation energy into a semilocal part and VV10 is Eq. (4) of the cited functional paper, read on 2026-11-16 as the copy at eScholarship. The energy expression and its derivative in the density matrix are assembled here from that partition; the nonlocal energy and matrix are Eqs. (13) and (17)-(21) of the VV10 paper as implemented in qemicore_dft::nonlocal. Nothing was taken from another implementation."
+  },
+  "citations": [
+    {
+      "key": "mardirossian2015",
+      "reference": "N. Mardirossian and M. Head-Gordon, \"Mapping the genome of meta-generalized gradient approximation density functionals: The search for B97M-V\", J. Chem. Phys. 142, 074111 (2015); read as the copy at eScholarship, item 55p9q3bg.",
+      "covers": "The decomposition of a functional with nonlocal correlation and no exact exchange into the two terms this contribution assembles, and the separate grids for the local and the nonlocal part."
+    },
+    {
+      "key": "vydrov2010",
+      "reference": "O. A. Vydrov and T. Van Voorhis, \"Nonlocal van der Waals density functional: The simpler the better\", J. Chem. Phys. 133, 244103 (2010); read as arXiv:1009.1421v2.",
+      "covers": "The nonlocal correlation energy and its Kohn-Sham matrix."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "exchange weight reported to the driver",
+      "summary": "The exact-exchange fraction the contribution reports to the SCF driver.",
+      "default": "self.semilocal.exact_exchange()",
+      "units": "dimensionless",
+      "allowed_range": "The functional's own: zero for B97M-V.",
+      "effect": "Unlike the range-separated driver's private term, which reports one beside a provider that has already weighted the exchange, this contribution runs beside a bare provider and the driver scales the exchange by this number.",
+      "code": {
+        "file": "crates/qemicore-dft/src/nonlocal_xc.rs",
+        "literal": "fn exact_exchange(&self) -> f64 {\n        self.semilocal.exact_exchange()\n    }"
+      }
+    },
+    {
+      "name": "NONLOCAL_GRID",
+      "summary": "The grid offered for the nonlocal correlation when the caller has no reason to choose another; defined in qemicore_dft::range_separated and not a default of this constructor, which takes the nonlocal grid as a required argument.",
+      "default": "radial: 75",
+      "units": "radial shells per atom; the angular degree 29 is a 302-point sphere",
+      "allowed_range": "A constant the caller may ignore: Job::nonlocal_grid is a required field and takes any grid whose points fit under the nonlocal ceiling.",
+      "effect": "The double sum costs the square of its point count per SCF iteration. Measured for B97M-V on water/6-31G: the VV10 energy on (24, 11) stands 1.9e-5 Eh from (75, 29), on (40, 17) 1.3e-6, and (75, 29) stands 2e-8 from (99, 41).",
+      "code": {
+        "file": "crates/qemicore-dft/src/range_separated.rs",
+        "literal": "pub const NONLOCAL_GRID: GridSettings = GridSettings {\n    radial: 75,\n    angular_degree: 29,\n    prune: true,\n};"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units: energies in Hartree.",
+    "signs": "The nonlocal correlation energy was positive in every case tried.",
+    "orbital_phase_and_ordering": "The integral engine's atomic-orbital order throughout.",
+    "normalization": "A restricted density is spin-summed and the semilocal part is evaluated on half of it per spin; an unrestricted one is per spin. The nonlocal term reads the total density and adds the same matrix to both spins.",
+    "frozen_core": "Not applicable: all electrons."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "None: the contribution emits no ErrorTerm, and the SCF driver's budget beside it is a stationarity heuristic. Left out and to be named by the caller: the quadrature error of the semilocal part and of the nonlocal double sum, and the method error of the functional."
+  },
+  "validity": {
+    "domain": [
+      "Closed- and open-shell molecules of H through Kr in any Gaussian basis the native engine accepts, restricted or unrestricted, with a functional that declares nonlocal correlation and no range separation: B97M-V here.",
+      "Any two-electron provider the ordinary Hartree-Fock and Kohn-Sham drivers accept, since the term is an ordinary contribution to them."
+    ],
+    "limitations": [
+      "Energies and Kohn-Sham matrices only. No analytic nuclear gradient: VV10 has none here, and the semilocal integrator refuses its own gradient for such a functional.",
+      "No response: the term offers no density kernel, so the SCF's Newton step uses the Hessian of the two-electron part alone and no stability analysis is run beside it; no Hessian, polarisability or TDDFT.",
+      "No coarse-grid warm-up, which the ordinary contribution has.",
+      "The nonlocal double sum is unscreened and bounded at 200 000 points.",
+      "Not reachable from a job file until the workflow layer routes a functional to it.",
+      "A global hybrid with VV10 would be admitted and run with its fraction of exact exchange; none is defined in this crate, so that path is untested."
+    ],
+    "failure_modes": [
+      "QError::Unsupported naming the functional when it declares a range separation or no nonlocal correlation, when the semilocal grid is below the functional's floor, and when the nonlocal grid exceeds the ceiling; the basis table's memory admission and cancellation are propagated."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per SCF iteration beside the provider's own cost: the semilocal quadrature O(N_grid N^2) and the nonlocal double sum O(N_nl^2) plus O(N_nl N^2).",
+    "formal_memory": "The nonlocal basis table O(N_nl N) with gradients; the semilocal block scratch, which does not grow with the grid.",
+    "measured": {
+      "not_yet": "Not in the performance harness's recorded set, and not timed."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dft/tests/b97_family_scf.rs: the_fock_matrix_is_the_derivative_of_the_energy_with_the_nonlocal_term differences the term's energy along random density-matrix directions at a restricted density and along orbital rotations of each spin at an unrestricted one, with the semilocal meta-GGA and the nonlocal term both present.",
+      "self_consistent_water_and_its_cation_are_pyscfs: B97M-V through this contribution on the ordinary restricted and unrestricted drivers against PySCF, and the VV10 energy against the difference of PySCF's totals with and without it.",
+      "the_helium_dimer_is_bound_by_the_nonlocal_term: bound with the term, not bound at 2.8 Angstrom without its energy.",
+      "each_route_refuses_what_it_would_run_incompletely: the constructor's two refusals by name, the floor, and what the term reports to the driver.",
+      "crates/qemicore-dft/tests/wb97m_v_bits.rs: the shared assembly leaves wB97M-V bit for bit what it was before the assembly was shared - the total, the semilocal and the nonlocal energy of a restricted and an unrestricted single point."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None: no thermochemistry or non-covalent set has been run through this contribution."
+    },
+    "deviations": [
+      "Self-consistent water and its doublet cation in 6-31G against PySCF 2.13 (libxc 7.0.0, unpruned (200, 1454) grid, VV10 on unpruned (75, 302); a one-time fixture, crates/qemicore-dft/tests/b97_family_scf/README.md), qemicore minus PySCF in Hartree, grids as (radial, degree) semilocal / nonlocal. B97M without VV10 (PySCF's b97m-v with nlc off): -3.4e-6 and -4.2e-6 at the (75, 29) floor, +1.1e-7 and +2.3e-7 on (200, 53); PySCF's own (75, 302) grid stands 3.1e-6 from its (200, 1454). B97M-V: -3.4e-6 and -4.2e-6 on (75, 29) / (75, 29), +1.0e-7 and +2.2e-7 on (200, 53) / (75, 29), and +1.5e-5 and +1.3e-5 on the (24, 11) nonlocal grid the test runs, which is that grid's error in the VV10 energy."
+    ]
+  },
+  "reference_deviations": {
+    "not_yet": "Compared with PySCF on one molecule and its cation only (see the deviations). Differences to expect elsewhere are those of the parts: the grids are this crate's and not PySCF's, and the nonlocal double sum is evaluated without the density threshold other codes apply."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The contribution reports the functional's own exact-exchange fraction, and refuses a range-separated hybrid and a functional without nonlocal correlation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/nonlocal_xc.rs",
+          "function": "exact_exchange",
+          "literal": "self.semilocal.exact_exchange()"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/nonlocal_xc.rs",
+          "function": "new",
+          "literal": "if functional.range_separation().is_some() {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/nonlocal_xc.rs",
+          "function": "new",
+          "literal": "let Some(declared) = functional.nonlocal_correlation() else {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The assembly of the semilocal and the nonlocal part is one function, used by this contribution and by the range-separated driver's term.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/nonlocal_xc.rs",
+          "function": "evaluate",
+          "literal": "assemble(ctx, &self.semilocal, Some(&self.nonlocal), density)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/range_separated.rs",
+          "function": "value",
+          "literal": "assemble(ctx, &self.semilocal, self.nonlocal.as_ref(), density)"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The term offers no density kernel and no warm-up.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/nonlocal_xc.rs",
+          "literal": "fn density_kernel"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-dft/src/nonlocal_xc.rs",
+          "literal": "fn warmup"
+        }
+      ]
+    }
+  ]
+}

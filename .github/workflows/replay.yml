@@ -1,0 +1,131 @@
+name: replay
+on:
+  push:
+  pull_request:
+  schedule:
+    # Weekly: the point of a time capsule is that nothing in the repository
+    # changed and the answer is asked for again anyway.
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+# The time capsule. "Same input, same answer, ten years later" is
+# the reproducibility claim; this workflow is where it is a test.
+#
+# Two jobs, and it matters which one is real today.
+#
+# `time-capsule` runs now. It replays the archive committed under
+# tests/fixtures/capsule/archive with the build of this commit: the sample
+# recorded by this release identity on this platform must be bitwise identical,
+# and samples of other releases or platforms are replayed and their differences
+# printed. With one release identity in the archive that is the current build
+# against itself — from files, in a later process, at 1, 2 and 8 threads.
+#
+# `earlier-releases` is the half the plan's sentence is actually about — "a
+# sample of results from release N-k with that release's binary" — and it is
+# dormant: this repository has cut no release, so there is no earlier binary
+# to run. It is written against the assets release.yml archives
+# (binary, SBOM, sealed sample per target) and skips, loudly, while there are
+# none.
+jobs:
+  time-capsule:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS first: the committed sample was recorded on aarch64-macos, so
+        # that is the leg on which committed entries are bound to match.
+        # Elsewhere the committed sample is another platform's — reported, not
+        # asserted — and the test records and replays a sample of its own.
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: Swatinem/rust-cache@v2
+      # `shell: bash` is what turns pipefail on; see golden.yml.
+      - name: the archived sample replays bitwise
+        shell: bash
+        run: |
+          cargo test -p qemicore-tests --test time_capsule -- --nocapture 2>&1 | tee replay.log
+      # A gate that can silently select nothing needs a meter. Nine tests
+      # exist; the floor is lower so removing one is not a CI incident.
+      - name: refuse a vacuous run
+        shell: bash
+        run: |
+          ran=$(grep -Eo '[0-9]+ passed' replay.log | awk '{s+=$1} END{print s+0}')
+          echo "time-capsule tests passed: $ran"
+          test "$ran" -ge 7
+      # The same gate through the command a user has, on the committed files.
+      - name: the command-line gate agrees
+        shell: bash
+        run: |
+          cargo run -q -p qemicore-cli -- capsule verify \
+            --archive tests/fixtures/capsule/archive --require-release > capsule-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capsule-report-${{ matrix.os }}
+          path: capsule-report.json
+
+  earlier-releases:
+    # DORMANT. Needs published releases, which need a remote. Scheduled and
+    # manual only: it downloads binaries, which a pull request should not.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TARGET: x86_64-unknown-linux-musl
+      # How far back to reach: the k of "release N-k".
+      DEPTH: '5'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: Swatinem/rust-cache@v2
+      - name: build this commit
+        run: cargo build -p qemicore-cli
+      - name: replay each earlier release with its own binary, then with this one
+        shell: bash
+        run: |
+          set -euo pipefail
+          tags=$(gh release list --limit "$DEPTH" --json tagName --jq '.[].tagName')
+          if [ -z "$tags" ]; then
+            echo "::warning::no release exists; the N-k half of the time capsule has nothing to replay"
+            exit 0
+          fi
+          status=0
+          for tag in $tags; do
+            dir="capsule-$tag"
+            mkdir -p "$dir"
+            if ! gh release download "$tag" --dir "$dir" \
+                 --pattern "qemicore-$TARGET.tar.gz" --pattern "qemicore-$TARGET.capsule.tar.gz"; then
+              echo "::warning::$tag has no archived binary and sample for $TARGET"
+              continue
+            fi
+            tar xzf "$dir/qemicore-$TARGET.tar.gz" -C "$dir"
+            tar xzf "$dir/qemicore-$TARGET.capsule.tar.gz" -C "$dir"
+            old="$dir/qemicore-$TARGET/qemicore"
+            # The old binary on its own sample: the same executable, later.
+            # This one is the claim, and it must be bitwise.
+            if ! "$old" capsule verify --archive "$dir/capsule" --require-release \
+                 > "$dir/own-binary.json"; then
+              echo "::error::$tag no longer reproduces its own sample with its own binary"
+              status=1
+            fi
+            # This commit's build on the old sample: the cross-release finding.
+            # Differences are reported, and fail only where the sample's index
+            # marks an entry must_stay_bitwise.
+            if ! target/debug/qemicore capsule verify --archive "$dir/capsule" \
+                 > "$dir/this-build.json"; then
+              echo "::error::$tag has entries marked must_stay_bitwise that this build moved"
+              status=1
+            fi
+          done
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: earlier-release-replays
+          path: capsule-*/*.json
+          if-no-files-found: ignore

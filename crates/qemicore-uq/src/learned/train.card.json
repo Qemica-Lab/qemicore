@@ -1,0 +1,319 @@
+{
+ "schema": "qemicore.method-card/1",
+ "identity": {
+  "name": "Local-first training of a learned rung",
+  "aliases": [
+   "Delta-learning",
+   "learned rung",
+   "LearnedRung",
+   "Delta-ML correction on a cheap rung"
+  ],
+  "module_path": "qemicore_uq::learned::train",
+  "entry_points": [
+   "run()"
+  ],
+  "version_introduced": "0.1.0",
+  "phase": 2
+ },
+ "theory": {
+  "algorithm": "A learned rung estimates the energy at an expensive level as the energy at a cheap level plus a correction regressed on a descriptor of the geometry. Training takes plain records, each a descriptor, the two energies and optionally both gradients with the descriptor's Jacobian, and nothing else: no file, socket or other program. Each record has a content hash over everything but its name; its ordering key is the hash of (seed, record hash); the records are sorted by key, the first round(fraction n) are held out and the rest train, in key order, so the split is a pure function of the seed and the records' contents and is independent of their order. Records of equal content are refused. Component c of the high-level minus the low-level Cartesian gradient becomes a derivative observation along row c of the record's Jacobian; rows shorter than a floor times the longest row in the training set observe nothing and are counted, not fitted. The correction is fitted by qemicore_uq::learned::gp, its interval and envelope measured on the held-out records by qemicore_uq::learned::calibrate, and the result assembled into a rung that is validated, replayed and content-hashed. When every held-out record carries gradients and its Jacobian, the force interval is measured on them by qemicore_uq::learned::forces; unless switched off, the held-out descriptors are stored for the nearest-neighbour exchangeability test of qemicore_uq::learned::exchange at level one less the keep probability. Both are absent from the file when not made, so a rung without them hashes as it did before they existed. The rung answers a query with a correction and a calibrated interval, or with a typed drop and no interval: out of distribution, an unseen element, or an interval wider than the target; Decision::ruling adds the exchangeability drop, and LearnedRung::force answers with the nuclear gradient of the correction under the same ruling. Its model card is generated from it by qemicore_uq::learned::model_card.",
+  "equations": [
+   {
+    "latex": "E_{\\mathrm{high}}(R)\\approx E_{\\mathrm{low}}(R)+\\Delta(x(R)),\\qquad \\partial_{R_c}\\!\\left(E_{\\mathrm{high}}-E_{\\mathrm{low}}\\right)=J_c\\cdot\\nabla_x\\Delta,\\quad J=\\partial x/\\partial R",
+    "cites": "ramakrishnan2015"
+   },
+   {
+    "latex": "\\text{eligible}(x,\\epsilon)\\iff v(x)\\le\\tau\\ \\wedge\\ h(x)\\le\\epsilon",
+    "cites": "qemicore_delta_derivation"
+   }
+  ],
+  "equation_source": "Learning the difference between a cheap and an expensive level is the Delta-machine-learning approach of Ramakrishnan, Dral, Rupp and von Lilienfeld (2015). Mapping Cartesian gradient differences to descriptor space through the Jacobian is the chain rule. The eligibility rule, chosen when the calibrated interval meets the target and never otherwise, is the engine's own rule written as a predicate; the split rule is this module's."
+ },
+ "citations": [
+  {
+   "key": "ramakrishnan2015",
+   "reference": "R. Ramakrishnan, P. O. Dral, M. Rupp and O. A. von Lilienfeld, \"Big Data Meets Quantum Chemistry Approximations: The Delta-Machine Learning Approach\", J. Chem. Theory Comput. 11, 2087-2096 (2015).",
+   "covers": "Regressing the difference between a low and a high level of theory on a molecular descriptor and adding it to the low-level result. Not the Gaussian-process model with gradients, the conformal interval or the out-of-distribution rule used here."
+  },
+  {
+   "key": "qemicore_delta_derivation",
+   "reference": "Qemicore native derivation, module documentation of crates/qemicore-uq/src/learned.rs and its submodules, 2026-10-14.",
+   "covers": "The directional derivative blocks written through the squared distance, the noise-to-signal nugget, the nested-grid search, the leave-one-configuration-out block formula, the envelope statistic and its conformal threshold, the record-hash split and the rung file."
+  }
+ ],
+ "parameters": [
+  {
+   "name": "HELD_OUT_FRACTION",
+   "summary": "Default fraction of the records held out for calibration.",
+   "default": "0.3",
+   "units": "fraction",
+   "allowed_range": "Strictly between 0 and 1; at least one record on each side.",
+   "effect": "More held-out records support higher coverage levels and a steadier interval; fewer leave more to train on. The defaults need 20 held-out records, so 67 in all.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/train.rs",
+    "literal": "pub const HELD_OUT_FRACTION: f64 = 0.3;"
+   }
+  },
+  {
+   "name": "DIRECTION_FLOOR",
+   "summary": "A Jacobian row shorter than this fraction of the longest in the training set is not used as a derivative observation.",
+   "default": "1e-8",
+   "units": "relative row norm",
+   "allowed_range": "Fixed.",
+   "effect": "Guards the fit against gradient components that observe nothing about a function of the descriptor; the number left out is recorded in the rung.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/train.rs",
+    "literal": "pub const DIRECTION_FLOOR: f64 = 1e-8;"
+   }
+  },
+  {
+   "name": "SPLIT_RULE",
+   "summary": "Name and version of the splitting rule recorded in every rung.",
+   "default": "record-hash-order/1",
+   "units": "identifier",
+   "allowed_range": "Fixed; moves if the rule does.",
+   "effect": "Makes the split reproducible from the records and the seed alone.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/train.rs",
+    "literal": "pub const SPLIT_RULE: &str = \"record-hash-order/1\";"
+   }
+  },
+  {
+   "name": "MAX_OBSERVATIONS",
+   "summary": "Most training observations: n configurations with m used gradient components each count n(1+m).",
+   "default": "2048",
+   "units": "integer",
+   "allowed_range": "1..=2048.",
+   "effect": "Dense kernel regression is quadratic in memory and cubic in time; a larger training set is refused, never subsampled.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned.rs",
+    "literal": "pub const MAX_OBSERVATIONS: usize = 2048;"
+   }
+  },
+  {
+   "name": "MAX_JSON_BYTES",
+   "summary": "Largest rung file that will be read back.",
+   "default": "96 << 20",
+   "units": "bytes",
+   "allowed_range": "Fixed.",
+   "effect": "A rung stores its Cholesky factor, 47 MB of JSON at the observation ceiling; a larger file is refused before parsing.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/rung.rs",
+    "literal": "pub const MAX_JSON_BYTES: usize = 96 << 20;"
+   }
+  },
+  {
+   "name": "SCHEMA",
+   "summary": "Schema of a rung file, hashed with its content.",
+   "default": "learned-rung/1",
+   "units": "identifier",
+   "allowed_range": "Fixed; a file of another schema is refused.",
+   "effect": "Moves whenever the stored fields or their meaning change, so an old file cannot be misread.",
+   "code": {
+    "file": "crates/qemicore-uq/src/learned/rung.rs",
+    "literal": "pub const SCHEMA: &str = \"learned-rung/1\";"
+   }
+  }
+ ],
+ "conventions": {
+  "units": "Energies in Hartree, gradients in Hartree per Bohr, Jacobian rows in descriptor units per Bohr; the correction, its interval and the eligibility target in Hartree.",
+  "signs": "The correction is high minus low and is added to the low-level energy. Gradients are derivatives of the energy, not forces.",
+  "orbital_phase_and_ordering": "No orbitals. Training configurations are in split-key order, independent of the order the records were given in.",
+  "normalization": "Features are used as supplied: no centring or scaling is applied, so a descriptor's features must be commensurate.",
+  "frozen_core": "Not applicable here: both levels are the caller's, and must treat the core the same way for their difference to be learnable."
+ },
+ "error_term": {
+  "budget_terms": [
+   "method"
+  ],
+  "estimation": "An eligible correction carries the split-conformal half-width of qemicore_uq::learned::calibrate as a symmetric method term, calibrated, at the stated marginal coverage, with calibration status unverified: the query passed the envelope and its exchangeability with the held-out records is the caller's premise. The high level's own error is a separate term the contract must add."
+ },
+ "validity": {
+  "domain": [
+   "2 to 65536 records of one descriptor contract with finite energies, declared elements and atom counts, distinct names and distinct contents; at most 2048 training observations; enough held-out records for the requested levels."
+  ],
+  "limitations": [
+   "Trained on engine energies in tests only: H2 at RHF/cc-pVDZ to MP2/cc-pVDZ (tests/tests/learned_rung_jobs.rs and the committed fixture) and water at RHF/STO-3G to MP2/STO-3G with finite-difference engine gradients (crates/qemicore-uq/tests/learned_engine.rs). The accuracy contract consults a rung for energies; nothing consults its force yet.",
+   "The split cannot know that two different records are related; exchangeability of the records with the jobs the rung will see is the caller's responsibility.",
+   "A whole-molecule kernel model with a constant mean: the correction and its nuclear gradient, no other property, no extensivity, and a ceiling of 2048 observations that gradients reach quickly, about 60 configurations of a ten-atom molecule.",
+   "The content hash is an identity and not a signature: it detects damage and accidental edits and does not authenticate a model's origin.",
+   "A reloaded rung predicts bit for bit on the build that wrote it; across platforms the kernel's exponential may differ in the last bit."
+  ],
+  "failure_modes": [
+   "Malformed domain, descriptor or record, repeated name or content, a split fraction outside (0, 1), and everything the fit and the calibration refuse, including a held-out set too small for the requested coverage: InvalidInput. Past the record or observation ceiling: Unsupported. Memory admission and cancellation through the context. On load: wrong schema, implementation, hash or descriptor, inconsistent arrays, or a calibration that does not replay: InvalidInput."
+  ]
+ },
+ "scaling": {
+  "formal_time": "O(R) hashing and an O(R log R) sort for R records, then the fit's O(N^3) per candidate and one prediction per held-out record.",
+  "formal_memory": "The fit's admitted workspace plus O(R d) for the records; the returned rung owns the packed factor, N(N+1)/2 numbers.",
+  "measured": [
+   "Release build, one thread, 2026-10-14: at the 2048-observation ceiling a fixed-hyperparameter fit took 4.6 s, the default search 164 s, and the fit serialised to 47 MB of JSON."
+  ]
+ },
+ "validation": {
+  "tests": [
+   "crates/qemicore-uq/tests/learned_chemistry.rs: Morse against harmonic diatomic; a rung trained through the Coulomb descriptor on 14 configurations has mean error 2.4e-4 Hartree on energies and 6.5e-5 with gradients, with the four perpendicular force components per record counted as unused.",
+   "crates/qemicore-uq/tests/learned_rung.rs: a reloaded rung equal, of equal hash and predicting the same bits at 500 points; refusal of an altered number, hash, schema, implementation, descriptor name, version and length, of a re-hashed altered quantile and of a truncated weight array; the split independent of record order and names and dependent on the seed; every number on the model card recomputed; decision records and error terms; record refusals, the observation ceiling counting gradients, memory and cancellation.",
+   "crates/qemicore-uq/tests/learned_coverage.rs and delta_ood.rs: coverage, keep rate, drop rate and the eligibility rule through this entry point.",
+   "crates/qemicore-uq/tests/learned_engine.rs: 32 water geometries at RHF/STO-3G and MP2/STO-3G with gradients by central differences, 19 held out; 10 fresh geometries all used and covered, largest error 3.5e-5 Ha on corrections spanning 1.8e-2 Ha; the learned force within a tenth of the engine's correction gradient along both stretches and the bend; a 150-degree water dropped.",
+   "crates/qemicore-uq/tests/learned_forces.rs and learned_exchange.rs: the force interval and the exchangeability reference through this entry point."
+  ],
+  "benchmark_sets": {
+   "not_yet": "None. Engine records are generated inside tests (H2, water); harvesting records from the result store is not built."
+  },
+  "deviations": {
+   "not_yet": "No external Delta-learning result has been reproduced."
+  }
+ },
+ "reference_deviations": [
+  "PySCF, ORCA and Gaussian ship no learned correction with a calibrated interval and an out-of-distribution refusal; there is no reference behaviour to deviate from. Original native Rust; no candle, burn, safetensors or any other added dependency, and no external program or data at build, test or run time."
+ ],
+ "claims": [
+  {
+   "field": "theory.algorithm",
+   "statement": "The ordering key is the hash of the seed and the record's content hash.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/train.rs",
+     "function": "partition",
+     "literal": "content_hash(&(seed, &hash), \"learned-split/1\")"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "Records of equal content are refused.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/train.rs",
+     "function": "partition",
+     "literal": "if let Some(earlier) = seen.insert(hash.clone(), index) {"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "Rows below the floor are counted as unused, not fitted.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/train.rs",
+     "function": "derivative_observations",
+     "literal": "found.unused += 1;"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "A drop out of distribution carries no interval.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/rung.rs",
+     "function": "evaluate",
+     "literal": "Verdict::Dropped(DropReason::OutOfDistribution {"
+    },
+    {
+     "kind": "present",
+     "file": "crates/qemicore-uq/src/learned/rung.rs",
+     "literal": "    OutOfDistribution {\n        /// The unexplained-variance fraction at the query.\n        statistic: f64,\n        /// The threshold it exceeded.\n        threshold: f64,\n    },"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "The interval is compared with the target only after the envelope has passed.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/rung.rs",
+     "function": "evaluate",
+     "literal": "&& half_width > target"
+    }
+   ]
+  },
+  {
+   "field": "validity.failure_modes",
+   "statement": "A file whose content does not have the recorded hash is refused.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/rung.rs",
+     "function": "from_json",
+     "literal": "if hash != file.hash {"
+    }
+   ]
+  },
+  {
+   "field": "validity.failure_modes",
+   "statement": "A file for another descriptor is refused.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/rung.rs",
+     "function": "from_json",
+     "literal": "if &file.model.descriptor != expected {"
+    }
+   ]
+  },
+  {
+   "field": "validity.failure_modes",
+   "statement": "A rung's calibration is replayed whenever a rung is constructed.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/rung.rs",
+     "function": "validate",
+     "literal": "calibration.replay(ctx, &model.domain)"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "Training reads no file and starts no process.",
+   "evidence": [
+    {
+     "kind": "absent",
+     "file": "crates/qemicore-uq/src/learned/train.rs",
+     "literal": "std::fs"
+    },
+    {
+     "kind": "absent",
+     "file": "crates/qemicore-uq/src/learned/train.rs",
+     "literal": "std::process"
+    },
+    {
+     "kind": "absent",
+     "file": "crates/qemicore-uq/src/learned/train.rs",
+     "literal": "std::net"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "A force interval is measured only when every held-out record carries gradients.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/train.rs",
+     "function": "held_gradients",
+     "literal": "let Some(gradients) = &record.gradients else {"
+    }
+   ]
+  },
+  {
+   "field": "theory.algorithm",
+   "statement": "The exchangeability test runs at the level the envelope uses, one less the keep probability.",
+   "evidence": [
+    {
+     "kind": "within",
+     "file": "crates/qemicore-uq/src/learned/train.rs",
+     "function": "held_descriptors",
+     "literal": "1.0 - settings.calibrate.keep,"
+    }
+   ]
+  }
+ ]
+}

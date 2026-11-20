@@ -1,0 +1,244 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Hardware-result import (counts, expectation values, calibration)",
+    "aliases": [
+      "hardware results",
+      "qemicore.hardware-result",
+      "backend results",
+      "counts import"
+    ],
+    "module_path": "qemicore_interop::hardware",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "The reader (run) admits the text against the context, parses it once as an untyped JSON value only to check `format` (qemicore.hardware-result) and `version` (1) - so a later version whose new fields the typed reading would call unknown is refused for its version - and then parses it again into typed records that refuse unknown fields and any key repeated in an object. Counts are read as JSON numbers so that a negative or non-integer count is refused by name rather than by type. validate then checks the document in order: non-empty vendor and device names, RFC 3339 timestamps, at least one circuit; per circuit a 64-hex-digit hash, at least one shot, keys of exactly `clbits` characters of 0 and 1, counts that add up to shots, counts or expectation values present, observables that are Pauli words on the circuit's qubits, finite values and non-negative standard errors, a layout of one distinct physical qubit per qubit; per calibration entry distinct qubits and gate operand lists, probabilities in [0, 1], positive times and frequencies, non-negative durations. export writes the same records with format and version first and refuses what validate refuses. A result is matched to the program it answers by program_hash, the content hash (qemicore_common::hash::content_hash, schema qemicore.hardware-result.program/1) of the program's format and exact text, which Submission keeps when the circuit is exported and the adapter writes back unchanged; answer refuses no match, several matches, and a match whose format or registers differ from the export. outcomes converts the keys, read in the document's clbit_order, to integers with bit i equal to c[i], sorted ascending without zero counts - the histogram shape of qemicore_estim::measure - and parity reads a Z-type Pauli word from them as the sample mean of (-1)^{|b and m|} with the standard error qemicore_estim::pauli_estimation uses.",
+    "equations": [
+      {
+        "latex": "\\hat P_m = \\frac{1}{N}\\sum_b n_b\\,(-1)^{|b\\wedge m|},\\qquad \\mathrm{SE}(\\hat P_m) = \\sqrt{\\frac{1-\\hat P_m^2}{N-1}},\\qquad b = \\sum_i c_i\\,2^i",
+        "cites": "crawford2021"
+      },
+      {
+        "latex": "\\texttt{date-time} = \\texttt{full-date}\\ \\mathrm{T}\\ \\texttt{partial-time}\\ (\\mathrm{Z} \\mid (\\pm)\\,\\texttt{hh:mm}),\\quad \\texttt{partial-time} = \\texttt{hh:mm:ss}[.\\texttt{digits}]",
+        "cites": "rfc3339"
+      }
+    ],
+    "equation_source": "The first equation is the sample mean of a +-1 reading over N shots with the unbiased sample variance of one shot, (1 - mean^2) N/(N-1), divided by N: the estimator and standard error of qemicore_estim::pauli_estimation for one Pauli string, written here for counts that arrive from outside instead of from a simulated sample; the outcome index b is this module's convention, bit i the classical bit c[i] of the register the OpenQASM 3 export declares. The second is section 5.6 of RFC 3339, read on 2026-10-18 at rfc-editor.org, which also allows lower-case t and z (section 5.6 note) and a seconds value of 60 (section 5.7); the reader takes both, and does not check that a 60 falls at the end of a month with a leap second. The document format itself is this module's own and is specified in its documentation; no external standard for hardware results was followed, because none is shared by IBM, Google and Quantinuum."
+  },
+  "citations": [
+    {
+      "key": "crawford2021",
+      "reference": "O. Crawford, B. van Straaten, D. Wang, T. Parks, E. Campbell and S. Brierley, \"Efficient quantum measurement of Pauli operators in the presence of finite sampling error\", Quantum 5, 385 (2021).",
+      "covers": "The sample-mean estimator of a Pauli expectation from N shots and its variance sigma^2/N, which qemicore_estim::pauli_estimation implements and parity follows. Nothing else from the paper is used here."
+    },
+    {
+      "key": "rfc3339",
+      "reference": "G. Klyne and C. Newman, \"Date and Time on the Internet: Timestamps\", RFC 3339, IETF (July 2002), https://www.rfc-editor.org/rfc/rfc3339, as read on 2026-10-18.",
+      "covers": "The date-time grammar of section 5.6 the timestamps are held to, its lower-case t and z, and the leap second of section 5.7."
+    },
+    {
+      "key": "openqasm_spec",
+      "reference": "OpenQASM 3 language specification, https://openqasm.com and the openqasm/openqasm repository: source/language/gates.rst, standard_library.rst, insts.rst, types.rst and examples/stdgates.inc, branches stable/3.0, stable/3.1 and main as read on 2026-10-14.",
+      "covers": "The matrix of the built-in U and its global phase, gphase, the four gate modifiers and the order of control operands, the action of every gate of stdgates.inc, the relation u3 = exp(-i(theta+phi+lambda)/2) U, measurement and reset syntax, the register declarations and the constants pi, tau and euler."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "VERSION",
+      "summary": "The version of the document this module reads and writes. A document of any other version is refused before its body is read.",
+      "default": "1",
+      "units": "document version",
+      "allowed_range": "a compile-time constant",
+      "effect": "A new version is a new reader: the field is checked first so that a version 2 document is refused for its version, not for its new fields.",
+      "code": {
+        "file": "crates/qemicore-interop/src/hardware.rs",
+        "literal": "pub const VERSION: u32 = 1;"
+      }
+    },
+    {
+      "name": "MAX_OUTCOME_BITS",
+      "summary": "Widest register whose outcomes are held as integers by outcomes(). Wider documents are read and validated; only their conversion to integer outcomes is refused.",
+      "default": "usize::BITS as usize",
+      "units": "classical bits",
+      "allowed_range": "a compile-time constant",
+      "effect": "The estimators index an outcome by a usize; a wider register needs another outcome type.",
+      "code": {
+        "file": "crates/qemicore-interop/src/hardware.rs",
+        "literal": "pub const MAX_OUTCOME_BITS: usize = usize::BITS as usize;"
+      }
+    },
+    {
+      "name": "MAX_SOURCE_BYTES",
+      "summary": "Largest source text the reader accepts. A file handed to the wrong reader is refused by size before it is parsed.",
+      "default": "64 * 1024 * 1024",
+      "units": "bytes",
+      "allowed_range": "a compile-time constant shared by every reader of the crate",
+      "effect": "Raising it admits larger documents at a proportionally larger admitted memory footprint; it changes no result for an input under it.",
+      "code": {
+        "file": "crates/qemicore-interop/src/text.rs",
+        "literal": "pub const MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Seconds for t1_s, t2_s, readout_duration_s and duration_s; hertz for frequency_hz; probabilities for readout_error, prob_meas1_prep0, prob_meas0_prep1 and a gate's error, as the vendor reports them. Counts and shots are integers of at most 64 bits. Timestamps are RFC 3339 strings and are carried, not converted.",
+    "signs": "Not applicable beyond the reading of a count: parity is +1 for an outcome with an even number of ones under the mask.",
+    "orbital_phase_and_ordering": "Not applicable in the sense of the schema: this module holds no orbitals. The ordering that matters is the classical bits': a key has one character per bit of the program's register c, and clbit_order (required, no default) says whether c[0] is its last character (c0_rightmost, Qiskit's convention) or its first (c0_leftmost). An outcome has bit i equal to c[i] either way, which is how qemicore_estim::measure indexes outcomes. layout and calibration are by physical qubit, as the device numbers them.",
+    "normalization": "None. Counts are carried as integers and not normalised to frequencies; floats are written in the shortest form that reads back to the same bits.",
+    "frozen_core": "Not applicable. Nothing is frozen or correlated here; the module moves text into structures and back."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A format conversion computes no energy. It is exact or it is refused. The one reading it offers, parity, returns a standard error, which is the statistical uncertainty of the shots and not a term this module adds; readout and gate errors are carried in the calibration, never applied.",
+    "estimation": "parity is the sample mean with the sample standard error; nothing else is estimated. Readout-error mitigation is not done here (see qemicore_interop::hardware_combine)."
+  },
+  "validity": {
+    "domain": [
+      "Results for programs exported by qasm3::export or qir_llvm::export_version, one classical register, coming back from any backend through an adapter that writes this document.",
+      "Documents written by the Qiskit adapter qemicore-qiskit 0.1.0 against Qiskit 2.4.2's local simulators."
+    ],
+    "limitations": [
+      "Only one adapter exists, for Qiskit, and it has run against Qiskit's local simulators only (BasicSimulator, GenericBackendV2 without Aer, so noiselessly, and StatevectorSampler). No document from a real device has been read. No Cirq (Google) or pytket (Quantinuum) adapter exists.",
+      "One classical register: a key with spaces between registers, a hex key and mid-circuit result records are refused.",
+      "Calibration is carried and checked here, never applied; readout-error mitigation, with calibration found through layout by physical qubit, is qemicore_interop::hardware_combine's.",
+      "The hash is of the exported text. A program the adapter or a vendor rewrote before running (transpilation) still answers to the hash of the text it was given; the transpiled circuit is not hashed.",
+      "parity reads Z-type words on classical bits only; turning qubit observables into masks needs the circuit's measurement map, which the caller has.",
+      "Timestamps are checked for RFC 3339 form, not for being real instants or for submitted preceding completed; a seconds value of 60 is accepted at any date."
+    ],
+    "failure_modes": [
+      "A document that breaks a rule: QError::InvalidInput whose field is hardware_result:<path to the field> and whose message starts with the refusal's name (unknown_format, unknown_version, malformed, bit_width_mismatch, negative_count, non_integer_count, shots_mismatch, bad_hash, ...).",
+      "A result for another program: circuit_hash_mismatch from answer, with the hashes the document carries; register_mismatch when the hash matches and the format, qubits or clbits do not.",
+      "A key repeated in an object: malformed, naming the key, instead of the last value silently winning as serde_json's map would have it.",
+      "A source over the ceiling, a cancelled context or an exhausted memory budget: refused before parsing."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(L) in the length of the text: two parses (the header as a JSON value, the typed records) and one validation pass; answer is linear in the number of circuits, outcomes O(K log K) in the number of distinct keys.",
+    "formal_memory": "O(L): the untyped value of the first parse is dropped before the second. Admitted against the context's budget at 16 bytes per source byte before parsing.",
+    "measured": {
+      "not_yet": "Never timed. Hardware results are kilobytes to megabytes and nothing in a calculation waits on reading them."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-interop/tests/hardware.rs: export_then_read_is_the_identity_and_the_text_a_fixed_point and a_minimal_document_reads, every field of the format through export and run, floats bit for bit.",
+      "crates/qemicore-interop/tests/hardware.rs: an_unknown_format_or_version_is_refused_before_anything_else, malformed_documents_are_refused_with_serdes_location, a_key_that_appears_twice_is_refused_not_resolved, counts_are_refused_by_name (negative, non-integer, wrong width, hex, spaced, shots not the sum, zero shots, overflow, nothing measured), every_other_rule_is_refused_by_name and export_refuses_what_the_reader_would.",
+      "crates/qemicore-interop/tests/hardware.rs: a_result_is_matched_to_its_program_by_hash (another program, the same circuit as QIR, a text one byte longer, wrong registers, two entries with one hash), outcomes_index_bit_i_as_c_i_in_either_order and parity_is_the_sample_mean_with_the_estimators_standard_error.",
+      "crates/qemicore-interop/tests/hardware.rs: the_programs_and_hashes_are_the_ones_the_adapter_was_given, the_adapters_basic_simulator_run_reads_and_answers_every_program and the_adapters_generic_backend_run_carries_layout_and_calibration: documents written by qemicore-qiskit 0.1.0 with Qiskit 2.4.2 for Bell, GHZ(3) and X on qubit 0, read, matched by hash and converted; the X program shows Qiskit's keys have c[0] rightmost.",
+      "adapters/qemicore-qiskit/tests/test_adapter.py: the adapter itself on BasicSimulator, GenericBackendV2 and StatevectorSampler with fixed seeds (11 tests, run in a scratch venv on 2026-10-18; not part of cargo test).",
+      "crates/qemicore-interop/src/hardware.rs: timestamps_are_rfc_3339 and observables_are_pauli_words_on_the_register."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for a file format. In its place, documents written by the Qiskit adapter against Qiskit's local simulators are checked in; none from a device."
+    },
+    "deviations": {
+      "not_yet": "Not measured against any device. The simulator documents read to the outcomes the states predict exactly (support and parities); the counts' frequencies are within 0.05 of one half for 4000 shots, a sampling statement, not a deviation."
+    }
+  },
+  "reference_deviations": [
+    "The format is this module's own; it was not compared with any vendor's result schema beyond what the Qiskit adapter reads from Qiskit's Result and PrimitiveResult objects.",
+    "RFC 3339 allows a leap second only at the end of a month in which one occurs; the reader accepts :60 at any date."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The format and the version are checked on an untyped reading before the typed one, so a later version is refused for its version and not for its new fields.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/hardware.rs",
+          "function": "read",
+          "literal": "let header: Value = serde_json::from_str(text).map_err(malformed)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/hardware.rs",
+          "function": "read",
+          "literal": "return Err(Refusal::UnknownVersion {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A key that appears twice in any object is refused instead of the last value winning.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/hardware.rs",
+          "function": "unique_map",
+          "literal": "appears twice"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Counts that do not add up to the declared shots are refused, and an overflowing sum is refused rather than wrapped.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/hardware.rs",
+          "function": "check_circuit",
+          "literal": ".try_fold(0u64, |acc, &n| acc.checked_add(n));"
+        }
+      ]
+    },
+    {
+      "field": "conventions.orbital_phase_and_ordering",
+      "statement": "An outcome has bit i equal to c[i] in either bit order of the keys.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/hardware.rs",
+          "function": "outcomes",
+          "literal": "ClbitOrder::C0Rightmost => self.clbits - 1 - i,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/hardware.rs",
+          "function": "outcomes",
+          "literal": "ClbitOrder::C0Leftmost => i,"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "parity uses the standard error sqrt((1 - mean^2)/(N - 1)) of qemicore_estim::pauli_estimation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/hardware.rs",
+          "function": "parity",
+          "literal": "let variance = mean.mul_add(-mean, 1.0).max(0.0) / (n - 1.0);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The program hash is the content hash of the format and the exact exported text.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/hardware.rs",
+          "function": "program_hash",
+          "literal": "content_hash(&(format.name(), text), PROGRAM_HASH_SCHEMA)"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The reader is admitted against the context's memory budget before it parses.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/hardware.rs",
+          "function": "run",
+          "literal": "text::admit(ctx, FORMAT, text, BYTES_PER_SOURCE_BYTE)?;"
+        }
+      ]
+    }
+  ]
+}

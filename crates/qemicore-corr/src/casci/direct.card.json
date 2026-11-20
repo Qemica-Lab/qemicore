@@ -1,0 +1,213 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Direct configuration interaction (string-driven products, block Davidson)",
+    "aliases": [
+      "direct CI",
+      "string-driven sigma vector",
+      "Knowles-Handy / Olsen determinant CI"
+    ],
+    "module_path": "qemicore_corr::casci::direct",
+    "entry_points": [
+      "solve_roots()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The lowest states of one alpha/beta determinant sector of the Hamiltonian of qemicore_corr::casci, without its matrix (chosen by casci::Solver through casci::lowest_with, roots_with, lowest_of_spin_with and solve_with; Solver::Auto is the dense route up to 4096 determinants and this one above). A state is a vector over pairs of an alpha and a beta occupation string, strings addressed by their rank among the ascending masks; every string carries the list of its single excitations E_pq (target address, operator, sign). The product H c is built in three parts: the same-spin operator sum_pq k_pq E_pq + 1/2 sum (pq|rs) E_pq E_rs with k_pq = h_pq - 1/2 sum_r (pr|rq), assembled once per spin as a sparse matrix over strings and applied to the rows (beta-beta) and columns (alpha-alpha) of the vector, and the mixed term sum (pq|rs) E^alpha_pq E^beta_rs applied from the two excitation lists. The lowest roots come from a block Davidson iteration with the diagonal preconditioner, start vectors on the determinants of lowest diagonal with a fixed small admixture over the sector, convergence on each root's residual norm (1e-10), and an in-place collapse to the current and previous Ritz vectors when the subspace reaches four vectors a root. Results are returned in the dense route's determinant order and phase convention (the sign between interleaved and alpha-first operator order is applied at the boundary). Spin-targeted roots solve H + mu (S^2 - S(S+1)) with mu = 0.5, S^2 applied through the same mixed-term routine (S^2 = S_z(S_z+1) + N_beta - sum_pq E^alpha_pq E^beta_qp); every converged root has <S^2> measured (S^2 diagonalised first within a level of several roots), roots of spin S are kept with energies as Rayleigh quotients of H, and more roots are solved for until one more state of spin S than asked for is in hand or the sector is exhausted. The one- and two-particle densities and <S^2> of a vector are contracted from the same excitation lists (per determinant d_K[x] = (E_x Psi)[K]; <E_tu E_vw> = sum_K d_K[ut] d_K[vw]; Gamma_tuvw = <E_tu E_vw> - delta_uv <E_tw>), in the conventions of the dense contractions. Every element of a product is accumulated by one task in list order and density sums run over fixed blocks added in order, so results do not depend on the thread count.",
+    "equations": [
+      {
+        "latex": "H=\\sum_{\\sigma}\\Big[\\sum_{pq}k_{pq}E^{\\sigma}_{pq}+\\tfrac12\\sum_{pqrs}(pq|rs)E^{\\sigma}_{pq}E^{\\sigma}_{rs}\\Big]+\\sum_{pqrs}(pq|rs)E^{\\alpha}_{pq}E^{\\beta}_{rs},\\quad k_{pq}=h_{pq}-\\tfrac12\\sum_r(pr|rq)",
+        "cites": "knowles1984"
+      },
+      {
+        "latex": "\\sigma=\\sigma^{\\beta\\beta}+\\sigma^{\\alpha\\alpha}+\\sigma^{\\alpha\\beta},\\quad \\sigma^{\\alpha\\beta}(I_\\alpha,I_\\beta)=\\sum_{pqrs}(pq|rs)\\sum_{J_\\alpha J_\\beta}\\langle I_\\alpha|E^\\alpha_{pq}|J_\\alpha\\rangle\\langle I_\\beta|E^\\beta_{rs}|J_\\beta\\rangle C(J_\\alpha,J_\\beta)",
+        "cites": "olsen1988"
+      },
+      {
+        "latex": "S^2=S_z(S_z+1)+N_\\beta-\\sum_{pq}E^{\\alpha}_{pq}E^{\\beta}_{qp}",
+        "cites": "olsen1988"
+      }
+    ],
+    "equation_source": "The three-part product follows the formulation of Olsen et al. on the excitation-list resolution of Knowles and Handy, read from the papers; the spin operator is the textbook identity written in the same excitation operators. Original implementation; no code or table was taken."
+  },
+  "citations": [
+    {
+      "key": "olsen1988",
+      "reference": "J. Olsen, B. O. Roos, P. Jørgensen and H. J. Aa. Jensen, \"Determinant based configuration interaction algorithms for complete and restricted configuration interaction spaces\", J. Chem. Phys. 89, 2185 (1988), doi:10.1063/1.455063.",
+      "covers": "The alpha-string/beta-string layout C(I_alpha, I_beta) of the CI vector and the split of the product H c into beta-beta, alpha-alpha and alpha-beta parts."
+    },
+    {
+      "key": "knowles1984",
+      "reference": "P. J. Knowles and N. C. Handy, \"A new determinant-based full configuration interaction method\", Chem. Phys. Lett. 111, 315 (1984), doi:10.1016/0009-2614(84)85513-X.",
+      "covers": "Determinant-based direct CI through single-excitation lists of the strings (the resolution of E_pq E_rs through intermediate strings)."
+    },
+    {
+      "key": "davidson1975",
+      "reference": "E. R. Davidson, \"The iterative calculation of a few of the lowest eigenvalues and corresponding eigenvectors of large real-symmetric matrices\", J. Comput. Phys. 17, 87 (1975).",
+      "covers": "The subspace iteration with the diagonal preconditioner used by the direct route."
+    },
+    {
+      "key": "murray1992",
+      "reference": "C. W. Murray, S. C. Racine and E. R. Davidson, \"Improved algorithms for the lowest few eigenvalues and associated eigenvectors of large matrices\", J. Comput. Phys. 103, 382 (1992).",
+      "covers": "Restarting a Davidson iteration from the current and the previous iteration's Ritz vectors, which bounds the subspace without losing the convergence rate."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "RESIDUAL_TOLERANCE",
+      "summary": "Largest residual norm |H c - E c| of a converged root of the direct solver.",
+      "default": "1e-10",
+      "units": "Hamiltonian units (Hartree)",
+      "allowed_range": "fixed",
+      "effect": "Energies are converged to about its square over the gap to the next root; vectors and densities to about it over that gap.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casci/direct.rs",
+        "literal": "pub const RESIDUAL_TOLERANCE: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "MAX_ITERATIONS",
+      "summary": "Davidson iterations before the direct solve fails as unconverged.",
+      "default": "300",
+      "units": "iterations",
+      "allowed_range": "fixed",
+      "effect": "Exceeding it is a NUMERIC error carrying the residual norms; no unconverged vector is returned.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casci/direct.rs",
+        "literal": "pub const MAX_ITERATIONS: usize = 300;"
+      }
+    },
+    {
+      "name": "SUBSPACE_PER_ROOT",
+      "summary": "Subspace vectors held per root before the in-place collapse.",
+      "default": "4",
+      "units": "vectors",
+      "allowed_range": "fixed",
+      "effect": "Sets the memory, 8 D (2 x 4 x roots + 2) bytes of vectors, against the number of products: a smaller subspace needs more products.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casci/direct/davidson.rs",
+        "literal": "pub const SUBSPACE_PER_ROOT: usize = 4;"
+      }
+    },
+    {
+      "name": "SPIN_PENALTY",
+      "summary": "mu of the penalty mu (S^2 - S(S+1)) in spin-targeted direct solves.",
+      "default": "0.5",
+      "units": "Hamiltonian units (Hartree)",
+      "allowed_range": "fixed",
+      "effect": "Raises every state of another spin by at least 2 mu (S+1) so that fewer roots are needed; it does not decide which states are returned, since every root's <S^2> is measured and roots are added until the wanted states are in hand.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casci/direct.rs",
+        "literal": "pub const SPIN_PENALTY: f64 = 0.5;"
+      }
+    },
+    {
+      "name": "MAX_DETERMINANTS",
+      "summary": "Addressing ceiling of the direct solver: 4294967295 determinants.",
+      "default": "u32::MAX",
+      "units": "determinants",
+      "allowed_range": "fixed",
+      "effect": "A string-pair index is held in 32 bits; memory admission refuses long before this.",
+      "code": {
+        "file": "crates/qemicore-corr/src/casci/direct.rs",
+        "literal": "pub const MAX_DETERMINANTS: usize = u32::MAX as usize;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree for supplied molecular integrals/energies, or consistent input energy units for algebraic models. Nuclear/other density-independent energy is not included.",
+    "signs": "Chemists' (pq|rs), flat at ((p*n+q)*n+r)*n+s; two-body prefactor one half. Spin bits 2p and 2p+1 denote alpha and beta. Internally the alpha creation operators stand before the beta ones; a vector changes between that layout and the interleaved one by the sign of the permutation, one transposition for every alpha orbital a and beta orbital b < a.",
+    "orbital_phase_and_ordering": "Caller supplies fixed real orthonormal orbitals. Returned determinants ascend numerically in the interleaved word, as on the dense route; the overall sign of a vector is the iteration's. Degenerate roots are whatever orthonormal basis of their eigenspace the iteration ends on.",
+    "normalization": "Vectors normalised to rounding; the residual and norm error of every returned root are measured with one more product of the unpenalised Hamiltonian. Input h/ERI symmetries are checked as on the dense route. The density contractions validate the complete ordered sector and unit squared norm within 1e-10 and return D[p,q]=<a†[q]a[p]> per spin and Gamma[t,u,v,w]=sum <a†[t]a†[v]a[w]a[u]> spin-summed, the dense contractions' conventions.",
+    "frozen_core": "Already embedded in ActiveHamiltonian.one_body/core_energy by the caller. active_energy excludes it; energy includes it exactly once. Sector particle numbers exclude the core."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "An algebraic solver of a fixed sector: it does not quantify active-space truncation, integral approximation or physical error.",
+    "estimation": "The measured residual norm of each root bounds its eigenvalue error by the residual squared over the gap to the nearest other eigenvalue; it is a diagnostic, not a budget term. Convergence is to 1e-10 in the residual norm or an error."
+  },
+  "validity": {
+    "domain": [
+      "Real spin-independent orthonormal active Hamiltonians, 0-32 spatial orbitals, valid alpha/beta counts, as many determinants as workspace_bytes admits under the memory budget, below 2^32. Closed- and open-shell sectors, either spin in the majority, one spin empty."
+    ],
+    "limitations": [
+      "An iterative solver: it converges the roots asked for and fails otherwise. That it converges to the lowest roots is the ordinary behaviour of a Davidson iteration started with a component along every symmetry, not a theorem, where the dense route diagonalises completely.",
+      "Spin: lowest_of_spin_with returns the states the dense route returns and refuses the same cut of a degenerate level, with two differences at the edges: the size of a cut level is reported as 'at least' when the level extends past the roots solved for, and two levels of different spin closer than 1e-8 Eh, which the dense route refuses as a non-eigenstate of S^2, are separated by the penalty and returned as spin eigenstates.",
+      "Cost: no symmetry (spatial, spin or time reversal) is used to shorten the vector; the mixed-spin part costs D k_alpha k_beta scattered operations a product for k single excitations a string; no warm start from a previous solve. No performance figure is claimed above a few hundred determinants: the admission ceiling is a formula, not a demonstrated run.",
+      "Consumers: CASCI and CASSCF (state-specific and state-averaged, dense and factorised integrals) read this solver through casci::Solver. NEVPT2, CASPT2, QD-NEVPT2, the Dyall Hamiltonian, selected CI's dense checks, embedding solvers and state preparation build explicit vectors or matrices over sectors and stay on the dense route with its 4096-determinant ceiling.",
+      "No transition density matrices; no spin-adapted (CSF) basis; fixed N_alpha/N_beta only."
+    ],
+    "failure_modes": [
+      "INVALID_INPUT for domain/shape/finiteness/symmetry failures and impossible root counts; UNSUPPORTED above 2^32 - 1 determinants, and for a spin-targeted count that ends inside a degenerate level; MEM_EXCEEDED when workspace_bytes (or density_workspace_bytes) does not fit the budget; NUMERIC when the Davidson iteration does not converge in 300 iterations or its subspace stops growing, with the residual norms, and for a root that is not a spin eigenstate; CANCELLED propagates without a partial result."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Tables O(S k^2) per spin for S strings with k = N_s (n - N_s + 1) single excitations each; one product O(D k_alpha k_beta) for the mixed part plus O(D z) for the same-spin parts with z stored elements a string row (at most 1 + N_s (n - N_s) + C(N_s,2) C(n - N_s,2)); the product count is known only at convergence. Two-particle density O(D (k_alpha + k_beta)^2).",
+    "formal_memory": "8 D (2 x 4 x roots + 2) bytes of vectors plus string tables (per spin 4 S + 14 S k + 8 (S + 1) + 24 S z_max + 576 S) plus 24 n^4 + 4096, rounded up to a MiB (direct::workspace_bytes); by this formula CAS(14,14) with one root is under 1 GiB, CAS(16,15) fits 4 GiB and CAS(16,16) needs 12.6 GiB. Formula figures, not runs.",
+    "measured": {
+      "not_yet": "No performance benchmark. Debug-build timings on the test sectors only (10 to 400 determinants, 25 to 52 products for one root of a random dense Hamiltonian, under 30 ms); nothing above a few hundred determinants is asserted by a test."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/src/casci/direct/tests.rs (2026-11-15): against the dense route on random symmetric Hamiltonians in closed-shell, open-shell (either spin in the majority, one spin empty) sectors of 10 to 400 determinants - the product H c against the explicit dense matrix times a random vector (1e-12); lowest energies to 1e-10 with vectors to 1e-8; five roots (and the whole spectrum of small sectors) to 1e-10 with overlaps 1 to 1e-12; one- and two-particle densities and <S^2> of the same vector to 1e-13 and of the direct vector to 1e-8; spin-targeted roots, including on two non-interacting fragments with degenerate spin-mixed levels, returning the dense route's energies and refusing exactly the counts it refuses; degenerate roots spanning the dense eigenspaces; bitwise identity at 1, 2 and 5 threads; Auto bitwise equal to the dense route; the admission formula term by term, MEM_EXCEEDED under a 512 KiB budget and success at exactly the formula's figure.",
+      "crates/qemicore-corr/src/casci/direct/strings.rs (unit): string addresses, excitation lists and the layout map (order and sign) against the dense route's determinant list and ladder operator.",
+      "crates/qemicore-corr/tests/casscf_direct.rs (2026-11-15): CASSCF on the direct route against the dense route - LiH/STO-3G CAS(2,2), H2O/6-31G CAS(2,2), CAS(4,4) and the M_S = 1 CAS(4,4) sector, and a two-singlet state average of H2O/6-31G CAS(4,4) - same macro-iteration counts, energies within 2e-13 Eh (asserted 1e-9)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "Validated against the dense route only; no external-engine or physical benchmark."
+    },
+    "deviations": [
+      "Against the dense route (2026-11-15, debug build): products 1e-12, energies and roots 1e-10, densities of one vector 1e-13, CASSCF energies within 2e-13 Eh on equal macro-iteration counts. A state-averaged job at default CASSCF tolerances agrees in the average to 3e-12 Eh and in each state to 7e-8 Eh, the two routes' orbitals differing within the gradient tolerance along a mode the average is flat in."
+    ]
+  },
+  "reference_deviations": [
+    "Original Apache-2.0 implementation from the cited formulations; no external chemistry runtime, dependency, upstream code/data or script. The same-spin part is held as a sparse string matrix rather than recomputed per product, and the restart keeps the previous Ritz vectors; neither changes the result."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The direct route applies the same-spin matrices to the rows and columns of the vector and the mixed term from the two excitation lists.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casci/direct/sigma.rs",
+          "function": "apply",
+          "literal": "let (targets, operators, signs) = alpha.excitations(ia);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casci/direct/sigma.rs",
+          "function": "apply",
+          "literal": "acc += s * integrals[operator as usize] * other[jb as usize];"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Spin-targeted roots are measured and filtered; the penalty is only a way to need fewer roots.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casci/direct.rs",
+          "function": "lowest_of_spin",
+          "literal": "if of_spin > count || want == d {"
+        }
+      ]
+    },
+    {
+      "field": "parameters",
+      "statement": "Admission reserves the formula's bytes before any table or vector is allocated.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/casci/direct.rs",
+          "function": "solve_roots",
+          "literal": "let _memory = Reservation::new(ctx, workspace_bytes(n, sector, count)?)?;"
+        }
+      ]
+    }
+  ]
+}

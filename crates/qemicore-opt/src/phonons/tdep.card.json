@@ -1,0 +1,207 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Temperature-dependent effective force constants",
+    "aliases": [
+      "TDEP",
+      "stochastic TDEP",
+      "sTDEP",
+      "effective harmonic force constants",
+      "self-consistent harmonic sampling",
+      "SSCHA-lite"
+    ],
+    "module_path": "qemicore_opt::phonons::tdep",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Effective second-order (and optionally third-order) force constants are the regression engine's least-squares fit to forces of configurations the crystal visits at a temperature, from molecular dynamics or from stochastic sampling of the current effective harmonic model. The sampler diagonalises the supercell's mass-weighted force-constant matrix and draws u = m^(-1/2) sum_s e_s sqrt(<Q_s^2>) xi_s with standard normal xi, <Q^2> = k_B T / omega^2 (classical) or coth(hbar omega / 2 k_B T) hbar / (2 omega) (quantum), optionally followed by the negated configuration; modes below a frequency floor, imaginary ones included, are sampled at the floor, and the three translations of a crystal with the sum rule are not sampled. The loop samples, has the caller's engine compute forces, fits, mixes the new second order into the old by a fixed fraction, and stops when the largest frequency change at the commensurate wave vectors between the force constants sampled from and the fit falls below a tolerance. For Gaussian configurations the least-squares fit is, in expectation, the average Hessian over the distribution (Stein's lemma), so the fixed point is the self-consistent harmonic approximation.",
+    "equations": [
+      {
+        "latex": "\\Phi^{\\mathrm{eff}} = \\arg\\min_{\\Phi}\\sum_{\\mathrm{configs}}\\left\\|F + \\Phi u\\right\\|^2",
+        "cites": "hellman2011"
+      },
+      {
+        "latex": "u_a = m_a^{-1/2}\\sum_s e_s(a)\\,\\langle Q_s^2\\rangle^{1/2}\\xi_s,\\qquad \\langle Q_s^2\\rangle = \\frac{\\hbar}{2\\omega_s}\\coth\\frac{\\hbar\\omega_s}{2k_BT}",
+        "cites": "shulumba2017"
+      }
+    ],
+    "equation_source": "The effective-potential fit is that of Hellman, Abrikosov and Simak; the stochastic sampling with classical or Bose-Einstein amplitudes is the stochastic TDEP of Shulumba, Hellman and Minnich. The mixing, the stopping rule on commensurate frequencies and the floor are this module's choices. No TDEP code is used."
+  },
+  "citations": [
+    {
+      "key": "hellman2011",
+      "reference": "O. Hellman, I. A. Abrikosov and S. I. Simak, \"Lattice dynamics of anharmonic solids from first principles\", Phys. Rev. B 84, 180301 (2011).",
+      "covers": "Effective harmonic (and higher-order) force constants as the least-squares fit to forces of configurations visited at temperature, from first-principles molecular dynamics."
+    },
+    {
+      "key": "shulumba2017",
+      "reference": "N. Shulumba, O. Hellman and A. J. Minnich, \"Lattice thermal conductivity of polyethylene molecular crystals from first-principles including nuclear quantum effects\", Phys. Rev. Lett. 119, 185901 (2017).",
+      "covers": "Stochastic sampling of configurations from the current effective harmonic model, with Bose-Einstein thermal amplitudes for quantum statistics, replacing molecular dynamics."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "DEFAULT_FLOOR_WAVENUMBER",
+      "summary": "Lowest |omega| a mode is sampled at.",
+      "default": "20.0",
+      "units": "cm^-1",
+      "allowed_range": "finite and positive",
+      "effect": "Imaginary and very soft modes of the first iterations get the amplitude of a mode at the floor instead of an unbounded one.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/tdep.rs",
+        "literal": "pub const DEFAULT_FLOOR_WAVENUMBER: f64 = 20.0;"
+      }
+    },
+    {
+      "name": "DEFAULT_TOLERANCE_WAVENUMBER",
+      "summary": "Largest frequency change at the commensurate wave vectors at which the loop stops.",
+      "default": "1.0",
+      "units": "cm^-1",
+      "allowed_range": "finite and positive",
+      "effect": "Below the statistical noise of the fit the loop never stops; the noise falls as the square root of the number of configurations.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/tdep.rs",
+        "literal": "pub const DEFAULT_TOLERANCE_WAVENUMBER: f64 = 1.0;"
+      }
+    },
+    {
+      "name": "DEFAULT_MIXING",
+      "summary": "Fraction of a new fit mixed into the force constants sampled from.",
+      "default": "0.5",
+      "units": "dimensionless",
+      "allowed_range": "(0, 1]",
+      "effect": "Smaller values damp oscillation of the loop at the price of more iterations.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/tdep.rs",
+        "literal": "pub const DEFAULT_MIXING: f64 = 0.5;"
+      }
+    },
+    {
+      "name": "DEFAULT_MAX_ITERATIONS",
+      "summary": "Largest number of iterations.",
+      "default": "20",
+      "units": "count",
+      "allowed_range": "at least one",
+      "effect": "The result reports whether the tolerance was met.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/tdep.rs",
+        "literal": "pub const DEFAULT_MAX_ITERATIONS: usize = 20;"
+      }
+    },
+    {
+      "name": "quantum",
+      "summary": "Bose-Einstein amplitudes when true, classical when false.",
+      "default": "true",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "Classical amplitudes vanish at zero temperature and underestimate the zero-point motion of light atoms.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/tdep.rs",
+        "literal": "            quantum: true,"
+      }
+    },
+    {
+      "name": "pairs",
+      "summary": "Whether each sampled configuration is followed by its negative.",
+      "default": "true",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "Antithetic pairs cancel odd orders from a harmonic fit and halve its variance for the same independent draws.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/tdep.rs",
+        "literal": "            pairs: true,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "As qemicore_opt::phonons: Bohr, Hartree per Bohr, Hartree per Bohr squared, Kelvin, frequencies hbar omega in Hartree.",
+    "signs": "Imaginary frequencies are negative numbers in the iteration diagnostics, as everywhere in the phonon module.",
+    "orbital_phase_and_ordering": "No orbital enters. The seed of iteration i is the settings' seed plus i; draws are mode by mode in the order of the supercell eigensolver.",
+    "normalization": "Every configuration has weight one in the fit.",
+    "frozen_core": "Not applicable: no electrons are treated here."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The method changes which force constants describe the crystal (effective at a temperature instead of the curvature at the minimum); the statistical error of each fit is in its regression report and the frequency change of the last iteration is the remaining self-consistency error, both reported, neither a budget term of an approximation.",
+    "estimation": "The regression report gives the residual and the ordinary-least-squares standard error of the second order for each iteration; the last iteration's largest frequency change at the commensurate wave vectors is reported."
+  },
+  "validity": {
+    "domain": [
+      "Crystals whose high-temperature phase is stabilised by anharmonicity, sampled in a supercell whose commensurate wave vectors resolve the soft modes, with forces from any engine or from molecular dynamics."
+    ],
+    "limitations": [
+      "Not the stochastic self-consistent harmonic approximation's variational minimisation: no free-energy estimator and no centroid relaxation.",
+      "Stochastic: the converged force constants carry sampling noise of the fit, which the tolerance must exceed.",
+      "The sampling is of the supercell's own normal modes; wave vectors not commensurate with it are interpolated afterwards."
+    ],
+    "failure_modes": [
+      "A temperature that is negative, or zero with classical amplitudes, a count of zero, a non-positive floor, a mixing outside (0, 1], zero iterations or force constants of another supercell are invalid input.",
+      "Fits that the data do not determine are refused as by the regression engine."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per iteration one diagonalisation of the 3 N_super supercell matrix, the engine calls for every configuration, one fit, and the modes at the commensurate wave vectors.",
+    "formal_memory": "The supercell matrix and its eigenvectors, reserved before sampling; the regression engine's workspace.",
+    "measured": [
+      "The phi-four test: 27-atom supercell, 60 configurations per iteration, 5 iterations to a 4 cm^-1 tolerance, under a second in a debug build."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/tests/phonons_tdep.rs: a simple-cubic phi-four crystal whose harmonic zone-centre mode is 97i cm^-1 is stabilised by the classical loop at 300 K: after 5 iterations every commensurate mode is real (lowest 105 cm^-1) and the on-site effective force constant, 1.163e-2 Hartree/Bohr^2, agrees with the independently solved self-consistent harmonic approximation, 1.143e-2, to 1.8 per cent; the harmonic springs are recovered within 10 per cent.",
+      "crates/qemicore-opt/tests/phonons_tdep.rs: classical sampling of a stable harmonic crystal reproduces the exact mean-square displacement to 0.5 per cent from 4000 configurations."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No first-principles crystal has been sampled; the validation is the phi-four model against its self-consistent harmonic solution."
+    },
+    "deviations": {
+      "not_yet": "No comparison with the TDEP code or published effective force constants has been made."
+    }
+  },
+  "reference_deviations": [
+    "Linear mixing and a stopping rule on commensurate frequencies are this module's; the floor for imaginary modes replaces other initialisations.",
+    "The fit is the projector-plus-regression engine, with the space group and sum rule built in."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The fit is the regression engine's.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/tdep.rs",
+          "literal": "regression::fit(ctx, crystal, masses, settings, operations, observations)",
+          "function": "fit"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Modes below the floor are sampled at the floor.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/tdep.rs",
+          "literal": "variance(w.abs().max(sampling.floor), t, sampling.quantum).sqrt()",
+          "function": "sample"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The supercell matrix is reserved before sampling.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/tdep.rs",
+          "literal": "let _workspace = Reservation::new(ctx, workspace_bytes(atoms))?;",
+          "function": "sample"
+        }
+      ]
+    }
+  ]
+}

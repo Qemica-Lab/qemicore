@@ -1,0 +1,472 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Cell relaxation",
+    "aliases": [
+      "variable-cell relaxation",
+      "cell optimization",
+      "lattice relaxation",
+      "vc-relax",
+      "enthalpy minimization",
+      "structure relaxation of a crystal"
+    ],
+    "module_path": "qemicore_opt::cell",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Quasi-Newton minimization of the enthalpy of a crystal with respect to its atomic positions and its cell together, with the rational-function step and BFGS update of qemicore_opt::rfo. The coordinates are the positions in the starting cell, u = A0^T s (fractional coordinates in fixed units of length), and a symmetric strain of the starting cell, F = 1 + epsilon, stored as six orthonormal (Mandel) components; the lattice is A0 F and the fractional positions do not depend on F. Holding F symmetric excludes rigid rotation. The gradient is assembled from what an energy-forces-stress closure returns: minus F times the force for an atom, and the volume times the symmetric part of (stress + pressure) F^-1 for the strain; no atomic term enters the cell block because the stress is taken at fixed fractional coordinates. The strain is stepped as L epsilon with L^2 = 3 Omega0 B / k, which makes the diagonal model Hessian k times the identity on both blocks and gives the trust radius one meaning. Each cycle projects the gradient and the Hessian onto the free subspace, solves the augmented eigenproblem, backtracks along the direction until the enthalpy falls, restores curved constraints by Newton corrections, and updates the Hessian from the displacement actually taken. Linear constraints (held atoms and fractional coordinates, a strain mask, fixed shape, supplied symmetry operations, the rigid translation when no atom is held) are intersected once into one projector; the volume, length ratios and angles are curved in a linear strain and are held by projecting out their gradient at each geometry and restoring their values after each trial. A closure whose stress is consistent only at a fixed reference lattice is driven in macro-cycles: relax at a held reference, move the reference to the lattice reached, evaluate again, and stop when a relaxed lattice is within a tolerance of its reference. Supplied space-group operations s -> W s + w are averaged on the coordinates: a displacement is carried along its atom's orbit as (1/|G|) sum_g R_g delta, the strain as (1/|G|) sum_g R_g epsilon R_g^T with R_g the Cartesian rotation in the starting cell, and the free internal parameters and free strain components are reported. Before every evaluation the walk checks how far the structure has drifted off the group since the start (the change of each miss W s_a + w - s_b in Bohr, and of the lattice defect W^T G W - G as a length) and stops with an error beyond 1e-6 Bohr rather than symmetrise the structure back.",
+    "equations": [
+      {
+        "latex": "\\frac{\\partial H}{\\partial u_a} = -F f_a, \\qquad \\frac{\\partial H}{\\partial \\varepsilon} = \\Omega\\,\\mathrm{sym}\\!\\left[(\\sigma + p\\,\\mathbb{1})F^{-1}\\right], \\qquad \\sigma = \\frac{1}{\\Omega}\\frac{dE}{d\\eta}",
+        "cites": "nielsen1985"
+      },
+      {
+        "latex": "H = E + p\\,\\Omega",
+        "cites": "parrinello1981"
+      },
+      {
+        "latex": "L^{2} = \\frac{3\\,\\Omega_0 B}{k}, \\qquad H_0 = k\\,\\mathbb{1} \\ \\text{in}\\ (u, L\\varepsilon)",
+        "cites": "pfrommer1997"
+      },
+      {
+        "latex": "\\begin{pmatrix} H & g \\\\ g^{T} & 0 \\end{pmatrix} \\begin{pmatrix} s \\\\ 1 \\end{pmatrix} = \\lambda \\begin{pmatrix} s \\\\ 1 \\end{pmatrix}",
+        "cites": "banerjee1985"
+      },
+      {
+        "latex": "H \\leftarrow H + \\frac{y y^{T}}{y^{T}s} - \\frac{H s s^{T} H}{s^{T} H s}",
+        "cites": "fletcher1970"
+      }
+    ],
+    "equation_source": "The gradient formulas are derived in the module documentation from the definition of the stress as the strain derivative of the energy at fixed fractional coordinates; they are not transcribed from a paper, and the citation covers that definition and its sign only. The cell length L and the factor of three are derived in the module from the energy of a uniform dilation; the cited paper is the source of the idea of one quasi-Newton relaxation in strain and fractional coordinates with an initial Hessian built from a bulk modulus, not of these expressions. The augmented eigenproblem and the BFGS update are the standard forms already used by qemicore_opt::rfo. The projection of constraints, the Newton restoration of curved ones and the reference-lattice macro-cycle are elementary constructions of this module and carry no citation."
+  },
+  "citations": [
+    {
+      "key": "nielsen1985",
+      "reference": "O. H. Nielsen and R. M. Martin, \"Quantum-mechanical theory of stress and force\", Phys. Rev. B 32, 3780 (1985).",
+      "covers": "The stress as the derivative of the energy per unit volume with respect to a homogeneous strain, and its sign. Nothing about optimization."
+    },
+    {
+      "key": "parrinello1981",
+      "reference": "M. Parrinello and A. Rahman, \"Polymorphic transitions in single crystals: A new molecular dynamics method\", J. Appl. Phys. 52, 7182 (1981).",
+      "covers": "The cell as a set of dynamical variables and the pV term that an external pressure adds to the energy. Only that term is taken; no dynamics is implemented here."
+    },
+    {
+      "key": "pfrommer1997",
+      "reference": "B. G. Pfrommer, M. Cote, S. G. Louie and M. L. Cohen, \"Relaxation of crystals with the quasi-Newton method\", J. Comput. Phys. 131, 233 (1997).",
+      "covers": "Relaxing strain and fractional coordinates together by a quasi-Newton method started from a Hessian built from a bulk modulus and a typical atomic force constant. The parametrization, the scaling length and the default values here are this module's own and are not that paper's."
+    },
+    {
+      "key": "banerjee1985",
+      "reference": "A. Banerjee, N. Adams, J. Simons and R. Shepard, \"Search for stationary points on surfaces\", J. Phys. Chem. 89, 52 (1985).",
+      "covers": "The rational-function step and its augmented eigenvalue formulation."
+    },
+    {
+      "key": "fletcher1970",
+      "reference": "R. Fletcher, \"A new approach to variable metric algorithms\", Comput. J. 13, 317 (1970).",
+      "covers": "The BFGS update applied to the Hessian."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_force",
+      "summary": "Largest Cartesian force component in the free subspace that counts as converged. The molecular driver's value.",
+      "default": "4.5e-4",
+      "units": "Hartree per Bohr",
+      "allowed_range": "positive and finite",
+      "effect": "Tightening it stops closer to the stationary point at the cost of cycles.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cell.rs",
+        "literal": "pub const MAX_FORCE: f64 = 4.5e-4;"
+      }
+    },
+    {
+      "name": "max_stress",
+      "summary": "Largest component of stress plus external pressure in the free subspace that counts as converged; also the bound on the antisymmetric part of a returned stress.",
+      "default": "1.7e-6",
+      "units": "Hartree per Bohr cubed (0.05 GPa)",
+      "allowed_range": "positive and finite",
+      "effect": "The strain error it leaves is about the threshold over three bulk moduli: 2e-4 at 100 GPa, ten times that for a soft molecular crystal.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cell.rs",
+        "literal": "pub const MAX_STRESS: f64 = 1.7e-6;"
+      }
+    },
+    {
+      "name": "energy_change",
+      "summary": "Largest enthalpy change of the last accepted step that counts as converged.",
+      "default": "1e-6",
+      "units": "Hartree per cell",
+      "allowed_range": "positive and finite",
+      "effect": "Required together with the force, stress and displacement criteria, so a flat surface is not declared converged on forces alone.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cell.rs",
+        "literal": "pub const ENERGY_CHANGE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "max_displacement",
+      "summary": "Largest displacement of the last accepted step: of an atomic coordinate at fixed strain, or of a component of a lattice vector.",
+      "default": "1.8e-3",
+      "units": "Bohr",
+      "allowed_range": "positive and finite",
+      "effect": "For a large cell the lattice-vector part makes this a tighter criterion on the strain.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cell.rs",
+        "literal": "pub const MAX_DISPLACEMENT: f64 = 1.8e-3;"
+      }
+    },
+    {
+      "name": "max_cycles",
+      "summary": "Accepted steps allowed over all macro-cycles together.",
+      "default": "200",
+      "units": "steps",
+      "allowed_range": "1 to 10000",
+      "effect": "Reaching it returns the structure reached, not converged.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cell.rs",
+        "literal": "pub const MAX_CYCLES: usize = 200;"
+      }
+    },
+    {
+      "name": "max_macro_cycles",
+      "summary": "Reference lattices allowed for a fixed-reference closure, the first included.",
+      "default": "10",
+      "units": "macro-cycles",
+      "allowed_range": "1 to 100",
+      "effect": "One disables the restart protocol: the result is then reported as not converged unless the cell did not move.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cell.rs",
+        "literal": "pub const MAX_MACRO_CYCLES: usize = 10;"
+      }
+    },
+    {
+      "name": "reference_tolerance",
+      "summary": "Largest component of R^-1 A - 1 between a relaxed lattice A and the reference R it was relaxed at that ends the macro-cycles.",
+      "default": "1e-4",
+      "units": "dimensionless strain",
+      "allowed_range": "positive and finite",
+      "effect": "Smaller values add macro-cycles; the final sample is taken at a reference within this strain of the reported lattice.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cell.rs",
+        "literal": "pub const REFERENCE_TOLERANCE: f64 = 1e-4;"
+      }
+    },
+    {
+      "name": "trust_radius",
+      "summary": "Initial trust radius in the scaled coordinates.",
+      "default": "0.3",
+      "units": "Bohr",
+      "allowed_range": "positive, at most max_trust",
+      "effect": "Limits the first steps; it is halved after a poor step and doubled after a good long one.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cell.rs",
+        "literal": "pub const TRUST_RADIUS: f64 = 0.3;"
+      }
+    },
+    {
+      "name": "max_trust",
+      "summary": "Ceiling of the trust radius.",
+      "default": "0.5",
+      "units": "Bohr",
+      "allowed_range": "positive, at least trust_radius",
+      "effect": "Bounds the longest step.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cell.rs",
+        "literal": "pub const MAX_TRUST: f64 = 0.5;"
+      }
+    },
+    {
+      "name": "max_strain_step",
+      "summary": "Largest change of a strain component in one step, applied beside the trust radius.",
+      "default": "0.05",
+      "units": "dimensionless",
+      "allowed_range": "positive, at most 0.5",
+      "effect": "Protects a warm-started or fixed-basis engine from a cell change it cannot follow when the cell length L is small.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cell.rs",
+        "literal": "pub const MAX_STRAIN_STEP: f64 = 0.05;"
+      }
+    },
+    {
+      "name": "pressure",
+      "summary": "External pressure; the enthalpy E + p Omega is minimized.",
+      "default": "0.0",
+      "units": "Hartree per Bohr cubed",
+      "allowed_range": "finite; refused together with a held volume",
+      "effect": "A positive value compresses the cell to where the internal pressure equals it.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cell.rs",
+        "literal": "pressure: 0.0,"
+      }
+    },
+    {
+      "name": "atomic_curvature",
+      "summary": "Curvature of the atomic block of the initial Hessian, the stretch constant of qemicore_opt::model used as a diagonal.",
+      "default": "0.45",
+      "units": "Hartree per Bohr squared",
+      "allowed_range": "positive and finite",
+      "effect": "Affects the number of cycles and the cell length, never the minimum.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cell.rs",
+        "literal": "pub const ATOMIC_CURVATURE: f64 = 0.45;"
+      }
+    },
+    {
+      "name": "bulk_modulus",
+      "summary": "Bulk modulus behind the cell block of the initial Hessian and the cell length L.",
+      "default": "3.4e-3",
+      "units": "Hartree per Bohr cubed (100 GPa)",
+      "allowed_range": "positive and finite",
+      "effect": "A value far from the material's costs cycles; the metric-model tests converge with a guess eight times too stiff.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cell.rs",
+        "literal": "pub const BULK_MODULUS: f64 = 3.4e-3;"
+      }
+    },
+    {
+      "name": "constraints",
+      "summary": "What is held: fixed_volume, fixed_shape, strain_mask, fixed_ratios, fixed_angles, fixed_atoms, fixed_fractional, symmetry. Every target is the value at the starting structure.",
+      "default": "Constraints::default()",
+      "units": "not applicable",
+      "allowed_range": "any set that is not contradictory or redundant and leaves a coordinate free",
+      "effect": "Restricts the walk to a subspace; what the constraints hold back is reported as held_force and held_stress.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cell.rs",
+        "literal": "constraints: Constraints::default(),"
+      }
+    },
+    {
+      "name": "RESTORE_TOLERANCE",
+      "summary": "Residual allowed in a held volume, ratio or angle after each trial step.",
+      "default": "1e-14",
+      "units": "logarithm of a volume or length ratio, or a cosine",
+      "allowed_range": "compiled constant",
+      "effect": "The held volume is conserved to this through the whole history.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cell/constraints.rs",
+        "literal": "pub const RESTORE_TOLERANCE: f64 = 1e-14;"
+      }
+    },
+    {
+      "name": "SYMMETRY_TOLERANCE",
+      "summary": "Tolerance on a supplied symmetry operation: integrality, orthogonality, and the distance in Bohr by which it may miss an atom.",
+      "default": "1e-6",
+      "units": "dimensionless, and Bohr",
+      "allowed_range": "compiled constant",
+      "effect": "An operation the start satisfies less well is refused.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cell/constraints.rs",
+        "literal": "pub const SYMMETRY_TOLERANCE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "MAX_ATOMS",
+      "summary": "Largest number of atoms in the cell that is accepted; the problem has 3N + 6 coordinates.",
+      "default": "200",
+      "units": "atoms",
+      "allowed_range": "compiled constant",
+      "effect": "Larger cells are refused: the Hessian is dense and diagonalized every cycle.",
+      "code": {
+        "file": "crates/qemicore-opt/src/cell.rs",
+        "literal": "pub const MAX_ATOMS: usize = 200;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units. Lattice vectors in Bohr as the rows of a 3 by 3 array; positions fractional; energies in Hartree per cell; forces in Hartree per Bohr; stress and pressure in Hartree per Bohr cubed (1 Hartree/Bohr^3 = 29421.02 GPa, computed from the Hartree in joules and the Bohr in metres); angles of the reported cell in radians. The trust radius is in Bohr in the scaled coordinates: an atomic displacement, or a strain multiplied by the cell length L.",
+    "signs": "The closure returns forces, minus the position derivative of the energy, and the stress sigma = +(1/Omega) dE/d(eta) for r -> (1 + eta) r at fixed fractional coordinates. Tensile stress is positive, a compressed crystal has negative stress, and the pressure is minus one third of the trace. This is the stress of qemicore_pw unchanged; a code that prints the external-pressure tensor prints its negative. An external pressure p enters as E + p Omega, so a positive p compresses. The enthalpy change on a history record is negative for a step that went downhill.",
+    "orbital_phase_and_ordering": "No orbital enters. Atom order is the input order in the request, the forces and the result. The strain components are ordered xx, yy, zz, yz, xz, xy, in the strain mask and in the stored six-vector, where the three off-diagonal ones carry a factor of the square root of two. Lattice angles are ordered alpha (b,c), beta (a,c), gamma (a,b). A symmetry operation acts on fractional coordinates as s -> W s + w.",
+    "normalization": "The six strain components are orthonormal (Mandel), so the Euclidean norm of the six-vector is the Frobenius norm of the strain and a rotation of the crystal acts orthogonally on it. Held linear directions are normalized before they are summed, and a direction is free when the eigenvalue of that sum is below 1e-9. The reported maximum stress is the cell block of the projected gradient mapped back as sym(G F)/Omega, which equals stress plus pressure exactly for an isotropic stress or deformation and to second order in the strain otherwise. The maximum force is the largest Cartesian component, as in the molecular driver, and so is not invariant to the orientation of the cell.",
+    "frozen_core": "Not applicable to the optimizer. Everything electronic, including smearing and the choice of basis reference, belongs to the closure."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The driver emits convergence measures, not an energy error: no residual-energy estimate of the kind the molecular driver reports is computed here, and the inconsistency of a fixed-reference engine is reported as a lattice mismatch and a jump, not converted to Hartree.",
+    "estimation": "Not estimated. A converged result states the largest remaining force and stress in the free subspace, the last enthalpy change and displacement, what the constraints hold back, and for a fixed-reference closure the mismatch between the final lattice and the reference of the final sample together with the change of energy, forces and stress seen at the last re-reference. The Pulay stress of a plane-wave engine is outside what this driver can see."
+  },
+  "validity": {
+    "domain": [
+      "Crystals periodic in three directions with 1 to 200 atoms, described by a right-handed lattice and fractional positions, with an energy that is smooth in the cell and positions and invariant to rigid rotation and translation.",
+      "Closures whose forces and stress are the derivatives of the energy they return: exactly for any cell, or at a held reference lattice when the fixed_reference flag is set.",
+      "Minimization at zero or finite external pressure, with any consistent combination of the constraints listed under parameters."
+    ],
+    "limitations": [
+      "Validated in this crate on analytic model crystals only: a Lennard-Jones fcc crystal, a harmonic model of the cell metric and a double well. The plane-wave job layer drives it with qemicore_pw (tests/tests/plane_wave_jobs.rs); no comparison with another code's relaxation is made.",
+      "The model Hessian is diagonal and knows nothing of bonds, so stiff and soft atomic modes start with one curvature; this costs cycles, not accuracy.",
+      "The macro-cycles converge to the cell where the fixed-reference stress vanishes with the reference equal to the lattice. For a plane-wave energy that is the zero of the stress without Pulay correction, not the minimum of the energy at fixed cutoff; the two differ until the basis is converged.",
+      "Symmetry is never detected here and the start is never symmetrized: operations are supplied, checked against the start to 1e-6 Bohr, and whatever asymmetry the start has within that tolerance is kept. Holding them reduces the variables, not the steps: from a symmetric start on a symmetric energy the walk with and without them is the same to round-off (15 steps both on the 4mm model); they keep a walk on the group when the closure's forces or stress carry forbidden components.",
+      "Atoms are not wrapped into the cell. Slabs, wires and other cells with an open direction have no stress and are not handled; a strain mask can hold the vacuum direction only if the closure still returns a full stress tensor.",
+      "The cell curvature reported with the result is a BFGS by-product, not a bulk modulus.",
+      "QError::OptNoConvergence has no stress field, so the error built for a walk whose stress or reference did not converge carries only the force and displacement measures."
+    ],
+    "failure_modes": [
+      "A non-finite sample, a force list of the wrong length, a stress whose antisymmetric part exceeds the stress threshold, or a fixed_reference flag that changes during the run is refused.",
+      "A singular or left-handed lattice, coincident atoms, more than 200 atoms, contradictory or redundant constraints, an external pressure with the volume held, and symmetry operations that are not integer, not isometries, do not map like atoms onto like or do not form a group are refused by name before the closure is called.",
+      "A trial whose deformation is not positive definite, or whose held volume, ratio or angle cannot be restored, is treated as a step too long and shortened; after five such trials the error is returned.",
+      "Reaching the cycle limit or the macro-cycle limit returns the structure reached with converged false and the whole history; no_convergence() builds the error to fail with.",
+      "A step that raises the enthalpy against a predicted fall is discarded and the trust radius halved; after five rejections the step is taken anyway, as in the molecular driver.",
+      "A structure whose drift off the supplied symmetry group exceeds 1e-6 Bohr (in exact arithmetic it is zero) stops the walk with QError::Numeric naming the operation and the atom or the lattice, before the closure is called; it is never symmetrised back."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per cycle one call of the closure for each trial, plus O(n^3) with n = 3N + 6 for the projector products and the Jacobi eigendecomposition of the augmented matrix. One further n^3 eigendecomposition at the start finds the linear subspace, and n^3 for the idempotency check when symmetry operations are supplied.",
+    "formal_memory": "O(n^2): ten dense matrices of dimension 3N + 7 are reserved against the memory budget before anything is allocated, 29 MB at the 200-atom ceiling.",
+    "measured": [
+      "Accepted steps on the model problems, debug build, thresholds 1e-9 Hartree/Bohr and 1e-10 Hartree/Bohr^3 unless noted. Lennard-Jones fcc, four atoms, strained and rattled: 20 steps, 21 evaluations; sheared: 20; under 2e-4 Hartree/Bohr^3: 18; fixed volume: 17; default thresholds: 7.",
+      "Harmonic metric model, two atoms, triclinic, thresholds 1e-10 and 1e-13: joint 33 steps; cell at held atoms 20, then atoms at held cell 10.",
+      "Constraints on the one-atom metric model: fixed volume 11 steps, fixed shape 5, held c/a 9 and 5 with a fourfold axis, tetragonal symmetry under noise 15.",
+      "Reference protocol on a model whose error shrinks by at most 0.375 per macro-cycle: 19 macro-cycles and 69 evaluations to a mismatch of 1e-9; 4 macro-cycles at the default thresholds.",
+      "Symmetry on the two-atom 4mm model, thresholds 1e-10 and 1e-13: 3 free coordinates against 9, and 15 steps and 16 evaluations both with and without the operations."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/tests/cell_gradient.rs: the_assembled_gradient_is_the_derivative_of_the_enthalpy_in_a_triclinic_cell differences the enthalpy along each of the fifteen coordinates of a three-atom triclinic cell at a strain of several per cent and a non-zero pressure, for both models, to 2e-9. the_models_return_the_derivatives_of_their_own_energies first differences each model's forces and stress against its own energy with no code under test involved, which fixes the sign convention on the model side.",
+      "crates/qemicore-opt/tests/cell_lennard_jones.rs: a strained and rattled, and a sheared, four-atom cell relax to cubic fcc at the nearest-neighbour distance found by bisection on the derivative of the energy per atom summed over the Bravais lattice, to 1e-6 Bohr, with the energy to 1e-12 Hartree; under pressure the volume is the one where minus de/dv equals the pressure by the same one-dimensional route; a held volume is conserved to 1e-12 at every record and ends at fcc of that volume with the held stress equal to the model's pressure there.",
+      "crates/qemicore-opt/tests/cell_lennard_jones.rs: the_result_does_not_depend_on_the_orientation_of_the_input_cell and the_result_does_not_depend_on_the_choice_of_lattice_vectors compare energies and metric tensors record by record and require the same number of steps; two_runs_are_bitwise_identical. a_net_force_is_held_and_not_followed adds a constant force to every atom and requires the same structure, the same number of steps and an unmoved centroid; no_step_changes_a_strain_component_by_more_than_the_cap checks the strain cap on every record of a walk from a cell 12 per cent too large.",
+      "crates/qemicore-opt/tests/cell_harmonic.rs: the joint optimization reaches the analytic triclinic minimum of a model with a strain-displacement coupling; the cell relaxed at held atoms and then the atoms at a held cell end at the cell and the energy given by a 3 by 3 linear solve in the test, measurably above the joint result.",
+      "crates/qemicore-opt/tests/cell_constraints.rs: fixed volume against the Lagrange solution, fixed shape, a held c/a alone and with a fourfold axis, held angles, a strain mask and a held fractional coordinate, each against a closed form; supplied symmetry keeps a tetragonal cell tetragonal to 1e-12 under noise in the forbidden components while the unsymmetrized control drifts by 0.2 Bohr; contradictory constraint sets and symmetry operations the structure does not have are refused by name.",
+      "crates/qemicore-opt/tests/cell_reference.rs: a closure with a reference-dependent term converges at one fixed reference to a cell wrong by a closed-form amount and is reported as not converged; under macro-cycles it reaches the reference-free minimum, and the requests it sees carry the reference the protocol promises.",
+      "crates/qemicore-opt/tests/cell_refusals.rs: malformed lattices and structures, the 200-atom ceiling, invalid settings, non-finite and asymmetric samples, the cycle limit with its history and error, cancellation before and during the walk, and refusal and release of the memory reservation. an_energy_that_always_rises_is_backtracked_and_then_reported_as_unconverged pins the five-rejection limit, the trust-radius floor and the evaluation count.",
+      "crates/qemicore-opt/tests/cell_symmetry.rs: the group average of a general strain is isotropic to 1e-14 for m-3m in an arbitrarily rotated cubic cell and diag(t, t, z) for 6/mmm; displacements follow their orbit through a 2_1 screw axis in closed form; the counts of free internal parameters, translations and strains from the character formula equal the traces of the relaxation's projector (4mm, two atoms: 1 internal and 2 strains against 3 and 6); a symmetric start reaches the same structure, the model's minimum, with and without the operations; on a double well the symmetric relaxation ends on the saddle at energy h, a start displaced off the group with the operations left out reaches the lower-symmetry minimum h below it, and the displaced start with the operations is refused. crates/qemicore-opt/src/cell/tests.rs: the drift check sees an off-axis displacement of 1e-3 Bohr as 2e-3 on the right atom and an in-plane stretch as a lattice drift."
+    ],
+    "benchmark_sets": {
+      "not_yet": "Analytic model crystals only. No relaxation of a real solid with qemicore_pw has been run through this driver."
+    },
+    "deviations": {
+      "not_yet": "No comparison with another code's relaxed structures."
+    }
+  },
+  "reference_deviations": [
+    "The linear strain of the starting cell is used where several codes use the logarithmic strain or the full deformation gradient; the minimum is the same, the path is not, and fixed volume is a curved constraint here.",
+    "The step-size criterion is one length in Bohr applied to atomic displacements and to changes of lattice-vector components, and an energy-change criterion is required as well; plane-wave codes commonly test forces and pressure only.",
+    "The stress threshold is tested on every component of the tensor, not on the pressure alone.",
+    "No Pulay-stress correction is applied or estimated; the macro-cycles replace the single final restart some codes perform."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The step is the rational-function step of the molecular driver, called and not reimplemented.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/cell/walk.rs",
+          "function": "advance",
+          "literal": "rfo::rfo_step(ctx, &conditioned, &internal)?"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The Hessian is updated by the molecular driver's BFGS from the displacement actually taken.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/cell/walk.rs",
+          "function": "advance",
+          "literal": "rfo::bfgs("
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "The atomic block of the gradient is minus the deformation applied to the force.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/cell/chart.rs",
+          "function": "gradient",
+          "literal": "out.extend(apply(&f, *force).map(|x| -x));"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "The external pressure is added to the diagonal of the stress before the cell block is formed.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/cell/chart.rs",
+          "function": "gradient",
+          "literal": "row[i] += pressure;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A stress with an antisymmetric part above the threshold is refused at the evaluation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/cell/walk.rs",
+          "function": "evaluate",
+          "literal": "if asymmetry > self.settings.max_stress {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A new macro-cycle sets the reference to the lattice reached.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/cell/walk.rs",
+          "function": "relax",
+          "literal": "walk.reference = point.configuration.lattice;"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The workspace is reserved against the memory budget before the chart or the subspace is built.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/cell.rs",
+          "function": "run",
+          "literal": "Reservation::new(ctx, workspace_bytes(crystal.fractional.len()))?"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Fixed volume with fixed shape is refused by name.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/cell/constraints.rs",
+          "function": "check",
+          "literal": "fixed_volume with fixed_shape leaves the cell nothing to do"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Before the closure is called, a structure that drifted off the supplied group by more than the tolerance stops the walk.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/cell/walk.rs",
+          "function": "evaluate",
+          "literal": "if drift.size > SYMMETRY_TOLERANCE {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The strain is averaged as R epsilon R^T over the group.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/cell/symmetry.rs",
+          "function": "strain",
+          "literal": "let image = product(&product(rotation, strain), &transpose(rotation));"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,416 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Surface code resource model",
+    "aliases": [
+      "surface code",
+      "planar code",
+      "toric-code family",
+      "QEC overhead model"
+    ],
+    "module_path": "qemicore_resource::qec",
+    "entry_points": [
+      "SurfaceCode",
+      "&T",
+      "Scheme"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Turns a logical resource count - a number of logical qubits held through a number of logical operations - into a physical one, under the standard threshold-scaling behaviour of the surface code, composed as Litinski (2019) composes it. Each logical qubit is one tile; every tile accrues the per-tile, per-code-cycle logical error in every one of the d code cycles of every logical operation, and a union bound over all of them gives the total failure probability tiles x operations x d x p_L(d). The code distance is the smallest odd integer from 3 at which that stays within the target. Because the d cycles per operation make the requirement transcendental in d it is found by bisection over the odd distances rather than by inverting the law: on the odd distances the failure is log-concave with one maximum, so either d = 3 already meets the target or the distances that meet it form one final interval. Physical qubits are then 2d^2 per logical qubit and wall-clock time is d code cycles per logical operation. The relations are stated piecewise, as trait methods: the logical error of one tile in one code cycle, the physical qubits in a tile, the code cycles one logical time step lasts, which distances exist, and whether the device is below threshold. The data-only count reads the law only through those methods, as the factory scenarios in qemicore_resource::factory do, so both consumers cost one code; the surface code implements them with the relations above. A scheme chosen at run time is passed in either of two forms. Any shared reference to a scheme is itself a scheme (the &T implementation forwards every method, the defaulted ones included), so a &dyn QecScheme, or a reference into a Box<dyn QecScheme>, flows through every factory scenario, which take S: QecScheme + Copy by value. Scheme is the comparable value form: an enum over the surface code and the bivariate bicycle codes that dispatches each method to its variant and adds nothing, built from the serializable selector QecSchemeId (surface_code, the default, and bb_72_12_6, bb_90_8_10, bb_108_8_10, bb_144_12_12, bb_288_12_18), the spelling a future resource.qec_scheme job field takes. A scheme without a logical gate set answers logical_operations with its reason, and every factory scenario refuses it as Unsupported before reading any relation. The bivariate bicycle codes themselves have their own card (qemicore_resource::qec::bivariate_bicycle). qemicore_resource::qec::simulated measures the surface code's per-cycle logical error on the native Pauli-frame simulator and union-find decoder (qemicore_sim::memory) in both bases, compares it with tile_cycle_error, and fits both constants of the law from two distances. The simulated refinement can also run SD6 or SI1000 noise, with idle depolarizing channels, and the weighted union-find decoder (compare_with, calibrate_with). qemicore_resource::qec::surgery lays a computation out on Litinski's (2019) lattice-surgery tiles: a compact (1.5n+3 tiles, up to 9 steps per pi/8 rotation), intermediate (2n+4, up to 5) or fast (2n+sqrt(8n)+1, 1 step) data block, with the fast block's tiles counted on its integer layout (rows the integer closest to sqrt(n/2), last column shortened), beside identical distillation blocks (15-to-1 on 11 tiles for 11 steps, or a triorthogonal block of 1.5(m_x+k)+4 tiles for n-m_x steps with acceptance (1-p)^n) and their storage tiles. A T gate takes max(block steps, steps per state / factories) steps, and the whole layout is costed by handing its tiles and steps to physical(), the paper's Step 3. A scheme states whether it can be laid out through lattice_surgery(), the detail behind logical_operations(): the surface code answers Litinski's rules (one step per Pauli-product measurement, three per patch rotation, one per explicit pi/4 rotation); every other scheme refuses with its reason.",
+    "equations": [
+      {
+        "latex": "p_L(d) = A\\left(p/p_{\\mathrm{th}}\\right)^{(d+1)/2} \\quad\\text{per tile per code cycle}",
+        "cites": "litinski2019"
+      },
+      {
+        "latex": "P_{\\mathrm{fail}}(d) = N_{\\mathrm{tiles}} \\, N_{\\mathrm{ops}} \\, d \\, p_L(d) \\leq p_{\\mathrm{fail}}, \\qquad d = \\min\\{\\text{odd } d \\geq 3\\}",
+        "cites": "litinski2019"
+      },
+      {
+        "latex": "Q_{\\mathrm{phys}} = 2 d^{2} N_{\\mathrm{tiles}}, \\qquad t = N_{\\mathrm{ops}} \\, d \\, t_{\\mathrm{cycle}}",
+        "cites": "litinski2019"
+      }
+    ],
+    "equation_source": "The per-tile, per-code-cycle law is Litinski (2019), Eq. (10), p_L = 0.1(100p)^((d+1)/2), which the defaults reproduce exactly (threshold 1e-2, prefactor 0.1); the composition into a total failure probability over tiles, steps and the d code cycles of a step, and the choice of the smallest distance keeping it below 1%, is that paper's section 4.3, Eqs. (11)-(12); the 2d^2 qubits per tile and the d cycles per logical step are the same section's accounting. The exponential suppression below threshold, the quadratic qubit overhead and the d-rounds-per-operation timing are the standard surface-code relations also presented in Fowler, Mariantoni, Martinis and Cleland (2012); the threshold itself originates with Dennis, Kitaev, Landahl and Preskill (2002). The bisection is arithmetic, not a citation. The per-tile expression was moved into the scheme from the factory call sites without change, and a frozen fingerprint of the factory outputs holds that."
+  },
+  "citations": [
+    {
+      "key": "litinski2019",
+      "reference": "D. Litinski, \"A Game of Surface Codes: Large-Scale Quantum Computing with Lattice Surgery\", Quantum 3, 128 (2019).",
+      "covers": "The per-tile, per-code-cycle logical error law of Eq. (10) with the default constants, the composition of section 4.3 Eqs. (11)-(12) over tiles, steps and code cycles that chooses the distance, the 2d^2 qubits per tile and the d cycles per step; and the minimal setups and Table 2 the data-only count is held to."
+    },
+    {
+      "key": "fowler2012",
+      "reference": "A. G. Fowler, M. Mariantoni, J. M. Martinis and A. N. Cleland, \"Surface codes: Towards practical large-scale quantum computation\", Phys. Rev. A 86, 032324 (2012).",
+      "covers": "The threshold-scaling form of the logical error rate, the quadratic physical-qubit overhead, and the syndrome-cycle timing, as standard background. The default constants and the per-tile, per-cycle composition are checked against Litinski (2019), not against this paper."
+    },
+    {
+      "key": "dennis2002",
+      "reference": "E. Dennis, A. Kitaev, A. Landahl and J. Preskill, \"Topological quantum memory\", J. Math. Phys. 43, 4452 (2002).",
+      "covers": "The existence of an error threshold for topological codes, which is what makes the sub-threshold branch of this model meaningful and the above-threshold refusal necessary."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "threshold",
+      "summary": "The surface-code error threshold. A device below it gets exponentially better with distance; a device above it gets worse, which is why the model refuses to return a distance there rather than returning the smaller one the algebra would give.",
+      "default": "1e-2",
+      "units": "probability per physical operation",
+      "allowed_range": "0 to 1; the useful range is roughly 5e-3 to 1e-2 depending on the noise model and decoder assumed",
+      "effect": "Raising it makes the same device sit further below threshold and cuts the required distance, quadratically reducing the physical qubit count. It is the single most consequential number in a surface-code estimate after the device error rate.",
+      "code": {
+        "file": "crates/qemicore-resource/src/qec.rs",
+        "literal": "threshold: 1e-2"
+      }
+    },
+    {
+      "name": "prefactor",
+      "summary": "The A in p_L = A (p/p_th)^((d+1)/2). A fitted constant, and the least certain number in this module.",
+      "default": "0.1",
+      "units": "dimensionless",
+      "allowed_range": "positive; values from about 0.03 to 0.1 appear in the literature depending on the noise model and decoder",
+      "effect": "It competes against an exponential, so it moves the required distance by only a few even when changed by orders of magnitude - a factor of 10^4 is needed to move it noticeably, which the tests exercise. It is a field rather than a literal for a reason that is about honesty rather than about numerics: the block-encoding costs beside this module carry a dozen transcribed constants each, every one named to its source, and burying this one inside a function would be the same failure at smaller scale. Both constants are printed by model(), so a reader sees what was assumed.",
+      "code": {
+        "file": "crates/qemicore-resource/src/qec.rs",
+        "literal": "prefactor: 0.1"
+      }
+    },
+    {
+      "name": "error_rate",
+      "summary": "Physical error rate per operation on the device, a field of Device rather than of the scheme, because it describes hardware rather than a code.",
+      "default": "1e-3",
+      "units": "probability per physical operation",
+      "allowed_range": "0 to 1; above the threshold the estimate refuses rather than extrapolating",
+      "effect": "Every physical number moves with it. At 1e-3 against a 1e-2 threshold the device is one decade below threshold, which is the regime the surface-code literature conventionally assumes; a device closer to threshold needs a rapidly larger distance and one at threshold needs an unbounded one.",
+      "code": {
+        "file": "crates/qemicore-resource/src/qec.rs",
+        "literal": "error_rate: 1e-3"
+      }
+    },
+    {
+      "name": "cycle_seconds",
+      "summary": "Syndrome-extraction cycle time. Wall-clock time is linear in it and in nothing else that is hardware-specific.",
+      "default": "1e-6",
+      "units": "seconds",
+      "allowed_range": "positive",
+      "effect": "Scales the reported runtime linearly and affects nothing else. A microsecond is the superconducting figure; trapped-ion cycle times are orders of magnitude longer and move the reported runtime by the same factor.",
+      "code": {
+        "file": "crates/qemicore-resource/src/qec.rs",
+        "literal": "cycle_seconds: 1e-6"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Seconds for time, counts for qubits, dimensionless probabilities for error rates. Distance is an odd positive integer. The energy precision that produces the logical operation count lives in qemicore_resource::estimate and is in Hartree.",
+    "signs": "All quantities are non-negative. There is no sign convention to get wrong; the convention that can be got wrong is the direction of the threshold comparison, and it is tested by requiring that a noisier device need a larger distance and that an above-threshold device be refused.",
+    "orbital_phase_and_ordering": "Not applicable. This module has no orbitals, no basis and no molecular input at all: it consumes a logical resource count and device parameters.",
+    "normalization": "There is no normalization in the basis-set sense. Two rules turn raw quantities into reported ones, and both are here. First, the union bound: the total failure probability is the per-tile, per-code-cycle error summed over every tile and every code cycle (tiles x operations x d), which is conservative rather than tight; the tiles are the logical qubits the caller passes, so routing and factory tiles are charged only if the caller includes them. Second, distance rounding: the distance is the smallest ODD integer meeting the target, floored at 3. An even distance corrects no more errors than the odd one below it while costing more qubits, so the odd distances are the only ones searched. Three routes report UNACHIEVABLE = u32::MAX rather than a number: a device at or above threshold, no odd distance below the sentinel meeting the target, and a distance whose 2d^2 qubits per tile do not fit a u64 (from a distance of about 3.04e9); the last two happen when the device sits just barely below threshold and the logarithm of p/p_th approaches zero.",
+    "frozen_core": "Not applicable. Frozen-core is a correlation-treatment choice and this module never sees orbitals. It appears here because the card schema requires the field of every method, which is the right trade: a required field that some methods answer with 'not applicable' is cheaper than an optional one that a method with a real answer can quietly omit."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The method sizes a code using a dimensionless failure target; converting that probability to a Hartree LogicalError term requires the unknown wrong-answer energy spread.",
+    "estimation": "The target failure probability is an input, not an emitted energy error. Distance is chosen under a union bound over every tile and code cycle (Litinski 2019, Eqs. (11)-(12)). The scaling law is heuristic, and this data-only interface excludes magic-state factories and routing space. The separate qemicore_resource::factory scenario accounts for a serial distillation block, storage and modeled data waiting, but neither interface supplies a hardware certificate or the wrong-answer energy spread needed for a quantum-energy budget."
+  },
+  "validity": {
+    "domain": [
+      "Devices below the assumed threshold, by a margin large enough that the required distance is a sensible integer. One decade below is the conventional operating point and the one the defaults describe.",
+      "Estimates where the data-qubit footprint and wall-clock time are the questions, and the magic-state factory footprint is being accounted for separately or not at all.",
+      "Comparative use: ratios between two estimates made with the same constants are far more trustworthy than either absolute number, because the uncertain fitted constants largely cancel."
+    ],
+    "limitations": [
+      "This data-only interface excludes magic-state factories. A separate qemicore_resource::factory scenario models serial 15-to-1 distillation; it does not change this interface's data_qubits convention or provide cultivation and optimized layouts.",
+      "physical() charges only the tiles it is handed: given logical qubits, 2d^2 counts the logical-qubit tiles only, without routing, ancilla regions or factories, so on the same computation it is a smaller machine than Litinski's layouts and can pick a smaller distance. qemicore_resource::qec::surgery supplies the layout (data block, distillation blocks, storage) and costs it through physical(); for the 100-qubit minimal setup at p = 1e-4 the layout is 164 tiles (55,432 qubits) where the data-only count is 100 (33,800) at the same d = 13. The factory scenarios and the workflow's per-row physical costs do not yet read the layout.",
+      "The union bound over tiles and code cycles is loose. A real budget allocation across operations of differing weight would give a smaller distance.",
+      "One distance is chosen for the whole computation. Real schedules vary distance across phases, and a memory-only phase is cheaper than a phase performing logical operations.",
+      "qLDPC codes are costed as memories only. The five bivariate bicycle codes of Bravyi et al. (2024) are schemes (qemicore_resource::qec::bivariate_bicycle): blocks, physical qubits and the fitted per-cycle logical error of holding logical qubits, but no lattice-surgery logical gate set, so they refuse logical_operations, every factory scenario refuses them and their physical() returns the unachievable sentinel with a REFUSED model line. No other qLDPC family (hypergraph product, lifted product, other bivariate bicycle codes such as [[360,12,<=24]] and [[756,16,<=34]], which have no fitted constants) is implemented. Magic-state cultivation is a factory model in qemicore_resource::factory::cultivation, not a scheme. No other production code (color code, Floquet codes) exists.",
+      "The trait parameterizes the code's law, timing and distance rule; it does not parameterize the distillation protocol. Every factory scenario is costed through the trait, but each is a 15-to-1 scenario: eleven tiles for eleven steps per block, fifteen stored outputs per non-leaf level, four ready-state tiles and one ancilla per Toffoli. Those tile counts and that layout are surface-code facts fixed in qemicore_resource::factory and are not abstracted here. A code whose factory is not that block needs a different factory model, not another implementation of this trait.",
+      "The typed factory-optimization and heterogeneous-optimization records, the parallel-factory controls and every job control store a surface-code threshold and prefactor. A scheme other than the surface code can be costed through the native estimators and searches but cannot be written to or replayed from a record: the record builders return Unsupported. No job control selects a scheme yet: QecSchemeId is the serializable selector for one, and no workflow reads it.",
+      "The numerical defaults are the conventionally quoted ones, written from familiarity rather than transcribed from the cited papers with the sources open. They are fields so that a caller who has the papers can correct them.",
+      "The simulated refinement (qemicore_resource::qec::simulated) measures a rotated surface-code memory under uniform, SD6 or SI1000 circuit noise, decoded by unweighted or weighted union-find. Its fitted threshold and prefactor are properties of circuit, noise and decoder together, not of the code; a fit from two distances at one noise strength fixes two constants and validates nothing about the law's form. With 20,000 shots per basis (seed 5) at p = 1e-3, d = 3: 3.7e-4 per round without idle noise (0.37 times the law) and 1.43e-3 under SD6 (1.43 times, the law just below the 95% interval). At p = 3e-3 the two-distance fit gives p_th = 8.6e-3 (uniform, unweighted), 1.45e-2 (uniform, weighted), 7.6e-3 (SD6, unweighted) and 9.8e-3 (SD6, weighted). The SD6 and SI1000 presets act on a six-step round without Hadamard layers. No Stim or matching-decoder comparison has been run.",
+      "The lattice-surgery layouts are Litinski's T-count-limited schemes only: one data block beside identical distillation blocks, worst-case steps per rotation. The T-depth-limited units of his section 5 (Table 2 schemes L-P), Clifford+phi circuits, auto-corrected rotations and reduced-distance lower distillation levels are not modelled. The general triorthogonal tile formula exceeds the paper's printed blocks (11.5 against 11 for 15-to-1, 47.5 against 44 for 116-to-12), and the p = 1e-3 intermediate setup's printed 228 data tiles (322 in all, 469,000 qubits) are not reproduced: the block gives 204 (298, 434,484)."
+    ],
+    "failure_modes": [
+      "A device at or above threshold: the relation would return a SMALLER distance for a WORSE device, reporting an impossible machine as a cheap one. This is refused with the UNACHIEVABLE sentinel and an infinite runtime rather than divided through.",
+      "A device just barely below threshold: ln(p/p_th) approaches zero from below and the required distance diverges. At one part in 1e8 below threshold, for 100 tiles through 1e9 operations, it is about 1e10, which no u32 holds. This reports the same UNACHIEVABLE sentinel rather than a truncated or wrapped distance that would look like an ordinary answer.",
+      "A caller reading data_qubits as the machine size will underestimate it, because factories and routing are excluded. Nothing in the number itself indicates this; the model string carried alongside it does.",
+      "A caller changing prefactor and expecting a large change will see almost none, because it competes against an exponential. That is the correct behaviour and is easy to mistake for the field being ignored, which is why a test pins that it is not.",
+      "A scheme asked for a tile error at a distance it does not admit, or for a device not below threshold, answers None rather than a number. The serial, parallel and common-distance factory searches treat None as a distance that does not meet the target and never as zero error; an explicit heterogeneous machine at such a distance is refused, and with it the whole heterogeneous-optimizer family that contains it."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(1). A logarithm, a division and a rounding rule; there is no loop over anything.",
+    "formal_memory": "O(1), plus the model string it allocates.",
+    "measured": {
+      "not_yet": "Never timed and never will need to be. A resource estimate costs a few floating-point operations against a quantum algorithm costing hours of wall-clock on a machine that does not exist yet."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-resource/src/qec.rs: the_chosen_distance_meets_the_target, which substitutes the chosen distance back into tiles x operations x d x p_L(d), written out by hand, across three (qubit, operation, target) triples and checks that the total failure is within the target AND that the odd distance below would miss. Checking the property the search was run for, rather than asserting a distance, keeps the test from merely restating the code's arithmetic.",
+      "crates/qemicore-resource/src/qec.rs: the_distance_charges_every_tile_and_every_cycle, distances worked by hand at p/p_th = 0.1: d = 27 for 100 qubits through 1e9 operations at 1%, d = 3 for one qubit through one operation, d = 35 for 1e6 qubits, with the qubit count and seconds that follow.",
+      "crates/qemicore-resource/src/qec.rs: a_harder_target_costs_more, monotonicity in distance, qubits and seconds together.",
+      "crates/qemicore-resource/src/qec.rs: above_threshold_no_distance_suffices, which pins both that a noisier device needs more distance and that an above-threshold device is refused. The second half is the one that matters: applied above threshold the relation returns a smaller distance for a worse device.",
+      "crates/qemicore-resource/src/qec.rs: barely_below_threshold_is_also_unachievable, the second and less obvious route to the sentinel; and a_tile_past_u64_is_unachievable_not_wrapped, the third, which first checks that its device really has a distance under the u32 ceiling whose tile does not fit. The first draft of the first test sat one decade further from threshold and got a real distance under the ceiling; the boundary is sharp and the exponent easy to misjudge.",
+      "crates/qemicore-resource/src/qec.rs: the_stated_constants_are_the_ones_used, which moves threshold and prefactor independently and requires the distance to respond, and requires each to appear in the model string. A configurable constant the arithmetic ignores is worse than a hard-coded one, because it invites a caller to set it and believe the result changed.",
+      "crates/qemicore-resource/src/qec.rs: the_model_declares_what_it_leaves_out, asserting that the magic-state exclusion is stated in the string an estimate carries rather than only in this card.",
+      "crates/qemicore-resource/src/qec.rs: the_piecewise_law_is_the_one_physical_inverts, which checks the per-tile error, tile size and step length against values worked by hand (1e-3, 1e-4, 1e-5 at d = 3, 5, 7; 18, 50 and 130050 qubits) and then substitutes the distance physical() chooses into the piecewise methods, requiring it to meet the target and the odd distance below to miss, so the data-only count and the factory searches cannot describe different codes under one name.",
+      "crates/qemicore-resource/src/qec.rs: inadmissible_distances_and_hopeless_devices_have_no_error_rate, the distance rule and the strict threshold comparison at their boundaries, including the sentinel, which is odd and is not a distance.",
+      "crates/qemicore-resource/src/qec.rs: the_relations_state_the_constants_in_use, requiring the wording a factory model line prints to carry the threshold and prefactor in use, and the parameter refusals.",
+      "crates/qemicore-resource/tests/published_tables.rs: the_surface_code_law_reproduces_litinskis_distances_and_table_2, Litinski 2019 section 4.3 Eqs. (11)-(12) and Table 2 schemes A, B and the fast end of C-K, from the scheme's own tile_cycle_error, tile_qubits, cycles_per_step and admissible_distance; the_data_only_count_reproduces_litinskis_setups, the same four machines through physical() given the paper's tile and step counts: d = 13, 55,432 qubits (55,400 printed) and 4 h; d = 27, 306,180 (306,000) and 7 h; d = 13, 76,400 and 2 h; d = 13, 123,000 and 21 min 40 s.",
+      "crates/qemicore-resource/tests/qec_scheme_factory.rs: thirteen cases in two halves. The surface code is held to a fingerprint of 978 serial, parallel, optimized and heterogeneous results, record copies and refusals, taken before any estimator took a scheme. A second, test-only scheme sharing no relation with the surface code (error exponent d, 3d^2+1 qubits per tile, 2d+1 cycles per step, every distance from 2, threshold 0.25) is costed by hand through all five scenarios, with even distances and its smallest distance 2 selected and enumerated, its own threshold applied, records refused as unsupported whatever the record's header says, and silent or nonsensical schemes yielding no counts.",
+      "crates/qemicore-resource/tests/run_time_scheme.rs: a_dyn_scheme_and_a_scheme_value_cost_bit_for_bit_what_the_type_costs runs the serial, parallel, heterogeneous, common-distance-optimized and heterogeneous-optimized scenarios, their record copies and physical() over three devices and two settings with the surface code as a concrete type, as a &dyn QecScheme borrowed from a Box, as QecSchemeId::default().scheme() and as Scheme::default(), and requires the four output texts to be identical; a_memory_only_code_is_refused_by_every_factory_scenario requires all five scenarios to refuse the gross code as Unsupported in its own words; the_selector_serializes_to_stable_names_and_defaults_to_the_surface_code pins the six serialized names and the default.",
+      "crates/qemicore-resource/tests/simulated_refinement.rs: the simulated d = 3 per-cycle error at p = 1e-3 lies below the law's 1e-3 with the law above the sampling interval; two distances at p = 3e-3 calibrate a SurfaceCode whose law passes through both simulated rates to 1e-12 relative (threshold 7.7e-3, prefactor 0.018 for seed 5), and the refusals for no failures, an above-threshold device and descending distances.",
+      "crates/qemicore-resource/tests/lattice_surgery_tables.rs: the layouts of Litinski (2019) section 4 from their blocks alone: data blocks of 153, 204 and 231 tiles for 100 qubits; 15-to-1 at 121 d^3 and 116-to-12's 99 steps, 89% acceptance and 9.27, 4.68 and 0.936 steps per state; at p = 1e-4 the 164-tile minimal setup (11e8 steps, d = 13, 55,400 qubits, 4 h), the 226-tile intermediate setup (5.5e8 steps, 76,400, 2 h), the 363-tile fast setup (123,000 qubits, 21 min 40 s; 22 min with the exact acceptance) and Table 2's scheme C (90,200 qubits, 79 min, only at three factories); at p = 1e-3 the 210-tile minimal setup (9.27e8 steps, d = 27 at 0.5%, d = 25 at 4.9%, 306,000, 7 h) and the 700-tile fast setup (1,020,000 qubits, 45 min); the intermediate p = 1e-3 setup's time reproduced and its qubits pinned as a gap; the routing against the data-only count; and every bivariate bicycle code refused.",
+      "crates/qemicore-resource/tests/simulated_refinement.rs: idle_noise_moves_the_distance_3_rate_above_the_law and weighting_the_decoder_raises_the_calibrated_threshold, with the numbers in the limitation above."
+    ],
+    "benchmark_sets": [
+      "Litinski, Quantum 3, 128 (2019), section 4.3, Eqs. (11) and (12): with the paper's tiles and steps, the per-tile per-cycle law, tile size, step length and distance rule give final failure probabilities 19.8% (d = 11) and 0.2% (d = 13) at p = 1e-4 and 4.9% (d = 25) and 0.5% (d = 27) at p = 1e-3, the distances 13 and 27, 55,400 and 306,000 physical qubits and roughly 4 and 7 hours, as printed - both through the piecewise methods and through the data-only physical() count.",
+      "Litinski, Quantum 3, 128 (2019), Table 2: scheme A (55,400 qubits, 4 h), scheme B (76,400 qubits, 2 h) and the fast end of schemes C-K (123,000 qubits, 21 min 40 s in the text), from the tile and step counts of section 4.4, through both."
+    ],
+    "deviations": [
+      "The data-only physical() count reproduces Litinski's machines only when handed his tile counts. In use it is handed logical qubits, so it neither counts nor charges routing and factory tiles; on the same computation it is the smaller machine and can pick a smaller distance. That is a scope boundary stated in the model line, not a different law.",
+      "No comparison of a whole physical footprint from this scheme alone against a published estimate made from logical qubits; the published figures include factories and a layout, which this scheme does not model.",
+      "The simulated refinement is compared with this repository's own simulator, not with a published simulation: the surface-code literature's per-round rates come from matching decoders and noise models with idle errors, which differ from this circuit's, so no published number is reproduced by it."
+    ]
+  },
+  "reference_deviations": [
+    "Nothing here has been checked against an external resource estimator - not against Azure Quantum Resource Estimator, not against BenchQ. The per-tile law and the data-only physical() count are held to Litinski's section 4.3 and Table 2 (crates/qemicore-resource/tests/published_tables.rs), given the paper's tile and step counts; the other tests above are internal consistency or property checks. Internal consistency establishes that the model was implemented as described, and says nothing about whether the model or its constants are right. The logical counts that enter it are the checked part; see the block-encoding card.",
+    "The constants are the conventionally quoted surface-code numbers rather than values read from the cited papers during implementation; the defaults have since been checked to be Litinski's Eq. (10), p_L = 0.1(100p)^((d+1)/2). They are exposed as fields for exactly this reason."
+  ],
+  "claims": [
+    {
+      "field": "validation.benchmark_sets",
+      "statement": "The surface code's per-tile law and its data-only count both reproduce Litinski's section 4.3 distances and qubit counts.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/tests/published_tables.rs",
+          "literal": "assert_eq!(nearest(qubits(code, &minimal_low, d), 100.0), 55_400);"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/tests/published_tables.rs",
+          "literal": "assert_eq!((low.distance, low.data_qubits), (13, 55_432));"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/tests/published_tables.rs",
+          "literal": "assert_eq!((high.distance, high.data_qubits), (27, 306_180));"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/qec.rs",
+          "function": "smallest_distance",
+          "literal": "let odd = |k: u32| 2 * k + 3;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/qec.rs",
+          "function": "smallest_distance",
+          "literal": "let failure = tiles * (operations * self.cycles_per_step(distance)) * per_cycle;"
+        }
+      ],
+      "statement": "The reported distance is odd and at least 3, because only the odd distances from 3 are searched, and every tile is charged in every code cycle of every operation."
+    },
+    {
+      "field": "validity.failure_modes",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/src/qec.rs",
+          "literal": "pub const UNACHIEVABLE: u32 = u32::MAX;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/qec.rs",
+          "function": "physical",
+          "literal": "if !self.below_threshold(device) {"
+        }
+      ],
+      "statement": "A device at or above threshold reports a sentinel rather than the smaller distance the relation would give for a worse device."
+    },
+    {
+      "field": "parameters.prefactor",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/qec.rs",
+          "function": "smallest_distance",
+          "literal": "self.tile_cycle_error(device, distance)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/qec.rs",
+          "function": "tile_cycle_error",
+          "literal": "self.prefactor"
+        }
+      ],
+      "statement": "The distance is chosen from the scheme's own per-tile error, which reads the prefactor field, so the number stated in the model line is the number used."
+    },
+    {
+      "field": "error_term.estimation",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/qec.rs",
+          "function": "model",
+          "literal": "Magic-state factories are NOT included"
+        }
+      ],
+      "statement": "The exclusion of magic-state factories travels with every estimate, in the model string, rather than living only in documentation."
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The per-tile, per-code-cycle error the factory scenarios read is evaluated by the scheme, with the threshold and prefactor fields, and nowhere in the factory code.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/qec.rs",
+          "function": "tile_cycle_error",
+          "literal": "(device.error_rate / self.threshold).powf(f64::from(distance + 1) / 2.0)"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-resource/src/factory.rs",
+          "literal": ".powf("
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-resource/src/factory/parallel.rs",
+          "literal": ".powf("
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-resource/src/factory/heterogeneous.rs",
+          "literal": ".powf("
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The surface code's admissible distances are the odd integers from 3, and its tile is 2d^2 physical qubits, both stated by the scheme.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/qec.rs",
+          "function": "admissible_distance",
+          "literal": "distance >= 3 && !distance.is_multiple_of(2)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/qec.rs",
+          "function": "tile_qubits",
+          "literal": "d.checked_mul(d)?.checked_mul(2)"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A scheme is the surface-code law only if it says so; the default answer is that it is not, which is what the record builders refuse on.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/qec.rs",
+          "function": "as_surface_code",
+          "literal": "None"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory/optimization/record/conversion.rs",
+          "function": "controls",
+          "literal": ".as_surface_code()"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory/heterogeneous/optimization/record/conversion.rs",
+          "function": "controls",
+          "literal": ".as_surface_code()"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A reference to a scheme forwards every method to its referent, so a &dyn QecScheme is a scheme the factory scenarios accept.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/src/qec.rs",
+          "literal": "impl<T: QecScheme + ?Sized> QecScheme for &T {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/qec.rs",
+          "function": "as_surface_code",
+          "literal": "(**self).as_surface_code()"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/qec.rs",
+          "function": "logical_operations",
+          "literal": "(**self).logical_operations()"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The run-time value Scheme dispatches each method to its variant's implementation, and the selector defaults to the surface code.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/qec.rs",
+          "function": "get",
+          "literal": "Self::SurfaceCode(code) => code,"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-resource/src/qec.rs",
+          "literal": "#[serde(rename = \"surface_code\")]"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A scheme without logical operations is refused by every factory scenario through their shared validation, before any relation is read.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/factory.rs",
+          "function": "validate",
+          "literal": "code.logical_operations()"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/qec/bivariate_bicycle.rs",
+          "function": "logical_operations",
+          "literal": "Err(REFUSAL)"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The simulated per-cycle error combines a Z-basis and an X-basis memory as either observable flipping.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/qec/simulated.rs",
+          "function": "either",
+          "literal": "1.0 - (1.0 - z) * (1.0 - x)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-resource/src/qec/simulated.rs",
+          "function": "compare_with",
+          "literal": "basis(ctx, &spec(Basis::X), decoding, shots, seed.wrapping_add(1))?"
+        }
+      ]
+    }
+  ]
+}

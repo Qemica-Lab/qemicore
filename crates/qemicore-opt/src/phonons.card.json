@@ -1,0 +1,452 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Phonons by finite displacement in a supercell",
+    "aliases": [
+      "frozen phonons",
+      "direct method",
+      "finite-displacement phonons",
+      "supercell force constants",
+      "lattice dynamics",
+      "phonon dispersion",
+      "phonon density of states",
+      "harmonic thermodynamics of a crystal"
+    ],
+    "module_path": "qemicore_opt::phonons",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Harmonic lattice dynamics from forces. A supercell A_s = M A of the primitive cell is built from an integer matrix M of positive determinant; it holds det M cells, labelled by the lattice translations whose supercell-fractional coordinates lie in [0, 1), found in integer arithmetic, home cell first. The supercell is handed to qemicore_opt::hessian::build as a carrier molecule of its Cartesian positions, and that routine does the differencing: it validates the stencil, displaces each coordinate by plus and minus the step, takes the central difference of the gradient, measures the asymmetry of the result, symmetrizes it and measures the sum of each row. The closure it is given answers every displaced supercell from 6 N_prim engine calls, because displacing atom kappa of cell l is the home-cell displacement carried along by the lattice translation, so the forces are the home-cell ones with every cell index shifted. The asymmetry is the violation of the index symmetry of the force constants and the row sum is the violation of the acoustic sum rule; both are returned. The sum rule is then imposed by replacing the supercell force-constant matrix Phi by P Phi P, with P the projector that removes the three uniform translations, and the largest change made is returned. The dynamical matrix at a wave vector q is the mass-weighted Fourier sum of the force constants over the supercell atoms, each force constant assigned to the nearest periodic image of its atom pair and shared with equal weights among images that are equally near (the pair lies on the boundary of the supercell's Wigner-Seitz cell). At a q commensurate with the supercell every image has the same phase and the matrix is the crystal's; elsewhere it is a Fourier interpolation, exact when the force constants vanish beyond half the shortest supercell vector. The two triangles of the sum are averaged, the Hermitian matrix is diagonalized by qemicore_tensor::hermitian::eigh, and a negative eigenvalue is reported as a negative frequency. From the frequencies on a uniform mesh of all q = (i/n1, j/n2, k/n3) with equal weights come a Gaussian-broadened density of states on a grid chosen so that it integrates to 3 N_prim, and the zero-point energy, free energy, internal energy, entropy and constant-volume heat capacity per primitive cell as sums over independent quantum oscillators. Along a caller's path the frequencies are given point by point; sound velocities are the slopes of the three lowest branches at two small wave vectors, combined to remove the cubic term. Two supercells of one crystal can be compared, and the change of stated frequencies and of the free energy is returned as a measured term.",
+    "equations": [
+      {
+        "latex": "\\Phi_{\\alpha\\beta}(0\\kappa; l\\kappa') \\approx -\\frac{F_{l\\kappa'\\beta}(u_{0\\kappa\\alpha}=+\\delta) - F_{l\\kappa'\\beta}(u_{0\\kappa\\alpha}=-\\delta)}{2\\delta}",
+        "cites": "kresse1995"
+      },
+      {
+        "latex": "\\sum_{l\\kappa'} \\Phi_{\\alpha\\beta}(0\\kappa; l\\kappa') = 0, \\qquad \\Phi \\leftarrow P\\,\\Phi\\,P, \\quad P = 1 - \\sum_{\\beta} t_\\beta t_\\beta^{T}",
+        "cites": "born1954"
+      },
+      {
+        "latex": "D_{\\kappa\\alpha,\\kappa'\\beta}(\\mathbf{q}) = \\frac{1}{\\sqrt{m_\\kappa m_{\\kappa'}}} \\sum_{l} \\Phi_{\\alpha\\beta}(0\\kappa; l\\kappa')\\, \\frac{1}{n} \\sum_{i=1}^{n} e^{i\\mathbf{q}\\cdot\\mathbf{R}_{i}}, \\qquad D\\,e = \\omega^{2} e",
+        "cites": "parlinski1997"
+      },
+      {
+        "latex": "F(T) = \\frac{1}{N_q}\\sum_{\\mathbf{q}\\nu}\\left[\\tfrac{1}{2}\\hbar\\omega_{\\mathbf{q}\\nu} + k_B T \\ln\\left(1 - e^{-\\hbar\\omega_{\\mathbf{q}\\nu}/k_B T}\\right)\\right], \\qquad C_v = \\frac{k_B}{N_q}\\sum_{\\mathbf{q}\\nu} \\frac{x^{2} e^{x}}{(e^{x}-1)^{2}}, \\quad x = \\frac{\\hbar\\omega_{\\mathbf{q}\\nu}}{k_B T}",
+        "cites": "togo2015"
+      }
+    ],
+    "equation_source": "The central difference of forces in a supercell and the assignment of a boundary pair's force constant to its equivalent images with equal weights are the cited methods. The dynamical matrix is written with the lattice translation alone in the phase, as in the task statement of this module; the cited papers and codes also use the form with the full atomic separation, which has the same eigenvalues. The translation projection P Phi P is this module's own elementary construction of the Frobenius-nearest index-symmetric matrix obeying the sum rule and is derived in the documentation of qemicore_opt::phonons::force_constants; the citation covers the sum rule only. The oscillator sums are the standard ones. The reuse of the molecular Hessian routine through a carrier molecule and the permutation that answers every displacement from the home-cell ones are constructions of this module and carry no citation."
+  },
+  "citations": [
+    {
+      "key": "kresse1995",
+      "reference": "G. Kresse, J. Furthmuller and J. Hafner, \"Ab initio force constant approach to phonon dispersion relations of diamond and graphite\", Europhys. Lett. 32, 729 (1995).",
+      "covers": "Interatomic force constants from the forces of displaced atoms in a supercell. Nothing of that paper's use of symmetry to reduce the displacements is implemented here."
+    },
+    {
+      "key": "parlinski1997",
+      "reference": "K. Parlinski, Z. Q. Li and Y. Kawazoe, \"First-principles determination of the soft mode in cubic ZrO2\", Phys. Rev. Lett. 78, 4063 (1997).",
+      "covers": "The direct method: the dynamical matrix from supercell force constants, exact at wave vectors commensurate with the supercell, with atoms on the supercell boundary shared among their equivalent images. The fitting of force constants by singular value decomposition in that paper is not used."
+    },
+    {
+      "key": "born1954",
+      "reference": "M. Born and K. Huang, Dynamical Theory of Crystal Lattices (Oxford University Press, Oxford, 1954).",
+      "covers": "The force constants of a lattice, their index symmetry and the condition that translational invariance imposes on their sum; the dynamical matrix. Not the projection used here to impose that condition."
+    },
+    {
+      "key": "togo2015",
+      "reference": "A. Togo and I. Tanaka, \"First principles phonon calculations in materials science\", Scr. Mater. 108, 1 (2015).",
+      "covers": "The harmonic free energy, entropy and heat capacity as sums over phonon modes on a mesh, and the finite-displacement supercell approach in general. No code or data of the phonopy program it describes is used."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "supercell",
+      "summary": "Integer matrix whose rows are the supercell vectors in primitive lattice vectors.",
+      "default": "No default",
+      "units": "dimensionless",
+      "allowed_range": "entries at most 64 in magnitude, positive determinant, at most 1024 atoms",
+      "effect": "Sets the wave vectors that are exact (det M of them) and the range of interaction the interpolation can hold.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/force_constants.rs",
+        "literal": "    /// No default.\n    pub supercell: [[i32; 3]; 3],"
+      }
+    },
+    {
+      "name": "step",
+      "summary": "Displacement of each primitive-cell atom along each Cartesian axis, forward and backward. The molecular Hessian's default.",
+      "default": "5e-3",
+      "units": "Bohr",
+      "allowed_range": "positive and finite; validated by the molecular Hessian's stencil check",
+      "effect": "The truncation of the central difference falls as its square; below about 1e-3 the round-off of the forces takes over.",
+      "code": {
+        "file": "crates/qemicore-opt/src/hessian.rs",
+        "literal": "pub const DEFAULT_STEP: f64 = 5e-3;"
+      }
+    },
+    {
+      "name": "correct_acoustic_sum",
+      "summary": "Whether the acoustic sum rule is imposed by the translation projection. The defect is measured and returned either way.",
+      "default": "true",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "Off, the three acoustic modes at the zone centre are zero only to the reported defect; it must be off for a model that is deliberately not translation invariant.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/force_constants.rs",
+        "literal": "correct_acoustic_sum: true,"
+      }
+    },
+    {
+      "name": "mesh",
+      "summary": "Divisions of the uniform mesh the density of states and the thermodynamic functions are taken on.",
+      "default": "No default",
+      "units": "points along each reciprocal lattice vector",
+      "allowed_range": "at least one each, at most 262144 points in all",
+      "effect": "Every point is diagonalized; points not commensurate with the supercell are interpolated and counted.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons.rs",
+        "literal": "    /// thermodynamics are taken on. No default.\n    pub mesh: [usize; 3],"
+      }
+    },
+    {
+      "name": "broadening",
+      "summary": "Gaussian width of the density of states.",
+      "default": "No default",
+      "units": "Hartree",
+      "allowed_range": "positive and finite, and wide enough that the grid stays within a million points",
+      "effect": "A smoothing of a finite mesh, not a property of the crystal: the density is meaningful once it no longer changes when the mesh is refined at fixed width.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons.rs",
+        "literal": "/// Gaussian width of the density of states, Hartree. No default."
+      }
+    },
+    {
+      "name": "temperatures",
+      "summary": "Temperatures of the thermodynamic functions.",
+      "default": "0.0, qemicore_common::units::STANDARD_TEMPERATURE_KELVIN",
+      "units": "Kelvin",
+      "allowed_range": "finite and not negative, at most 100000 of them",
+      "effect": "At zero the free energy is the zero-point energy and the entropy and heat capacity vanish.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons.rs",
+        "literal": "temperatures: vec![0.0, qemicore_common::units::STANDARD_TEMPERATURE_KELVIN],"
+      }
+    },
+    {
+      "name": "ZERO_WAVENUMBER",
+      "summary": "Frequency magnitude at or below which a mode is a zero mode, excluded from the thermodynamic sums and counted; below its negative a mode is imaginary, excluded and counted.",
+      "default": "1e-2",
+      "units": "cm^-1",
+      "allowed_range": "finite and not negative",
+      "effect": "Separates the acoustic modes at the zone centre from oscillators; every frequency of an affordable mesh is far above it.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/thermo.rs",
+        "literal": "pub const ZERO_WAVENUMBER: f64 = 1e-2;"
+      }
+    },
+    {
+      "name": "IMAGE_TOLERANCE",
+      "summary": "Difference of distance below which two periodic images of an atom pair are equally near and share the force constant.",
+      "default": "1e-6",
+      "units": "Bohr",
+      "allowed_range": "compiled constant",
+      "effect": "Decides which pairs lie on the boundary of the supercell's Wigner-Seitz cell.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/images.rs",
+        "literal": "pub const IMAGE_TOLERANCE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "BOUNDARY_THRESHOLD",
+      "summary": "Size of a force constant at or beyond the supercell's inscribed radius, relative to the largest one, above which a truncation warning is issued.",
+      "default": "1e-3",
+      "units": "dimensionless",
+      "allowed_range": "compiled constant",
+      "effect": "A warning only: frequencies away from the commensurate wave vectors are then not converged with the supercell.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/force_constants.rs",
+        "literal": "pub const BOUNDARY_THRESHOLD: f64 = 1e-3;"
+      }
+    },
+    {
+      "name": "HERMITIAN_TOLERANCE",
+      "summary": "Largest Hermiticity defect of the Fourier sum, relative to the largest force constant over the smallest mass, that is averaged away.",
+      "default": "1e-9",
+      "units": "dimensionless",
+      "allowed_range": "compiled constant",
+      "effect": "A larger defect is refused instead of averaged: it means the image sets of a pair and its transpose disagree.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/dynamical.rs",
+        "literal": "pub const HERMITIAN_TOLERANCE: f64 = 1e-9;"
+      }
+    },
+    {
+      "name": "COMMENSURATE_TOLERANCE",
+      "summary": "How far from an integer q.T/2pi may be for a wave vector to be flagged commensurate with the supercell.",
+      "default": "1e-9",
+      "units": "dimensionless",
+      "allowed_range": "compiled constant",
+      "effect": "Sets the exact flag on every result; it does not change any number.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/supercell.rs",
+        "literal": "pub const COMMENSURATE_TOLERANCE: f64 = 1e-9;"
+      }
+    },
+    {
+      "name": "SOUND_FRACTION",
+      "summary": "The smaller of the two wave vectors a sound velocity is taken at, as a fraction of the shortest primitive reciprocal lattice vector; the other is twice it.",
+      "default": "0.01",
+      "units": "dimensionless",
+      "allowed_range": "compiled constant",
+      "effect": "The two slopes are combined as (4 s(h) - s(2h))/3 and their difference is returned.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/dispersion.rs",
+        "literal": "pub const SOUND_FRACTION: f64 = 0.01;"
+      }
+    },
+    {
+      "name": "ACOUSTIC_OVERLAP",
+      "summary": "Fraction of an eigenvector that must be a uniform translation of the cell for a mode to count as acoustic when a sound velocity is taken.",
+      "default": "0.5",
+      "units": "dimensionless",
+      "allowed_range": "compiled constant",
+      "effect": "Refuses a sound velocity when an optical mode is among the three lowest at the small wave vector.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/dispersion.rs",
+        "literal": "pub const ACOUSTIC_OVERLAP: f64 = 0.5;"
+      }
+    },
+    {
+      "name": "POINTS_PER_WIDTH",
+      "summary": "Grid points per broadening width of the density of states.",
+      "default": "4",
+      "units": "points",
+      "allowed_range": "compiled constant",
+      "effect": "With CUTOFF_WIDTHS = 8 widths of margin and summation range, makes the trapezoid integral of the density 3 N_prim to round-off.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/dos.rs",
+        "literal": "pub const POINTS_PER_WIDTH: usize = 4;"
+      }
+    },
+    {
+      "name": "MAX_SUPERCELL_ATOMS",
+      "summary": "Largest number of atoms in the supercell.",
+      "default": "1024",
+      "units": "atoms",
+      "allowed_range": "compiled constant",
+      "effect": "Larger supercells are refused: the differencing holds two dense matrices of dimension three times this.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/supercell.rs",
+        "literal": "pub const MAX_SUPERCELL_ATOMS: usize = 1024;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units. Lattice vectors in Bohr as the rows of a 3 by 3 array; positions fractional; forces in Hartree per Bohr; force constants in Hartree per Bohr squared; masses given in unified atomic mass units and converted with qemicore_common::units::ELECTRON_MASSES_PER_U. Frequencies are hbar omega in Hartree; WAVENUMBERS_PER_HARTREE, TERAHERTZ_PER_HARTREE (ordinary frequency omega/2pi) and MILLIELECTRONVOLTS_PER_HARTREE convert them, each computed from constants of qemicore_common::units. Eigenvalues of the dynamical matrix are omega squared in atomic units. Wave vectors are reduced coordinates of the primitive reciprocal lattice, q.R_l = 2 pi sum_i q_i l_i; path distances are in inverse Bohr. Thermodynamic functions are per primitive cell, in Hartree and Hartree per Kelvin. Sound velocities are in Bohr per atomic unit of time, with a conversion to metres per second. The density of states is in states per Hartree per primitive cell.",
+    "signs": "The engine returns forces, minus the position derivative of the energy, as the cell driver takes them; the adapter negates them into the gradient the Hessian routine differences. An imaginary frequency, a negative eigenvalue of the dynamical matrix, is reported as a negative number, the convention of qemicore_opt::vibrations. The free energy includes the zero-point energy. A change reported between two supercells is the larger minus the smaller.",
+    "orbital_phase_and_ordering": "No orbital enters. Supercell atoms are ordered cell by cell with the home cell first and primitive order within a cell; that is the order of the positions an engine is given and of the forces it returns. The engine is called for each primitive-cell atom, each Cartesian axis, forward then backward. The phase of the dynamical matrix carries the lattice translation only, so D(q + G) = D(q) and an eigenvector e describes the displacement m^(-1/2) e exp(i q.R_l); rows of an eigenvector are indexed 3 kappa + alpha. Frequencies are ascending at each wave vector and branches are not connected through crossings. Within a degenerate set the eigenvectors are the eigensolver's.",
+    "normalization": "Eigenvectors are orthonormal in mass-weighted coordinates. Each mesh point has weight one over the number of points, with no symmetry reduction. The density of states integrates to 3 N_prim over a grid that extends eight widths beyond the lowest and highest frequency, negative energies included. A force constant on the boundary of the supercell's Wigner-Seitz cell is divided equally among its nearest images. The sum-rule projection spreads the defect of a row evenly over that row and its transpose.",
+    "frozen_core": "Not applicable to the lattice dynamics. Everything electronic, including smearing, k points and the symmetry of each displaced supercell, belongs to the engine closure."
+  },
+  "error_term": {
+    "budget_terms": [
+      "supercell"
+    ],
+    "estimation": "Measured, and only when two supercells were run: qemicore_opt::phonons::convergence::compare evaluates force constants from a smaller and a larger supercell of one crystal at stated wave vectors and on a stated mesh, and returns the largest change of a frequency and the change of the harmonic free energy at each temperature as error terms of kind supercell with the calibrated basis and a source that says they are differences of two runs, in the form of the workflow's cutoff and k-point ladders. A change between two rungs is not a bound on the larger one's distance from convergence, no coverage is claimed and nothing is extrapolated. From a single supercell no term is produced; what is reported instead are diagnostics: the index-symmetry defect, the acoustic-sum defect and the size of its correction, the mean force of the displaced pairs, and the largest force constant at or beyond the supercell's inscribed radius. The truncation of the central difference in the step and the error of the engine's forces are not estimated."
+  },
+  "validity": {
+    "domain": [
+      "Crystals periodic in three directions with 1 to 200 atoms in the primitive cell, described by a right-handed lattice and fractional positions, at a stationary structure, with supercells of at most 1024 atoms.",
+      "Engines whose forces are the derivatives of an energy that is invariant to rigid translation of the crystal and smooth on the scale of the displacement.",
+      "Non-polar crystals, or polar crystals away from the zone centre when the missing long-range term is acceptable; see the limitations."
+    ],
+    "limitations": [
+      "Validated on analytic lattice-dynamics models only: spring networks, a Lennard-Jones fcc crystal and a many-body model. No run against qemicore_pw or any electronic-structure engine is part of this crate's tests; plane-wave phonon jobs reach the driver through qemicore_workflow::periodic::plane_wave::phonons, with the plane-wave engine as the force closure.",
+      "The non-analytic term of polar crystals is not included in any result of this driver: it needs Born effective charges and the dielectric tensor, which this engine does not compute. qemicore_opt::phonons::non_analytic adds it at the zone centre along one direction when they are supplied; the dispersion, mesh, density of states and thermodynamics never contain it, so the splitting of longitudinal and transverse optical modes is absent from them and the frequencies of a polar crystal near the zone centre are wrong by that much. Every result carries this as an entry of its omitted list.",
+      "Harmonic at the given volume: no phonon-phonon shifts or lifetimes, no thermal expansion, no quasi-harmonic free energy. Density-functional perturbation theory is not implemented; force constants come from finite displacements only.",
+      "Displacements are reduced by space-group symmetry only when the operations are supplied in Settings::symmetry (qemicore_opt::phonons::symmetric); otherwise all 6 N_prim are made. No symmetry of the crystal is detected here, and none is imposed on the force constants beyond translation, index symmetry and the supplied operations.",
+      "Away from the commensurate wave vectors the result is a Fourier interpolation, exact only when the force constants vanish beyond half the shortest supercell vector. That cannot be verified from inside one supercell, because a folded long-ranged interaction is indistinguishable from a short-ranged one; the truncation report is a necessary check, not a sufficient one, and a supercell with no atom pair at that radius reports that nothing could be checked.",
+      "A boundary pair's force constant is divided equally among its images. When the crystal's own force constants to those images differ, as for direction-dependent couplings, each image receives their average, and the interpolation is approximate even though the commensurate wave vectors remain exact.",
+      "Sound velocities are slopes at small wave vectors, which are never commensurate with a supercell, so they are interpolated quantities and as good as the force constants are complete.",
+      "With imaginary modes present the thermodynamic functions are those of the remaining modes, following the molecular thermochemistry's treatment of a transition state; they describe no stable crystal. The count is returned and Thermodynamics::unstable is the error to fail with.",
+      "The mesh is not reduced by symmetry and the diagonalization is serial, a Jacobi sweep of a 3 N_prim matrix at every wave vector."
+    ],
+    "failure_modes": [
+      "A singular supercell matrix, one of negative determinant, an entry above 64, more than 1024 supercell atoms, a crystal the cell driver's validation refuses, masses of the wrong number or out of range, and a step the molecular Hessian's stencil check refuses are refused by name before the engine is called.",
+      "Forces of the wrong length are refused as invalid input, and a non-finite energy or force as a numerical failure; an engine error is returned unchanged. Cancellation stops the displacements at the call where it is raised.",
+      "The workspace is admitted against the memory budget before the first engine call and the calculation is refused when it does not fit.",
+      "A supercell so skewed or thin that the nearest image of a pair may lie more than 64 supercell vectors away is refused.",
+      "A Fourier sum that is not Hermitian to the stated tolerance is refused instead of averaged.",
+      "A sound velocity is refused along a direction where an acoustic branch is imaginary at small wave vector, and when one of the three lowest modes there is not a uniform translation of the cell.",
+      "A zero mesh division, more than 262144 mesh points, a broadening that is not positive or too narrow for the grid ceiling, a negative or non-finite temperature, a path with fewer than two vertices or no intervals, and a non-finite wave vector are refused.",
+      "A comparison of two supercells is refused when they are not of the same primitive cell and masses or the larger does not hold more cells; the free-energy change is withheld, with the reason, when either has imaginary modes on the mesh."
+    ]
+  },
+  "scaling": {
+    "formal_time": "6 N_prim engine calls, or the fewer of qemicore_opt::phonons::symmetric when operations are supplied, each a force calculation on N_super atoms, which dominate for any electronic-structure engine. Assembling the force constants is O(N_super^2) for the dense supercell matrix. Each wave vector costs O(N_prim N_super) for the Fourier sum and O(N_prim^3) per Jacobi sweep for the diagonalization; a mesh or a path costs that times its number of points.",
+    "formal_memory": "O(N_super^2): two dense 3 N_super by 3 N_super matrices are held by the differencing, together with the forces of the 6 N_prim displaced supercells, the 9 N_prim N_super force constants kept and the image table. All of it is reserved against the memory budget before the first engine call: at the ceiling of 1024 supercell atoms, between 160 MB for one atom per primitive cell and about 210 MB for 200.",
+    "measured": [
+      "Engine calls counted in the tests: 6 for every one-atom primitive cell whatever the supercell (1 to 64 cells, diagonal and general matrices), 12 for two atoms, 18 for three.",
+      "Debug build, analytic engines, on a loaded machine: the fcc Lennard-Jones target, which differences a 64-atom, a 32-atom and three 8-atom supercells and runs its analyses, takes 0.9 s; the three-atom triclinic target, thirteen 24-atom supercells, 3 s."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/tests/phonons_chains.rs: the monatomic chain with nearest-neighbour springs against omega = 2 sqrt(K/m) |sin(qa/2)| at every commensurate wave vector for 1 to 8 cells, and at 41 wave vectors across the zone for 2, 3, 4, 5 and 8 cells; springs reaching six neighbours, where the error between commensurate points falls monotonically from 3 to 11 cells and vanishes at 12 and 13; the diatomic chain's acoustic and optical branches, zone-boundary gap and mass-ratio dependence against the closed form for four mass ratios, also from a single cell where each neighbour is shared between two images; a simple cubic lattice with face- and body-diagonal springs in a 2 by 2 by 2 supercell, where force constants are shared among four and eight images, against the closed form; the truncation report for springs inside, at and beyond the inscribed radius; an unstable chain whose imaginary modes match the closed form, are counted and excluded, and trigger the named refusals; the sound velocity against a sqrt(sum n^2 K_n / m).",
+      "crates/qemicore-opt/tests/phonons_fcc.rs: an fcc Lennard-Jones crystal at its zero-stress lattice constant. The dynamical matrix element by element against a direct lattice sum of the pair potential's first and second derivatives written in the test support, at Gamma, X, L and a general wave vector, to 1e-5 of the largest eigenvalue at a step of 1e-3 Bohr; the acoustic modes at Gamma bounded by three times the reported sum-rule defect over the mass when the rule is not imposed; the transverse degeneracy along Delta and Lambda to 1e-10; rho v^2 against C11, C44 and the [110] and [111] combinations, with the elastic constants from a lattice sum and again from the strain derivative of the model's stress; a non-diagonal supercell of 32 cells against the lattice sum at each of its 32 commensurate wave vectors; and the measured convergence term between two supercells against the smaller one's true error.",
+      "crates/qemicore-opt/tests/phonons_symmetry.rs: on a three-atom triclinic crystal with many-body forces, the index-symmetry and sum-rule defects each fall by a factor of four within 0.2 when the step is halved; the projection leaves a residual below 1e-13 of the largest force constant, changes no force constant by more than three defects over the atom count, and leaves the index symmetry exact bit for bit; pairwise forces leave a sum-rule defect of round-off; the mean force of the displaced pairs is the model's force at rest; frequencies are unchanged by a rigid translation and by moving atoms by lattice vectors to 1e-9; a rotated crystal has the same eigenvalues to 1e-4 and rotated eigenvectors to 1e-3 at a step of 2e-3 Bohr; the eigenvectors reassemble the dynamical matrix; a repeated calculation is identical bit for bit.",
+      "crates/qemicore-opt/tests/phonons_thermo.rs: an Einstein crystal's flat bands, and its free energy, internal energy, entropy and heat capacity against the textbook oscillator forms in hyperbolic functions to 1e-11 at five temperatures, with the classical limit 3 N k_B; the same model's sum-rule defect equal to its spring; the density of states of two flat bands against two Gaussians, integrating to 3 N_prim; the chain's zero-point energy against the cotangent closed form of the mesh sum, its excluded zone-centre modes and its classical heat capacity; the unit constants against CODATA values.",
+      "crates/qemicore-opt/tests/phonons_refusals.rs: the engine is called 6 N_prim times in the stated order at geometries that differ from the supercell's by the named displacement and nothing else; refusals before any evaluation; the supercell ceiling at exactly 1024 atoms; a failing engine, forces of the wrong length and non-finite values; memory admission at exactly the stated workspace; cancellation at the first, a middle and the last engine call and in each analysis; malformed analysis requests; and the omitted list on every result of the driver.",
+      "Inline tests of qemicore_opt::phonons::supercell and ::images: cell ordering, general integer matrices holding det M cells, the commensurate wave vectors as the dual grid, and nearest-image lists of 2, 4 and 8 for a cubic 2 by 2 by 2 supercell and of 1 for 3 by 3 by 3."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. The validation is on analytic models with closed-form or lattice-sum references; no phonon dispersion from an electronic-structure calculation or from experiment has been reproduced."
+    },
+    "deviations": {
+      "not_yet": "No deviation from a reference calculation on a real material has been measured. Against the analytic models the agreement is that asserted by the tests listed above."
+    }
+  },
+  "reference_deviations": [
+    "Without supplied operations all 6 N_prim displacements are made; with them only the inequivalent ones, along Cartesian axes only (qemicore_opt::phonons::symmetric), and the operations are never detected here.",
+    "The acoustic sum rule is imposed by one projection of the supercell matrix that preserves the index symmetry exactly, where codes commonly correct the self term alone or iterate a symmetrization.",
+    "The phase of the dynamical matrix carries the lattice translation and not the atomic positions inside the cell; eigenvectors differ from the other convention by a phase per atom.",
+    "No non-analytic correction is applied to the dispersion, mesh or thermodynamics; codes that have Born effective charges add it at every wave vector, where qemicore_opt::phonons::non_analytic adds it at the zone centre only, from supplied charges.",
+    "Modes below a stated frequency threshold and imaginary modes are excluded from the thermodynamic sums and counted on the result, not dropped silently or folded in by magnitude."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The force constants are differenced by the molecular Hessian routine, called and not reimplemented.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/force_constants.rs",
+          "function": "compute",
+          "literal": "crate::hessian::build(ctx, &carrier, settings.step, |ctx, displaced| {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The index-symmetry defect is the asymmetry the Hessian routine measured before symmetrizing.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/force_constants.rs",
+          "function": "compute",
+          "literal": "index_symmetry_defect: hessian.asymmetry,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The acoustic-sum defect is the translational residual the Hessian routine measured.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/force_constants.rs",
+          "function": "compute",
+          "literal": "acoustic_sum_defect: hessian.translational_residual,"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The workspace is reserved against the memory budget before the carrier, the image table or any engine call.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/force_constants.rs",
+          "function": "compute",
+          "literal": "Reservation::new(ctx, workspace_bytes(primitive, atoms))?"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "An imaginary frequency is returned as a negative number.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/dynamical.rs",
+          "function": "frequency",
+          "literal": "-magnitude"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The dynamical matrix is diagonalized by the tensor layer's complex Hermitian eigensolver.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/dynamical.rs",
+          "function": "solve",
+          "literal": "hermitian::eigh(ctx, &dynamical)?"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "A force constant is shared among its nearest images with equal weights.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/dynamical.rs",
+          "function": "mean_phase",
+          "literal": "let weight = 1.0 / translations.len() as f64;"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "A change between two supercells is a supercell term with the calibrated basis, as the workflow's ladder terms are.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/convergence.rs",
+          "function": "measured",
+          "literal": "ErrorTerm::symmetric(kind, hartree, ConfidenceBasis::Calibrated)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/convergence.rs",
+          "function": "compare",
+          "literal": "TermKind::Supercell,"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Imaginary modes are counted and left out of the thermodynamic sums.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/thermo.rs",
+          "function": "harmonic",
+          "literal": "} else if *frequency < -threshold {"
+        }
+      ]
+    },
+    {
+      "field": "conventions.frozen_core",
+      "statement": "The crate does not depend on either periodic engine crate.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-opt/Cargo.toml",
+          "literal": "qemicore-pw"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-opt/Cargo.toml",
+          "literal": "qemicore-pbc"
+        }
+      ]
+    }
+  ]
+}

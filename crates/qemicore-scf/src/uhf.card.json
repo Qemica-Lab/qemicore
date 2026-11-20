@@ -1,0 +1,591 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "UHF",
+    "aliases": [
+      "unrestricted Hartree-Fock",
+      "spin-unrestricted SCF",
+      "UHF/SCF",
+      "Pople-Nesbet SCF"
+    ],
+    "module_path": "qemicore_scf::uhf",
+    "entry_points": [
+      "run()",
+      "run_with()"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 0
+  },
+  "theory": {
+    "algorithm": "Two coupled self-consistent fields, one per spin, sharing the Coulomb term and keeping exchange per spin. Each cycle builds J and K separately for both spin densities, forms F_sigma, measures the residual as the larger of the two commutator norms, extrapolates each Fock matrix with its own DIIS history, and diagonalizes both. Both spins start from the same guess density and separate only if the SCF finds it favourable, which is why UHF reduces to RHF exactly - not approximately - on a closed shell. The trust-region Newton path and the stability analysis both act on the two spin channels jointly: UHF's own rotations already span the spin-breaking directions that RHF needs a separate triplet probe for. Opt-in certify mode (qemicore_scf::certify::unrestricted, UHF and UKS with a density kernel) analyses the converged state's real orbital Hessian, follows a saddle with the trust-region Newton descent, and when asked or when the softest eigenvalue is below a threshold restarts from deterministic seeded random rotations of every orbital of both spins, keeping the lowest solution and reporting each solution's energy and <S^2>, the number of distinct solutions, and a certificate: the lowest Hessian eigenvalues, whether their Davidson solve and guards converged, and the linearized SCF error 1/2 g^T H^-1 g (exact in the soft subspace, clamped orbital-energy-difference diagonal elsewhere). With soft_modes.modes above zero (opt-in), once a plain Steihaug-Toint Newton step of the rescue is truncated (its CG budget spent inside the radius), later steps of that rescue are deflated: the lowest soft_modes.modes orbital-Hessian eigenpairs are refreshed by the stability Davidson solve, warm-started from the previous step (fresh after a rejected step or an unconverged refresh), the Newton equations are solved exactly in that subspace (a mode below minus the stability threshold is descended along to the trust radius instead), and deflated preconditioned CG solves the complement with directions H-conjugate to the subspace; the soft part keeps its own radius, learned from rejected steps. Runs whose rescue never truncates a step are unchanged.",
+    "equations": [
+      {
+        "latex": "F^{\\alpha}_{\\mu\\nu} = H^{\\mathrm{core}}_{\\mu\\nu} + J_{\\mu\\nu}(P^{\\alpha}+P^{\\beta}) - K_{\\mu\\nu}(P^{\\alpha})",
+        "cites": "pople1954"
+      },
+      {
+        "latex": "F^{\\beta}_{\\mu\\nu} = H^{\\mathrm{core}}_{\\mu\\nu} + J_{\\mu\\nu}(P^{\\alpha}+P^{\\beta}) - K_{\\mu\\nu}(P^{\\beta})",
+        "cites": "pople1954"
+      },
+      {
+        "latex": "P^{\\sigma}_{\\mu\\nu} = \\sum_{i}^{n_{\\sigma}} C^{\\sigma}_{\\mu i} C^{\\sigma}_{\\nu i}",
+        "cites": "pople1954"
+      },
+      {
+        "latex": "E = \\tfrac{1}{2}\\left[\\mathrm{Tr}\\,P^{\\mathrm{tot}} H^{\\mathrm{core}} + \\mathrm{Tr}\\,P^{\\alpha}F^{\\alpha} + \\mathrm{Tr}\\,P^{\\beta}F^{\\beta}\\right] + E_{\\mathrm{nuc}}",
+        "cites": "szabo1996"
+      },
+      {
+        "latex": "\\langle S^2 \\rangle = S(S+1) + n_{\\beta} - \\sum_{i}^{n_{\\alpha}}\\sum_{j}^{n_{\\beta}} \\left| \\left(C^{\\alpha\\mathsf{T}} S\\, C^{\\beta}\\right)_{ij} \\right|^2",
+        "cites": "amos1961"
+      }
+    ],
+    "equation_source": "The Pople-Nesbet equations in matrix form. The asymmetry is the point and is preserved literally in the code: Coulomb sees the total density because an electron is repelled by every other electron, while exchange is per spin because it acts only between like spins, so the two-electron builder returns J and K separately rather than a combined closed-shell G. The <S^2> expression is the standard determinantal one, evaluated from the alpha-beta occupied overlap block."
+  },
+  "citations": [
+    {
+      "key": "pople1954",
+      "reference": "J. A. Pople and R. K. Nesbet, \"Self-Consistent Orbitals for Radicals\", J. Chem. Phys. 22, 571 (1954).",
+      "covers": "The unrestricted equations as implemented: independent orbital sets per spin, a shared Coulomb term, and per-spin exchange."
+    },
+    {
+      "key": "szabo1996",
+      "reference": "A. Szabo and N. S. Ostlund, \"Modern Quantum Chemistry: Introduction to Advanced Electronic Structure Theory\" (Dover, 1996).",
+      "covers": "The unrestricted energy expression used here, and the closed-shell limit in which UHF must reproduce RHF exactly."
+    },
+    {
+      "key": "amos1961",
+      "reference": "A. T. Amos and G. G. Hall, \"Single determinant wave functions\" (1961).",
+      "covers": "The expectation value of S^2 for a single unrestricted determinant in terms of the overlap between the occupied alpha and beta orbitals - the diagnostic reported as spin contamination."
+    },
+    {
+      "key": "pulay1980",
+      "reference": "P. Pulay, \"Convergence acceleration of iterative sequences. The case of SCF iteration\", Chem. Phys. Lett. 73, 393 (1980).",
+      "covers": "DIIS extrapolation, applied here with one independent history per spin channel."
+    },
+    {
+      "key": "seeger1977",
+      "reference": "R. Seeger and J. A. Pople, Self-consistent molecular orbital methods. XVIII. Constraints and stability in Hartree-Fock theory, The Journal of Chemical Physics 66, 3045-3050 (1977).",
+      "covers": "Stability analysis of an unrestricted solution, and the fact that a UHF solution's real rotations already contain the spin-symmetry-breaking directions."
+    },
+    {
+      "key": "slattery2023quotr",
+      "reference": "S. A. Slattery, K. A. Surjuse, C. C. Peterson, D. A. Penchoff and E. F. Valeev, \"Economical Quasi-Newton Unitary Optimization of Electronic Orbitals\", arXiv:2307.00560v2 (2023).",
+      "covers": "Evidence for certify mode's all-orbital random-rotation multi-start: for [Fm(NO3)]2+ seven seeds of valence-only guess perturbation reached the +3 state (about 40 kcal/mol up) five times and all-orbital perturbation the +2 ground state seven times (Table 8); their default perturbation strength 0.05 is the default here. Their L-BFGS trust-region solver is not implemented."
+    },
+    {
+      "key": "kahl2017deflated",
+      "reference": "K. Kahl and H. Rittich, \"The Deflated Conjugate Gradient Method: Convergence, Perturbation and Accuracy\", arXiv:1209.1963v4 (2017).",
+      "covers": "The deflated CG splitting x = (I - pi_A(S)) x_hat + V (V^T A V)^-1 V^T b, convergence set by the effective condition number of the deflated operator, and its robustness to perturbed deflation vectors; the iteration implemented (directions A-conjugate to V, p = z + beta p - V (V^T A V)^-1 (AV)^T z) is the formulation of Y. Saad, M. Yeung, J. Erhel and F. Guyomarc'h, SIAM J. Sci. Comput. 21(5), 1909-1926 (2000), as reviewed and cited there."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "convergence",
+      "summary": "Threshold on the DIIS error norm, applied to the larger of the two spin commutators so that neither channel can be left unconverged.",
+      "default": "1e-8",
+      "units": "dimensionless (Frobenius norm of a matrix in Hartree)",
+      "allowed_range": "any positive value; below roughly 1e-11 it is dominated by rounding in the Fock build",
+      "effect": "Lowering it tightens both spin densities and costs iterations; raising it returns sooner with a larger numeric error term, and spin contamination is more sensitive to a loose threshold than the energy is.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "convergence: 1e-8,"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Iterations attempted before SCF_NO_CONV. Open-shell systems reach it far more often than closed-shell ones, which is what the second-order path exists for.",
+      "default": "60",
+      "units": "iterations",
+      "allowed_range": "1 or more",
+      "effect": "Raising it helps only a calculation that is still descending; on the radicals in tests/tests/second_order.rs, DIIS oscillates without improving for sixty iterations and more of them would not have helped.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "max_iterations: 60,"
+      }
+    },
+    {
+      "name": "linear_dependency_threshold",
+      "summary": "Overlap eigenvalues below this are dropped from the orthogonalizer, reducing the orbital space available to both spins.",
+      "default": "1e-7",
+      "units": "overlap eigenvalue (dimensionless)",
+      "allowed_range": "positive; typical codes use 1e-6 to 1e-8",
+      "effect": "Raising it stabilizes near-dependent basis sets and changes the variational space, hence the energy. The check that enough orbitals remain is made against the alpha count, which is the larger of the two by construction.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "linear_dependency_threshold: 1e-7,"
+      }
+    },
+    {
+      "name": "diis_space",
+      "summary": "Depth of each spin channel's DIIS history. The two histories are independent; there is no combined error vector.",
+      "default": "8",
+      "units": "vectors per spin",
+      "allowed_range": "1 or more; below 2 disables extrapolation",
+      "effect": "Deeper histories converge faster until the error vectors become parallel and the least-squares solve is dominated by cancellation, at which point the accumulator shrinks its own history.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "diis_space: 8,"
+      }
+    },
+    {
+      "name": "guess",
+      "summary": "Which density seeds both spin channels. Both spins get the same starting density, spin-halved, so any spin polarization found is found by the SCF rather than imposed.",
+      "default": "Sad",
+      "units": "enum (Core | Gwh | Sad)",
+      "allowed_range": "Core, Gwh, or Sad",
+      "effect": "SAD spherically averages each element, so it carries no spin polarization to preserve; the choice matters most for which of several unrestricted solutions is reached, and a symmetric guess makes the symmetric solution the one found unless the SCF breaks the symmetry itself.",
+      "code": {
+        "file": "crates/qemicore-scf/src/guess/mod.rs",
+        "literal": "#[default]\n    Sad,"
+      }
+    },
+    {
+      "name": "level_shift",
+      "summary": "Virtual-block shift applied to each spin's Fock matrix independently.",
+      "default": "0.0",
+      "units": "Hartree",
+      "allowed_range": "0 or more; 0 takes the unshifted path exactly",
+      "effect": "Damps oscillation between near-degenerate open-shell solutions at the cost of iterations; it does not move the converged answer, and the reported orbital energies come from a final unshifted diagonalization.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "level_shift: 0.0,"
+      }
+    },
+    {
+      "name": "fock",
+      "summary": "Which two-electron representation the Fock builds contract: the exact dense array, or a density-fitted tensor over a Coulomb-and-exchange auxiliary set.",
+      "default": "Dense",
+      "units": "none",
+      "allowed_range": "`dense`, `df` or `direct`; `df` takes an auxiliary set, `def2-universal-JKFIT` unless named",
+      "effect": "Fitting replaces the exact two-electron Hamiltonian with a low-rank one, so it changes the answer — measured at the 1e-5 Ha scale on small molecules in cc-pVDZ — and enters the job's identity. Each Fock build then costs `naux · n²` instead of `n⁴` in work, with `naux ≈ 3–5 n`, and the driver holds the fitted tensor in triangular pair storage, `naux · n(n+1)/2` doubles, contracted to the square tensor's matrices bit for bit. The fit is reported on the result and budgeted as a heuristic factorization term. `direct` stores no integral at all and re-evaluates the screened quartets on every build: the exact answer at `O(n²)` memory, agreeing with `dense` to the screening threshold, at the kernel's cost per iteration — on the density difference from the second iteration, which pays off with spatial extent. The crate default is `Dense`; the workflow resolves an absent `engine.fock` to `df` above 120 basis functions in the job's largest rung (`FITTED_ABOVE`), unless a correlated job's basis has no matched RI set, and writes the choice into the identity.",
+      "code": {
+        "file": "crates/qemicore-scf/src/driver.rs",
+        "literal": "fock: FockBuild::Dense,"
+      }
+    },
+    {
+      "name": "second_order.stall_improvement",
+      "summary": "Fractional improvement in the best residual so far that counts as progress; anything less is a stalled iteration.",
+      "default": "0.05",
+      "units": "fraction",
+      "allowed_range": "between 0 and 1",
+      "effect": "A larger value declares a stall sooner and hands over to the Newton path earlier. It is measured against the best residual rather than the previous one because an oscillating DIIS rises and falls without going anywhere - on CN/STO-3G the residual bounces around 4.5e-2 for sixty iterations while never bettering its own record.",
+      "code": {
+        "file": "crates/qemicore-scf/src/soscf.rs",
+        "literal": "stall_improvement: 0.05,"
+      }
+    },
+    {
+      "name": "second_order.max_trust",
+      "summary": "Largest trust radius the Newton region may grow to.",
+      "default": "1.0",
+      "units": "radians (norm of the rotation parameter vector)",
+      "allowed_range": "positive, and capped well below pi/2",
+      "effect": "The cap exists because the rotation is periodic: a step large enough to swap an occupied and a virtual orbital wholesale is never one the local quadratic model can justify, however good the predicted decrease looks.",
+      "code": {
+        "file": "crates/qemicore-scf/src/soscf.rs",
+        "literal": "max_trust: 1.0,"
+      }
+    },
+    {
+      "name": "stability.threshold",
+      "summary": "Lowest Hessian eigenvalue below which the converged unrestricted solution is called unstable.",
+      "default": "1e-6",
+      "units": "Hartree per squared radian",
+      "allowed_range": "positive, and above the noise of a converged density",
+      "effect": "Lowering it towards zero turns rounding artefacts into reported instabilities; raising it hides genuine saddle points. Stretched H2 is the reference case: it is stable at equilibrium and unstable to spin-symmetry breaking once the bond is pulled.",
+      "code": {
+        "file": "crates/qemicore-scf/src/stability.rs",
+        "literal": "pub const DEFAULT_THRESHOLD: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "stability.max_follows",
+      "summary": "How many times an instability may be followed - rotated along the descent direction and re-converged - before the driver stops.",
+      "default": "3",
+      "units": "attempts",
+      "allowed_range": "0 or more; 0 with mode = Follow means report only",
+      "effect": "Each follow discards the DIIS history and re-converges from a new point, so the cost is a full SCF per follow. The bound exists because following can cycle between two solutions that are each unstable towards the other.",
+      "code": {
+        "file": "crates/qemicore-scf/src/stability.rs",
+        "literal": "max_follows: 3,"
+      }
+    },
+    {
+      "name": "screening.threshold",
+      "summary": "Schwarz bound below which a shell quartet is skipped in the dense ERI build shared by both spin channels.",
+      "default": "1e-12",
+      "units": "Hartree (bound on |(mn|ls)|)",
+      "allowed_range": "positive; must stay well below the SCF convergence threshold",
+      "effect": "Raising it skips more quartets and perturbs the converged energy; it is set four orders below the SCF threshold so screening cannot be what stops convergence.",
+      "code": {
+        "file": "crates/qemicore-ints/src/engine.rs",
+        "literal": "Self { threshold: 1e-12 }"
+      }
+    },
+    {
+      "name": "certify.multi_start",
+      "summary": "When a certified run restarts from perturbed orbitals.",
+      "default": "WhenSoft",
+      "units": "enum: Never, WhenSoft, Always",
+      "allowed_range": "the three variants",
+      "effect": "WhenSoft restarts only when the softest real Hessian eigenvalue of the analysed state is below certify.soft_threshold, which every linear radical with a degenerate pi pair meets through its zero mode.",
+      "code": {
+        "file": "crates/qemicore-scf/src/certify.rs",
+        "literal": "#[default]\n    WhenSoft,"
+      }
+    },
+    {
+      "name": "certify.starts",
+      "summary": "Perturbed restarts of a certified run.",
+      "default": "4",
+      "units": "solves",
+      "allowed_range": "zero or more",
+      "effect": "Each restart is one more SCF solve; the lowest energy found is kept and every converged solution is reported.",
+      "code": {
+        "file": "crates/qemicore-scf/src/certify.rs",
+        "literal": "starts: 4,"
+      }
+    },
+    {
+      "name": "certify.perturbation",
+      "summary": "Largest element of each restart's random antisymmetric generator over all orbitals.",
+      "default": "0.05",
+      "units": "radians",
+      "allowed_range": "positive",
+      "effect": "Applied to the converged orbitals of both spins, core included. Measured on CN, CH2, O2, NO and stretched water in small bases: every restart returned to the minimum the follow had reached.",
+      "code": {
+        "file": "crates/qemicore-scf/src/certify.rs",
+        "literal": "perturbation: 0.05,"
+      }
+    },
+    {
+      "name": "certify.soft_threshold",
+      "summary": "Softest real Hessian eigenvalue below which WhenSoft restarts.",
+      "default": "1e-2",
+      "units": "Hartree per squared radian",
+      "allowed_range": "positive",
+      "effect": "A heuristic for where alternative solutions live, not a measured boundary.",
+      "code": {
+        "file": "crates/qemicore-scf/src/certify.rs",
+        "literal": "soft_threshold: 1e-2,"
+      }
+    },
+    {
+      "name": "certify.seed",
+      "summary": "Seed of the SplitMix64 stream the restart rotations are drawn from.",
+      "default": "0x5eed_c0de",
+      "units": "integer",
+      "allowed_range": "any u64",
+      "effect": "Fixed, and drawn in a fixed order one restart after another, so the result is independent of the thread count.",
+      "code": {
+        "file": "crates/qemicore-scf/src/certify.rs",
+        "literal": "seed: 0x5eed_c0de,"
+      }
+    },
+    {
+      "name": "certify.tolerance",
+      "summary": "Davidson residual tolerance of the certificate's eigenvalue solve.",
+      "default": "1e-5",
+      "units": "Hartree per squared radian",
+      "allowed_range": "positive",
+      "effect": "The lowest roots are held to it and the guards to the looser of it and the stability guard tolerance.",
+      "code": {
+        "file": "crates/qemicore-scf/src/certify.rs",
+        "literal": "tolerance: 1e-5,"
+      }
+    },
+    {
+      "name": "certify.distinct_energy",
+      "summary": "Energy separation below which two solutions count as one (with <S^2> within 1e-3).",
+      "default": "1e-6",
+      "units": "Hartree",
+      "allowed_range": "positive",
+      "effect": "Only the reported count of distinct solutions depends on it, and a restart must be lower by more than it to replace the kept solution.",
+      "code": {
+        "file": "crates/qemicore-scf/src/certify.rs",
+        "literal": "distinct_energy: 1e-6,"
+      }
+    },
+    {
+      "name": "certify.modes",
+      "summary": "Lowest real Hessian eigenvalues the certificate reports.",
+      "default": "2",
+      "units": "roots",
+      "allowed_range": "1 to 4 (clamped)",
+      "effect": "More roots cost more products; the solve always follows the lowest root with guards up to four.",
+      "code": {
+        "file": "crates/qemicore-scf/src/certify.rs",
+        "literal": "modes: 2,"
+      }
+    },
+    {
+      "name": "certify.max_iterations",
+      "summary": "Davidson iteration cap of the certificate's eigenvalue solve.",
+      "default": "60",
+      "units": "iterations",
+      "allowed_range": "at least one",
+      "effect": "An unconverged solve still bounds the lowest eigenvalue from above, and the certificate then does not call the state a minimum.",
+      "code": {
+        "file": "crates/qemicore-scf/src/certify.rs",
+        "literal": "max_iterations: 60,"
+      }
+    },
+    {
+      "name": "certify.threshold",
+      "summary": "Eigenvalue below which the certified state is a saddle and is followed.",
+      "default": "stability::DEFAULT_THRESHOLD",
+      "units": "Hartree per squared radian (1e-6)",
+      "allowed_range": "positive",
+      "effect": "The stability analysis's own threshold; on a saddle the linearized error is not reported.",
+      "code": {
+        "file": "crates/qemicore-scf/src/certify.rs",
+        "literal": "threshold: stability::DEFAULT_THRESHOLD,"
+      }
+    },
+    {
+      "name": "certify.max_follows",
+      "summary": "Descents attempted from a saddle.",
+      "default": "3",
+      "units": "attempts",
+      "allowed_range": "zero or more",
+      "effect": "An attempt that returns to the saddle doubles the rotation, to at most one radian; only real descents are counted as follows.",
+      "code": {
+        "file": "crates/qemicore-scf/src/certify.rs",
+        "literal": "max_follows: 3,"
+      }
+    },
+    {
+      "name": "certify.follow_step",
+      "summary": "First rotation along an unstable mode before the trust-region descent.",
+      "default": "0.2",
+      "units": "radians",
+      "allowed_range": "positive, at most one",
+      "effect": "The descent then runs the Newton path from the start, which steps along negative curvature.",
+      "code": {
+        "file": "crates/qemicore-scf/src/certify.rs",
+        "literal": "follow_step: 0.2,"
+      }
+    },
+    {
+      "name": "soft_modes.modes",
+      "summary": "Soft orbital-Hessian modes deflated from the rescue's Newton steps once one is truncated; zero (the default) never deflates.",
+      "default": "0",
+      "units": "modes",
+      "allowed_range": "0 to 4",
+      "effect": "Off by default: the driver's CG budget is 20 iterations, so ordinary rescues truncate and deflation would move existing results. With the CG budget starved to 3 (UHF NO/STO-3G) or 2 (ROHF CN/STO-3G) the deflated rescue reaches the same minimum in 21 rather than 29 and 11 rather than 20 iterations. On the LANL2DZ FeCl2+ PBE sextet at the driver's 20 CG iterations it converges in 45 to 51 iterations over the variants measured (1, 2 or 4 modes), where the plain step does not converge; the 100-iteration cap there still takes 44, so model/ks.rs keeps it.",
+      "code": {
+        "file": "crates/qemicore-scf/src/soscf/deflation.rs",
+        "literal": "modes: 0,"
+      }
+    },
+    {
+      "name": "soft_modes.tolerance",
+      "summary": "Residual tolerance of a soft-mode refresh.",
+      "default": "1e-4",
+      "units": "Hartree per squared radian",
+      "allowed_range": "positive",
+      "effect": "Deflated CG is exact for any subspace, so this sets only how well the soft modes leave the CG spectrum; 1e-5 measured no better on FeCl2+ (47 and 49 iterations against 45 to 48) at more products.",
+      "code": {
+        "file": "crates/qemicore-scf/src/soscf/deflation.rs",
+        "literal": "tolerance: 1e-4,"
+      }
+    },
+    {
+      "name": "soft_modes.max_iterations",
+      "summary": "Davidson iterations per soft-mode refresh.",
+      "default": "20",
+      "units": "iterations",
+      "allowed_range": "at least one",
+      "effect": "A warm refresh that does not converge makes the next one fresh.",
+      "code": {
+        "file": "crates/qemicore-scf/src/soscf/deflation.rs",
+        "literal": "max_iterations: 20,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units throughout: Hartree and Bohr. <S^2> is dimensionless and is reported alongside S(S+1) for the requested multiplicity so the reader can see both numbers rather than a difference.",
+    "signs": "Energies negative for bound states. The spin density is defined as P_alpha - P_beta, the excess of spin-up density, so a positive value means excess alpha. Spin contamination is <S^2> - S(S+1) and is non-negative in practice, since the contaminating states have higher spin.",
+    "orbital_phase_and_ordering": "Each spin's final orbitals preserve its converged occupied projector. Matching globally sorted Aufbau output stays unchanged; otherwise retained-metric projector recovery and separate occupied/virtual Fock canonicalization return occupied columns first, with energies ascending within each block and fixed final AO phases. The projector 0/1 tolerance is 1e-6; density reconstruction uses clamp(sqrt(convergence),1e-7,1e-3)*max(1,max_abs(density)). Spin and stability diagnostics use these same occupied columns. Alpha and beta sets are not corresponding orbitals. This is not iterative root targeting, root continuity or a ground-state guarantee; a non-Aufbau gap can be negative.",
+    "normalization": "AO normalization is carried by the contraction coefficients. Each spin density satisfies Tr(P^sigma S) = n_sigma with no factor of two, unlike the closed-shell density; that factor is the single most common place to introduce a silent error, and the closed-shell agreement tests exist to catch it.",
+    "frozen_core": "There is no frozen core; every occupied orbital of both spins is treated identically. The concept becomes meaningful only with correlated methods."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "One term: the SCF convergence residue, as a symmetric bound of max(residual, convergence) with ConfidenceBasis::Bound. Spin contamination is reported as a diagnostic on the result rather than converted into an error interval, because the mapping from <S^2> to an energy error is method- and system-dependent and inventing one would be worse than reporting the raw number. Basis-set and correlation terms are absent rather than guessed."
+  },
+  "validity": {
+    "domain": [
+      "Open-shell molecules and radicals where a single spin-unrestricted determinant is a reasonable zeroth order, and the reported spin contamination is small.",
+      "Closed-shell systems, where it reduces to RHF exactly and is simply more expensive.",
+      "Systems small enough for a dense nbf^4 ERI array, roughly 100 basis functions.",
+      "Bond-breaking geometries where the spin-broken solution is qualitatively better than the restricted one, provided the resulting spin contamination is reported and taken into account."
+    ],
+    "limitations": [
+      "The determinant is not an eigenfunction of S^2, so the state described is a mixture of spin states. Contamination above roughly 0.1 means the energy describes something other than the state that was requested; it is always reported, never hidden.",
+      "No electron correlation beyond what spin polarization buys.",
+      "Variationally below ROHF by construction (more freedom), which makes a UHF-versus-ROHF energy comparison a comparison of different wavefunction ansatze rather than of methods at the same level.",
+      "Native analytic molecular gradients are available through the gradient layer. The supplied-Hamiltonian cphf::directional::unrestricted API differentiates stationary spin densities, transported orbital frames and AO/MO Focks. Its molecular::Reference assembles explicit unscreened overlap/core/spin-Fock derivatives using streamed native dual integrals and reuses one zero-field UHF reference. The molecular API is bounded to 32 atoms/AOs, Cartesian/pure s/p/d and 12 primitives per shell, with full overlap rank and smooth fixed-occupation roots. It includes the stationary nuclear/Pulay energy derivative but not XC kernels or spin-flip response. The experimental Rust hessian() method adds mixed hyper-dual contractions and coupled density/full P F P multiplier response, with 1 MiB retained output, 16 MiB compact scratch and 32 MiB mixed-kernel scratch beyond the 12 MiB reference; all eight new Hessian tests and the complete 228-test SCF suite pass. With numerical Hessians, opt-in analytic IR jobs reuse native spin-summed dipole responses, refusing primary/response spin-density or energy mismatches. The separate opt-in analytic-frequency adapter shares one primary UHF reference across energy, gradient, Hessian and analytic IR; its job verification is in progress; consistency diagnostics and cache guards do not certify root continuity. CG search curvature is not a global stability certificate.",
+      "The stability analysis has no exchange-correlation kernel, so on a DFT solution it answers a Hartree-Fock question.",
+      "The stability analysis reports, for each rotation class, the lowest eigenvalue its block Davidson search found, which is an upper bound on the lowest. The search starts from the sixteen softest coordinates of the orbital-energy diagonal (a degenerate shell at the cut completed, up to thirty-two), one dense vector and the softest coordinate of each rotation channel; it follows four roots, the lowest to stability.tolerance and three guards to the looser of that and 1e-3 Ha; and a rotation space of at most 48 parameters is not searched at all: every coordinate is a starting vector, so the first Rayleigh-Ritz step is the whole Hessian, at one product per parameter, the record is exhaustive, and the solve is converged whatever tolerance was asked (the first four-root form of the solve, earlier on 2026-10-12, returned such a space as soon as its four roots were resolved, and a constructed 30-parameter operator came back +0.83, converged, over a lowest eigenvalue of zero). In the spin-flip class it also starts from the generator of a rotation of the total spin, the exact zero mode of a determinant with unpaired spin: that mode is soft through exchange alone, its coordinates' diagonal being of the order of a Hartree, so no start chosen from the diagonal holds it, and the result is never above the curvature along it. For a larger space 'converged' says the followed roots were resolved, not that no lower root exists: a mode that no start spans, behind four roots the starts resolve at once, is not found, and a unit test in stability.rs pins a constructed operator on which that happens. The search record (starts, supplied starts, roots followed and resolved, products, restarts, whether the space was exhausted) is carried by stability::Mode, summed over the analysed classes on stability::Report (exhaustive only when every class was) and written to the result as diag.stability.search; exhaustive is true for a space of at most 48 parameters and never for a larger one, and it is the one field that says the eigenvalue is the lowest there is. The opt-in x2c.stability and ecp.stability blocks carry only 'converged'. Before 2026-10-12 one root was followed from six coordinates, and on 302 molecular Hessians held densely that solve returned a converged eigenvalue that was not the lowest for ten (ethynyl and CN spin-flip, ethynyl and methyl real, AlCl3 real; exact as well as density-fitted integrals), where the present one returns the lowest for all; it costs 1.94 times the Hessian-vector products over those Hessians at the default tolerance and 3.0 times at worst. Both figures come from a NumPy port of the two solves run on the dumped Hessians, which reproduces the Rust solver's start, product, restart and iteration counts on thirty 6-31G solves and the cc-pVTZ ethynyl eigenvalue the old one had vendored to twelve digits; neither the port nor the dumped Hessians are in the tree, so those figures cannot be re-derived from the repository. What the tree holds: tests/stability_search.rs bounds the products of every searched class it solves at three times those of a port of the single-root solve on the same Hessian, and a space of 17 to 48 parameters now costs one product per parameter, which is more than a search spent on it. A solve holds at most 136 rotation vectors (stability::workspace_bytes; the peak is a restart), admitted against what the memory budget has left and not reserved, and it refuses more than eight supplied directions. The all-electron RHF, UHF and ROHF drivers (run and run_with) admit the whole analysis the same way as soon as their preparation has counted the orbitals, before a starting density is built and so before their first SCF iteration (stability::analysis_bytes), so a run that could not analyse what it converged is refused before it converges it or pays for its guess: the largest class the request has analysed, counted from the electron counts and the orbitals the orthogonalizer kept, at those 136 vectors, beside its operator at eight n x n matrices a spin channel; a class of at most 48 parameters is admitted on the same count. Until 2026-10-12 each class was admitted only when it was reached, so a later and larger one could be refused after the SCF and the earlier classes had been paid for. The molecular plan adds the same figure, with every basis function taken as an orbital, to a Hartree-Fock job whose analysis is on; a Kohn-Sham reference is not analysed and is priced at nothing, and neither is a request with more electrons of one spin than basis functions, which has no determinant to analyse, is planned as it is with the analysis off and is refused by the run in its orthogonalizer. The routes that share the drivers' iteration under a Hamiltonian of their own are not admitted this way: the opt-in X2C and ECP analyses reserve a solver class (64 MiB on the X2C route, 16 MiB on the ECP one) and each class of theirs is admitted when it is reached, which at those routes' limit of 32 functions is at most 1,245,184 bytes for any occupation, and a finite-basis reference's classes are likewise admitted one at a time."
+    ],
+    "failure_modes": [
+      "SCF_NO_CONV, which open-shell systems reach far more often than closed-shell ones: CN/STO-3G is the recorded case where DIIS oscillates around a residual of 4.5e-2 for sixty iterations without improving.",
+      "Silent spin contamination - converging to a heavily mixed state that looks like a clean result. This is the failure the reported <S^2> exists to make visible.",
+      "Collapse to the closed-shell solution on a system where the spin-broken one is lower, if the guess is symmetric and no instability is followed.",
+      "Divergence to a non-finite energy, returned as NUMERIC rather than as SCF_NO_CONV."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N^4) for the ERI build, and two Fock builds plus two diagonalizations per iteration - roughly twice the cost of RHF at the same size, with the same exponents (O(N^4) per iteration for the contraction, O(N^3) per diagonalization).",
+    "formal_memory": "O(N^4) for the shared dense ERI array (800 MB at nbf = 100), plus two DIIS histories at O(N^2) per stored vector rather than one.",
+    "measured": {
+      "not_yet": "No scaling exponent has been fitted, and no UHF-specific timing has been recorded at all; the only harness in the tree (tests/tests/perf.rs, run on demand) measures a closed-shell single point. A continuous benchmark suite is what will fill this field."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-scf/src/cphf/directional/unrestricted/molecular/hessian/tests.rs: eight new experimental-Hessian tests cover independently reconverged analytic gradient differences at two steps, Cartesian/pure d shells, spin limits, gauge/rotation/thread identities, Pulay matrix derivatives, exact/short admission and live cancellation with one SCF.",
+      "tests/tests/analytic_ir.rs and cli/qemicore-cli/tests/analytic_ir.rs: native UHF analytic IR versus two finite-difference steps, primary-reference consistency metadata, canonical inputs, memory admission, thread bits, cache freshness/full native audit, live cancellation and standalone JSON/TOML execution.",
+      "tests/tests/molecular_response.rs: native UHF dipole derivatives versus two-step reconvergence for LiH+, water cation and H2+; origin/rotation/translation identities, closed-shell reduction, rebuilt-reference thread bits, exact/short admission and live property-stage cancellation without another SCF history.",
+      "crates/qemicore-ints/src/autodiff/response/unrestricted/tests.rs and crates/qemicore-scf/src/cphf/directional/unrestricted/molecular/tests.rs: contracted Cartesian/pure s/p/d explicit integral derivatives, independently reconverged radical densities/Focks/energies, analytic gradients, spin limits, noncanonical gauges, one-SCF reuse, memory boundaries, cancellation and thread bits.",
+      "crates/qemicore-scf/src/cphf/directional/unrestricted/tests.rs and tests/native.rs: independent reconvergence with moving overlap and two-electron integrals; spin metric/idempotency identities; gauge and AO covariance; closed-shell and empty/full-spin limits; dense/fitted/direct providers; molecular finite fields; admission, cancellation, malformed inputs and bitwise thread checks.",
+      "crates/qemicore-scf/src/uhf.rs: reduces_to_rhf_on_closed_shell_systems and closed_shell_has_no_spin_contamination - the exact-agreement oracle, which catches a wrong density scale factor or a Coulomb term built from the wrong density.",
+      "crates/qemicore-scf/src/uhf.rs: hydrogen_atom_matches_the_one_electron_limit, where there is no exchange partner and the answer is exact.",
+      "crates/qemicore-scf/src/uhf.rs: doublet_reports_its_spin_state and spin_density_integrates_to_the_unpaired_count.",
+      "crates/qemicore-scf/src/uhf.rs: energy_is_bitwise_identical_across_thread_counts, the determinism gate.",
+      "crates/qemicore-scf/src/uhf.rs: cancellation_is_observed, a negative control.",
+      "tests/tests/golden_open_shell.rs: all_three_methods_coincide_on_closed_shells and methyl_radical_behaves_as_a_doublet.",
+      "tests/tests/golden_open_shell.rs and tests/tests/scf_robustness.rs: uhf_matches_rohf_on_open_p_shell_atoms, and spin_contamination_is_reported_where_it_is_real.",
+      "tests/tests/second_order.rs: second_order_converges_the_radicals_diis_cannot, the_converged_radicals_respect_the_variational_bound, and the_two_paths_agree_where_both_converge.",
+      "tests/tests/stability.rs: stretched_hydrogen_is_unstable_to_spin_symmetry_breaking and the_instability_appears_only_once_the_bond_is_stretched.",
+      "crates/qemicore-scf/tests/stability_search.rs: every analysed class (real, complex, spin-flip) of UHF references held to the lowest eigenvalue of the whole orbital Hessian, built from one product per unit rotation and diagonalized densely, within 1e-7 Ha, the driver's own report included: hydroxyl, methyl, amidogen, triplet O2, triplet carbon and ethynyl in STO-3G on dense, density-fitted and integral-direct providers; hydroxyl and triplet methylene in cc-pVDZ and ethynyl in 6-31G, 6-31G* and cc-pVDZ, exact and fitted; H2 at 2 Angstrom (cc-pVTZ) and BH (cc-pVDZ) as closed-shell determinants. For unpaired spin the spin-rotation eigenvector is identified in the dense spin-flip Hessian by its overlap with the overlap-metric generator, its eigenvalue is below 1e-7 Ha in magnitude and the solver's result is not above it; for ethynyl/cc-pVDZ the zero mode is also found with the generator withheld, at four tolerances. A port of the single-root solve this replaced reproduces its two measured misses on the same Hessians: the +0.0585 Ha pair, converged, for the fitted cc-pVDZ ethynyl spin-flip class (and the zero mode over exact integrals), and the +0.247 Ha pair for the fitted 6-31G* ethynyl real class, whose lowest eigenvalue, +0.229, is a collective mode of which the six softest coordinates hold under 0.6 and the sixteen softest over 0.85. The fitted UHF ethynyl/6-31G report is bitwise identical at 1, 2 and 8 workers. crates/qemicore-scf/src/stability.rs unit tests hold the solver to dense spectra of constructed operators: a collective mode found from its completed shell, the seed rule, a supplied direction that bounds the result and is not taken for the lowest, a space of 1 to 48 parameters diagonalized in one iteration at the production tolerance, at a loose one and at a tolerance of zero, the operator with a hidden zero mode found at 30 to 48 parameters and missed, with a record that says not exhaustive, at 49, a tolerance of 1e-11 met across a restart, the record of a solve cut off at each iteration cap from 1 to 30 held to the operator's own product count, the summed record of two solves, the admission quote held against what the budget has left, refusal of malformed starts and of more than eight, cancellation, and one operator whose lowest mode is not found and whose record says the space was not exhausted. In stability_search.rs every class of at most 48 rotations must report exhaustive and exactly one product per rotation, and every larger one not exhaustive and at most three times the products of the single-root port. tests/tests/x2c_ecp_stability_jobs.rs: one iteration at 1e-12 leaves water in 6-31G* (X2C-RHF, 70 rotations a class) and a hydrogen chloride dimer (ECP-RHF, 96) unconverged and never stable, and leaves lithium hydride (8 rotations) and sodium hydride (9) stable with the eigenvalues of an unhurried solve bit for bit, at 1e-12 and at 1e-300."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. GMTKN55, W4-11, MOR41 and ROST61 are not run; no open-shell reference set is wired into CI, so the open-shell accuracy claim rests on the internal identities above rather than on published energies."
+    },
+    "deviations": {
+      "not_yet": "There is no published UHF golden value in the suite at all - the open-shell tests assert identities (closed-shell agreement, the one-electron limit, the variational ordering against ROHF, integrated spin density) rather than energies from the literature. That is a real gap and this field must say so until an open-shell golden value is added."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "No comparison against PySCF, ORCA or Gaussian has been run. Beyond the guess and linear-dependency differences that apply to every SCF here, one open-shell-specific divergence is expected in advance: codes differ in whether and how they break spin symmetry from the guess, and on systems with several unrestricted solutions that decides which one is found, not merely how fast."
+  },
+  "claims": [
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/cphf/directional/unrestricted/molecular.rs",
+          "function": "directional",
+          "literal": "autodiff::response::unrestricted::assemble("
+        }
+      ],
+      "statement": "The bounded molecular UHF reference assembles native explicit nuclear derivatives before one coupled density response; directional calls do not reconverge SCF."
+    },
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/cphf/directional/unrestricted.rs",
+          "function": "solve",
+          "literal": "conjugate_gradient_rotation(ctx, &problem, &rhs)?"
+        }
+      ],
+      "statement": "Moving-metric supplied UHF response solves both spin channels jointly, without differentiating SCF iteration history or launching additional SCF solves."
+    },
+    {
+      "field": "theory.summary",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/uhf.rs",
+          "function": "iterate_operators",
+          "literal": "let j_total = j_alpha.axpy(1.0, &j_beta)?"
+        }
+      ],
+      "statement": "Coulomb is built once from the total density and shared between the spin channels; only exchange is per-spin."
+    },
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/uhf.rs",
+          "literal": "fn spin_squared"
+        }
+      ],
+      "statement": "Spin contamination is measured and surfaced rather than left for the caller to notice."
+    },
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/stability.rs",
+          "literal": "pub const FOLLOWED_ROOTS: usize = 4;"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/stability.rs",
+          "literal": "pub const SEED_COORDINATES: usize = 16;"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/stability.rs",
+          "literal": "pub const GUARD_TOLERANCE: f64 = 1e-3;"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/stability.rs",
+          "literal": "const MAX_SUBSPACE: usize = 48;"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/stability.rs",
+          "literal": "tolerance.max(GUARD_TOLERANCE)"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/soscf.rs",
+          "literal": "let generator = vec![u, scaled(&v, -1.0)];"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/stability.rs",
+          "function": "starting_subspace",
+          "literal": "if dimension(diagonal) <= MAX_SUBSPACE {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/stability.rs",
+          "function": "solve",
+          "literal": "let converged = search.exhaustive || (followed == roots && met == followed);"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-scf/src/stability.rs",
+          "literal": "pub const MAX_SUPPLIED_STARTS: usize = 8;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/stability.rs",
+          "function": "admit",
+          "literal": "Some(bytes) => ctx.memory().check(bytes),"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-workflow/src/execute.rs",
+          "literal": "exhaustive: report.search.exhaustive,"
+        }
+      ],
+      "statement": "The stability solve follows four roots from the sixteen softest coordinates, holds its guards to the looser of the tolerance and 1e-3 Ha, restarts at 48 vectors, seeds every coordinate of a space of at most 48 parameters and calls that converged because it is exhaustive, admits its vectors against what the budget has left, takes at most eight supplied directions, in the spin-flip class is also started along the spin-rotation generator, and its search record reaches diag.stability.search."
+    }
+  ]
+}

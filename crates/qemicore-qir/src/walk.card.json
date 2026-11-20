@@ -1,0 +1,199 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Qubitization walk operator of an LCU block encoding",
+    "aliases": [
+      "qubitization",
+      "walk operator",
+      "quantum walk",
+      "qubitized Hamiltonian"
+    ],
+    "module_path": "qemicore_qir::walk",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Builds the walk operator W = (2|L><L| - 1) SELECT of an LCU block encoding, as an object holding that encoding and then as a logical circuit: SELECT, the inverse of PREPARE, a reflection about the all-zero state of the selection register, PREPARE, and a global phase of pi. The reflection is X on every selection qubit around a multiply controlled Z over them, lowered by a clean ladder of Toffolis on the scratch qubits SELECT has just returned. For every eigenpair of the encoded Hamiltonian the plane spanned by |L>|k> and its image under W is invariant, and W rotates it with eigenphases plus and minus arccos(E_k/lambda), so phase estimation on W reads the spectrum with no product-formula error. The controlled walk controls only SELECT and the reflection, and turns the phase pi into a Z on the control.",
+    "equations": [
+      {
+        "latex": "W = \\left(2|L\\rangle\\langle L| - 1\\right) \\otimes 1 \\cdot \\mathrm{SELECT}, \\qquad |L\\rangle = \\mathrm{PREPARE}|0\\rangle",
+        "cites": "babbush2018"
+      },
+      {
+        "latex": "W\\,|\\phi_k^{\\pm}\\rangle = e^{\\pm i \\arccos(E_k/\\lambda)}\\,|\\phi_k^{\\pm}\\rangle, \\qquad |\\phi_k^{\\pm}\\rangle \\propto \\left(W - e^{\\mp i \\arccos(E_k/\\lambda)}\\right)|L\\rangle|k\\rangle",
+        "cites": "low2019"
+      }
+    ],
+    "equation_source": "The spectral relation between a block-encoded Hamiltonian and its walk operator is the qubitization theorem of Low and Chuang (2019); the form of the walk as a reflection about the PREPARE state times a self-inverse SELECT follows Babbush et al. (2018). No equation number is quoted. The second line's eigenvector expression is elementary algebra on the two-dimensional invariant plane and is the form the tests check directly."
+  },
+  "citations": [
+    {
+      "key": "low2019",
+      "reference": "G. H. Low and I. L. Chuang, \"Hamiltonian Simulation by Qubitization\", Quantum 3, 163 (2019).",
+      "covers": "Qubitization: that the walk operator of a block encoding has eigenphases whose cosine is the eigenvalue over the normalisation."
+    },
+    {
+      "key": "babbush2018",
+      "reference": "R. Babbush, C. Gidney, D. W. Berry, N. Wiebe, J. McClean, A. Paler, A. Fowler and H. Neven, \"Encoding Electronic Spectra in Quantum Circuits with Linear T Complexity\", Phys. Rev. X 8, 041015 (2018).",
+      "covers": "The walk as the reflection about the PREPARE state times SELECT, for a Pauli LCU with the sign carried in SELECT, and its use in phase estimation."
+    },
+    {
+      "key": "barenco1995",
+      "reference": "A. Barenco, C. H. Bennett, R. Cleve, D. P. DiVincenzo, N. Margolus, P. Shor, T. Sleator, J. A. Smolin and H. Weinfurter, \"Elementary gates for quantum computation\", Phys. Rev. A 52, 3457 (1995).",
+      "covers": "Multiply controlled gates from Toffolis with work qubits, used for the reflection."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "IMAGINARY_TOLERANCE",
+      "summary": "Largest imaginary part a Pauli coefficient may carry and still be read as real; it is the threshold qemicore_ops itself treats as arithmetic noise.",
+      "default": "PRUNE_THRESHOLD",
+      "units": "same units as the coefficients",
+      "allowed_range": "fixed; 1e-12 through qemicore_ops::pauli::PRUNE_THRESHOLD",
+      "effect": "A coefficient above it marks a non-Hermitian operator and the operator is refused. Below it the imaginary part is not used, which changes the encoded operator by at most that much per term.",
+      "code": {
+        "file": "crates/qemicore-qir/src/pauli_rotation.rs",
+        "literal": "pub const IMAGINARY_TOLERANCE: f64 = PRUNE_THRESHOLD;"
+      }
+    },
+    {
+      "name": "MAX_GATES",
+      "summary": "Ceiling on the instructions a lowering emits, shared by every lowering in the crate.",
+      "default": "1 << 24",
+      "units": "instructions",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "A circuit that would pass it is refused with the count named; nothing is truncated. The structural counts of the node remain available without lowering.",
+      "code": {
+        "file": "crates/qemicore-qir/src/program.rs",
+        "literal": "pub const MAX_GATES: usize = 1 << 24;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Eigenphases in radians, in [0, pi] and its negative. lambda in the units of the Hamiltonian's coefficients; energies recovered as lambda times the cosine of the eigenphase are in the same units.",
+    "signs": "W is the reflection about |L> times SELECT, SELECT applied first. The reflection is 2|L><L| - 1, not its negative: the circuit realises 1 - 2|0><0| on the selection register and the missing sign is recorded as a global phase of pi. With the other sign every eigenphase would shift by pi and the energies would read as their negatives. The scalar offset of H is part of the encoded operator, so eigenphases are of H itself.",
+    "orbital_phase_and_ordering": "Qubit j is bit j of a basis-state index, least significant first, the convention of qemicore_ops, so a Pauli sum and the circuit that encodes it agree about the system qubits 0..n with no relabelling. Registers follow in the fixed order system, selection, control, phase, scratch. No orbitals enter: the input is a qubit operator, and whatever fermion-to-qubit mapping produced it fixed the orbital order upstream.",
+    "normalization": "lambda is that of the block encoding: the one-norm of the real coefficients including the identity term. The invariant planes are built on the state PREPARE makes of a zero selection register; the scratch register starts and ends in zero.",
+    "frozen_core": "Not applicable. The method acts on a qubit operator or a circuit and never sees orbitals; any frozen-core choice was made when the Hamiltonian was built."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The walk is an exact function of the Hamiltonian: the circuit introduces no approximation, so it contributes no term. The precision of a phase estimation that uses it belongs to that estimation.",
+    "estimation": "Nothing is estimated. Exactness is tested: eigenvector residuals, expectation values and Chebyshev moments of the lowered walk agree with an independent diagonalisation to 1e-12 on random Hamiltonians and 1e-11 on a four-qubit molecular one."
+  },
+  "validity": {
+    "domain": [
+      "Hermitian Pauli sums with real coefficients, as the block encoding accepts.",
+      "States whose selection register was prepared by PREPARE and whose scratch register is zero; the stated eigenphases are those of the invariant planes built on such states."
+    ],
+    "limitations": [
+      "On the orthogonal complement of the invariant planes the walk has other eigenphases, which mean nothing about H. A phase estimation that does not start from PREPARE's state reads them.",
+      "The two eigenphases of a plane are read with equal probability from |L>|k>; the sign is not resolved by the walk and the energy is recovered through the cosine.",
+      "arccos is ill-conditioned at the ends of the spectrum, |E| near lambda: a phase error becomes a larger energy error there. This is a property of qubitization and is not corrected here.",
+      "The PREPARE and SELECT limitations of the block encoding carry over: rotation-tree PREPARE, Toffoli-uncomputed SELECT.",
+      "One level of control only."
+    ],
+    "failure_modes": [
+      "Whatever the block encoding refuses is refused: the zero operator, complex or non-finite coefficients, strings outside the register.",
+      "A Hamiltonian of one term has no selection register; the walk is then SELECT alone and its eigenphases are 0 and pi. That is correct and easy to mistake for a missing reflection.",
+      "A circuit that would pass MAX_GATES or the memory budget is refused before it is built."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(L n + 2^m) to lower, as the block encoding; the reflection adds O(m).",
+    "formal_memory": "O(L n + 2^m) instructions, admitted against the memory budget.",
+    "measured": {
+      "not_yet": "Never timed. The lowering is linear in the size of the circuit it emits and the circuits tested are small; no performance figure is claimed."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-qir/tests/lowering.rs: the_walk_of_random_hamiltonians_has_the_qubitization_eigenphases, the theorem itself on five random Hamiltonians of one to three qubits with an identity term. Eigenpairs come from qemicore_tensor::hermitian::eigh on the matrix qemicore_ops builds; for each, <L,k|W|L,k> = E/lambda, (W - e^{-/+ i theta})|L,k> is an eigenvector of the lowered circuit with eigenvalue e^{+/- i theta} and squared norm 2 sin^2 theta, and <L,k|W^j|L,k> = cos(j theta) for j up to 4, all to 1e-12.",
+      "crates/qemicore-qir/tests/lowering.rs: the_walk_of_an_h2_sized_hamiltonian_has_the_qubitization_eigenphases, the same on the four-qubit Jordan-Wigner Hamiltonian of minimal-basis H2-sized integrals (fifteen terms, eleven qubits with selection and scratch), whose ground energy is first held to the closed form of the 2x2 configuration interaction.",
+      "crates/qemicore-qir/tests/lowering.rs: the_controlled_walk_its_powers_and_its_adjoint_are_those_of_the_walk, unitarity on the clean-scratch subspace, the controlled walk as a block matrix, the third power and the adjoint.",
+      "crates/qemicore-qir/tests/lowering.rs: phase_estimation_over_the_walk_reads_the_arccosine_of_the_energy, the controlled walk inside a phase estimation of H = X + Z, reading 1 or 7 (3 or 5) with probability one half each.",
+      "crates/qemicore-qir/src/walk.rs: the_reflection_reuses_the_scratch_of_select_and_is_counted, the_sign_of_the_reflection_is_carried_as_a_phase, the_eigenphase_is_the_arccosine_of_the_scaled_energy, refusals_pass_through."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set exists for circuit constructions in the sense one exists for thermochemistry. The checks are exact identities on registers small enough to hold a dense unitary, listed under tests."
+    },
+    "deviations": {
+      "not_yet": "No comparison against a walk circuit from another framework; the reference is an independent diagonalisation of the Hamiltonian."
+    }
+  },
+  "reference_deviations": [
+    "The theorem is checked on registers of at most eleven qubits. The H2-sized integrals are rounded textbook-scale values used only to make a Hamiltonian of realistic structure; no published energy is asserted from them, only the closed form computed in the test.",
+    "The spectrum of the walk outside the invariant planes is not characterised or tested."
+  ],
+  "claims": [
+    {
+      "field": "conventions.signs",
+      "statement": "The sign that makes the reflection 2|L><L| - 1 is recorded as a global phase of pi, and as a Z on the control when the walk is controlled.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/walk.rs",
+          "function": "lower",
+          "literal": "None => circuit.add_global_phase(std::f64::consts::PI)?,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/walk.rs",
+          "function": "lower",
+          "literal": "circuit.gate(Gate::Z, &[c])?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The reflection is a multiply controlled Z over the selection register, lowered on the scratch qubits of SELECT.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/walk.rs",
+          "function": "lower",
+          "literal": "multi_control::emit(&mut circuit, &controls, target, Kind::Z, &scratch)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "PREPARE and its inverse are emitted without a control; the control goes to SELECT and to the reflection.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/walk.rs",
+          "function": "lower",
+          "literal": "prepare.emit(ctx, &mut circuit, &selection, true)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/walk.rs",
+          "function": "lower",
+          "literal": ".emit(ctx, &mut circuit, &selection, layout.control(), &scratch)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/walk.rs",
+          "function": "lower",
+          "literal": "controls.extend(layout.control());"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A Hamiltonian of one term has no selection register and the walk is SELECT alone, with no reflection and no phase.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/walk.rs",
+          "function": "lower",
+          "literal": "let Some((&target, rest)) = selection.split_last() else {"
+        }
+      ]
+    }
+  ]
+}

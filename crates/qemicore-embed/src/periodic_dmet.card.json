@@ -1,0 +1,304 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Self-consistent density-matrix embedding of a lattice model",
+    "aliases": [
+      "periodic DMET",
+      "lattice DMET",
+      "DMET with a correlation potential",
+      "non-interacting-bath DMET"
+    ],
+    "module_path": "qemicore_embed::periodic_dmet",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The fragment is one cell of the lattice model (merge cells for a larger one); translational symmetry makes one embedding problem stand for all. The lattice restricted Hartree-Fock is converged once and its Fock matrix F0 kept. For a correlation potential u (symmetric n x n, repeated on every cell, zero at the start) the lattice determinant is the ground state of F0 + u; its real-space density is assembled and the bath orbitals are its Schmidt decomposition between the cell and the rest of the cluster, by the same routine the molecular DMET uses. The embedding Hamiltonian has a non-interacting bath: integrals with all four indices on the fragment are kept, every other integral acts through the determinant's mean field, the correlation potential acts on every cell but the fragment's, and the fragment's own mean field is removed from the one-body term. Projections onto the cluster are k-space sums over the Bloch transforms of the cluster orbitals. The cluster is solved by the exact or the mean-field solver through the molecular module's routine, with a global chemical potential on the fragment orbitals fitted by the molecular module's bracketing and regula falsi until the fragment holds the cell's electrons. The energy per cell is the democratic fragment energy. u is then refitted by Levenberg-Marquardt with central-difference derivatives to minimise the squared mismatch between the per-spin density of the lattice ground state of F0 + u, projected onto the fixed cluster orbitals, and half the solver's density, over all cluster-orbital pairs (default) or fragment pairs; u is kept traceless. The loop repeats until u changes by less than potential_convergence; at the iteration limit the result is returned with converged = false and its history.",
+    "equations": [
+      {
+        "latex": "\\tilde h=W^T\\left(t+G[D]+u_{env}\\right)W-G_{frag}[D_{frag}],\\qquad (pq|rs)\\neq 0\\ \\text{only for}\\ p,q,r,s\\in F",
+        "cites": "knizia2012"
+      },
+      {
+        "latex": "u=\\arg\\min_u\\sum_{pq\\in S}\\left[(W^TD(u)W)_{pq}-\\tfrac12\\gamma_{pq}\\right]^2,\\qquad D(u)=\\text{ground-state density of }F^0+u",
+        "cites": "knizia2012"
+      },
+      {
+        "latex": "E_{cell}=\\sum_{p\\in F}\\Big[\\sum_q\\left(t+\\tfrac12G_{out}\\right)_{pq}\\gamma_{pq}+\\tfrac12\\sum_{qrs\\in F}(pq|rs)\\Gamma_{pqrs}\\Big]",
+        "cites": "wouters2016"
+      },
+      {
+        "latex": "(W^TXW)_{ab}=\\frac1N\\sum_k\\sum_{ij}\\overline{w_{ia}(k)}\\,X_{ij}(k)\\,w_{jb}(k),\\qquad w_{ia}(k)=\\sum_cW_{(c,i),a}e^{-2\\pi ik\\cdot R_c}",
+        "cites": "knizia2012"
+      },
+      {
+        "latex": "\\delta u=-(J^TJ+\\lambda\\,\\max_a(J^TJ)_{aa}\\,1)^{-1}J^Tr",
+        "cites": "levenberg1944"
+      }
+    ],
+    "equation_source": "Written from the cited formulation in this repository's conventions. The embedding Hamiltonian is the non-interacting-bath form with the Hartree-Fock mean field of the integrals outside the fragment kept explicit, so that a zero correlation potential with the mean-field solver reproduces lattice Hartree-Fock; the original paper absorbs that mean field into u, which is the same family of determinants. No external code is transcribed; the exactness tests establish the transcription."
+  },
+  "citations": [
+    {
+      "key": "knizia2012",
+      "reference": "G. Knizia and G. K.-L. Chan, Density Matrix Embedding: A Simple Alternative to Dynamical Mean-Field Theory, Physical Review Letters 109, 186404 (2012), doi:10.1103/PhysRevLett.109.186404.",
+      "covers": "Density-matrix embedding of a lattice model: the Schmidt bath of a lattice mean-field determinant, the impurity model with interactions on the fragment only, the correlation potential repeated on every cell and fitted to the high-level density over impurity and bath (its eq. 5), and the half-filled Hubbard-chain energies and double occupancies of its Figs. 1(a) and 2 that the tests reproduce."
+    },
+    {
+      "key": "wouters2016",
+      "reference": "S. Wouters, C. A. Jiménez-Hoyos, Q. Sun and G. K.-L. Chan, A Practical Guide to Density Matrix Embedding Theory in Quantum Chemistry, Journal of Chemical Theory and Computation 12, 2706-2719 (2016).",
+      "covers": "The interacting and non-interacting bath formulations side by side, the democratic partitioning of the energy, the global chemical potential and the cost functions of the correlation-potential fit."
+    },
+    {
+      "key": "levenberg1944",
+      "reference": "K. Levenberg, A Method for the Solution of Certain Non-Linear Problems in Least Squares, Quarterly of Applied Mathematics 2, 164-168 (1944).",
+      "covers": "The damped Gauss-Newton step used by the least-squares fits."
+    },
+    {
+      "key": "marquardt1963",
+      "reference": "D. W. Marquardt, \"An algorithm for least-squares estimation of nonlinear parameters\", J. Soc. Ind. Appl. Math. 11, 431 (1963).",
+      "covers": "The adaptive choice of the damping parameter between accepted and rejected steps."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "potential_convergence",
+      "summary": "Largest change of an element of the correlation potential between two iterations at which the self-consistency has converged.",
+      "default": "1e-6",
+      "units": "energy unit of the model",
+      "allowed_range": "positive finite",
+      "effect": "Tightening it costs cluster solves; the convergence is linear, about forty solves for a two-site Hubbard fragment at the default.",
+      "code": {
+        "file": "crates/qemicore-embed/src/periodic_dmet.rs",
+        "literal": "potential_convergence: 1e-6,"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Cluster solves allowed; reaching it returns the result with converged = false and the history, not an error.",
+      "default": "60",
+      "units": "iterations",
+      "allowed_range": "at least 1",
+      "effect": "Raising it allows slower convergence; a result that stopped here must not be used without require_converged.",
+      "code": {
+        "file": "crates/qemicore-embed/src/periodic_dmet.rs",
+        "literal": "max_iterations: 60,"
+      }
+    },
+    {
+      "name": "damping",
+      "summary": "Fraction of the fitted change of the correlation potential taken at each iteration.",
+      "default": "1.0",
+      "units": "dimensionless",
+      "allowed_range": "(0, 1]",
+      "effect": "Values below one damp an oscillating self-consistency at the cost of more solves.",
+      "code": {
+        "file": "crates/qemicore-embed/src/periodic_dmet.rs",
+        "literal": "damping: 1.0,"
+      }
+    },
+    {
+      "name": "bath_threshold",
+      "summary": "Singular values of the fragment-environment density block at or below this give no bath orbital; the dropped values are reported.",
+      "default": "1e-6",
+      "units": "dimensionless",
+      "allowed_range": "(0, 0.1]",
+      "effect": "As in the molecular module: raising it shrinks the cluster until the cluster density stops being a projector and is refused.",
+      "code": {
+        "file": "crates/qemicore-embed/src/periodic_dmet.rs",
+        "literal": "bath_threshold: 1e-6,"
+      }
+    },
+    {
+      "name": "electron_tolerance",
+      "summary": "Largest accepted difference between the fragment's electron count and the cell's when the chemical potential is fitted.",
+      "default": "1e-8",
+      "units": "electrons",
+      "allowed_range": "positive finite",
+      "effect": "Tightening it costs more cluster solves per iteration away from particle-hole symmetry.",
+      "code": {
+        "file": "crates/qemicore-embed/src/periodic_dmet.rs",
+        "literal": "electron_tolerance: 1e-8,"
+      }
+    },
+    {
+      "name": "FIT_DIFFERENCE",
+      "summary": "Central-difference step of the correlation-potential fit's Jacobian.",
+      "default": "1e-5",
+      "units": "energy unit of the model",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Sets the accuracy of the derivative, about the square of the step relative to the potential's scale; the minimum found is that of the true residual.",
+      "code": {
+        "file": "crates/qemicore-embed/src/periodic_dmet.rs",
+        "literal": "pub const FIT_DIFFERENCE: f64 = 1e-5;"
+      }
+    },
+    {
+      "name": "FIT_STEPS",
+      "summary": "Jacobians one correlation-potential fit may take before it stops and says so in the fit-residual term.",
+      "default": "100",
+      "units": "steps",
+      "allowed_range": "fixed implementation constant",
+      "effect": "A fit that reaches it is reported, not hidden; the fits in the tests take fewer than ten.",
+      "code": {
+        "file": "crates/qemicore-embed/src/periodic_dmet.rs",
+        "literal": "pub const FIT_STEPS: u32 = 100;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "The model's energy unit throughout; densities in electrons.",
+    "signs": "As the molecular module: chemists' notation, spin-summed densities gamma and Gamma with E = sum h gamma + 1/2 sum (pq|rs) Gamma. The chemical potential is subtracted on the fragment orbitals' one-body diagonal and is a correction to the mean field's own Fermi level, so particle-hole symmetry at half filling shows as a zero chemical potential and a Fermi level of U/2. The correlation potential is added to the lattice Fock matrix.",
+    "orbital_phase_and_ordering": "Cluster orbitals are the cell's orbitals followed by the bath orbitals in descending singular value, over site orbitals ordered cell by cell. Bath signs are the Jacobi decomposition's and affect nothing reported.",
+    "normalization": "The correlation potential is traceless: a uniform shift changes nothing at fixed filling. The fit's residual weighs off-diagonal pairs by sqrt(2), so its square is the Frobenius norm of the symmetric mismatch.",
+    "frozen_core": "The part of the lattice determinant outside the cluster is frozen by construction and enters through the mean-field potential in the one-body term; its pair count is reported."
+  },
+  "error_term": {
+    "budget_terms": [
+      "embedding",
+      "downfolding"
+    ],
+    "estimation": "Every result carries three typed terms: the correlation-potential fit residual (measured: root sum of squares of the density mismatch at the last fit), the largest dropped singular value (measured), and the fragment-size term, which is a zero bound where a theorem fixes it (no interaction, the mean-field solver, a fragment that is the whole cluster) and has no number otherwise. size_term turns two fragment sizes into a measured energy difference, labelled as not a bound. A lattice imported from a Wannier model keeps that model's terms on the result."
+  },
+  "validity": {
+    "domain": [
+      "Lattice models of qemicore_embed::lattice at closed-shell fillings, with fragments of one cell whose cluster (cell plus bath, at most twice the cell) is within the exact solver's ceiling of 4096 determinants: up to three sites of a one-band model at half filling."
+    ],
+    "limitations": [
+      "Reproducing the published method is not being close to the exact energy. Against the Bethe ansatz for the half-filled Hubbard chain (102 sites, fit to the whole cluster density) the energy per site is off by -0.13 %, -0.18 %, +4.0 %, +27.7 % for one-site fragments at U = 1, 2, 4, 8, by -0.05 %, +0.17 %, +3.9 %, +11.0 % for two-site fragments and by -0.04 %, +0.17 %, +4.4 %, +17.3 % for three-site fragments. The one- and two-site numbers are the original paper's own (see validation.benchmark_sets): its two-site curve is 3.9 % and 11 % above its Bethe-ansatz curve at U = 4 and 8. Its four-site fragments reach 2.3 % and 4.5 %; a four-site cluster (4900 determinants) is above the exact solver's ceiling and refused, so the fragment size at which the published method becomes accurate at strong coupling is out of reach here.",
+      "Fragment enlargement is not monotone: a three-site fragment is less accurate than a two-site one at U = 4 and 8, self-consistently (+4.4 % against +3.9 %, +17.3 % against +11.0 %) and one-shot. The paper shows one, two and four sites.",
+      "The two fit choices give different potentials and energies, and neither is better throughout. Fitted to the fragment block only, two-site fragments give -0.24 %, -0.54 %, +2.9 %, +24.3 % at U = 1, 2, 4, 8 (the residual vanishes; the energy at U = 8 is -0.248 against -0.291 for the default and -0.3275 exact). The residual of the default fit does not vanish — 0.007, 0.028, 0.134, 0.358 at those U — and is its minimum, not a stall: a grid over the one bond parameter particle-hole symmetry leaves finds the same minimum, and starts of the self-consistency between -2 and +1.5 and a continuation in U reach the same potential. A start beyond the potential at which the lattice gap closes (u01 = 2t) reaches a second, much worse fixed point (residual above 1), which a run from u = 0 cannot reach because a gapless trial potential is rejected.",
+      "The implementation is spin-restricted and the correlation potential is a general symmetric matrix on the cell: bond terms and a staggered charge potential are in it (at half filling the converged potential is a pure bond term, a dimerisation: u01 = -0.456 at U = 4 and -2.196 at U = 8), a staggered spin potential is not.",
+      "Inter-site interactions between cells are mean-field; they are exact only inside a merged cell.",
+      "Only the exact and the mean-field solver; no interacting bath, no bath truncation, no finite temperature, no acceleration of the self-consistency. Measured by the second implementation in crates/qemicore-embed/examples/hubbard_dmet_diagnosis.rs (not by this module): an interacting bath with the potential fitted to the fragment block, the formulation of Knizia and Chan's later molecular paper, gives two-site energies 0.4 %, 1.2 %, 1.8 % and 2.1 % below the Bethe ansatz at U = 1, 2, 4, 8 on 50 sites, and with the whole-cluster fit its self-consistency does not converge at U = 4 and 8."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED for a solver other than the exact and the mean-field one, a cluster above the determinant ceiling, an open-shell or odd-electron lattice reference, and a correlation potential that closes the lattice gap. INVALID_INPUT for settings out of range and everything the lattice refuses. NUMERIC for a cluster that is not a determinant, a chemical potential that cannot be bracketed or does not converge, and a projected operator with an imaginary part. SCF_NO_CONV from the lattice or a cluster Hartree-Fock. MEM_EXCEEDED on admission; CANCELLED propagates. A self-consistency at its iteration limit is returned with converged = false and its history; require_converged turns that into SCF_NO_CONV."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per iteration: O(N_k n^3) for the lattice determinant, O(N^2 n^2 n_c) for the real-space density and its Schmidt decomposition (N cluster orbitals, n_c at most 2n cluster orbitals), the solver's cost on the cluster, and O(p N_k n^3) per fit Jacobian for p = n(n+1)/2 parameters.",
+    "formal_memory": "Six dense N x N matrices and three n_c^4 arrays, admitted before any work; the solver admits its own workspace.",
+    "measured": {
+      "not_yet": "No performance benchmark is claimed. In an unoptimised build a self-consistent two-site calculation on 102 sites takes one to two seconds (about forty cluster solves of 36 determinants); a three-site fragment costs about four seconds per cluster solve (400 determinants and their two-particle density)."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-embed/tests/periodic_dmet.rs: without interaction the band energy in closed form for fragments of one, two and three sites and a two-orbital cell, zero potential, one iteration; the mean-field solver reproduces lattice Hartree-Fock (closed form, and the lattice module's energy with U', J, V across an antiperiodic boundary); the Hubbard dimer as one fragment against U/2 - sqrt(U^2/4 + 4t^2); one-site fragments of the half-filled chain against the closed form of the two-site Anderson model they reduce to (energy and double occupancy to 1e-10 on periodic and antiperiodic rings of 10 to 480 sites, U from 1 to 20); the published one- and two-site energies and double occupancies of the half-filled chain (see benchmark_sets), with the figure's reading precision measured on its Bethe-ansatz curve in the same test; the half-filled chain against the Lieb-Wu energy by a quadrature written and checked in the test (Bessel values, panel doubling, the published -0.5737 at U = 4) for U = 1, 2, 4, 8, with particle-hole symmetry asserted; fragments of one, two and three sites reported at U = 4 and the four-site refusal; a doped ring against exact diagonalisation with the chemical potential fitted; the exported region re-solved independently and the democratic energy rebuilt from it; refusals; a loop cut short returned with its history; the fragment-only fit; memory admission, cancellation and bitwise identity on 1, 2 and 8 threads.",
+      "crates/qemicore-embed/src/fit.rs (unit tests): the least-squares minimiser on a linear problem with a null direction, on Rosenbrock's function reproducibly, and its handling of undefined points.",
+      "crates/qemicore-embed/examples/hubbard_dmet_diagnosis.rs (run by hand, not a test): a second implementation of DMET of the half-filled chain sharing only the exact cluster solver with this module — real-space diagonalisation instead of k sums, the bath from the eigenvectors of the squared fragment-environment block instead of a singular-value decomposition, the double occupancy from the CI vector, its own least-squares fit — agrees with this module to 1e-15 for one-site and 3e-7 or better for two-site fragments on 102 sites (the difference is the two convergence thresholds on the potential), and is exact where it must be (a four-site antiperiodic ring cut in two, interacting bath). It carries the experiments behind validity.limitations."
+    ],
+    "benchmark_sets": [
+      "G. Knizia and G. K.-L. Chan, Phys. Rev. Lett. 109, 186404 (2012), arXiv:1204.5783v2, Figs. 1(a) and 2: energy per site and double occupancy of the half-filled Hubbard chain from one- and two-site DMET on 480 sites with antiperiodic boundaries. Read from the figures, which are vector graphics in the arXiv version: the curves' vertices at half filling converted with the axis frame's coordinates, to a reading precision of 2e-5 in the energy and 2e-6 in the double occupancy (measured on the figures' Bethe-ansatz curves against the Lieb-Wu quadrature). Typed into crates/qemicore-embed/tests/periodic_dmet.rs with that provenance; no file of the paper is in the repository. The paper's four-site curves are recorded there and not reproduced (solver ceiling); Fig. 1(a) has no curve at U = 2."
+    ],
+    "deviations": [
+      "This module minus the paper's figure, energy per site, 480 sites antiperiodic: one-site fragments -1.2e-5 (U = 1), -1.3e-5 (U = 4), -1.1e-5 (U = 8); two-site fragments -1.4e-5, -1.4e-5, -1.2e-5. The figure's own Bethe-ansatz curve read the same way is +0.9e-5, +1.3e-5, +1.2e-5 from the Lieb-Wu energy, so the common offset is the reading's. Double occupancy: within 1.3e-6 for both fragment sizes at U = 1, 2, 4, 8. The paper's text gives the one-site error as 0.12 % at U = 1 and 4 % at U = 4; here 0.12 % and 4.0 %.",
+      "DMET minus Bethe ansatz, energy per site, half-filled Hubbard chain of 102 sites, t = 1: one-site fragments -1.4e-3 (U = 1), -1.5e-3 (U = 2), +2.29e-2 (U = 4), +9.08e-2 (U = 8); two-site fragments -5.0e-4, +1.4e-3, +2.22e-2, +3.61e-2; three-site fragments -4.6e-4, +1.4e-3, +2.51e-2, +5.66e-2. One-shot (u = 0) on 30 sites at U = 4: +2.12e-2, +1.83e-2 and +2.03e-2 for one, two and three sites. Doped six-site ring with two electrons at U = 4: +2.4e-3 against exact diagonalisation.",
+      "Lattice size: the two-site energy changes by 1.8e-4 between 102 and 480 sites at U = 1 and by less than 1e-8 at U = 4 and 8; periodic (482 sites) and antiperiodic (480) agree to 1e-7. One-site energies follow the closed form at every size."
+    ]
+  },
+  "reference_deviations": [
+    "The formulation is the original paper's for the Hubbard model — non-interacting bath, whole-cluster fit, spin-restricted, democratic energy with the bare hopping — and its published one- and two-site numbers are reproduced. Formulations that differ and are not implemented: the interacting bath with a fragment-only fit of the later molecular papers, and lattice mean fields with broken spin symmetry.",
+    "Eq. (6) of the paper writes the single-site energy with both orders of the impurity-bath hopping, v<a+b + b+a>; taken literally that counts the kinetic energy twice (twice the band energy at U = 0 for one site, measured in the example). The energy here takes the hopping with one index on the fragment once, which is what the paper's plotted numbers follow.",
+    "The correlation potential here is added to the frozen Hartree-Fock Fock matrix rather than to the bare hopping, and the Hartree-Fock mean field of the integrals outside the fragment is kept explicit in the cluster; implementations that absorb that mean field into the potential report a potential that differs from this one by it."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The bath is the molecular module's Schmidt construction and the chemical potential its regula falsi; neither is reimplemented.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/periodic_dmet.rs",
+          "function": "embed",
+          "literal": "dmet::schmidt(ctx, &density, &inside, pairs, 0, settings.bath_threshold)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/periodic_dmet.rs",
+          "function": "solve_cluster",
+          "literal": "dmet::fit_potential(error, solved, &inner, &mut evaluate)?"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "On the fragment the correlation potential and the fragment's own mean field are removed from the one-body term.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/periodic_dmet.rs",
+          "function": "embed",
+          "literal": "h_embed.set(p, q, h_embed.get(p, q) - u.get(p, q) - own[p * n + q]);"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A coupled-cluster solver is refused, and convergence is decided on the change of the potential.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/periodic_dmet.rs",
+          "function": "check_settings",
+          "literal": "as a lattice DMET cluster solver"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/periodic_dmet.rs",
+          "function": "run",
+          "literal": "if change < settings.potential_convergence {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The correlation potential is fitted by the crate's one least-squares routine.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/periodic_dmet.rs",
+          "function": "refit",
+          "literal": "fit::minimise("
+        }
+      ]
+    },
+    {
+      "field": "validation.benchmark_sets",
+      "statement": "The published numbers are compared at tolerances no tighter than the figures can be read, and the reading is calibrated in the same test.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-embed/tests/periodic_dmet.rs",
+          "literal": "const ENERGY_READING: f64 = 3e-5;"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-embed/tests/periodic_dmet.rs",
+          "literal": "const OCCUPANCY_READING: f64 = 5e-6;"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-embed/tests/periodic_dmet.rs",
+          "literal": "assert!((energy[0] - exact).abs() < ENERGY_READING, \"{u}\");"
+        }
+      ]
+    },
+    {
+      "field": "reference_deviations",
+      "statement": "The fragment energy averages the bare and the embedding one-body terms with one index on the fragment; the chemical potential is not in it.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/dmet.rs",
+          "function": "democratic",
+          "literal": "let averaged = 0.5 * (cluster.h_bare.get(p, q) + cluster.h_embed.get(p, q));"
+        }
+      ]
+    }
+  ]
+}

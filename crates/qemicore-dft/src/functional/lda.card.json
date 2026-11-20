@@ -1,0 +1,249 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "SVWN (local spin density approximation)",
+    "aliases": [
+      "LSDA",
+      "LDA",
+      "Slater-VWN",
+      "S-VWN5",
+      "Dirac exchange plus VWN5 correlation",
+      "PZ81 correlation"
+    ],
+    "module_path": "qemicore_dft::functional::lda",
+    "entry_points": [
+      "Pw92Correlation",
+      "Slater",
+      "Svwn",
+      "VwnRpaCorrelation",
+      "VwnCorrelation",
+      "Pz81Correlation"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 0
+  },
+  "theory": {
+    "algorithm": "Pointwise local functionals of the spin densities, evaluated on the molecular quadrature grid by qemicore_dft::xc. Five components live here. Slater is Dirac exchange, applied per spin through the exact spin-scaling relation. VwnCorrelation is Vosko-Wilk-Nusair parametrization 5, interpolating between the unpolarized and fully polarized uniform gas with the spin-stiffness term that distinguishes VWN5 from VWN3. Pw92Correlation is the Perdew-Wang 1992 fit of the same Ceperley-Alder data in a different analytic form, exposed because PBE correlation is defined on top of it and on nothing else; its three A values carry the extra digits of Perdew's own PBE routine and f''(0) is exact, which is libxc's LDA_C_PW_MOD and the set libxc builds PBE, SCAN and wB97M-V correlation on. Pz81Correlation is the Perdew-Zunger 1981 parametrization - a Pade in the square root of rs at low density and the high-density logarithmic expansion below rs = 1, interpolated between the unpolarized and fully polarized fits with f(zeta) alone - with the paper's printed constants, which is libxc's LDA_C_PZ; it is exposed because Perdew's 1986 gradient correction (the p86 module) is defined on top of it. Svwn is Slater plus VWN5, the functional itself. Each returns the energy density and its analytic derivatives with respect to both spin densities; none reads the density gradient.",
+    "equations": [
+      {
+        "latex": "E_x[\\rho_\\alpha,\\rho_\\beta] = \\tfrac{1}{2}\\left(E_x[2\\rho_\\alpha] + E_x[2\\rho_\\beta]\\right)",
+        "cites": "oliver1979"
+      },
+      {
+        "latex": "e_x^{\\sigma} = -C_x\\,2^{1/3}\\,\\rho_\\sigma^{4/3},\\qquad C_x = \\tfrac{3}{4}\\left(\\tfrac{3}{\\pi}\\right)^{1/3},\\qquad v_x^{\\sigma} = -\\tfrac{4}{3}C_x 2^{1/3}\\rho_\\sigma^{1/3}",
+        "cites": "dirac1930"
+      },
+      {
+        "latex": "\\varepsilon(x) = A\\left[\\ln\\frac{x^2}{X(x)} + \\frac{2b}{Q}\\arctan\\frac{Q}{2x+b} - \\frac{bx_0}{X(x_0)}\\left(\\ln\\frac{(x-x_0)^2}{X(x)} + \\frac{2(b+2x_0)}{Q}\\arctan\\frac{Q}{2x+b}\\right)\\right]",
+        "cites": "vwn1980"
+      },
+      {
+        "latex": "x = \\sqrt{r_s},\\quad X(x) = x^2 + bx + c,\\quad Q = \\sqrt{4c-b^2},\\quad r_s = \\left(\\tfrac{3}{4\\pi\\rho}\\right)^{1/3}",
+        "cites": "vwn1980"
+      },
+      {
+        "latex": "\\varepsilon_c(r_s,\\zeta) = \\varepsilon_P + \\alpha_c(r_s)\\frac{f(\\zeta)}{f''(0)}\\left(1-\\zeta^4\\right) + \\left(\\varepsilon_F-\\varepsilon_P\\right)f(\\zeta)\\zeta^4",
+        "cites": "vwn1980"
+      },
+      {
+        "latex": "f(\\zeta) = \\frac{(1+\\zeta)^{4/3}+(1-\\zeta)^{4/3}-2}{2^{4/3}-2},\\qquad f''(0) = \\frac{4}{9\\left(2^{1/3}-1\\right)}",
+        "cites": "vwn1980"
+      },
+      {
+        "latex": "G(r_s) = -2A(1+\\alpha_1 r_s)\\ln\\!\\left[1 + \\frac{1}{2A\\left(\\beta_1 r_s^{1/2} + \\beta_2 r_s + \\beta_3 r_s^{3/2} + \\beta_4 r_s^{2}\\right)}\\right]",
+        "cites": "pw1992"
+      },
+      {
+        "latex": "\\varepsilon_c^{\\mathrm{PZ81}}(r_s,\\zeta) = \\varepsilon_U + f(\\zeta)\\,(\\varepsilon_P - \\varepsilon_U),\\qquad \\varepsilon_i = \\begin{cases} \\gamma_i/(1 + \\beta_{1i}\\sqrt{r_s} + \\beta_{2i} r_s) & r_s \\ge 1 \\\\ A_i \\ln r_s + B_i + C_i r_s \\ln r_s + D_i r_s & r_s < 1 \\end{cases}",
+        "cites": "perdew1981"
+      }
+    ],
+    "equation_source": "The VWN energy is written in the published form; its derivative is not, because it simplifies more than it looks like it will - (2x+b)^2 + Q^2 = 4X makes the arctangent's derivative collapse to -Q/(2X) and the Q cancels against the prefactor, so what is implemented has no arctangent in it at all. The PW92 spin interpolation reuses the same f(zeta) machinery as VWN, with the sign flip that the third PW92 fit is minus the spin stiffness. The PW92 constants are the paper's except the three A values, 0.0310907, 0.01554535 and 0.0168869 for the paper's 0.031091, 0.015545 and 0.016887, and f''(0), exact where the paper prints 1.709921: that is libxc's LDA_C_PW_MOD ('Added extra digits to some constants as in the PBE routine'), and the values were read from the external parameters libxc 7.0.0 reports for it through PySCF 2.13 and checked pointwise against it to 1.2e-15 (crates/qemicore-dft/tests/libxc_points.rs). Every derivative here is analytic and is checked against finite differences of the functional's own energy, because an analytic potential that is wrong by a factor or a sign still converges the SCF - to the wrong answer. The PZ81 form and constants were taken from libxc 7.0.0's LDA_C_PZ definition (read 2026-11-15), which cites Perdew and Zunger (1981); the paper was not opened. They are the printed constants, with which the two branches differ by about 3e-5 Hartree per electron at rs = 1; libxc's LDA_C_PZ_MOD, which closes the step, is a different set and is not offered."
+  },
+  "citations": [
+    {
+      "key": "dirac1930",
+      "reference": "P. A. M. Dirac, \"Note on Exchange Phenomena in the Thomas Atom\" (1930).",
+      "covers": "The uniform-electron-gas exchange energy density and its coefficient, applied pointwise as Slater exchange."
+    },
+    {
+      "key": "oliver1979",
+      "reference": "G. L. Oliver and J. P. Perdew, \"Spin-density gradient expansion for the kinetic energy\" (1979).",
+      "covers": "The exact spin-scaling relation for exchange, which is used here as an identity rather than an approximation and as a test oracle."
+    },
+    {
+      "key": "vwn1980",
+      "reference": "S. H. Vosko, L. Wilk and M. Nusair, \"Accurate spin-dependent electron liquid correlation energies for local spin density calculations: a critical analysis\" (1980).",
+      "covers": "The VWN correlation functional, parametrization 5, including the spin-stiffness interpolation that distinguishes it from VWN3."
+    },
+    {
+      "key": "ceperley1980",
+      "reference": "D. M. Ceperley and B. J. Alder, \"Ground State of the Electron Gas by a Stochastic Method\" (1980).",
+      "covers": "The quantum Monte Carlo data that both the VWN and PW92 forms are fits to; the underlying physical input rather than a formula used here."
+    },
+    {
+      "key": "pw1992",
+      "reference": "J. P. Perdew and Y. Wang, \"Accurate and simple analytic representation of the electron-gas correlation energy\" (1992).",
+      "covers": "The PW92 parametrization implemented as Pw92Correlation, which exists here because PBE correlation is built on it and not on VWN."
+    },
+    {
+      "key": "libxc2018",
+      "reference": "S. Lehtola, C. Steigemann, M. J. T. Oliveira and M. A. L. Marques, \"Recent developments in libxc - A comprehensive library of functionals for density functional theory\" (2018).",
+      "covers": "The LDA_C_PW_MOD constant set (the 1992 fit with the A values and f''(0) carried to more digits, as in Perdew's PBE routine) that Pw92Correlation implements, and the pointwise reference values it is checked against."
+    },
+    {
+      "key": "perdew1981",
+      "reference": "J. P. Perdew and A. Zunger, \"Self-interaction correction to density-functional approximations for many-electron systems\", Phys. Rev. B 23, 5048 (1981).",
+      "covers": "The PZ81 parametrization of the uniform-gas correlation energy and its constants."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "DENSITY_CUTOFF",
+      "summary": "Densities below this are treated as empty space and contribute nothing.",
+      "default": "1e-12",
+      "units": "electrons per cubic Bohr",
+      "allowed_range": "positive; must stay below any density that carries energy",
+      "effect": "Raising it discards more of the density tail and biases the energy upward; lowering it evaluates fractional powers of rho where the potential diverges, turning grid noise into a large number multiplied by a tiny weight. Every grid has a great many points out in that tail.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/mod.rs",
+        "literal": "pub const DENSITY_CUTOFF: f64 = 1e-12;"
+      }
+    },
+    {
+      "name": "DIRAC",
+      "summary": "The Dirac exchange coefficient (3/4)(3/pi)^(1/3), which fixes the magnitude of the entire exchange energy.",
+      "default": "0.738_558_766_382_022_4",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the uniform electron gas; it is a derived constant, not a fitted one, and must not be adjusted",
+      "effect": "It is not a knob. It is stated here because it is the number to check first when exchange energies are wrong by a smooth factor, and because Slater exchange scaled by an empirical alpha (the X-alpha method) is a different functional that must not be reported as this one.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/lda.rs",
+        "literal": "const DIRAC: f64 = 0.738_558_766_382_022_4;"
+      }
+    },
+    {
+      "name": "VWN5 paramagnetic A",
+      "summary": "The A parameter of the unpolarized VWN5 fit; the leading coefficient of the correlation energy per electron.",
+      "default": "0.031_090_7",
+      "units": "Hartree per electron",
+      "allowed_range": "fixed by the published parametrization; changing it produces a different functional that must not be called VWN5",
+      "effect": "Sets the scale of the unpolarized correlation energy. It is stated because VWN's several parametrizations differ precisely in numbers like this one, and a code that silently uses VWN3 here answers a different question - see the B3LYP card, where that ambiguity has a documented cost in kcal/mol.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/lda.rs",
+        "literal": "a: 0.031_090_7,"
+      }
+    },
+    {
+      "name": "VWN5 stiffness A",
+      "summary": "The A parameter of the spin-stiffness fit, written as -1/(6 pi^2) rather than as a decimal because it is fixed by the known high-density limit rather than fitted.",
+      "default": "-1.0 / (6.0 * std::f64::consts::PI * std::f64::consts::PI)",
+      "units": "Hartree per electron",
+      "allowed_range": "fixed by the high-density limit of the uniform gas",
+      "effect": "The stiffness term is what reproduces the exact second derivative of the correlation energy with respect to spin polarization at zeta = 0, and is why this implementation carries three parametrizations rather than two. Dropping it gives VWN3-like behaviour with VWN5 parameters, which is neither functional.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/lda.rs",
+        "literal": "a: -1.0 / (6.0 * std::f64::consts::PI * std::f64::consts::PI),"
+      }
+    },
+    {
+      "name": "PW92 paramagnetic A",
+      "summary": "The A parameter of the unpolarized PW92 fit, kept distinct from VWN's because the two forms are fits of the same data and are not interchangeable. It is libxc's LDA_C_PW_MOD value; the 1992 paper prints 0.031091.",
+      "default": "0.031_090_7",
+      "units": "Hartree per electron",
+      "allowed_range": "fixed by the parametrization (libxc LDA_C_PW_MOD, the digits of Perdew's PBE routine); the paper's 0.031091 with the paper's 0.015545, 0.016887 and f''(0) = 1.709921 is libxc's LDA_C_PW, a different functional by about 1e-5 of the correlation energy that is not offered",
+      "effect": "PW92 and VWN agree closely as local functionals, so substituting one for the other looks harmless. It is not: PBE correlation is defined on top of PW92, and using VWN underneath it produces a functional PBE's constraints were never derived for.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/lda.rs",
+        "literal": "const PW92_PARA: Pw92 = Pw92 {\n    a: 0.031_090_7,"
+      }
+    },
+    {
+      "name": "PZ81 unpolarized gamma",
+      "summary": "The numerator of the low-density (rs >= 1) Pade of the unpolarized Perdew-Zunger fit; the printed constant, which is libxc's LDA_C_PZ.",
+      "default": "-0.1423",
+      "units": "Hartree per electron",
+      "allowed_range": "fixed by the parametrization; libxc's LDA_C_PZ_MOD changes C and D to make the two branches meet and is a different set, not offered",
+      "effect": "PZ81 is here as the local part of P86. With the printed constants its two branches differ by about 3e-5 Hartree per electron at rs = 1 (unpolarized), as in libxc.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/lda.rs",
+        "literal": "const PZ81_PARA: Pz81 = Pz81 {\n    gamma: -0.1423,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units. Densities in electrons per cubic Bohr, energy densities in Hartree per cubic Bohr, potentials in Hartree. The Wigner-Seitz radius r_s is in Bohr.",
+    "signs": "The exchange and correlation energy densities are negative wherever the density is non-zero, and the potentials are negative for exchange. Spin polarization is zeta = (rho_alpha - rho_beta)/rho, clamped to [-1, 1] and defined as zero where there is no density.",
+    "orbital_phase_and_ordering": "Not applicable: these functionals see only densities at a point, never orbitals. Anything orbital-dependent (the exact-exchange fraction of a hybrid) is handled by the driver, and these components declare zero.",
+    "normalization": "The energy density e is per unit volume, so the energy is the integral of e - not energy per electron. That convention is deliberate: the per-electron convention puts an extra product rule between the energy and the potential and is a reliable source of factor errors. Callers integrate e against the grid weights directly.",
+    "frozen_core": "Not applicable. The functional is evaluated on the total density at every grid point, with no core/valence distinction of any kind."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method"
+    ],
+    "estimation": "Not estimated. The LSDA's method error - overbinding of molecules, self-interaction, an exchange hole that is not the true one - is large, systematic and well documented in the literature, and none of it is quantified here: no ErrorTerm is emitted by the functional layer at all today. The only term that reaches the budget from a DFT calculation is the SCF convergence residue contributed by the driver, which says nothing about the functional. The error models are what will fill this, and until they exist a number here would be invented."
+  },
+  "validity": {
+    "domain": [
+      "Systems where a local approximation is adequate: solids and metals near uniform density, and molecular geometries where LSDA's systematic overbinding is understood and accepted.",
+      "The whole spin-polarization range, including the closed shell (zeta = 0) and the fully polarized limit (zeta = 1), both of which are covered by the tests.",
+      "Its real role here is as the foundation: a GGA is a correction to these functionals and a hybrid is a GGA with exact exchange mixed in, so getting them right first proves the machinery around them."
+    ],
+    "limitations": [
+      "The LSDA overbinds molecules substantially. Atomization energies from SVWN are not chemically useful without a gradient correction.",
+      "One-electron self-interaction is not cancelled, so the exchange-correlation energy of a single electron does not vanish.",
+      "No dependence on the density gradient at all, so the functionals cannot distinguish a rapidly varying density from a uniform one at the same value.",
+      "The potentials contain fractional powers of the density and diverge as the density goes to zero, which is why the cutoff above exists and why it cannot simply be lowered.",
+      "PZ81's two branches do not meet at rs = 1 with the printed constants: the energy per electron steps by about 3e-5 Hartree there, as libxc's LDA_C_PZ does."
+    ],
+    "failure_modes": [
+      "None that fail loudly: the functional returns a plausible number for any input. That is precisely the risk, and why every derivative is checked against finite differences of the energy - a potential wrong by a factor or a missing chain-rule term still converges the SCF, to the wrong answer.",
+      "Underflow and cancellation in the tail, where a relative-step finite-difference check is needed rather than an absolute one: at rho = 5e-9 an absolute step perturbs the density by 20% and measures curvature rather than slope.",
+      "Being read as chemically accurate. SVWN is a validated implementation of a functional that is known to be inaccurate for chemistry, and the two statements are unrelated."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(1) per grid point, so O(N_grid) per SCF iteration for the functional itself. The cost of a DFT step is dominated by evaluating the basis functions on the grid and by the potential-matrix accumulation, both O(N_grid * nbf^2), not by this.",
+    "formal_memory": "O(1) per point: the functional holds no state and allocates nothing.",
+    "measured": {
+      "not_yet": "Never timed separately. The functional evaluation has never appeared in a profile because the grid work around it dominates, and no measurement is recorded; the on-demand harness in tests/tests/perf.rs does not exercise a DFT path at all."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dft/src/functional/lda.rs: slater_potentials_match_finite_differences, vwn_potentials_match_finite_differences, svwn_potentials_match_finite_differences - every analytic derivative against a finite difference of the functional's own energy, over densities from 1e-8 to 40 and polarizations from 0 to 1.",
+      "crates/qemicore-dft/src/functional/lda.rs: slater_obeys_the_exact_spin_scaling_relation, an exact identity used as an oracle rather than a hand-computed value.",
+      "crates/qemicore-dft/src/functional/lda.rs: closed_shell_slater_matches_its_closed_form.",
+      "crates/qemicore-dft/src/functional/lda.rs: vwn_reduces_to_its_endpoints and the_spin_interpolation_has_its_defining_values, which pin f(0) = 0, f(1) = 1 and the interpolation's defining derivative.",
+      "crates/qemicore-dft/src/functional/lda.rs: svwn_is_the_sum_of_its_parts, the_energy_density_is_negative, vacuum_contributes_nothing_finite_or_otherwise.",
+      "crates/qemicore-dft/src/xc.rs: the quadrature tests that this functional is integrated by - the electron count recovered by the grid, the potential as the derivative of the energy, and the spin-scaling relation surviving quadrature.",
+      "crates/qemicore-dft/src/contribution.rs: a_density_functional_calculation_converges, an end-to-end SVWN calculation on water.",
+      "crates/qemicore-dft/tests/libxc_points.rs: pw92_is_libxc_lda_c_pw_mod - Pw92Correlation's energy density and both potentials against libxc 7.0.0's LDA_C_PW_MOD (through PySCF 2.13, fixture tests/libxc_points/) at ten points from the tail to a core and closed shell to nearly polarised, agreeing to 1.2e-15 relative; pw92_is_not_the_papers_constant_set - every point is more than 1e-7 from LDA_C_PW.",
+      "crates/qemicore-dft/tests/libxc_points.rs: pz81_and_p86_are_libxcs - Pz81Correlation's energy density and both potentials against libxc 7.0.0's LDA_C_PZ (through PySCF 2.13.0, fixture tests/libxc_points/p86.rs) at ten points on both sides of rs = 1; crates/qemicore-dft/src/functional/p86.rs: pz81_derivatives_match_finite_differences, pz81_steps_by_the_documented_amount_at_rs_one."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. No DFT reference set is in CI, and no SVWN energy has been compared against any other code. GMTKN55 and the other standard benchmark sets are not run."
+    },
+    "deviations": {
+      "not_yet": "There is no golden value for any DFT energy in this repository - not one. Every DFT test here asserts an identity, a limit, or a derivative relation, all of which the implementation could satisfy while still disagreeing with another code's SVWN by a constant. That gap is the single most important thing a reader of this card should know."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "No comparison against PySCF, ORCA, Gaussian or libxc has been made. One difference is known in advance and is a real interoperability hazard rather than a bug: 'VWN' is ambiguous between parametrizations, and this implementation is VWN5 throughout, including where it is used as B3LYP's local correlation. Codes that mean VWN3 by the same word will not reproduce these numbers, and the disagreement is chemically significant."
+  },
+  "claims": [
+    {
+      "field": "theory.equations",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/functional/lda.rs",
+          "function": "slater",
+          "literal": "let (e_alpha, v_alpha) = channel(density.rho_alpha);\n    let (e_beta, v_beta) = channel(density.rho_beta);"
+        }
+      ],
+      "statement": "Exchange is evaluated one spin channel at a time; the two never mix."
+    }
+  ]
+}

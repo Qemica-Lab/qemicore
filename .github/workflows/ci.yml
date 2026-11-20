@@ -1,0 +1,127 @@
+name: ci
+on: [push, pull_request]
+
+# A newer push to the same ref supersedes the run in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  # Debug test binaries of the workflow layer overflow the default 2 MiB
+  # test-thread stack.
+  RUST_MIN_STACK: '67108864'
+
+jobs:
+  # Formatting, lints and rustdoc: the gates that need no test to run.
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.97.1
+        with: { components: rustfmt, clippy }
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets
+      # Doc links are prose the compiler *can* check, and they drift like any
+      # other prose: enabling this found six broken ones, including a link to a
+      # `JobResult` type that does not exist and four pointing at private items
+      # from public documentation. Warnings are denied because a warning nobody
+      # reads is how they accumulated in the first place.
+      - run: cargo doc --workspace --no-deps
+        env: { RUSTDOCFLAGS: "-D warnings" }
+
+  # What a hosted runner can finish. `cargo test --workspace` cannot run here:
+  # the whole suite is about twelve hours optimised on fourteen cores, past the
+  # six-hour limit of a hosted job, so it stays a gate run locally on a quiet
+  # tree before a release (README, "Build and test"). This job runs the
+  # structural tests and the unit tests of the crates below the numerical
+  # kernels; the curated integration targets run in their own workflows
+  # (golden, determinism, agent, manual, replay).
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      # Unoptimised numerics are unusably slow; symbols are not needed here.
+      CARGO_PROFILE_DEV_OPT_LEVEL: '2'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '2'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: Swatinem/rust-cache@v2
+      # Layering, `unsafe`-confinement, and the AI-depends-on-nothing rule are
+      # asserted as tests, not as prose.
+      - run: cargo test -p qemicore-tests --test layering
+      - run: >
+          cargo test --lib
+          -p qemicore-common -p qemicore-tensor -p qemicore-mol
+          -p qemicore-basis -p qemicore-pbc -p qemicore-ops
+          -p qemicore-qir -p qemicore-sim -p qemicore-resource
+          -p qemicore-uq
+
+  # The single-binary claim names three platforms. The code
+  # has so far been built on aarch64 macOS only, so the other two legs report
+  # without blocking until each has been seen green once; then drop
+  # `continue-on-error`.
+  portability:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --workspace --all-targets
+
+  features:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: Swatinem/rust-cache@v2
+      # Cargo unifies features across a build, so a feature enabled by one crate
+      # can appear in another. Rule: features may change
+      # *performance*, never *numbers*; anything that can change numbers is a
+      # declared tier recorded in provenance.
+      # `check`, not `build`: the question is whether every combination
+      # compiles, and codegen for the whole workspace twice answers nothing more.
+      - run: cargo check --workspace --no-default-features
+      - run: cargo check --workspace --all-features
+
+  # The bindings are excluded from the workspace (they link a Python
+  # interpreter, and `cargo build` at the root must not require one), so nothing
+  # else in CI touches them. Without this job they compile on nobody's machine
+  # and rot silently — which is the state they were in.
+  bindings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.97.1
+      # The bindings are their own workspace root and build into their own
+      # target directory, which the default (`. -> target`) does not cover.
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: bindings/qemicore-py }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.10' }
+      # Deliberately a bare interpreter with nothing but the build tool and
+      # pytest. That is not laziness: the engine claims independence from every
+      # quantum framework, and a job that installed numpy would stop being able
+      # to check it. One step, because `maturin develop` refuses to run outside
+      # a virtualenv and an activation does not survive into the next step.
+      - run: |
+          python -m venv .venv
+          . .venv/bin/activate
+          pip install maturin pytest
+          maturin develop
+          pytest python/tests -q
+        working-directory: bindings/qemicore-py

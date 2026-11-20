@@ -1,0 +1,337 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Single-site dynamical mean-field theory with a discretised bath",
+    "aliases": [
+      "DMFT",
+      "ED-DMFT",
+      "DMFT loop"
+    ],
+    "module_path": "qemicore_embed::dmft",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "One band, one site, at zero temperature on a Matsubara grid at a fictitious inverse temperature (run), or at the physical temperature 1/beta of the same grid (run_thermal). The lattice is the Bethe lattice (closed-form local Green's function for a semicircular density of states) or the levels of a qemicore_embed::lattice cluster summed with equal weights. Starting from the constant self-energy U/2, each iteration (1) forms the local Green's function with the current self-energy, (2) the hybridisation Delta = i omega + mu - eps0 - Sigma - 1/G_loc, (3) fits a bath of n_b levels to Delta on the lowest fit_frequencies frequencies with weight omega^-kappa by Levenberg-Marquardt with central differences, from the previous bath (first from levels evenly spaced over plus or minus twice the root second moment of the level distribution with equal couplings), optionally constrained to particle-hole symmetry, (4) hands the impurity model to the ImpuritySolver - exact diagonalisation by default - and takes its self-energy, defined with the discrete bath, (5) stops when the largest change of the self-energy over the grid is below convergence, and otherwise mixes linearly. Without interaction the solver's self-energy vanishes and the loop stops after one iteration with the lattice's own Green's function. Observables: double occupancy and filling from the impurity ground state, Z from the first Matsubara frequency, and the energy per site with the kinetic energy taken as half the impurity's hybridisation energy. The chemical potential is an input and the filling an output. At a finite temperature (run_thermal) the loop is the same code: the bath is fitted on the frequencies of that temperature and every impurity solve is a thermal one, a general Solver handed Temperature::Finite through AsImpurity (exact diagonalisation's Lehmann sum over every state of the impurity by default), so the Green's function, filling, double occupancy and kinetic energy are thermal averages; the solver's own error terms of the last iteration are appended, and a solver that does not do finite temperatures refuses the loop by name.",
+    "equations": [
+      {
+        "latex": "G_{loc}(i\\omega)=\\frac1N\\sum_k\\frac{1}{i\\omega+\\mu-\\varepsilon_k-\\Sigma(i\\omega)},\\qquad G^{Bethe}_{loc}=\\frac{2}{D^2}\\left[\\zeta-\\sqrt{\\zeta^2-D^2}\\right],\\ \\zeta=i\\omega+\\mu-\\varepsilon_0-\\Sigma",
+        "cites": "georges1996"
+      },
+      {
+        "latex": "\\Delta(i\\omega)=i\\omega+\\mu-\\varepsilon_0-\\Sigma(i\\omega)-G_{loc}(i\\omega)^{-1}",
+        "cites": "georges1996"
+      },
+      {
+        "latex": "\\chi^2=\\frac1M\\sum_{n<M}\\omega_n^{-\\kappa}\\Big|\\sum_l\\frac{V_l^2}{i\\omega_n-\\varepsilon_l}-\\Delta(i\\omega_n)\\Big|^2",
+        "cites": "caffarel1994"
+      },
+      {
+        "latex": "Z=\\left[1-\\frac{\\mathrm{Im}\\,\\Sigma(i\\omega_0)}{\\omega_0}\\right]^{-1},\\qquad E=\\varepsilon_0n+\\tfrac12\\Big\\langle\\sum_{l\\sigma}V_l(d^\\dagger_\\sigma c_{l\\sigma}+h.c.)\\Big\\rangle+U\\langle n_\\uparrow n_\\downarrow\\rangle",
+        "cites": "georges1996"
+      },
+      {
+        "latex": "\\delta x=-(J^TJ+\\lambda\\,\\max_a(J^TJ)_{aa}\\,1)^{-1}J^Tr",
+        "cites": "marquardt1963"
+      }
+    ],
+    "equation_source": "Written from the cited review and the cited exact-diagonalisation formulation in this repository's conventions. The kinetic-energy expression uses the identity that the lattice kinetic energy per site is T sum Delta G_loc and the impurity's half hybridisation energy is the same sum with the fitted bath, so no truncated Matsubara sum is taken. No external code is transcribed."
+  },
+  "citations": [
+    {
+      "key": "georges1996",
+      "reference": "A. Georges, G. Kotliar, W. Krauth and M. J. Rozenberg, \"Dynamical mean-field theory of strongly correlated fermion systems and the limit of infinite dimensions\", Rev. Mod. Phys. 68, 13 (1996).",
+      "covers": "The self-consistency between a lattice's local Green's function and an impurity model, the Bethe lattice's closed form, and the Mott transition at half filling."
+    },
+    {
+      "key": "metzner1989",
+      "reference": "W. Metzner and D. Vollhardt, \"Correlated lattice fermions in d = infinity dimensions\", Phys. Rev. Lett. 62, 324 (1989).",
+      "covers": "The limit of infinite coordination in which the self-energy is local, which the single-site loop assumes."
+    },
+    {
+      "key": "caffarel1994",
+      "reference": "M. Caffarel and W. Krauth, \"Exact diagonalization approach to correlated fermions in infinite dimensions: Mott transition and superconductivity\", Phys. Rev. Lett. 72, 1545 (1994).",
+      "covers": "Representing the hybridisation by a finite discrete bath fitted on the Matsubara axis and solving the resulting impurity exactly."
+    },
+    {
+      "key": "bauer2016",
+      "reference": "B. Bauer, D. Wecker, A. J. Millis, M. B. Hastings and M. Troyer, Hybrid Quantum-Classical Approach to Correlated Materials, Physical Review X 6, 031045 (2016).",
+      "covers": "A DMFT loop whose impurity step is a quantum computation, the use the solver trait is the seam for."
+    },
+    {
+      "key": "levenberg1944",
+      "reference": "K. Levenberg, A Method for the Solution of Certain Non-Linear Problems in Least Squares, Quarterly of Applied Mathematics 2, 164-168 (1944).",
+      "covers": "The damped Gauss-Newton step used by the least-squares fits."
+    },
+    {
+      "key": "marquardt1963",
+      "reference": "D. W. Marquardt, \"An algorithm for least-squares estimation of nonlinear parameters\", J. Soc. Ind. Appl. Math. 11, 431 (1963).",
+      "covers": "The adaptive choice of the damping parameter between accepted and rejected steps."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "bath_orbitals",
+      "summary": "Bath levels of the impurity model.",
+      "default": "5",
+      "units": "levels",
+      "allowed_range": "0 to 15",
+      "effect": "More levels lower the fit residual (measured 4.4e-2, 3.4e-3 and 1.7e-4 for three, five and seven on the Bethe lattice without interaction) and multiply the solver's cost.",
+      "code": {
+        "file": "crates/qemicore-embed/src/dmft.rs",
+        "literal": "bath_orbitals: 5,"
+      }
+    },
+    {
+      "name": "grid.beta",
+      "summary": "The fictitious inverse temperature of the Matsubara grid.",
+      "default": "100.0",
+      "units": "inverse energy unit of the model",
+      "allowed_range": "positive finite",
+      "effect": "Larger values sample closer to zero frequency, where Z is read, and need more frequencies to reach the same highest one.",
+      "code": {
+        "file": "crates/qemicore-embed/src/dmft.rs",
+        "literal": "beta: 100.0,"
+      }
+    },
+    {
+      "name": "grid.count",
+      "summary": "Matsubara frequencies on the grid.",
+      "default": "256",
+      "units": "frequencies",
+      "allowed_range": "at least 1",
+      "effect": "Sets the highest frequency at which the self-energy is compared between iterations.",
+      "code": {
+        "file": "crates/qemicore-embed/src/dmft.rs",
+        "literal": "count: 256,"
+      }
+    },
+    {
+      "name": "fit_frequencies",
+      "summary": "The lowest frequencies the bath is fitted on.",
+      "default": "128",
+      "units": "frequencies",
+      "allowed_range": "1 to the grid's count",
+      "effect": "Fitting more frequencies shifts the bath toward the high-frequency tail of the hybridisation.",
+      "code": {
+        "file": "crates/qemicore-embed/src/dmft.rs",
+        "literal": "fit_frequencies: 128,"
+      }
+    },
+    {
+      "name": "fit_weight_power",
+      "summary": "Exponent kappa of the fit weight omega^-kappa.",
+      "default": "1.0",
+      "units": "dimensionless",
+      "allowed_range": "finite",
+      "effect": "Zero weighs every frequency alike; larger values favour the low frequencies that decide the quasiparticle weight.",
+      "code": {
+        "file": "crates/qemicore-embed/src/dmft.rs",
+        "literal": "fit_weight_power: 1.0,"
+      }
+    },
+    {
+      "name": "particle_hole_symmetric",
+      "summary": "Constrain the bath to levels in pairs of opposite sign with equal couplings; accepted only where the problem has the symmetry.",
+      "default": "false",
+      "units": "flag",
+      "allowed_range": "true or false",
+      "effect": "Removes the drift off half filling that an unconstrained finite bath shows near and beyond the Mott transition.",
+      "code": {
+        "file": "crates/qemicore-embed/src/dmft.rs",
+        "literal": "particle_hole_symmetric: false,"
+      }
+    },
+    {
+      "name": "mixing",
+      "summary": "Weight of the new self-energy at each iteration.",
+      "default": "0.7",
+      "units": "dimensionless",
+      "allowed_range": "(0, 1]",
+      "effect": "Smaller values stabilise the loop near the transition at the cost of iterations.",
+      "code": {
+        "file": "crates/qemicore-embed/src/dmft.rs",
+        "literal": "mixing: 0.7,"
+      }
+    },
+    {
+      "name": "convergence",
+      "summary": "Largest change of the self-energy over the grid at which the loop has converged.",
+      "default": "1e-5",
+      "units": "energy unit of the model",
+      "allowed_range": "positive finite",
+      "effect": "Tightening it costs impurity solves; the convergence is linear and slows near the Mott transition.",
+      "code": {
+        "file": "crates/qemicore-embed/src/dmft.rs",
+        "literal": "convergence: 1e-5,"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Impurity solves allowed; reaching it returns the result with converged = false and the history, not an error.",
+      "default": "100",
+      "units": "iterations",
+      "allowed_range": "at least 1",
+      "effect": "A result that stopped here must not be used without require_converged.",
+      "code": {
+        "file": "crates/qemicore-embed/src/dmft.rs",
+        "literal": "max_iterations: 100,"
+      }
+    },
+    {
+      "name": "FIT_DIFFERENCE",
+      "summary": "Central-difference step of the bath fit's Jacobian, relative to max(1, |x|).",
+      "default": "1e-6",
+      "units": "relative",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Sets the accuracy of the derivative; the minimum found is that of the true residual.",
+      "code": {
+        "file": "crates/qemicore-embed/src/dmft.rs",
+        "literal": "pub const FIT_DIFFERENCE: f64 = 1e-6;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "The model's energy unit; for the Bethe lattice in the tests the half-bandwidth D = 2t is one. beta in the inverse unit.",
+    "signs": "The chemical potential mu enters as i omega + mu; the impurity level handed to the solver is eps0 - mu and the bath levels are measured from mu. Im Sigma <= 0 for positive frequencies.",
+    "orbital_phase_and_ordering": "Bath levels keep the order of the fit's parameters: ascending from the starting point, in pairs about zero under the symmetry constraint. Only V_l^2 enters, so coupling signs carry no meaning.",
+    "normalization": "The fit objective is the mean over the fitted frequencies of the weighted squared modulus; the reported residual is its square root and the reported deviation the largest unweighted modulus.",
+    "frozen_core": "Not applicable: a one-band model has no core."
+  },
+  "error_term": {
+    "budget_terms": [
+      "embedding",
+      "numeric",
+      "downfolding"
+    ],
+    "estimation": "Every result carries the bath-fit deviation (measured: the bath-discretisation term) and the last change of the self-energy (measured), and three terms without a number that say what was not measured: the bath size, the continued-fraction truncation when a fraction was cut, and the fictitious temperature (at a finite temperature, the physical one, followed by the solver's own terms of the last iteration: for exact diagonalisation its eigen-residual, Boltzmann-cutoff and Lehmann-sum terms). bath_term turns two bath sizes into a measured change of the energy per site, labelled as not a bound. A problem built from an imported lattice keeps the downfolding terms."
+  },
+  "validity": {
+    "domain": [
+      "One-band lattice models with a local repulsion at zero temperature or at a physical temperature (impurity up to six orbitals there): the Bethe lattice, or a lattice-module cluster through its levels, with baths of up to seven levels exercised."
+    ],
+    "limitations": [
+      "Single site and single orbital: multi-orbital and cluster DMFT, and lattices with inter-site interaction, are refused by name.",
+      "A finite bath: the transition point of the half-filled Bethe lattice depends on it. Measured with three levels Z = 1, 0.733, 0.287, 0.123, 0.031 at U/D = 0, 1, 2, 2.5, 3; with four levels U = 4D is insulating (Z = 3e-4). Near the transition the loop converges slowly or not within the limit (three levels at U = 3.5D and 4D, four at 2.5D), and is then returned unconverged.",
+      "No search for a target filling: the chemical potential is given and the filling comes out.",
+      "Z is the slope of the self-energy at the first Matsubara frequency, not at zero; no extrapolation in beta is made. At a finite temperature it is the usual finite-temperature estimate from omega_0 = pi T, and the energy per site is the internal energy, not the free energy.",
+      "The bath fit is local and returns the minimum its starting point leads to; without the symmetry constraint a finite bath drifts off particle-hole symmetry in the insulator.",
+      "The kinetic energy is the impurity's and differs from the lattice's by the bath-fit residual: without interaction on the Bethe lattice 8.1 %, 0.39 % and 0.002 % for three, five and seven levels."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED for a lattice with more than one orbital per cell or an inter-site interaction, and for a bath above the solver's ceiling. INVALID_INPUT for a malformed problem, settings out of range, and the particle-hole constraint on a problem without the symmetry. NUMERIC for a hybridisation or self-energy that is not finite and for a solver that returns a different grid. Whatever the solver raises. CANCELLED propagates. A loop at its iteration limit is returned with converged = false and its history; require_converged turns that into SCF_NO_CONV."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per iteration one impurity solve, one bath fit of O(steps x n_b x M x n_b) and O(N_k x grid) for the local Green's function.",
+    "formal_memory": "O(grid) complex values per function, plus the solver's own workspace.",
+    "measured": {
+      "not_yet": "No performance benchmark is claimed. In an unoptimised build a loop with three bath levels takes 15 ms per iteration and one with five 0.12 to 0.3 s; ten to sixty iterations are needed between U = D and U = 3D."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-embed/tests/dmft.rs: without interaction one iteration, zero self-energy and the Bethe lattice's closed-form Green's function for three, five and seven bath levels, with the kinetic energy against -4D/(3 pi) as a measured bath sequence; the same on a 64-site chain's levels against a k sum written in the test; the atomic limit in closed form through the loop with three degenerate sectors averaged; Z and the double occupancy falling monotonically across the Mott transition with causality and particle-hole symmetry asserted at every U; the bath-size term from three and five levels; a solver supplied through the trait; the hand-off's region re-solved by the dense determinant solver; the bath fit recovering a representable bath reproducibly; a loop cut short returned with its history; refusals and cancellation.",
+      "crates/qemicore-embed/tests/dmft_thermal.rs: run_thermal with exact diagonalisation: without interaction one iteration, zero self-energy and the Bethe lattice's local Green's function on the grid of beta = 2 and 10, with the temperature and cutoff terms; the atomic limit's self-energy U/2 + U^2/(4 i omega_n) and thermal double occupancy 1/(2 + 2 e^(beta U/2)) at beta = 1 and 5; at beta = 20 with three bath levels a metal at U = D (Z = 0.729, double occupancy 0.163) and an insulator at U = 4D (Z = 0.008, 0.008).",
+      "crates/qemicore-estim/tests/krylov_solver.rs: three iterations of run on the half-filled Bethe lattice with three bath levels driven by exact diagonalisation and by the quantum Krylov solver through AsImpurity agree to 1e-6 in history, bath and self-energy."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published DMFT table is reproduced: the literature value U_c2 of about 2.9 D for the paramagnetic Bethe lattice is recalled in the test output and not asserted, because a three- to five-level bath does not determine it."
+    },
+    "deviations": [
+      "Kinetic energy of the non-interacting Bethe lattice minus the exact -4D/(3 pi) = -0.424413: +3.44e-2 (three levels), +1.65e-3 (five), +9.7e-6 (seven). At U = 2D, three against five levels: Z 0.2869 and 0.2905, double occupancy 0.0811 and 0.0856, energy per site -0.0529 and -0.0875; seven levels, measured once outside the test suite, give Z = 0.2919, 0.0857 and -0.0902."
+    ]
+  },
+  "reference_deviations": [
+    "Exact-diagonalisation DMFT codes differ in the bath-fit objective (weight, number of frequencies, fictitious temperature), and results with small baths depend on those choices; this one states them as parameters and reports the residual. Continuous-time quantum Monte Carlo solvers have no bath-discretisation error and a statistical one instead; none is implemented here."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The impurity is reached only through the solver trait, and the first self-energy is the constant U/2.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/dmft.rs",
+          "function": "iterate",
+          "literal": "solver.solve(&ctx, &model, grid)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/dmft.rs",
+          "function": "iterate",
+          "literal": "let mut sigma = vec![Complex::real(0.5 * problem.interaction); grid.count];"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The self-energy is mixed linearly and the kinetic energy is half the impurity's hybridisation energy.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/dmft.rs",
+          "function": "iterate",
+          "literal": "*old += (*new - *old).scale(settings.mixing);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/dmft.rs",
+          "function": "iterate",
+          "literal": "let kinetic_energy = 0.5 * solution.hybridisation_energy;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Multi-orbital and cluster problems are refused by name.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/dmft.rs",
+          "function": "problem",
+          "literal": "multi-orbital and cluster DMFT"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The quasiparticle weight is read at the first Matsubara frequency, and the bath is fitted by the crate's least-squares routine.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/dmft.rs",
+          "function": "weight",
+          "literal": "1.0 / (1.0 - self_energy[0].im / grid.frequency(0))"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/dmft.rs",
+          "function": "fit_bath",
+          "literal": "fit::minimise("
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "At a finite temperature the solver is asked every question at the grid's beta and its last error terms are appended.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/dmft.rs",
+          "function": "heated",
+          "literal": "out.temperature = Temperature::Finite { beta: self.beta };"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/dmft.rs",
+          "function": "run_thermal",
+          "literal": "result.errors.extend(terms);"
+        }
+      ]
+    }
+  ]
+}

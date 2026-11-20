@@ -1,0 +1,174 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Quasi-harmonic approximation",
+    "aliases": [
+      "QHA",
+      "thermal expansion from phonons",
+      "Gibbs energy of a crystal",
+      "temperature-dependent bulk modulus",
+      "Cp minus Cv"
+    ],
+    "module_path": "qemicore_opt::phonons::qha",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The caller supplies, at four or more volumes of one crystal, the static energy of the primitive cell and the harmonic thermodynamics of one mesh at one list of temperatures. At each temperature G(V) = E(V) + F_vib(V,T) + pV is fitted by the third-order Birch-Murnaghan form of the materials equation-of-state fitter (linear least squares in V^(-2/3)), which refuses a minimum outside the sampled volumes; its minimum gives V(T), the Gibbs energy, the isothermal bulk modulus and its pressure derivative, and its residual is reported. S(V) and C_v(V) at the temperature are interpolated to V(T) by a least-squares cubic in V. The volumetric thermal expansion is (dS/dV)_T / B_T, from the mixed derivative of F and the implicit-function theorem on dF/dV = -p, so no derivative is taken across the temperature grid; C_p = C_v + alpha^2 B V T and the thermodynamic Gruneisen parameter alpha B V / C_v follow. A volume whose thermodynamics have imaginary modes is refused.",
+    "equations": [
+      {
+        "latex": "G(T,p) = \\min_V \\left[E(V) + F_{\\mathrm{vib}}(V,T) + pV\\right]",
+        "cites": "togo2015"
+      },
+      {
+        "latex": "E(V) = E_0 + \\tfrac{9}{16} B_0 V_0\\left[(r-1)^3 B_1 + (r-1)^2(6-4r)\\right],\\quad r = (V_0/V)^{2/3}",
+        "cites": "birch1947"
+      },
+      {
+        "latex": "\\alpha_V = \\frac{1}{B_T}\\left(\\frac{\\partial S}{\\partial V}\\right)_T,\\qquad C_p = C_v + \\alpha_V^2 B_T V T",
+        "cites": "togo2015"
+      }
+    ],
+    "equation_source": "The quasi-harmonic minimisation and C_p as written in Togo and Tanaka's section on the approximation, which fits a Vinet form; the Birch-Murnaghan form and its linear fit are those of qemicore_resource::materials::eos, reused unchanged. The expression of alpha through (dS/dV)_T / B_T is the standard thermodynamic identity, chosen here so that no temperature derivative is differenced."
+  },
+  "citations": [
+    {
+      "key": "togo2015",
+      "reference": "A. Togo and I. Tanaka, \"First principles phonon calculations in materials science\", Scr. Mater. 108, 1 (2015).",
+      "covers": "The quasi-harmonic approximation as harmonic phonons at each volume, the Gibbs energy as the minimum over volume of the fitted free energy, the volumetric thermal expansion and the heat capacity at constant pressure. Their Vinet fit is replaced by the Birch-Murnaghan one, and their temperature differencing of V(T) by the entropy derivative."
+    },
+    {
+      "key": "birch1947",
+      "reference": "F. Birch, \"Finite elastic strain of cubic crystals\", Phys. Rev. 71, 809 (1947).",
+      "covers": "The third-order Birch-Murnaghan energy-volume relation fitted at every temperature."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "POLYNOMIAL_DEGREE",
+      "summary": "Degree of the least-squares polynomial in V that interpolates S and C_v to V(T).",
+      "default": "3",
+      "units": "dimensionless",
+      "allowed_range": "fixed; lower with fewer volumes",
+      "effect": "A cubic follows smooth volume dependence over a few per cent; with four volumes it interpolates exactly.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/qha.rs",
+        "literal": "pub const POLYNOMIAL_DEGREE: usize = 3;"
+      }
+    },
+    {
+      "name": "pressure",
+      "summary": "External pressure added as pV.",
+      "default": "0.0",
+      "units": "Hartree per Bohr^3",
+      "allowed_range": "any finite value",
+      "effect": "Shifts the minimum; the bulk modulus is unchanged in form because pV is linear.",
+      "code": {
+        "file": "crates/qemicore-opt/src/phonons/qha.rs",
+        "literal": "        Self { pressure: 0.0 }"
+      }
+    },
+    {
+      "name": "MIN_POINTS",
+      "summary": "Fewest volumes the Birch-Murnaghan fit accepts.",
+      "default": "4",
+      "units": "count",
+      "allowed_range": "fixed",
+      "effect": "Four determine the cubic in V^(-2/3) and leave no residual; more give the reported residual a meaning.",
+      "code": {
+        "file": "crates/qemicore-resource/src/materials/eos.rs",
+        "literal": "pub const MIN_POINTS: usize = 4;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Volumes in Bohr^3 per primitive cell, energies in Hartree per primitive cell, entropy and heat capacities in Hartree per Kelvin, bulk modulus in Hartree per Bohr^3 (PASCALS_PER_ATOMIC_PRESSURE converts), thermal expansion per Kelvin.",
+    "signs": "Pressure positive in compression; the Gibbs energy includes the static energy, the zero-point energy and pV.",
+    "orbital_phase_and_ordering": "Not applicable. States are returned in the order of the temperatures of the first volume's thermodynamics, which every volume must share.",
+    "normalization": "Every volume has equal weight in each fit.",
+    "frozen_core": "Not applicable: no electrons are treated here."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The method combines inputs whose errors belong to the steps that produced them (static energies, phonon meshes, supercells); the residual of the equation-of-state fit at each temperature is reported with the state as a diagnostic of the fit, not as a budget term.",
+    "estimation": "The root-mean-square residual of each Birch-Murnaghan fit is reported. The interpolation error of S and C_v and the anharmonicity at fixed volume are not estimated."
+  },
+  "validity": {
+    "domain": [
+      "Crystals with real phonons at every volume of the scan, each structure relaxed at its volume, at temperatures where the equilibrium volume stays inside the scan."
+    ],
+    "limitations": [
+      "Anharmonicity at fixed volume and electronic excitations are absent.",
+      "Isotropic: the volume is the only coordinate; cell shape is whatever the caller's scan fixed.",
+      "A minimum outside the sampled volumes is refused rather than extrapolated, so high temperatures need a scan that reaches far enough."
+    ],
+    "failure_modes": [
+      "Fewer than four volumes, repeated or non-positive volumes, non-finite energies or pressure, thermodynamics at different temperatures, or imaginary modes at a volume are invalid input.",
+      "A temperature at which G(V) has no minimum inside the scan is a numerical error naming the temperature."
+    ]
+  },
+  "scaling": {
+    "formal_time": "One linear fit of four coefficients and two cubic interpolations per temperature; negligible beside the phonon calculations that feed it.",
+    "formal_memory": "The scan's thermodynamic tables, held by the caller.",
+    "measured": [
+      "Seven volumes and four temperatures of the Einstein-crystal test run in well under a millisecond."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/tests/phonons_qha.rs: an Einstein crystal with constant Gruneisen parameter 1.5 on a Birch-Murnaghan static energy, its phonons from the finite-displacement pipeline at seven volumes: V(T) equals a golden-section minimisation of the closed-form free energy to 6e-8 relative at 0 to 600 K, the thermal expansion equals the temperature derivative of that minimum to 4e-5 relative, the thermodynamic Gruneisen parameter is 1.5000, C_p exceeds C_v, and zero-point expansion is present.",
+      "crates/qemicore-opt/tests/phonons_qha.rs: a scan whose minimum lies outside it is refused as numerical, and three volumes as invalid input."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No density-functional quasi-harmonic calculation has been run; the validation is the closed-form Einstein crystal."
+    },
+    "deviations": {
+      "not_yet": "No comparison with phonopy-qha or experiment has been made."
+    }
+  },
+  "reference_deviations": [
+    "Birch-Murnaghan instead of Vinet for the free-energy fit.",
+    "Thermal expansion from (dS/dV)_T / B_T at each temperature instead of differencing V(T) over a dense temperature grid."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The fit is the materials equation-of-state fitter, reused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/qha.rs",
+          "literal": "let fitted = eos::fit(&points).map_err(|error| match error {",
+          "function": "run"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Thermal expansion is the entropy derivative over the bulk modulus.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/qha.rs",
+          "literal": "let thermal_expansion = entropy.slope(volume) / bulk_modulus;",
+          "function": "run"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A volume with imaginary modes is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/phonons/qha.rs",
+          "literal": "if point.thermodynamics.imaginary_modes > 0 {",
+          "function": "run"
+        }
+      ]
+    }
+  ]
+}

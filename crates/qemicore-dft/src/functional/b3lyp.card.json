@@ -1,0 +1,272 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "B3LYP (with VWN5 local correlation)",
+    "aliases": [
+      "B3LYP-VWN5",
+      "Becke three-parameter Lee-Yang-Parr",
+      "B88 exchange",
+      "LYP correlation",
+      "B3LYP-G",
+      "B3LYPG"
+    ],
+    "module_path": "qemicore_dft::functional::b3lyp",
+    "entry_points": [
+      "B3lyp",
+      "B88",
+      "B88Gradient",
+      "Lyp",
+      "B3lypG"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 0
+  },
+  "theory": {
+    "algorithm": "Four components. B88Gradient is Becke's 1988 gradient correction to exchange without the Slater part it is usually quoted with; B88 is Slater plus that correction; Lyp is Lee-Yang-Parr correlation, a reformulation of the Colle-Salvetti expression; B3lyp is the three-parameter hybrid built from them. The energy expressions are written once and differentiated by forward-mode dual numbers rather than by hand: LYP is a page of nested rational terms in five variables and its analytic derivatives are a large surface for a silent error. The dual numbers make the chain rule exact; they do not make the wiring correct, so the finite-difference checks remain.",
+    "equations": [
+      {
+        "latex": "\\Delta E_x^{\\mathrm{B88}} = -\\beta \\sum_\\sigma \\rho_\\sigma^{4/3} \\frac{x_\\sigma^2}{1 + 6\\beta x_\\sigma \\operatorname{arcsinh} x_\\sigma},\\qquad x_\\sigma = \\frac{|\\nabla\\rho_\\sigma|}{\\rho_\\sigma^{4/3}}",
+        "cites": "becke1988"
+      },
+      {
+        "latex": "\\omega = \\frac{e^{-c\\rho^{-1/3}}}{1 + d\\rho^{-1/3}}\\,\\rho^{-11/3},\\qquad \\delta = c\\rho^{-1/3} + \\frac{d\\rho^{-1/3}}{1+d\\rho^{-1/3}}",
+        "cites": "lyp1988"
+      },
+      {
+        "latex": "E_c^{\\mathrm{LYP,local}} = -\\frac{4a}{1+d\\rho^{-1/3}}\\,\\frac{\\rho_\\alpha\\rho_\\beta}{\\rho}",
+        "cites": "lyp1988"
+      },
+      {
+        "latex": "E_c^{\\mathrm{LYP,grad}} = -ab\\,\\omega\\left[\\rho_\\alpha\\rho_\\beta\\,\\Xi + \\left(\\tfrac{2}{3}\\rho^2 - \\rho_\\alpha^2\\right)\\sigma_{\\beta\\beta} + \\left(\\tfrac{2}{3}\\rho^2 - \\rho_\\beta^2\\right)\\sigma_{\\alpha\\alpha} - \\tfrac{2}{3}\\rho^2\\sigma\\right]",
+        "cites": "lyp1988"
+      },
+      {
+        "latex": "\\Xi = 2^{11/3}C_F\\left(\\rho_\\alpha^{8/3}+\\rho_\\beta^{8/3}\\right) + \\left(\\tfrac{47}{18}-\\tfrac{7}{18}\\delta\\right)\\sigma - \\left(\\tfrac{5}{2}-\\tfrac{1}{18}\\delta\\right)\\left(\\sigma_{\\alpha\\alpha}+\\sigma_{\\beta\\beta}\\right) - \\tfrac{\\delta-11}{9}\\left(\\tfrac{\\rho_\\alpha}{\\rho}\\sigma_{\\alpha\\alpha}+\\tfrac{\\rho_\\beta}{\\rho}\\sigma_{\\beta\\beta}\\right)",
+        "cites": "miehlich1989"
+      },
+      {
+        "latex": "E_{xc} = (1-a_0)E_x^{\\mathrm{Slater}} + a_0 E_x^{\\mathrm{exact}} + a_x \\Delta E_x^{\\mathrm{B88}} + (1-a_c)E_c^{\\mathrm{VWN5}} + a_c E_c^{\\mathrm{LYP}}",
+        "cites": "becke1993"
+      }
+    ],
+    "equation_source": "LYP in the Miehlich et al. rearrangement, which is the form actually implementable: it eliminates the Laplacian in favour of the gradient invariants. One detail in that expression is load-bearing and was got wrong once here: delta stays a dual number throughout. Taking delta's value to do the surrounding arithmetic as scalars silently drops delta's density dependence from every derivative - a 3e-4 relative error in the potential with the energy untouched. Dual numbers remove the chain rule as a source of error; they cannot remove a value pulled out of one. The B3LYP mixing is written so that a_x multiplies the B88 *correction* only, since the Slater part is already carried at 1 - a_0."
+  },
+  "citations": [
+    {
+      "key": "becke1988",
+      "reference": "A. D. Becke, \"Density-functional exchange-energy approximation with correct asymptotic behavior\" (1988).",
+      "covers": "The B88 gradient correction to exchange and the beta fitted to atomic exchange energies."
+    },
+    {
+      "key": "lyp1988",
+      "reference": "C. Lee, W. Yang and R. G. Parr, \"Development of the Colle-Salvetti correlation-energy formula into a functional of the electron density\" (1988).",
+      "covers": "The LYP correlation functional and its four parameters, fitted to the helium atom."
+    },
+    {
+      "key": "miehlich1989",
+      "reference": "B. Miehlich, A. Savin, H. Stoll and H. Preuss, \"Results obtained with the correlation energy density functionals of Becke and Lee, Yang and Parr\" (1989).",
+      "covers": "The rearrangement of LYP into gradient invariants, which is the form implemented here."
+    },
+    {
+      "key": "becke1993",
+      "reference": "A. D. Becke, \"Density-functional thermochemistry. III. The role of exact exchange\", J. Chem. Phys. 98, 5648 (1993).",
+      "covers": "The three-parameter hybrid form and the coefficients 0.20, 0.72 and 0.81."
+    },
+    {
+      "key": "vwn1980",
+      "reference": "S. H. Vosko, L. Wilk and M. Nusair, \"Accurate spin-dependent electron liquid correlation energies for local spin density calculations: a critical analysis\" (1980).",
+      "covers": "The local correlation component of the hybrid. Which parametrization is meant is the ambiguity documented under reference_deviations; this implementation uses VWN5 and says so in the functional's own name."
+    },
+    {
+      "key": "stephens1994",
+      "reference": "P. J. Stephens, F. J. Devlin, C. F. Chabalowski and M. J. Frisch, \"Ab initio calculation of vibrational absorption and circular dichroism spectra using density functional force fields\", J. Phys. Chem. 98, 11623 (1994).",
+      "covers": "The combination of Becke's hybrid with LYP correlation that the name B3LYP now denotes, and the source of the local-correlation ambiguity between codes."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "A0",
+      "summary": "Fraction of exact exchange in B3LYP. The driver keeps this fraction of Hartree-Fock exchange; the functional supplies Slater exchange at 1 - A0.",
+      "default": "0.20",
+      "units": "fraction",
+      "allowed_range": "0 to 1; 0.20 is from Becke's fit and is not adjustable without producing a different functional",
+      "effect": "Raising it increases exact-exchange content and cost, since the driver must then build K. The handshake between driver and functional is where this goes wrong silently: the functional must supply exactly 1 - A0 of the local exchange, and double-counting it produces something that behaves almost like B3LYP.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b3lyp.rs",
+        "literal": "const A0: f64 = 0.20;"
+      }
+    },
+    {
+      "name": "AX",
+      "summary": "Coefficient of the B88 gradient correction - of the correction alone, not of B88 as usually quoted.",
+      "default": "0.72",
+      "units": "fraction",
+      "allowed_range": "0 to 1; 0.72 is from Becke's fit",
+      "effect": "It multiplies the gradient correction only. Applying it to full B88 (Slater plus correction) double-counts the local part, which is the classic way to produce a functional that is nearly B3LYP and is why the correction is exposed as its own component.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b3lyp.rs",
+        "literal": "const AX: f64 = 0.72;"
+      }
+    },
+    {
+      "name": "AC",
+      "summary": "Coefficient of LYP correlation; the local correlation enters at 1 - AC.",
+      "default": "0.81",
+      "units": "fraction",
+      "allowed_range": "0 to 1; 0.81 is from Becke's fit",
+      "effect": "Sets the split between the gradient-corrected and local correlation. The local piece is where the VWN ambiguity lives: at 1 - 0.81 = 0.19 it is a small fraction, and yet the VWN3-versus-VWN5 choice still moves reaction energies by a few kcal/mol.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b3lyp.rs",
+        "literal": "const AC: f64 = 0.81;"
+      }
+    },
+    {
+      "name": "BECKE_BETA",
+      "summary": "B88's gradient parameter, fitted to the exchange energies of the noble-gas atoms.",
+      "default": "0.0042",
+      "units": "dimensionless",
+      "allowed_range": "fixed by Becke's fit; it is empirical, unlike PBE's constants",
+      "effect": "Controls the strength of the gradient correction and, through the arcsinh denominator, the correct asymptotic behaviour of the exchange energy density that B88 was constructed to give. Changing it gives a different functional.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b3lyp.rs",
+        "literal": "const BECKE_BETA: f64 = 0.0042;"
+      }
+    },
+    {
+      "name": "LYP_A",
+      "summary": "The a parameter of LYP, scaling the local correlation term.",
+      "default": "0.049_18",
+      "units": "Hartree (with the density powers of the expression)",
+      "allowed_range": "fixed by the original fit to the helium atom",
+      "effect": "Scales the whole local part of LYP, and multiplies the gradient part through the product ab. LYP's parameters come from one atom, which is the historical reason the functional is unusually good for small closed-shell systems and less so elsewhere.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b3lyp.rs",
+        "literal": "const LYP_A: f64 = 0.049_18;"
+      }
+    },
+    {
+      "name": "LYP_D",
+      "summary": "The d parameter of LYP, which appears in the denominator 1 + d rho^(-1/3) shared by omega and delta.",
+      "default": "0.349",
+      "units": "Bohr (times the density power)",
+      "allowed_range": "fixed by the original fit",
+      "effect": "It sets where the correlation energy is damped as the density falls, and it appears in both omega and delta - the two quantities the entire expression is built from - so it enters every derivative through delta's density dependence.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b3lyp.rs",
+        "literal": "const LYP_D: f64 = 0.349;"
+      }
+    },
+    {
+      "name": "GRADIENT_CUTOFF",
+      "summary": "Density below which the gradient terms are switched off, above the plain density cutoff for the same reason as in PBE.",
+      "default": "1e-10",
+      "units": "electrons per cubic Bohr",
+      "allowed_range": "positive, and above DENSITY_CUTOFF",
+      "effect": "Lowering it evaluates x = |grad rho| / rho^(4/3) where numerator and denominator are both numerical noise; raising it discards a correction that still contributes. It also guards the arcsinh, whose argument grows without bound in the tail.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/b3lyp.rs",
+        "literal": "const GRADIENT_CUTOFF: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "DENSITY_CUTOFF",
+      "summary": "Shared cutoff below which a point is treated as empty space.",
+      "default": "1e-12",
+      "units": "electrons per cubic Bohr",
+      "allowed_range": "positive; must stay below any density that carries energy",
+      "effect": "Raising it discards more of the tail and biases the energy; lowering it evaluates negative powers of the density - LYP carries rho^(-11/3) - where they are meaningless.",
+      "code": {
+        "file": "crates/qemicore-dft/src/functional/mod.rs",
+        "literal": "pub const DENSITY_CUTOFF: f64 = 1e-12;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units. Densities in electrons per cubic Bohr, sigma in electrons squared per Bohr to the eighth, energy densities in Hartree per cubic Bohr.",
+    "signs": "Exchange and correlation energy densities are negative; the B88 correction lowers the exchange energy further. LYP is identically zero for a fully polarized density, which is a property of the functional rather than of this implementation and is asserted by a test.",
+    "orbital_phase_and_ordering": "Not applicable: these are density functionals. B3LYP's orbital-dependent part is exact exchange, built by the driver from the density matrix; the functional only declares the fraction it wants kept.",
+    "normalization": "Energy densities are per unit volume, integrated against the grid weights. Derivatives are returned with respect to rho_alpha, rho_beta and the three sigma invariants, in the slot order the interface fixes - the dual-number seeding is what maps variables to slots, and a mis-seeded slot is exactly what the finite-difference tests exist to catch since exact differentiation cannot.",
+    "frozen_core": "Not applicable: evaluated on the total density at every grid point with no core/valence distinction."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method"
+    ],
+    "estimation": "Not estimated. No ErrorTerm is emitted from the functional layer. B3LYP's error statistics against thermochemical benchmark sets are among the most extensively published in chemistry and none of that applies to this implementation until it is measured here; the error models are what will fill this field."
+  },
+  "validity": {
+    "domain": [
+      "Main-group molecular thermochemistry and geometries, which is what B3LYP was fitted for and remains widely used for.",
+      "Closed- and open-shell systems across the polarization range; the spin-polarized form is the one implemented, with the closed shell as a special case rather than a separate code path.",
+      "The B88 and LYP components are also available separately for composing other hybrids through Mixture."
+    ],
+    "limitations": [
+      "The LYP outside-gradient exchanged-spin pair is summed before its common term to preserve exact closed-spin derivatives. This algebraically equivalent regrouping can change legacy last bits; it does not average potentials, change the functional or weaken the checked XC spin guard.",
+      "No dispersion correction. B3LYP without one underbinds non-covalent complexes badly, and no D3-type correction exists in this crate.",
+      "LYP is not a fit to the uniform electron gas at all - it comes from the Colle-Salvetti expression - so it does not reduce to the correct uniform limit, and it carries no same-spin correlation for a fully polarized density. Both are real limitations of the functional and both are asserted by tests so they are documented rather than assumed.",
+      "The local correlation component is VWN5 here. Codes using VWN3 will not reproduce these energies; see reference_deviations.",
+      "Exact exchange makes the SCF take the J/K path, which is a different (not bitwise identical) arithmetic sequence from pure Hartree-Fock and costs an exchange build per iteration."
+    ],
+    "failure_modes": [
+      "Applying AX to full B88 rather than to the correction, which double-counts Slater exchange and yields something that behaves almost like B3LYP. The components are named to make this hard.",
+      "Pulling a value out of a dual number while rearranging the LYP expression, which silently drops that variable's contribution from every derivative. Measured here at 3e-4 relative in the potential with the energy untouched - so it cannot be caught by an energy test.",
+      "Reporting the result as plain 'B3LYP' when the local correlation choice differs from the reader's code. This implementation's functional name is B3LYP-VWN5 for that reason.",
+      "Numerical breakdown in the tail where LYP's rho^(-11/3) and B88's x both diverge, if the cutoffs are lowered."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(1) per grid point, so O(N_grid) per SCF iteration, plus the exact-exchange build the driver performs for the hybrid - which is O(N^4) in the dense formulation and dominates everything else here.",
+    "formal_memory": "O(1) per point in the functional; the dual numbers carry five partials per value, so the working set per point is a small constant multiple of the scalar version.",
+    "measured": {
+      "not_yet": "Never timed. No DFT path appears in the on-demand harness, so the cost of the dual-number evaluation relative to a hand-differentiated one is unmeasured - which is worth knowing, because that trade (correctness for arithmetic) was made deliberately and its price has never been checked."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-dft/src/functional/b3lyp.rs: closed_spin_lyp_and_b3lyp_derivatives_are_exactly_equal covers tail-to-core densities and reduced-gradient scales without a tolerance; crates/qemicore-dft/tests/ecp.rs additionally reconstructs actual Na/Cl/NaH native valence B3LYP energies and Focks.",
+      "crates/qemicore-dft/src/functional/b3lyp.rs: b88_derivatives_match_finite_differences and lyp_derivatives_match_finite_differences - exact differentiation cannot confirm that the variables are wired to the slots they claim, and this is what does.",
+      "crates/qemicore-dft/src/functional/b3lyp.rs: lyp_gives_nothing_for_a_fully_polarized_density and lyp_gives_correlation_for_a_closed_shell, the two limits that document LYP's same-spin behaviour.",
+      "crates/qemicore-dft/src/functional/b3lyp.rs: vacuum_contributes_nothing.",
+      "crates/qemicore-dft/src/functional/mixture.rs: the_built_in_hybrids_are_reproducible_as_mixtures - B3LYP reconstructed from slater/b88-gradient/vwn5/lyp at 0.80/0.72/0.19/0.81 must agree with the built-in one to machine precision, which pins every coefficient and the correction-versus-full-B88 distinction at once.",
+      "crates/qemicore-dft/src/functional/dual.rs: the dual-number arithmetic's own tests, which every derivative here depends on."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. No DFT reference set is in CI. B3LYP's published benchmark record is enormous and none of it constrains this implementation until a set is run against it."
+    },
+    "deviations": {
+      "not_yet": "No golden value exists for any B3LYP energy here. The tests assert identities, limits and derivative relations, all of which could hold while the total energy disagreed with another code by a constant offset."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "No comparison has been run, but one deviation is known in advance and is the reason this card exists in the form it does. B3LYP's local correlation component is ambiguous in practice: Gaussian implements it with VWN parametrization III (an RPA fit) while many other codes use VWN5. The two disagree by a few kcal/mol on reaction energies - larger than the differences people use B3LYP to resolve. B3lyp uses VWN5 and reports its name as B3LYP-VWN5; B3lypG is the Gaussian definition with the RPA-fitted VWN (libxc LDA_C_VWN_RPA) and reports B3LYP-G. Both semilocal parts match libxc's B3LYP5 and B3LYPG pointwise to 1e-10 relative (tests/libxc_points.rs). Measured 2026-10-29 against PySCF 2.13.1: water/def2-SVP total energies differ by 37 mEh between the two definitions, and B3LYP-G reproduces PySCF's B3LYP to 1e-6 Eh (closed shell) and 2e-8 Eh (OH doublet, UKS)."
+  },
+  "claims": [
+    {"field": "validity.limitations", "statement": "LYP groups exchanged-spin outside-gradient terms before their common term, preserving the same generic AD expression.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-dft/src/functional/b3lyp.rs", "function": "lyp_energy", "literal": "let outside = -(rho * rho * sigma_total) * (2.0 / 3.0) + opposite;"}
+    ]},
+    {
+      "field": "theory.equations",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/functional/b3lyp.rs",
+          "function": "evaluate",
+          "literal": "scale(Slater.evaluate(density), 1.0 - A0)"
+        }
+      ],
+      "statement": "The B88 coefficient multiplies the gradient correction alone; the local Slater part is carried separately at its own coefficient."
+    },
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/functional/b3lyp.rs",
+          "function": "lyp_energy",
+          "literal": "values[0].max(T::ZERO),\n        values[1].max(T::ZERO),"
+        }
+      ],
+      "statement": "LYP clamps each spin channel before its fractional powers, so a negative channel cannot produce a NaN."
+    }
+  ]
+}

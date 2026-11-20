@@ -1,0 +1,175 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Explicit chart-reset internal-coordinate RFO",
+    "aliases": [
+      "recharted internal optimization"
+    ],
+    "module_path": "qemicore_opt::internal::optimizer::reset",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Minimize in a fixed independent internal chart between explicit periodic resets. A caller-supplied coordinate selector runs at each requested accepted-cycle boundary, except convergence or the cycle limit. Lift the retained scalar energy Hessian through the old chart to Cartesian space with its gradient-curvature term, then pull it into the new chart with the target curvature subtraction. Energy and geometry are unchanged by resets. BFGS uses raw energy-gradient secants in each chart. With scalar holds, compute fresh least-squares chart multipliers lambda=(A+)^T g_E for A=C B_s+, reconstruct H_L=H_E-sum lambda_i H_s(c_i), and use tangent-space RFO and coupled free/held back-transformation. Held curvature is analytic, including the coordinate-curvature pullback. Changing multipliers do not contaminate stored energy-Hessian secants. No projected-gradient history is treated as a scalar Hessian. Initial feasibility precedes electronic callbacks; later accepted steps remain downhill within actual Cartesian trust limits.",
+    "equations": [
+      {
+        "latex": "s=U^Tq,\\quad B_s=U^TB,\\quad g_s=(B_s^+)^Tg_x,\\quad \\delta x=B_s^+\\delta s",
+        "cites": "geometricHowItWorks"
+      },
+      {
+        "latex": "\\begin{pmatrix}H_s&g_s\\\\g_s^T&0\\end{pmatrix}\\begin{pmatrix}d\\\\1\\end{pmatrix}=\\lambda\\begin{pmatrix}d\\\\1\\end{pmatrix}",
+        "cites": "banerjee1985"
+      },
+      {
+        "latex": "H_s\\leftarrow H_s+yy^T/(y^Td)-H_sdd^TH_s/(d^TH_sd)",
+        "cites": "fletcher1970"
+      },
+      {
+        "latex": "K(g_q)=\\sum_i(g_q)_i\\nabla_x^2q_i,\\quad H_x=B^TH_qB+K(g_q),\\quad H_q=(B^+)^T[H_x-K(g_q)]B^+",
+        "cites": "geometricHessianTransform"
+      }
+    ],
+    "equation_source": "The scalar Hessian transformations use the native second_order chain-rule implementation documented by the geomeTRIC primary source. RFO and BFGS reuse existing native kernels. Separating the scalar energy Hessian from exact weighted held curvature is Qemicore's explicit construction from L=E-sum lambda*c; its derivative is taken with multipliers fixed at the current point, then multipliers are refitted at subsequent points/charts. No geomeTRIC constraint/reset algorithm equivalence is claimed."
+  },
+  "citations": [
+    {
+      "key": "geometricHessianTransform",
+      "reference": "geomeTRIC developer source, geometric/internal.py, InternalCoordinates.calcHess and calcHessCart. https://github.com/leeping/geomeTRIC/blob/master/geometric/internal.py (accessed 2026-09-17).",
+      "covers": "Off-stationary Cartesian/internal Hessian chain-rule formulas with weighted coordinate second derivatives. Qemicore independently uses its native nested-forward derivatives, streamed curvature, rank cutoffs and memory accounting; no external engine or source code is called."
+    },
+    {
+      "key": "geometricHowItWorks",
+      "reference": "geomeTRIC 1.1 documentation, How It Works, Internal coordinate setup and Conversion to Cartesian step. https://geometric.readthedocs.io/en/latest/how-it-works.html (accessed 2026-09-16).",
+      "covers": "Fixed delocalized combinations of primitive coordinates, gradient transformation and iterative nonlinear back-transformation; not Qemicore's RFO, cutoffs, trust controller or validation."
+    },
+    {
+      "key": "banerjee1985",
+      "reference": "A. Banerjee, N. Adams, J. Simons and R. Shepard, \"Search for stationary points on surfaces\", J. Phys. Chem. 89, 52 (1985).",
+      "covers": "The existing rational-function augmented eigenvalue step; no numeric parameter is taken from this citation."
+    },
+    {
+      "key": "fletcher1970",
+      "reference": "R. Fletcher, \"A new approach to variable metric algorithms\", Comput. J. 13, 317 (1970).",
+      "covers": "The Hessian-form BFGS update, reused in one fixed internal chart."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "cycle_ceiling",
+      "summary": "Maximum accepted-cycle capacity; also the upper bound on the required reset interval.",
+      "default": "10_000",
+      "units": "cycles",
+      "allowed_range": "compiled ceiling",
+      "effect": "This compiled ceiling is not the requested max_cycles default, which remains defined by rfo::Settings. Reset interval is a required argument within 1..=10000, not a default. No selection after convergence or on the final allowed cycle.",
+      "code": {
+        "file": "crates/qemicore-opt/src/internal/optimizer.rs",
+        "literal": "pub const MAX_CYCLES: usize = 10_000;"
+      }
+    },
+    {
+      "name": "workspace_bytes",
+      "summary": "Native peak including returned histories and nested transforms.",
+      "default": "26 * 1024 * 1024",
+      "units": "bytes",
+      "allowed_range": "compiled constant",
+      "effect": "Live caller reservations are additional; callbacks retain 15 MiB, while the result retains two 1 MiB reservations.",
+      "code": {
+        "file": "crates/qemicore-opt/src/internal/optimizer/reset.rs",
+        "literal": "pub const WORKSPACE_BYTES: u64 = 26 * 1024 * 1024;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units for the callback and Cartesian measures. Primitive stretches use Bohr, scalar bends/torsions radians, transverse bends and orientation components dimensionless; fixed orthonormal combinations mix those numerical coordinates without additional weighting. Framed bend/direction rows use the same numerical 0.15 preconditioner as scalar bends, not a physical force constant.",
+    "signs": "Callbacks return gradients, not forces. Minimize using the lowest usable augmented eigenvector. Torsion differences use nearest-image wrapping across the principal branch.",
+    "orbital_phase_and_ordering": "No orbital input. Atom order is retained. Chart columns use deterministic native eigenvector ordering and phases at construction and each explicit reset.",
+    "normalization": "Orthonormal chart columns are fixed between resets. Their Jacobians vary with geometry. Scalar energy-Hessian transport includes both nonlinear curvature terms; no mass weighting.",
+    "frozen_core": "Electronic frozen-core choices belong to the callback. Independent scalar nuclear holds are supported; arbitrary frozen Cartesian atoms are not."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "Returns a heuristic local residue from positive approximate free-space Lagrangian-Hessian modes, or the energy-Hessian modes when unconstrained. It is not a certified bound and is NaN on cycle exhaustion. The opt-in JobSpec bridge preserves ordinary optimization reporting."
+  },
+  "validity": {
+    "domain": [
+      "Smooth rigid-invariant native callback surfaces; at most 32 atoms, 512 primitives in each chart and 10000 accepted cycles.",
+      "Both charts must span every physical direction at the reset geometry; ordinary scalar and explicit frame-aware coordinate sets are supported.",
+      "Independent scalar bonds, angles and torsions may be held, including non-graph constraints; initial feasibility and every subsequent held tangent rank are checked."
+    ],
+    "limitations": [
+      "Native selection is caller-owned. JobSpec/CLI reset_interval opts into periodic fixed-link graph rebuilding and optional framed near-linear reselection; there is no built-in bond perception or condition-triggered rescue.",
+      "Caller must select before source singularity or rank loss; a reset cannot invert an undefined source chart.",
+      "Stored history approximates the scalar energy Hessian; it does not import or reinterpret legacy projected-gradient BFGS history.",
+      "Native reset records retain cycle/rank/row counts and final coordinates. The JobSpec bridge additionally records evaluated checkpoint geometries for structural cache reconstruction; only full native audit recomputes the trajectory.",
+      "No global minimum, exact Hessian, production-speed or geomeTRIC equivalence claim."
+    ],
+    "failure_modes": [
+      "Rank loss, undefined coordinates, unsuccessful chart fitting or exhausted downhill backtracking return errors.",
+      "Malformed/nonfinite callback output, cancellation and insufficient memory release reservations and propagate failure.",
+      "The cycle ceiling returns the last evaluated geometry with converged=false and an unestimated residual, suitable for an explicit restart.",
+      "Selection callback errors and invalid target graphs abort without evaluating a replacement geometry."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Existing dense RFO/fit cost plus streamed analytic held curvature per constrained step and two scalar Hessian transformations per reset.",
+    "formal_memory": "26 MiB native admission. Two 1 MiB result reservations plus 13 MiB work remain during callbacks; Cartesian transformed output adds 3 MiB during an 8 MiB target transform. The JobSpec bridge additionally admits 20 MiB checkpoint storage plus electronic workspace; workflow results are admission-only.",
+    "measured": {
+      "not_yet": "No production-scale benchmark claim."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/src/internal/optimizer/reset/tests.rs: graph/rank changes, scalar Hessian round trips, two-step analytic constrained curvature, non-graph holds, callback accounting, cycle limits, maximum-size memory/cancellation and determinism.",
+      "tests/tests/internal_optimization.rs: recharted native water and reframed CO2 with/without constraints against Cartesian minima, fresh final energy/gradient agreement and full constrained state/history bits at 1/2/8 threads.",
+      "tests/tests/recharted_optimization_workflow.rs: opt-in identity, held and unheld water/CO2 minima, warm-cache reconstruction and full audit, metadata tampering, exact/live admission, cancellation, restart and bitwise histories at 1/2/8 threads.",
+      "crates/qemicore-workflow/src/internal_optimization/reset.rs: deterministic checkpoint frame reselection with fixed links and maximum trace capacity."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No production-scale or external geometry benchmark set is claimed; native bounded regressions require no external optimizer or data download."
+    },
+    "deviations": [
+      "Predeclared model gates: optimized primitives 2e-6, energy 1e-10, transported Hessian 2e-8 and two-step held-curvature differences 2e-6."
+    ]
+  },
+  "reference_deviations": [
+    "Explicit periodic caller selection, not an automatic frame-reset heuristic.",
+    "Energy-Hessian BFGS plus exact held curvature differs from legacy fixed-chart projected-gradient BFGS; it is opt-in."
+  ],
+  "claims": [
+    {
+      "field": "scaling.formal_memory",
+      "statement": "Both trajectory and reset history retain explicit output reservations.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/internal/optimizer/reset.rs",
+          "function": "run",
+          "literal": "let history = Reservation::new(ctx, OUTPUT_BYTES)?"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A reset uses both native scalar Hessian transformations.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/internal/optimizer/reset.rs",
+          "function": "replace",
+          "literal": "second_order::to_cartesian("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/internal/optimizer/reset.rs",
+          "function": "replace",
+          "literal": "second_order::to_internal("
+        }
+      ]
+    }
+  ]
+}

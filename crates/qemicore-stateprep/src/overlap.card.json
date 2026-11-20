@@ -1,0 +1,292 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Overlap analysis of an initial state for phase estimation",
+    "aliases": [
+      "initial-state overlap",
+      "ground-state overlap",
+      "Eckart bound",
+      "QPE success probability",
+      "repetition count"
+    ],
+    "module_path": "qemicore_stateprep::overlap",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Reports what is known about p0 = |<psi0|psi>|^2 for a trial state in the (N_alpha, N_beta) sector of an active-space Hamiltonian, and labels each figure as exact, a rigorous lower bound, or an estimate. Exactly, from the action of the Hamiltonian on the trial's determinants: its norm, energy and variance. Exactly, when the sector has at most 16384 determinants: the two lowest levels by determinant-space diagonalisation and p0 itself; a ground level degenerate to 1e-8 is flagged and the weight in the two lowest states is reported instead. As lower bounds, when the caller supplies a lower bound E1 on the first excited level above the trial energy: the Eckart bound (E1 - E)/(E1 - E0), which also needs a lower bound E0 on the ground energy, and the variance bound 1 - sigma^2/(E1 - E)^2. As estimates: the Eckart expression with an estimated ground energy and gap, and a straight-line extrapolation of an overlap against DMRG discarded weight (extrapolate). The repetition counts 1/p and ceil(ln(1 - c)/ln(1 - p)) are computed from the best figure available and carry its kind. A matrix-product trial state is analysed through its full determinant expansion. between gives the exact overlap of two states in either form.",
+    "equations": [
+      {
+        "latex": "p_0 \\ge \\frac{E_1 - E}{E_1 - E_0}, \\qquad E = \\langle\\psi|H|\\psi\\rangle < E_1",
+        "cites": "eckart1930"
+      },
+      {
+        "latex": "p_0 \\ge 1 - \\frac{\\sigma^2}{(E_1 - E)^2}, \\qquad \\sigma^2 = \\langle\\psi|H^2|\\psi\\rangle - E^2",
+        "cites": "module_derivation"
+      },
+      {
+        "latex": "N_{avg} = \\frac{1}{p_0}, \\qquad N_c = \\left\\lceil \\frac{\\ln(1 - c)}{\\ln(1 - p_0)} \\right\\rceil",
+        "cites": "module_derivation"
+      }
+    ],
+    "equation_source": "The energy criterion for the overlap of a trial function with the ground state is Eckart (1930). The variance bound and the monotonicity argument that lets both bounds accept lower bounds in place of exact levels are derived in the module documentation from the spectral decomposition E = sum p_i E_i and sigma^2 = sum p_i (E_i - E)^2; the repetition counts are the mean and the quantile of a geometric distribution. No published equation number is quoted for either."
+  },
+  "citations": [
+    {
+      "key": "eckart1930",
+      "reference": "C. Eckart, \"The Theory and Calculation of Screening Constants\", Phys. Rev. 36, 878 (1930).",
+      "covers": "The lower bound on the overlap of a trial function with the ground state from its energy and the two lowest levels."
+    },
+    {
+      "key": "module_derivation",
+      "reference": "Derivation in the module documentation of crates/qemicore-stateprep/src/overlap.rs (Qemicore, 2026): spectral decomposition of the energy and variance of a trial state, and the geometric distribution of independent trials. Not a published source.",
+      "covers": "The variance bound, the validity of both bounds under lower bounds on the levels, and the repetition counts."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "DEFAULT_CONFIDENCE",
+      "summary": "Confidence c of the repetition count when the caller names none (Options::confidence).",
+      "default": "0.95",
+      "units": "probability",
+      "allowed_range": "strictly between 0 and 1",
+      "effect": "A higher confidence asks for more repetitions, logarithmically in 1 - c.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/overlap.rs",
+        "literal": "pub const DEFAULT_CONFIDENCE: f64 = 0.95;"
+      }
+    },
+    {
+      "name": "NORM_TOLERANCE",
+      "summary": "How far the squared norm of a trial state may sit from one.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "A trial outside it is refused and never rescaled; within it the energy and variance are reported per unit norm.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/overlap.rs",
+        "literal": "pub const NORM_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "DEGENERACY_TOLERANCE",
+      "summary": "Gap, relative to max(1, |E0|), below which the ground level is treated as degenerate.",
+      "default": "1e-8",
+      "units": "units of the integrals, relative",
+      "allowed_range": "fixed",
+      "effect": "Below it there is no single ground vector, and the report gives the weight in the two lowest states with the degeneracy flagged.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/overlap.rs",
+        "literal": "pub const DEGENERACY_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "MAX_TRIAL_DETERMINANTS",
+      "summary": "Most determinants a trial state may have, and the largest sector a matrix-product trial is expanded in.",
+      "default": "1 << 16",
+      "units": "determinants",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "A larger trial is refused with Unsupported; overlap::between still serves overlaps that need no Hamiltonian.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/overlap.rs",
+        "literal": "pub const MAX_TRIAL_DETERMINANTS: usize = 1 << 16;"
+      }
+    },
+    {
+      "name": "exact::MAX_DETERMINANTS",
+      "summary": "Largest sector that is diagonalised for the exact overlap.",
+      "default": "16_384",
+      "units": "determinants",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "Above it the report holds no exact overlap, only what the supplied bounds and estimates give.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/exact.rs",
+        "literal": "pub const MAX_DETERMINANTS: usize = 16_384;"
+      }
+    },
+    {
+      "name": "exact::RESIDUAL_TOLERANCE",
+      "summary": "Residual norm, relative to max(1, |E|), the iterative diagonalisation must reach.",
+      "default": "1e-10",
+      "units": "units of the integrals",
+      "allowed_range": "fixed",
+      "effect": "A solve that does not reach it is an error and never a looser answer.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/exact.rs",
+        "literal": "pub const RESIDUAL_TOLERANCE: f64 = 1e-10;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies and the variance are in the units of the supplied integrals and their square; overlaps and probabilities are dimensionless. Every energy, supplied or returned, includes System::core_energy.",
+    "signs": "Overlaps are squared moduli of real inner products and carry no sign. A bound may come out negative, in which case it says nothing and no repetition count is derived from it.",
+    "orbital_phase_and_ordering": "Determinants are u64 occupation bits with spin orbital 2p alpha and 2p+1 beta, coefficients being Jordan-Wigner amplitudes as in qemicore_ops. A matrix-product trial is expanded in the caller's orbital labels with the fermionic sign of its ordering.",
+    "normalization": "The trial must be normalised to NORM_TOLERANCE and is refused otherwise; neither state is normalised by between.",
+    "frozen_core": "No orbitals are frozen here. The caller's active-space Hamiltonian carries any frozen core in its one-body integrals and in System::core_energy, and the ground state meant is that of the active-space Hamiltonian in the given sector."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The analysis returns overlaps, probabilities and repetition counts, none of which is an energy the budget describes an interval about. The repetition count is an input to a resource estimate, and the resource layer does not read it yet.",
+    "estimation": "The exact figures are computed to rounding. The bounds are rigorous only if the spectral inputs the caller supplied are lower bounds, which cannot be checked here and is recorded as the kind LowerBound. The Eckart estimate and the extrapolation carry no error bar; extrapolate returns how far the fit moved the best computed point, which is not one."
+  },
+  "validity": {
+    "domain": [
+      "Real trial states — determinant expansions or matrix-product states — in the (N_alpha, N_beta) sector of a validated active-space Hamiltonian.",
+      "Exact overlaps for sectors of at most 16384 determinants; bounds and estimates for any size the trial's determinant count allows."
+    ],
+    "limitations": [
+      "For sectors too large to diagonalise the module has no overlap of its own: it needs a lower bound on the first excited level for a bound, or an estimated ground energy and gap for an estimate. It computes neither; in particular the native DMRG gives no excited state and no lower bound.",
+      "A variational energy is an upper bound and is not a valid ground-energy input for the Eckart bound; used as one it gives an estimate, and the report labels it by which option it was passed in.",
+      "The repetition counts assume ideal phase estimation that resolves the ground level; leakage from a finite phase register, and the cost of each repetition, are not modelled.",
+      "The energy and variance of a matrix-product trial are obtained from its full determinant expansion, so they stop at 65536 determinants; no matrix-product-operator variance is implemented.",
+      "The target is the lowest state of an S_z sector, not of a total-spin or point-group symmetry; a trial of the wrong spatial or spin symmetry has overlap zero and is reported as having no positive figure.",
+      "The extrapolation is a least-squares line with no error model."
+    ],
+    "failure_modes": [
+      "A trial outside the sector, not normalised, or over a different number of orbitals: InvalidInput.",
+      "A confidence outside (0, 1) or a non-finite spectral input: InvalidInput.",
+      "A trial of more than MAX_TRIAL_DETERMINANTS determinants, or a matrix-product trial in a sector that large: Unsupported.",
+      "An exact diagonalisation that does not converge: Numeric. One that does not fit the memory budget: MemoryExceeded.",
+      "A trial energy at or above the supplied excited bound: the bounds are absent from the report, not negative numbers presented as bounds."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(L N^2 n^2) to apply the Hamiltonian to L determinants of N electrons in n orbitals; the exact diagonalisation is dense O(d^3) up to 256 determinants and iterative, O(d N^2 n^2) per application, above.",
+    "formal_memory": "O(min(d, L N^2 n^2)) for the image of the trial and O(d N^2 n^2) for the sparse sector matrix, both admitted against the memory budget.",
+    "measured": {
+      "not_yet": "Never timed in a harness. In an unoptimised build the 4900-determinant sector of an eight-site Hubbard chain was diagonalised in about two seconds."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-stateprep/tests/overlap.rs: trial_energy_variance_and_exact_overlap_match_the_dense_reference — energy and variance against the Jordan-Wigner Pauli sum applied twice, and the exact overlap, ground energy and first excited level against the dense sector matrix of qemicore_ops, for stretched H4, a Hubbard chain and random integrals.",
+      "crates/qemicore-stateprep/tests/overlap.rs: the_bounds_bound — the Eckart and variance bounds never exceed the exact overlap for exact and loosened spectral inputs at three interaction strengths, are absent when the trial energy is not below the excited bound, and give the kind LowerBound.",
+      "crates/qemicore-stateprep/tests/overlap.rs: overlap_decays_with_correlation_and_better_states_recover_it — on the half-filled four-site Hubbard chain in its Hartree-Fock orbitals the Hartree-Fock overlap falls strictly from 1 at U = 0 to below 0.5 at U = 12t, a truncated CI expansion, an MP2-inspired state and a matrix-product state recover it, and the repetition count rises.",
+      "crates/qemicore-stateprep/tests/overlap.rs: overlaps_between_the_forms_agree_with_statevectors, extrapolation_in_discarded_weight_approaches_the_exact_overlap, a_degenerate_ground_level_is_flagged, estimates_are_labelled_as_estimates, refusals_cancellation_and_memory.",
+      "crates/qemicore-stateprep/tests/exact.rs: the_two_lowest_levels_match_the_dense_spectrum, the_iterative_path_reproduces_the_free_chain_and_a_dense_reference, the_action_on_a_determinant_is_a_column_of_the_dense_matrix, the_thread_count_does_not_change_a_bit.",
+      "crates/qemicore-stateprep/src/overlap.rs: repetition_counts_follow_the_closed_forms, a_line_through_exact_points_is_recovered."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set is run. The overlap-decay check is one model family at four orbitals; no molecule beyond H4 in a minimal basis has been analysed."
+    },
+    "deviations": {
+      "not_yet": "No comparison with overlaps published for specific molecules has been made, because the integrals for them cannot be produced inside this crate."
+    }
+  },
+  "reference_deviations": [
+    "Published resource estimates often quote a single assumed overlap; this module reports the kind of every figure and refuses to derive a repetition count from a bound that is not positive. No external tool was compared."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The repetition count is taken from the exact overlap when there is one, else from the larger bound, else from the estimate, and is labelled accordingly.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/overlap.rs",
+          "function": "best",
+          "literal": "return Some((exact.overlap, Kind::Exact));"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/overlap.rs",
+          "function": "best",
+          "literal": "return Some((bound, Kind::LowerBound));"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/overlap.rs",
+          "function": "best",
+          "literal": "report.estimate.map(|e| (e, Kind::Estimate))"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The Eckart bound is formed only when the trial energy is below the excited bound and the ground bound below that.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/overlap.rs",
+          "function": "run",
+          "literal": "let below = options.excited_lower_bound.filter(|e1| energy < *e1);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/overlap.rs",
+          "function": "run",
+          "literal": "(Some(e0), Some(e1)) if e0 < e1 => Some((e1 - energy) / (e1 - e0)),"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The variance bound is one minus the variance over the squared distance to the excited bound.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/overlap.rs",
+          "function": "run",
+          "literal": "let variance_bound = below.map(|e1| 1.0 - variance / (e1 - energy).powi(2));"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The count for a confidence is the ceiling of ln(1 - c) over ln(1 - p).",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/overlap.rs",
+          "function": "repetitions",
+          "literal": "((1.0 - confidence).ln() / (-p).ln_1p()).ceil().max(1.0)"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A trial with a determinant outside the sector is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/overlap.rs",
+          "function": "expand",
+          "literal": "if !expansion.in_sector(system.alpha, system.beta) {"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "A trial that is not normalised is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/overlap.rs",
+          "function": "run",
+          "literal": "if (norm - 1.0).abs() > NORM_TOLERANCE {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The exact part asks the determinant-space solver for two levels, so the gap and a degenerate ground level are seen.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/overlap.rs",
+          "function": "diagonalise",
+          "literal": "let lowest = exact::lowest(ctx, system, 2)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/overlap.rs",
+          "function": "diagonalise",
+          "literal": "if degenerate {"
+        }
+      ]
+    }
+  ]
+}

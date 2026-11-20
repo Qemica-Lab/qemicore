@@ -1,0 +1,308 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Born-Oppenheimer molecular dynamics for sampling",
+    "aliases": [
+      "BOMD",
+      "ab initio molecular dynamics sampler",
+      "velocity Verlet",
+      "BAOAB Langevin",
+      "Bussi velocity rescaling",
+      "CSVR"
+    ],
+    "module_path": "qemicore_opt::md",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "Classical nuclei on a Born-Oppenheimer surface supplied by a caller's gradient source (positions in, energy, gradient and a gradient-error estimate out). NVE uses velocity Verlet: half kick, full drift, force, half kick. Langevin uses the BAOAB splitting: half kick, half drift, an exact Ornstein-Uhlenbeck solve of the friction and noise, half drift, force, half kick, one force per step. The Bussi-Donadio-Parrinello thermostat rescales all velocities once per step after the Verlet step by the exact finite-step factor of its Eq. (A7), with the N_f squared normals drawn one by one. The kinetic energy every thermostat operation adds is accumulated so U + K - heat is conserved in every ensemble. Initial velocities are Maxwell-Boltzmann at the target temperature; for NVE and Bussi the rigid motions of the declared invariance are removed (centre-of-mass momentum and angular momentum for an isolated molecule through the mass-weighted rigid-mode basis of qemicore_opt::project, centre-of-mass momentum in a cell), and the velocities are rescaled so the first instantaneous temperature equals the target. Langevin thermalizes all 3N Cartesian directions and removes nothing. With a fixed periodic cell, positions are wrapped into [0,1) fractional coordinates after every drift. Before the first step a whole-run bound sqrt(3) eps_F sum_a |v_a| dt n_steps on the work of erroneous forces, at thermal speeds, refuses runs whose source is too loosely converged; the same bound is accumulated from actual speeds and warned on. samples() discards an equilibration prefix, blocks the frame potential energies, and returns frames one statistical inefficiency apart.",
+    "equations": [
+      {
+        "latex": "v_{n+1/2}=v_n-\\tfrac{\\Delta t}{2}M^{-1}\\nabla U(x_n),\\quad x_{n+1}=x_n+\\Delta t\\,v_{n+1/2},\\quad v_{n+1}=v_{n+1/2}-\\tfrac{\\Delta t}{2}M^{-1}\\nabla U(x_{n+1})",
+        "cites": "swope1982"
+      },
+      {
+        "latex": "\\hat v=c_1 v+\\sqrt{k_BT(1-c_1^2)/m}\\,R,\\qquad c_1=e^{-\\gamma\\Delta t}",
+        "cites": "leimkuhler2013"
+      },
+      {
+        "latex": "\\alpha^2=c+\\frac{\\bar K}{N_fK}(1-c)\\Big(R_1^2+\\sum_{i=2}^{N_f}R_i^2\\Big)+2R_1\\sqrt{c\\,(1-c)\\frac{\\bar K}{N_fK}},\\quad c=e^{-\\Delta t/\\tau},\\ \\bar K=\\tfrac{N_f}{2}k_BT",
+        "cites": "bussi2007"
+      },
+      {
+        "latex": "\\sigma^2_{\\bar x}\\approx\\max_{\\ell:\\,n_\\ell\\ge 32}\\frac{1}{n_\\ell(n_\\ell-1)}\\sum_{i}(x^{(\\ell)}_i-\\bar x^{(\\ell)})^2,\\qquad s=\\sigma^2_{\\bar x}\\,n/\\mathrm{Var}(x)",
+        "cites": "flyvbjerg1989"
+      },
+      {
+        "latex": "|\\Delta W|\\le\\sum_{n}\\sqrt3\\,\\varepsilon_F\\,\\Delta t\\sum_a|v_a^{(n)}|",
+        "cites": "qemicore_md_force_work"
+      }
+    ],
+    "equation_source": "Velocity Verlet as in Swope et al.; the BAOAB update formulas from the appendix of Leimkuhler and Matthews (arXiv:1203.5428v2, read 2026-10-18); the rescaling factor from Eq. (A7) of Bussi, Donadio and Parrinello (arXiv:0803.4060v1, read 2026-10-18), evaluated in the algebraically identical completed-square form; blocking after Flyvbjerg and Petersen with a conservative largest-level choice; the force-work bound is the Cauchy-Schwarz bound on F.v with a max-component error, original here."
+  },
+  "citations": [
+    {
+      "key": "swope1982",
+      "reference": "W. C. Swope, H. C. Andersen, P. H. Berens and K. R. Wilson, J. Chem. Phys. 76, 637 (1982).",
+      "covers": "The velocity Verlet integrator used for every ensemble's Hamiltonian part. Bibliographic data taken from reference 13 of Bussi, Donadio and Parrinello (2007)."
+    },
+    {
+      "key": "leimkuhler2013",
+      "reference": "B. Leimkuhler and C. Matthews, \"Rational construction of stochastic numerical methods for molecular sampling\", Applied Mathematics Research eXpress 2013(1), 34-56 (2013), doi:10.1093/amrx/abs010; arXiv:1203.5428.",
+      "covers": "The BAOAB splitting of Langevin dynamics and its exact Ornstein-Uhlenbeck step with c1 = exp(-gamma dt) and noise amplitude sqrt(kT(1 - c1^2)); its second-order (fourth at large friction) configurational accuracy is the paper's claim, not re-derived here."
+    },
+    {
+      "key": "bussi2007",
+      "reference": "G. Bussi, D. Donadio and M. Parrinello, \"Canonical sampling through velocity rescaling\", J. Chem. Phys. 126, 014101 (2007), doi:10.1063/1.2408420; arXiv:0803.4060.",
+      "covers": "The stochastic velocity-rescaling thermostat, the exact finite-step rescaling factor of Eq. (A7), and the effective energy H-tilde (Eq. 15) used as the conserved-quantity diagnostic. The positive root of alpha squared is taken; the paper's version read does not prescribe a sign."
+    },
+    {
+      "key": "flyvbjerg1989",
+      "reference": "H. Flyvbjerg and H. G. Petersen, \"Error estimates on averages of correlated data\", J. Chem. Phys. 91, 461 (1989).",
+      "covers": "The blocking analysis behind the standard errors, the statistical inefficiency and the sample spacing. The largest estimate over levels with at least 32 blocks replaces the paper's plateau identification."
+    },
+    {
+      "key": "steele2014",
+      "reference": "G. L. Steele Jr., D. Lea and C. H. Flood, \"Fast splittable pseudorandom number generators\", Proceedings of the 2014 ACM International Conference on Object Oriented Programming Systems Languages and Applications (OOPSLA '14), 2014.",
+      "covers": "The SplitMix64 generator (crates/qemicore-sim/src/rng.rs) behind every Maxwell-Boltzmann, Langevin and Bussi draw. The Box-Muller transform and the atom-major draw order are this module's own rule."
+    },
+    {
+      "key": "qemicore_md_force_work",
+      "reference": "Qemicore BOMD sampler, 2026-10-18; crates/qemicore-opt/src/md.rs module documentation.",
+      "covers": "The force-error work bound and its use as an admission refusal and runtime warning; original composition, not taken from a publication."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "dt_fs",
+      "summary": "Integration time step of every ensemble.",
+      "default": "0.5",
+      "units": "fs",
+      "allowed_range": "finite, positive, at most MAX_DT_FS = 10 fs",
+      "effect": "The Verlet energy fluctuation and BAOAB configurational bias grow as dt squared; a longer step buys simulated time per gradient.",
+      "code": {
+        "file": "crates/qemicore-opt/src/md.rs",
+        "literal": "pub const DT_FS: f64 = 0.5;"
+      }
+    },
+    {
+      "name": "stride",
+      "summary": "Steps between stored frames; frame 0 is always stored.",
+      "default": "10",
+      "units": "steps",
+      "allowed_range": "at least 1",
+      "effect": "Sets trajectory memory and the resolution of samples(); per-step scalars are kept regardless.",
+      "code": {
+        "file": "crates/qemicore-opt/src/md.rs",
+        "literal": "pub const STRIDE: usize = 10;"
+      }
+    },
+    {
+      "name": "temperature_k",
+      "summary": "Initial Maxwell-Boltzmann temperature and thermostat target.",
+      "default": "300.0",
+      "units": "K",
+      "allowed_range": "0 to 1e5 K; positive for any thermostat; zero starts NVE from rest",
+      "effect": "Sets initial kinetic energy exactly and the canonical target.",
+      "code": {
+        "file": "crates/qemicore-opt/src/md.rs",
+        "literal": "temperature_k: 300.0,"
+      }
+    },
+    {
+      "name": "max_force_drift",
+      "summary": "Bound on energy the source's force error may inject over the run, per atom.",
+      "default": "1e-4",
+      "units": "hartree per atom",
+      "allowed_range": "finite, positive",
+      "effect": "Runs whose predicted bound exceeds it are refused before the first step; crossing it during the run raises a warning.",
+      "code": {
+        "file": "crates/qemicore-opt/src/md.rs",
+        "literal": "pub const FORCE_DRIFT_PER_ATOM: f64 = 1e-4;"
+      }
+    },
+    {
+      "name": "max_energy_error",
+      "summary": "Conserved-quantity excursion that stops the run as unstable, per atom.",
+      "default": "1e-2",
+      "units": "hartree per atom",
+      "allowed_range": "finite, positive",
+      "effect": "A run whose U + K - heat leaves this band returns a numeric error instead of a trajectory.",
+      "code": {
+        "file": "crates/qemicore-opt/src/md.rs",
+        "literal": "pub const ENERGY_ERROR_PER_ATOM: f64 = 1e-2;"
+      }
+    },
+    {
+      "name": "friction_per_fs",
+      "summary": "Langevin friction gamma of Thermostat::langevin().",
+      "default": "0.01",
+      "units": "fs^-1",
+      "allowed_range": "finite, positive",
+      "effect": "Larger friction thermalizes faster and perturbs dynamics more; BAOAB stays stable at large friction.",
+      "code": {
+        "file": "crates/qemicore-opt/src/md.rs",
+        "literal": "pub const FRICTION_PER_FS: f64 = 0.01;"
+      }
+    },
+    {
+      "name": "time_constant_fs",
+      "summary": "Bussi relaxation time tau of Thermostat::bussi().",
+      "default": "100.0",
+      "units": "fs",
+      "allowed_range": "finite, positive",
+      "effect": "Shorter tau couples the kinetic energy more tightly to the bath; the sampled ensemble does not depend on it.",
+      "code": {
+        "file": "crates/qemicore-opt/src/md.rs",
+        "literal": "pub const BUSSI_TIME_CONSTANT_FS: f64 = 100.0;"
+      }
+    },
+    {
+      "name": "MIN_BLOCKS",
+      "summary": "Fewest blocks a blocking level may hold to count, and the shortest accepted series.",
+      "default": "32",
+      "units": "count",
+      "allowed_range": "fixed",
+      "effect": "Fewer blocks would let a noisy long-block estimate dominate; more would stop the analysis short of long correlation times.",
+      "code": {
+        "file": "crates/qemicore-opt/src/md/samples.rs",
+        "literal": "pub const MIN_BLOCKS: usize = 32;"
+      }
+    },
+    {
+      "name": "discard_fraction",
+      "summary": "Fraction of frames samples() discards as equilibration.",
+      "default": "0.2",
+      "units": "dimensionless",
+      "allowed_range": "[0, 1)",
+      "effect": "Removes the memory of the starting structure from the returned configurations.",
+      "code": {
+        "file": "crates/qemicore-opt/src/md/samples.rs",
+        "literal": "pub const DISCARD_FRACTION: f64 = 0.2;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Positions bohr, energies hartree, gradients hartree/bohr, velocities bohr per atomic time unit, masses supplied in u and converted to electron masses by ELECTRON_MASSES_PER_U, time steps and reported times in fs via FS_PER_ATOMIC_TIME, temperatures K via BOLTZMANN_HARTREE_PER_KELVIN. Drift is reported in hartree per ps.",
+    "signs": "The source returns dE/dR (gradient, not force); the integrator kicks by minus gradient over mass. Heat is the kinetic energy added by thermostat operations, so the conserved quantity is U + K - heat.",
+    "orbital_phase_and_ordering": "No orbitals. Atoms keep input order in every frame, gradient and velocity array. Random draws are atom-major, axis-minor, from one SplitMix64 stream; Bussi draws R1 then R2..R_Nf each step.",
+    "normalization": "Temperature is 2K / (N_f k_B) with N_f = 3N minus removed rigid modes (6, 5 when linear, 3 for one atom isolated; 3 periodic; 0 external) for NVE and Bussi, and 3N for Langevin. Initial velocities are rescaled to the exact target temperature.",
+    "frozen_core": "Not applicable to the integrator; electronic approximations, including any frozen core, belong to the gradient source and its own card."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "Error terms describe the trajectory as a sample of its ensemble and sit on the mean potential energy; they are not a single-point energy budget and are never composed into one. Integration: the largest excursion of U + K - heat from its start, measured. Forces: the accumulated sqrt(3) eps_F sum|v| dt bound on the work of the source's own gradient error estimate, a bound only as good as that estimate. Sampling: the blocking standard error of the frame potential energies. Temperature: the blocking standard error of the mean temperature as k_B dT. All are ConfidenceBasis::Heuristic: measured or estimate-dependent, none calibrated."
+  },
+  "validity": {
+    "domain": [
+      "Any surface whose gradient source returns finite energies and gradients and an honest gradient-error estimate: molecules (isolated) and fixed periodic cells (translations only) or structures in an external field. Tested with analytic harmonic, Morse and periodic toys and with RHF/STO-3G H2 using the analytic SCF gradient."
+    ],
+    "limitations": [
+      "Classical nuclei only; no path integrals. No barostat, variable cell, constraints, multiple time stepping or hydrogen mass repartitioning. Langevin does not preserve centre-of-mass or angular momentum and counts 3N degrees of freedom. Bussi applies one rescaling per step after the Verlet step rather than a symmetric split. The force-error bound uses a max-component error and is only as good as the source's estimate. The plane-wave force source exists in qemicore_pw but is not exercised by tests here; workflow wiring is not present. Bitwise determinism holds on one platform; libm logarithm and trigonometric functions may differ across platforms."
+    ],
+    "failure_modes": [
+      "InvalidInput: invalid settings, masses (including zero), velocities, a gradient of the wrong length, no remaining degrees of freedom, rotational invariance requested in a cell, or a predicted force-error work above max_force_drift. Numeric: non-finite energy, gradient or error estimate, or a conserved quantity beyond max_energy_error (time step too long). Cancelled between steps. The source's own errors propagate unchanged."
+    ]
+  },
+  "scaling": {
+    "formal_time": "One gradient evaluation per step (steps + 1 in total) plus O(N) integrator work per step and O(N_f) normal draws per Bussi step; the gradient dominates for any electronic-structure source.",
+    "formal_memory": "O(steps) per-step scalars plus O((steps/stride + 1) N) frame positions and gradients, admitted through the context memory budget before the first evaluation.",
+    "measured": {
+      "not_yet": "No timing calibration; the analytic toys run 20 000 steps of 8 atoms in well under a second in a debug build."
+    }
+  },
+  "validation": {
+    "tests": [
+      "md::tests (13): harmonic NVE period equals the Verlet map's to 1e-4 and the exact period within (omega dt)^2/24, energy error ratio 4 +- 0.2 for a halved step; Morse NVE period equals omega0 sqrt(1 - E/D) within the Verlet phase error and the energy error scales as dt^2; BAOAB Langevin and Bussi on 8 harmonic wells reproduce <T> = 300 K and <k|r-c|^2>/3kT = 1 within 4 blocking standard errors plus an (omega dt)^2 bias allowance (20 000 steps, seeded); Bussi effective energy has no drift; bitwise identical trajectories for identical seeds at 1 and 3 threads and from the context seed; initial momentum and angular momentum vanish; periodic wrapping matches an unwrapped run modulo lattice vectors; minimum image in a skewed cell; blocking and sample spacing; named refusals; cancellation; mid-run force-error warning.",
+      "tests/md_born_oppenheimer.rs (2): RHF/STO-3G H2 released at rest 0.03 bohr from its optimized minimum conserves energy to 1e-5 Eh over 40 steps of 0.2 fs (measured 2.6e-6 Eh), and its period matches the Verlet-corrected harmonic period from the finite-difference Hessian (5481 cm-1) to within +2e-4/-0.01 (measured ratio 1.0004); five-step trajectories are bitwise identical at 1 and 3 threads."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No external trajectory benchmark; analytic surfaces and the native harmonic frequency are the references."
+    },
+    "deviations": {
+      "not_yet": "No comparison with another MD code has been made."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "Not compared with PySCF, ORCA, CP2K or i-PI dynamics; conventions (temperature degrees of freedom, single post-step Bussi rescaling, exact initial temperature) are stated in conventions instead."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The Langevin O step is the exact Ornstein-Uhlenbeck solve with c1 and the fluctuation-dissipation noise.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/md/thermostat.rs",
+          "function": "apply",
+          "literal": "*c = self.c1 * *c + sigma * normal.next();"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Bussi alpha squared is evaluated in the completed-square form of Eq. (A7).",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/md/thermostat.rs",
+          "function": "apply",
+          "literal": "let lead = self.c.sqrt() + r1 * ((1.0 - self.c) * ratio).sqrt();"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Thermostat heat is accumulated so U + K - heat is the conserved diagnostic.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/md.rs",
+          "function": "advance",
+          "literal": "self.heat += velocities::kinetic(masses, &self.v) - before;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Runs whose predicted force-error work exceeds the bound are refused before stepping.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/md.rs",
+          "function": "start",
+          "literal": "if predicted > tolerance {"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "Isolated rigid motion is removed through the mass-weighted rigid-mode basis.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/md/velocities.rs",
+          "function": "project",
+          "literal": "modes.purge(&mut weighted);"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "Blocking takes the largest estimate over admissible levels.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/md/samples.rs",
+          "function": "blocking",
+          "literal": "largest = largest.max(estimate);"
+        }
+      ]
+    }
+  ]
+}

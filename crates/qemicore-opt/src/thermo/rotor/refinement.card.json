@@ -1,0 +1,56 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native rotor cutoff refinement and partition-tail guard",
+    "aliases": ["scheduled thermodynamic Fourier-basis convergence controls"],
+    "module_path": "qemicore_opt::thermo::rotor::refinement",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Solve an explicit increasing cutoff schedule with the native Fourier rotor. Compare ground, mean and Helmholtz energies, entropy, heat capacity and log partition at every requested temperature, excluding the common potential offset from comparisons. Require two consecutive intervals meeting all explicit tolerances and an omitted-index partition-tail guard. Record every executed step and distinguish observed convergence from cutoff exhaustion; a strict consuming accessor refuses exhaustion. Restore the supplied offset only in final spectrum/statistics outputs.",
+    "equations": [
+      {"latex": "B=\\sum_n\\sqrt{a_n^2+b_n^2},\\quad H-A\\geq T-B,\\quad E_j(H-A)\\geq E_j(T)-B", "cites": "teschl_minmax_rotor"},
+      {"latex": "\\frac{Q_{tail}}{Q_{Ritz}}\\leq\\frac{2\\exp[B/(kT)-\\alpha N^2]}{(1-\\exp[-\\alpha(2N+1)])Q_{Ritz}},\\quad N=K+1,\\quad\\alpha=(2IkT)^{-1}", "cites": "qemicore_rotor_refinement"}
+    ],
+    "equation_source": "Eigenvalue ordering follows the min-max principle. The Fourier-envelope and geometric Gaussian-tail specialization are independently derived for this implementation. No textbook prose, proof text or upstream implementation is copied. The tail applies only beyond eigenvalue index 2K+1, not to errors in retained Ritz levels or thermal moments."
+  },
+  "citations": [
+    {"key": "teschl_minmax_rotor", "reference": "G. Teschl, Mathematical Methods in Quantum Mechanics (2009 online edition), section 4.3, theorem 4.10 and corollary 4.11, https://www.mat.univie.ac.at/~gerald/ftp/book-schroe/schroe.pdf (reviewed 2026-10-01).", "covers": "Variational ordering of self-adjoint eigenvalues. The AMS-copyright text has restricted reuse and is a reading/citation reference only, not redistributed source material."},
+    {"key": "qemicore_rotor_refinement", "reference": "Qemicore rotor cutoff-refinement contract, tail derivation and licensing review, 2026-10-01, thermo/rotor/refinement.rs.", "covers": "Original Fourier-envelope/geometric-tail specialization, offset-independent comparisons, explicit exhaustion and bounded resource contract; native Apache-2.0 work without imported code/data/dependencies. No blanket patent clearance."}
+  ],
+  "parameters": [
+    {"name": "MAX_STEPS", "summary": "Maximum scheduled cutoff solves.", "default": "16", "units": "solves", "allowed_range": "3..=16 strictly increasing cutoffs in 1..=128", "effect": "Bounds work and history; two consecutive passing comparisons require at least three solves.", "code": {"file": "crates/qemicore-opt/src/thermo/rotor/refinement.rs", "literal": "pub const MAX_STEPS: usize = 16;"}},
+    {"name": "MAX_TEMPERATURES", "summary": "Maximum temperatures checked at every cutoff.", "default": "32", "units": "temperatures", "allowed_range": "1..=32 strictly increasing positive finite Kelvin values", "effect": "All temperatures must meet every explicit observable and tail tolerance.", "code": {"file": "crates/qemicore-opt/src/thermo/rotor/refinement.rs", "literal": "pub const MAX_TEMPERATURES: usize = 32;"}}
+  ],
+  "conventions": {
+    "units": "Native rotor inertia/potential units; explicit temperatures in Kelvin. Energy tolerances in Hartree, entropy and heat-capacity tolerances in Hartree/K, log partition and tail ratio dimensionless.",
+    "signs": "Comparisons exclude the supplied constant potential offset, which cannot mask small basis changes. The final spectrum and statistics restore that offset without inferring a minimum.",
+    "orbital_phase_and_ordering": "No electronic orbitals. Cutoffs and temperatures are strictly increasing; histories preserve executed schedule order and output statistics preserve requested temperature order.",
+    "normalization": "Native symmetry counting is retained. The common offset and symmetry divisor cancel in the tail-to-retained partition ratio. The first cutoff is only a baseline, not a passing interval.",
+    "frozen_core": "No electronic/core model, scan, inertia construction, mode assignment or isotope adjustment. A returned spectrum can be explicitly supplied to the separate mode-replacement adapter."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Observed thermodynamic cutoff stability is not a certified electronic or total thermochemical error budget.",
+    "estimation": "Report actual adjacent-cutoff observable changes and the logarithmic analytic-model omitted-index partition bound. The latter does not bound retained Ritz errors or thermal moments, and binary64 evaluation is not an outward-rounded enclosure."
+  },
+  "validity": {
+    "domain": ["Valid native constant-inertia/Fourier model with all active harmonics contained in the first cutoff, 3..=16 increasing cutoffs, 1..=32 increasing finite positive temperatures and positive finite explicit tolerances. The tail ratio tolerance is at most one."],
+    "limitations": ["Observed convergence applies only to supplied cutoffs, temperatures and observables; it is not a rigorous full-spectrum, retained-level, thermal-moment, potential, inertia or physical accuracy certificate.", "No automatic surface scan/fitting, torsion/inertia recognition, coupled rotors, quantum nuclear-spin sectors or ordinary-job integration. Exhausted histories remain diagnostics, not converged results.", "Unrepresentable tail arithmetic is refused rather than clamped. No fitted tolerances or empirical defaults are supplied."],
+    "failure_modes": ["Malformed controls/models, nonfinite arithmetic, insufficient memory and cancellation return errors. Schedule exhaustion is an explicit status; into_converged refuses it with TARGET_UNREACHABLE."]
+  },
+  "scaling": {
+    "formal_time": "Sum of scheduled native dense O(d cubed) solves plus O(number of temperatures times d) finite-state sums per cutoff; early stop after two consecutive passing intervals.",
+    "formal_memory": "Largest scheduled native solver quote plus MiB-rounded copied control/history/statistics and overlapping level storage, admitted before allocation. Inputs and outputs after return are caller-owned.",
+    "measured": {"not_yet": "No production timing model."}
+  },
+  "validation": {
+    "tests": ["crates/qemicore-opt/src/thermo/rotor/refinement/tests.rs: independent large free-rotor sums and geometric-tail checks, cosine/sine comparison with a larger cutoff, nonzero potential-envelope tail comparison, pass/fail/pass reset of the consecutive-success counter, large-offset invariance, all-temperature/observable gates, explicit exhaustion, exact/short/occupied admission, domain/cancellation/overflow cleanup, maximum schedules/temperatures/cutoff and independent worker composition with selected-mode replacement. All eleven refinement, eight replacement, seven spectrum and 30 legacy thermochemistry cases pass with empty PATH and normal stacks (56 total, 2026-10-01). Final native build, strict library/all-test lint and warnings-denied documentation pass. This verifies the bounded controller, not a rigorous total-error certificate, physical accuracy or ordinary-job integration."],
+    "benchmark_sets": {"not_yet": "No external-engine or physical rotor dataset imported."},
+    "deviations": {"not_yet": "No physical molecular accuracy claim or rigorous total-error certificate."}
+  },
+  "reference_deviations": ["Original bounded native controller and geometric-tail specialization, not the reference's exposition or any external chemistry-engine workflow."],
+  "claims": [{"field": "scaling.formal_memory", "statement": "Controller records are allocated under a workspace owner.", "evidence": [{"kind": "within", "file": "crates/qemicore-opt/src/thermo/rotor/refinement.rs", "function": "run", "literal": "Reservation::new(ctx, owned_bytes(settings))?"}]}]
+}

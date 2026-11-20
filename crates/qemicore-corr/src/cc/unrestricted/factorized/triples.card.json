@@ -1,0 +1,328 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "UCCSD(T) perturbative triples correction from three-index integral factors",
+    "aliases": [
+      "DF-UCCSD(T)",
+      "RI-UCCSD(T)",
+      "CD-UCCSD(T)",
+      "density-fitted U(T)",
+      "DF-ROHF-CCSD(T)"
+    ],
+    "module_path": "qemicore_corr::cc::unrestricted::factorized::triples",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The non-iterative triples correction of the dense unrestricted module (cc::unrestricted::triples) with the integrals taken from three-index factors. The reference is prepared as for factorised UCCSD; the <oo||vv> and <oo||ov> blocks are assembled once in their six spin blocks. The <ov||vv> blocks are never stored: the function that evaluates one occupied triple - the dense module's own, called, not copied - reads <pe||bc> one occupied spin orbital p at a time, and each thread builds, for the three occupied spin orbitals of its triple, the three arrays those reads are: the same-spin one (px1|ex2) - (px2|ex1), and for e of the other spin the direct one (px1|ex2) and the exchange one -(px2|ex1), each (px1|ex2) one blocked product per summed virtual e. Three such slabs are kept per thread so that a run of triples sharing an orbital rebuilds only what changes. run() requires a canonical UHF reference within CANONICAL_TOLERANCE in the mean field the reference names; run_semicanonical() requires only diagonal occupied and virtual Fock blocks and adds f_ia t_jk^bc to the disconnected intermediate (ROHF-CCSD(T) after Watts, Gauss and Bartlett, in orbitals from cc::unrestricted::factorized::semicanonical). In both the amplitudes must reproduce the UCCSD energy recorded with them on this reference and these factors. Each triple is one task writing one number; the numbers are summed serially in triple order into the four spin-case parts.",
+    "equations": [
+      {
+        "latex": "\\langle pe\\Vert bc\\rangle = \\sum_Q \\left[B^Q_{pb}B^Q_{ec} - B^Q_{pc}B^Q_{eb}\\right]",
+        "cites": "rendell1994"
+      },
+      {
+        "latex": "W_{ijk}^{abc} = P(i/jk)\\,P(a/bc)\\left[\\sum_e t_{jk}^{ae}\\langle ei\\Vert bc\\rangle - \\sum_m t_{im}^{bc}\\langle ma\\Vert jk\\rangle\\right]",
+        "cites": "raghavachari1989"
+      },
+      {
+        "latex": "V_{ijk}^{abc} = P(i/jk)\\,P(a/bc)\\left[t_i^a\\langle jk\\Vert bc\\rangle + f_{ia}\\,t_{jk}^{bc}\\right]",
+        "cites": "watts1993"
+      },
+      {
+        "latex": "E_{(T)} = \\frac{1}{36}\\sum_{ijk}\\sum_{abc}\\frac{W_{ijk}^{abc}\\left(W_{ijk}^{abc}+V_{ijk}^{abc}\\right)}{\\varepsilon_i+\\varepsilon_j+\\varepsilon_k-\\varepsilon_a-\\varepsilon_b-\\varepsilon_c}",
+        "cites": "raghavachari1989"
+      }
+    ],
+    "equation_source": "The (T) expression, its four spin cases and the function evaluating a triple are those of the dense unrestricted module and their provenance is on its card; the Fock term of V is carried by run_semicanonical only (Watts, Gauss and Bartlett 1993). Generating the three-virtual integrals from three-index quantities when they are needed is the approach of Rendell and Lee (1994). The three arrays per occupied spin orbital and the per-thread cache of three slabs were written for this implementation and are not taken from a source; a unit test holds every spin pattern of every slab to the antisymmetrised integral written out."
+  },
+  "citations": [
+    {
+      "key": "raghavachari1989",
+      "reference": "K. Raghavachari, G. W. Trucks, J. A. Pople and M. Head-Gordon, \"A fifth-order perturbation comparison of electron correlation theories\", Chem. Phys. Lett. 157, 479 (1989).",
+      "covers": "The (T) correction: fourth-order triples from converged doubles plus the fifth-order singles-triples term."
+    },
+    {
+      "key": "watts1993",
+      "reference": "J. D. Watts, J. Gauss and R. J. Bartlett, \"Coupled-cluster methods with noniterative triple excitations for restricted open-shell Hartree-Fock and other general single determinant reference functions. Energies and analytical gradients\", J. Chem. Phys. 98, 8718 (1993).",
+      "covers": "ROHF-based CCSD(T): semicanonical orbitals and the additional term in the occupied-virtual Fock block that run_semicanonical carries."
+    },
+    {
+      "key": "rendell1994",
+      "reference": "A. P. Rendell and T. J. Lee, \"Coupled-cluster theory employing approximate integrals: An approach to avoid the input/output and storage bottlenecks\", J. Chem. Phys. 101, 400 (1994).",
+      "covers": "Coupled cluster with resolution-of-the-identity integrals: the three-virtual and four-virtual integrals generated from three-index quantities when needed instead of stored."
+    },
+    {
+      "key": "koch2003",
+      "reference": "H. Koch, A. Sánchez de Merás and T. B. Pedersen, \"Reduced scaling in electronic structure calculations using Cholesky decompositions\", J. Chem. Phys. 118, 9481 (2003).",
+      "covers": "Cholesky vectors as a controlled integral approximation whose threshold bounds the residual; the premise of the integral bound reported here."
+    },
+    {
+      "key": "weigend2002",
+      "reference": "F. Weigend, A. Köhn and C. Hättig, \"Efficient use of the correlation consistent basis sets in resolution of the identity MP2 calculations\", J. Chem. Phys. 116, 3175 (2002).",
+      "covers": "The correlation-fitting auxiliary sets and the per-atom size of the RI error budgeted for a fit."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "AMPLITUDE_CONSISTENCY",
+      "summary": "Largest difference between the UCCSD correlation energy recomputed from the supplied amplitudes on the supplied reference and the energy recorded with them.",
+      "default": "1e-10",
+      "units": "Hartree",
+      "allowed_range": "fixed",
+      "effect": "Amplitudes from another molecule, basis, frozen-core setting, spin labelling or an edited result are refused instead of being used. Amplitudes that belong agree to the last bit, since the recomputation is the same serial sum.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/triples.rs",
+        "literal": "pub const AMPLITUDE_CONSISTENCY: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "METHOD_ERROR_FRACTION",
+      "summary": "Fraction of the (T) correction placed in the error budget as the UCCSD(T) method term.",
+      "default": "0.2",
+      "units": "fraction of |E_(T)|",
+      "allowed_range": "fixed heuristic",
+      "effect": "Sets the width of an uncalibrated interval only; it stands for the difference to full triples and for connected quadruples.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/triples.rs",
+        "literal": "pub const METHOD_ERROR_FRACTION: f64 = 0.2;"
+      }
+    },
+    {
+      "name": "MAX_WORKSPACE_BYTES",
+      "summary": "Ceiling on the workspace either factorised method is admitted for: two 128^4 arrays of doubles, the storage the dense form's 128-orbital ceiling was set by. Fixed; not an accuracy control.",
+      "default": "1 << 32",
+      "units": "bytes",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "A problem whose workspace_bytes exceeds it is refused by name before any allocation; nothing is truncated to fit. A context with a smaller memory budget refuses earlier, by admission.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/factorized.rs",
+        "literal": "pub const MAX_WORKSPACE_BYTES: u64 = 1 << 32;"
+      }
+    },
+    {
+      "name": "MAX_CHOLESKY_THRESHOLD",
+      "summary": "Largest Cholesky decomposition threshold a set of factors may state.",
+      "default": "1e-2",
+      "units": "Hartree",
+      "allowed_range": "a stated threshold must be positive, finite and at most this; the largest remaining diagonal supplied with the vectors must not exceed the stated threshold",
+      "effect": "Not a setting of this module: the threshold is chosen when the vectors are made. A tighter threshold gives more vectors, a smaller error and proportionally more work in the ladder.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/factorized.rs",
+        "literal": "pub const MAX_CHOLESKY_THRESHOLD: f64 = 1e-2;"
+      }
+    },
+    {
+      "name": "FACTOR_SYMMETRY_TOLERANCE",
+      "summary": "Largest asymmetry of a vector in its two basis-function indices, relative to the largest element of the factors (or 1, if that is larger).",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Vectors less symmetric than this are refused as invalid input; they are never symmetrised.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/factorized.rs",
+        "literal": "pub const FACTOR_SYMMETRY_TOLERANCE: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "CHOLESKY_ERROR_PER_OCCUPIED",
+      "summary": "Cholesky error budgeted on the correlation energy per correlated occupied orbital, in units of the decomposition's largest remaining diagonal; here multiplied by the mean number of correlated occupied orbitals of the two spins.",
+      "default": "1.0",
+      "units": "dimensionless (Hartree of error per Hartree of residual, per correlated occupied orbital)",
+      "allowed_range": "fixed heuristic",
+      "effect": "Sets the width of an uncalibrated interval only. The figure was observed on closed shells (the closed-shell card gives the measurements); for the hydroxyl radical in STO-3G at a threshold of 1e-4 the UCCSD error is 4.6e-7 Eh against 1.6e-4 budgeted.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/factorized.rs",
+        "literal": "pub const CHOLESKY_ERROR_PER_OCCUPIED: f64 = 1.0;"
+      }
+    },
+    {
+      "name": "RI_ERROR_PER_ATOM",
+      "summary": "Fitting error budgeted per atom on the correlation energy when the factors are a density fit: the figure RI-MP2 budgets.",
+      "default": "1e-4",
+      "units": "Hartree per atom",
+      "allowed_range": "fixed heuristic",
+      "effect": "Sets the width of an uncalibrated interval only. Measured over cc-pVDZ-RIFIT against the dense unrestricted method: NH2, UCCSD(T) error 1.1e-4 Eh against 3e-4 budgeted; OH with a frozen core, 1.2e-4 Eh against 2e-4. The margin is a factor of two to three, not of ten.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mp2.rs",
+        "literal": "pub const RI_ERROR_PER_ATOM: f64 = 1e-4;"
+      }
+    },
+    {
+      "name": "ORTHONORMALITY_TOLERANCE",
+      "summary": "Largest deviation of C^T S C from the identity accepted for each spin's orbitals.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Orbitals of either spin further from orthonormal are refused as invalid input, naming the spin, instead of being correlated as if they were orthonormal.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc.rs",
+        "literal": "pub const ORTHONORMALITY_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "CANONICAL_TOLERANCE",
+      "summary": "Largest |f_ia| and largest off-diagonal |f_ij|, |f_ab| of either spin's Fock matrix for a reference to count as canonical UHF.",
+      "default": "1e-6",
+      "units": "Hartree",
+      "allowed_range": "fixed",
+      "effect": "A reference above it in either spin is refused by run(): that includes every ROHF determinant with an open shell, and UHF orbitals rotated within their occupied or virtual space. run_semicanonical() applies it to the off-diagonal occupied and virtual elements only.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc.rs",
+        "literal": "pub const CANONICAL_TOLERANCE: f64 = 1e-6;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units; the correction and all energies in Hartree.",
+    "signs": "As the dense unrestricted module: the correction is added to the UCCSD correlation energy; antisymmetrised physicists' integrals; denominators are sums of occupied Fock diagonals minus sums of virtual ones, each of its own spin.",
+    "orbital_phase_and_ordering": "run() requires canonical UHF orbitals in the reference's mean field; run_semicanonical() requires semicanonical ones. The spin cases are reported in the order aaa, aab, abb, bbb; exchanging which spin is called alpha reverses that order and changes nothing else (tested).",
+    "normalization": "Uses the UCCSD amplitudes exactly as cc::unrestricted::factorized::ccsd::run returns them.",
+    "frozen_core": "Taken from the UCCSD result, not set separately; for run_semicanonical it must be the count the orbitals were semicanonicalised for, which is measured through the Fock blocks and refused otherwise."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method",
+      "numeric",
+      "factorization"
+    ],
+    "estimation": "Method and numeric: the dense unrestricted (T) module's terms, unchanged. Factorization, ConfidenceBasis::Heuristic: the measure of the factorised UCCSD at its amplitudes, with the Cholesky estimate multiplied by 1 + 2 |E_(T) / E_CCSD| as the closed-shell module enlarges it; a fit's per-atom figure is left as it is. Not a bound. No term is emitted when nothing is correlated."
+  },
+  "validity": {
+    "domain": [
+      "Canonical UHF references (run) or determinants in semicanonical orbitals (run_semicanonical) with converged amplitudes from cc::unrestricted::factorized::ccsd::run on the same reference, factors and frozen-core count, and a workspace of at most 4 GiB."
+    ],
+    "limitations": [
+      "Per thread, three slabs of three v^3 arrays and three v^3 work arrays, 12 v^3 over the larger virtual count: with more threads than a twelfth of six times the correlated occupied count this is more than the stored blocks would have been, and the thread count is the caller's to choose.",
+      "A slab costs 2 N v^3 for equal alpha and beta counts and is rebuilt whenever a thread's next triple needs an orbital it does not hold; the split between slab assembly and the v^4 products has not been measured.",
+      "The doubles amplitudes and the <oo||vv> block are held in all six spin blocks.",
+      "With the mean field rebuilt from coarse factors, orbitals converged in the exact Hamiltonian are not canonical and run() refuses them; assert the SCF's orbital energies or supply its Fock matrices instead.",
+      "Energy only; Rust API only at the time of writing: not reachable from a JobSpec method string."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED for a reference that is not canonical UHF in its mean field (run) or whose occupied or virtual Fock blocks are not diagonal (run_semicanonical), for linearly dependent factors and for a workspace above MAX_WORKSPACE_BYTES. INVALID_INPUT for amplitudes of the wrong shape, non-finite amplitudes, or amplitudes whose recomputed UCCSD energy differs from the recorded one, and for everything the factorised UCCSD refuses about the reference and its factors. MEM_EXCEEDED when workspace_bytes does not fit. NUMERIC for a non-aufbau reference or a non-finite result. CANCELLED propagates without a partial result."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(o^3 v^4) for the triples' own contractions, as the dense unrestricted module, plus 2 N v^3 for each slab built, a slab or two per triple, and O(N nbf^2 nmo) twice for the transformation.",
+    "formal_memory": "O(t v^3 + N v^2 + o^2 v^2): kept, 2 [oovv]_6 + [ooov]_6 (integrals and doubles amplitudes in six spin blocks), the factors N sum_s (o_s v_s + v_s^2), 12 v^3 per thread and one number per occupied triple; while preparing, one spin's transformed factors N nmo^2, twice the blocks copied out N sum_s (o_s^2 + o_s v_s), t nbf nmo of scratch and three [oovv]_6 of temporaries. workspace_bytes returns the sum rounded up to a mebibyte and it is reserved before any allocation. No o v^3, v^4, n^4 or nbf^4 term.",
+    "measured": [
+      "Amidogen radical NH2, UHF doublet, cc-pVTZ, frozen core (58 orbitals, o = 4/3, v = 53/54), release build of crates/qemicore-corr/examples/cc_timing.rs (routes unrestricted and open-df) on an Apple-silicon laptop (14 cores) with other jobs running (load average 1.6 to 2.1), one run each, 2026-11-16; the factors are a fit over cc-pVTZ-RIFIT (141 functions) with the UHF orbital energies asserted. One thread: 0.35 s, against 1.09 s for the dense unrestricted (T), most of which is its three integral transformations; four threads: 0.13 s against 0.30 s. Admitted workspace 34 MiB on one thread and 77 MiB on four, against 274 and 284 MiB for the dense form. The correction differs from the dense one by the fitting error, -2.9e-6 Eh."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/tests/ucc_factorized.rs: with Cholesky vectors at 1e-12 the correction and each of its four spin-case parts are the dense unrestricted module's for OH, NH2, triplet CH2 and triplet O2 (asserted to 1e-9 Eh, measured 2e-17 or better with the mean field from the factors); water through this route equals the closed-shell factorised (T) (3e-14 Eh) and both refuse the SCF's orbitals when the mean field is rebuilt from coarse factors; NH2 and OH in cc-pVDZ against PySCF 2.13's density-fitted UCCSD(T).",
+      "crates/qemicore-corr/tests/ucc_factorized_contract.rs: memory admitted at exactly workspace_bytes; tampered, truncated and other-factor amplitudes refused; ROHF orbitals refused by run with a hint naming the semicanonical entry; cancellation; spin-flip symmetry with the spin cases reversed; bitwise identity on 1, 2 and 8 threads.",
+      "crates/qemicore-corr/tests/ucc_rohf.rs: run_semicanonical with exact factors equals the dense semicanonical correction for OH and triplet CH2 from ROHF (measured 7e-18 Eh), with the Fock matrices from the factors or supplied; density-fitted ROHF-CCSD(T) for OH/cc-pVDZ with supplied Fock matrices against the dense one, and bitwise on 1, 2 and 8 threads.",
+      "crates/qemicore-corr/src/cc/unrestricted/factorized/slabs.rs (unit): every spin pattern of every held slab against the antisymmetrised integral written out, across triples that evict and keep slabs. crates/qemicore-corr/src/cc/unrestricted/factorized/triples.rs (unit): twelve cubic arrays per thread and no o v^3 term in the workspace."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set has been run; no statistical accuracy claim is made."
+    },
+    "deviations": [
+      "Dense unrestricted (T), exact Cholesky factors, in Eh: OH/6-31G -3.7e-18, NH2/6-31G -1.8e-18, triplet CH2/6-31G -1.6e-17, triplet O2/STO-3G +5.1e-18.",
+      "PySCF 2.13 dfuccsd ccsd_t() with cc-pvdz-ri, this code minus PySCF: NH2/cc-pVDZ -5.8e-12 Eh, OH/cc-pVDZ frozen core -3.2e-12 Eh.",
+      "Fitting error in the correction, density-fitted minus dense: NH2/cc-pVDZ -5.1e-6 Eh, OH/cc-pVDZ frozen core -1.8e-6 Eh (UHF) and -2.0e-6 Eh (ROHF, semicanonical), NH2/cc-pVTZ frozen core -2.9e-6 Eh."
+    ]
+  },
+  "reference_deviations": [
+    "The <ov||vv> integrals are rebuilt per occupied spin orbital and thread instead of stored or read from disk.",
+    "ROHF-based (T) is defined in semicanonical orbitals that the caller requests explicitly; PySCF 2.13 evaluates its UCCSD(T) in the orbitals it is given without semicanonicalising them, so its default ROHF-based (T) is a different number (tests/fixtures/UCC.md).",
+    "The amplitudes are checked against the reference and the factors before use; the factorisation error is budgeted and labelled heuristic."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The triples are evaluated by the dense unrestricted module's function, handed slab factors; run refuses a reference that is not canonical and run_semicanonical one whose occupied or virtual blocks are not diagonal.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/factorized/triples.rs",
+          "function": "finish",
+          "literal": "let evaluated = dense::evaluate(ctx, sys, ccsd, Particle::Factored(factors), fock_singles)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/factorized/triples.rs",
+          "function": "run",
+          "literal": "if !sys.is_canonical(CANONICAL_TOLERANCE) {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/factorized/triples.rs",
+          "function": "run_semicanonical",
+          "literal": "if sys.off_diagonal.is_nan() || sys.off_diagonal > CANONICAL_TOLERANCE {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/triples.rs",
+          "function": "evaluate",
+          "literal": "cache.load("
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A slab's same-spin array is antisymmetrised in place and its exchange array is the negated transpose of the direct one; a missing slab replaces one the triple does not need.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/factorized/slabs.rs",
+          "function": "build",
+          "literal": "target[x1 * v + x2] = upper - lower;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/factorized/slabs.rs",
+          "function": "build",
+          "literal": "mirror[x1 * v + x2] = -target[x2 * w + x1];"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/factorized/slabs.rs",
+          "function": "load",
+          "literal": ".position(|slab| slab.orbital.is_none_or(|held| !wanted.contains(&held)))"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The stated workspace is checked against the ceiling and reserved before the reference is prepared, and the amplitudes' energy is recomputed before any triple.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/factorized/triples.rs",
+          "function": "run",
+          "literal": "super::check_ceiling(\"(T)\", &shape, reference.factors.vectors, bytes)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/factorized/triples.rs",
+          "function": "run",
+          "literal": "let _workspace = Reservation::new(&ctx, bytes)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/factorized/triples.rs",
+          "function": "finish",
+          "literal": "check_energy(sys, ccsd, \"this reference and these factors\")?;"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The factorisation term joins the budget when something is correlated.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/unrestricted/factorized/triples.rs",
+          "function": "finish",
+          "literal": "triples.budget.push(factorization.error_term());"
+        }
+      ]
+    }
+  ]
+}

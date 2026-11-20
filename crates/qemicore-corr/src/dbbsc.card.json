@@ -1,0 +1,230 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Density-based basis-set correction (PBE-UEG, PBE-OT) with CABS singles",
+    "aliases": [
+      "DBBSC",
+      "density-based basis-set correction",
+      "PBE-UEG",
+      "PBE-OT",
+      "ECMD short-range correlation functional",
+      "CABS singles"
+    ],
+    "module_path": "qemicore_corr::dbbsc",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "An additive estimate of the basis-set error of a correlated energy from the Hartree-Fock determinant alone, to be added to the energy of any correlated method (MP2, CCSD, CCSD(T)) computed in the same basis with the same frozen core. density_correction() takes a single determinant (RHF, ROHF or UHF orbitals and occupations), the dense electron-repulsion integrals over its basis, and a molecular quadrature grid. It transforms the integrals once to (p i|q j), p over all alpha orbitals, i over the correlated alpha occupied, q over all beta orbitals, j over the correlated beta occupied, and at every grid point forms the half-interaction sum_pqij phi_p phi_q (pi|qj) phi_i phi_j, the correlated spin densities n_alpha, n_beta and their gradients. The effective interaction at coalescence is W = f/n2 with f twice that sum and n2 = 2 n_alpha n_beta, the local range-separation parameter is mu = (sqrt(pi)/2) W, and the point contributes e_PBE/(1 + beta mu^3), with e_PBE the PBE correlation energy per unit volume at the correlated spin densities (qemicore_dft's PbeCorrelation) and beta = 3 e_PBE / (2 sqrt(pi) (1 - sqrt 2) n2'). The on-top pair density n2' is 4 n_alpha n_beta g0(r_s) with the uniform-gas on-top pair-distribution function (OnTop::Ueg, 'PBE-UEG', the default) or the determinant's own 2 n_alpha n_beta divided by 1 + 2/(sqrt(pi) mu) (OnTop::Extrapolated, 'PBE-OT'). Points with correlated density below 1e-10, with n2 at or below 1e-12 (W infinite by definition: one-electron systems and regions without the minority spin), or with f <= 0 (counted in uncorrected_points) contribute nothing. Points are processed in slabs; each point is evaluated by one parallel task writing its own slot and the sums are folded serially in point order, so the result does not depend on the thread count. cabs_singles() is the closed-shell CABS singles correction of the Hartree-Fock energy: the Fock operator is built over the union of the orbital basis and a caller-supplied auxiliary basis, the complement of the orbital basis is formed as in mp2_f12, the virtual-plus-CABS block is diagonalised and E_S = 2 sum_iA |f_iA|^2/(e_i - e_A). run() returns both for a closed-shell reference with their sum and an error budget; without an auxiliary basis only the density correction is returned.",
+    "equations": [
+      {
+        "latex": "E \\approx E^{\\mathcal B}_{\\mathrm{method}} + \\bar E^{\\mathcal B}[n_{\\mathrm{HF}}],\\qquad \\bar E^{\\mathcal B}_{\\mathrm{PBE}}[n,\\mu] = \\int n(\\mathbf r)\\,\\bar\\varepsilon^{\\mathrm{sr,PBE}}_{\\mathrm{c,md}}\\big(n, s, \\zeta, \\mu(\\mathbf r)\\big)\\,d\\mathbf r",
+        "cites": "loos2019"
+      },
+      {
+        "latex": "W(\\mathbf r_1,\\mathbf r_2) = \\frac{f(\\mathbf r_1,\\mathbf r_2)}{n_2(\\mathbf r_1,\\mathbf r_2)},\\quad f = \\sum_{pq\\in\\mathcal B}\\sum_{rstu\\in\\mathcal A}\\phi_p(\\mathbf r_1)\\phi_q(\\mathbf r_2)V_{pq}^{rs}\\Gamma_{rs}^{tu}\\phi_t(\\mathbf r_1)\\phi_u(\\mathbf r_2),\\quad n_2 = \\sum_{pqrs\\in\\mathcal A}\\phi_p(\\mathbf r_1)\\phi_q(\\mathbf r_2)\\Gamma_{pq}^{rs}\\phi_r(\\mathbf r_1)\\phi_s(\\mathbf r_2)",
+        "cites": "loos2019"
+      },
+      {
+        "latex": "\\mu(\\mathbf r) = \\frac{\\sqrt\\pi}{2}\\,W(\\mathbf r,\\mathbf r)",
+        "cites": "loos2019"
+      },
+      {
+        "latex": "\\bar\\varepsilon^{\\mathrm{sr,PBE}}_{\\mathrm{c,md}} = \\frac{\\varepsilon^{\\mathrm{PBE}}_{\\mathrm c}(n,s,\\zeta)}{1 + \\beta\\,\\mu^3},\\qquad \\beta = \\frac{3}{2\\sqrt\\pi\\,(1-\\sqrt2)}\\,\\frac{\\varepsilon^{\\mathrm{PBE}}_{\\mathrm c}(n,s,\\zeta)}{n_2/n}",
+        "cites": "giner2020"
+      },
+      {
+        "latex": "n_2^{\\mathrm{UEG}}(n,\\zeta) \\approx n^2(1-\\zeta^2)\\,g_0(n),\\qquad \\mathring n_2 = n_2\\Big(1 + \\frac{2}{\\sqrt\\pi\\,\\mu}\\Big)^{-1}",
+        "cites": "giner2020"
+      },
+      {
+        "latex": "g_0(r_s) = \\tfrac12\\big(1 - B r_s + C r_s^2 + D r_s^3 + E r_s^4\\big)e^{-d r_s},\\quad C = 0.08193,\\ D = -0.01277,\\ E = 0.001859,\\ d = 0.7524,\\ B = -2a_{\\mathrm{HD}} - d,\\ a_{\\mathrm{HD}} = -\\alpha\\frac{\\pi^2 + 6\\ln 2 - 3}{5\\pi},\\ \\alpha = \\Big(\\frac{4}{9\\pi}\\Big)^{1/3}",
+        "cites": "gorigiorgi2006"
+      },
+      {
+        "latex": "E_S = 2\\sum_{i}\\sum_{A\\in\\mathrm{virt}\\cup\\mathrm{CABS}}\\frac{|f_{iA}|^2}{\\varepsilon_i - \\varepsilon_A}",
+        "cites": "psi4f12"
+      }
+    ],
+    "equation_source": "Eqs. 1, 4-6, 9, 13, 14a-b and the frozen-core Eqs. 15-16 (p, q over the whole basis; r, s, t, u over the correlated orbitals; valence-only density) were typed from arXiv:1904.10913v2 (Loos, Pradines, Scemama, Toulouse, Giner), read on 2026-11-17. Eq. 14b there prints beta with eps_PBE over n2^UEG; the dimensionally consistent form with n2/n in the denominator is Eq. 22 of arXiv:2001.11832 (Giner, Scemama, Loos, Toulouse), read the same day together with its Eqs. 31 (UEG on-top) and 32 (extrapolated on-top) and its definitions of PBE-UEG and PBE-OT; the code uses the energy per unit volume, so its beta is 3 e_PBE/(2 sqrt(pi)(1 - sqrt 2) n2). g0 and its constants are Eq. 46 and the text under it of arXiv:cond-mat/0511221 (Gori-Giorgi and Savin), read the same day; B is computed from the analytic a_HD rather than the rounded -0.36583 quoted there. The rule that f <= 0 is treated as an infinite interaction, and the two floors (on-top pair density 1e-12, density 1e-10; the normalisation of Quantum Package's on-top pair density was not checked against this module's 2 n_alpha n_beta), are those of Quantum Package 2 (src/mu_of_r/mu_of_r_conditions.irp.f and src/dft_utils_func/ecmd_pbe_general.irp.f on GitHub, described by a fetch on 2026-11-17; read for the conventions, no code taken). The papers define the effective spin polarisation from the on-top pair density; for a single determinant it equals |zeta|, so the spin densities are used directly. The CABS singles expression is that of mp2_f12 (Psi4's form_cabs_singles). Mester, Nagy and Kallay's recipe (density correction plus CABS singles after CCSD(T)) is known here only through the research note; their paper was not read."
+  },
+  "citations": [
+    {
+      "key": "loos2019",
+      "reference": "P.-F. Loos, B. Pradines, A. Scemama, J. Toulouse and E. Giner, \"A Density-Based Basis-Set Correction for Wave Function Theory\", read as arXiv:1904.10913v2 (16 May 2019); the journal reference, J. Phys. Chem. Lett. 10, 2931 (2019), was not checked.",
+      "covers": "The correction, the effective interaction, mu(r), the PBE-based functional with the uniform-gas on-top pair density, the frozen-core variant, and the G2 statistics the budget heuristic leans on (CCSD(T) atomisation-energy MAD 14.29, 6.06, 2.50 kcal/mol in cc-pVDZ, TZ, QZ against 1.96, 0.85, 0.31 corrected)."
+    },
+    {
+      "key": "giner2020",
+      "reference": "E. Giner, A. Scemama, P.-F. Loos and J. Toulouse, \"A basis-set error correction based on density-functional theory for strongly correlated molecular systems\", read as arXiv:2001.11832; the journal reference, J. Chem. Phys. 152, 174104 (2020), was not checked.",
+      "covers": "The form of beta with n2/n, the names PBE-UEG and PBE-OT, the extrapolated on-top pair density, and the effective spin polarisation."
+    },
+    {
+      "key": "gorigiorgi2006",
+      "reference": "P. Gori-Giorgi and A. Savin, \"Properties of short-range and long-range correlation energy density functionals from electron-electron coalescence\", read as arXiv:cond-mat/0511221; the journal reference, Phys. Rev. A 73, 032506 (2006), was not checked.",
+      "covers": "The uniform-gas on-top pair-distribution function g0 (Eq. 46) and its constants; the large-mu on-top extrapolation."
+    },
+    {
+      "key": "perdew1996",
+      "reference": "J. P. Perdew, K. Burke and M. Ernzerhof, \"Generalized gradient approximation made simple\", Phys. Rev. Lett. 77, 3865 (1996).",
+      "covers": "The PBE functional, implemented in qemicore_dft."
+    },
+    {
+      "key": "qp2",
+      "reference": "Quantum Package 2, github.com/QuantumPackage/qp2, src/mu_of_r/mu_of_r_conditions.irp.f (mu_of_r_hf) and src/dft_utils_func/ecmd_pbe_general.irp.f, master branch as described by a fetch on 2026-11-17 (conventions read, no code taken).",
+      "covers": "The treatment of f <= 0 and of a vanishing on-top pair density as an infinite interaction, and the density floor."
+    },
+    {
+      "key": "psi4f12",
+      "reference": "Psi4, psi4/src/psi4/f12/mp2.cc and f12_intermediates.cc (MP2F12::form_B, form_C, V_Tilde, B_Tilde, t_, form_cabs_singles), master branch read 2026-10-18 (LGPL-3.0; read, not copied).",
+      "covers": "The CABS singles expression, as in mp2_f12."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "on_top",
+      "summary": "Which on-top pair density fixes the large-mu limit of the functional: the uniform-gas estimate (PBE-UEG) or the determinant's own, extrapolated (PBE-OT).",
+      "default": "on_top: OnTop::Ueg,",
+      "units": "none",
+      "allowed_range": "OnTop::Ueg or OnTop::Extrapolated.",
+      "effect": "PBE-OT is the larger correction in every closed-shell test: He/cc-pVDZ -12.28 against -11.68 mEh, H2O/cc-pVDZ (frozen core) -75.76 against -74.08 mEh. For the lithium atom it is the smaller one (-31.86 against -33.07 mEh).",
+      "code": {
+        "file": "crates/qemicore-corr/src/dbbsc.rs",
+        "literal": "on_top: OnTop::Ueg,   // the functional of Loos et al. 2019"
+      }
+    },
+    {
+      "name": "frozen_core",
+      "summary": "Lowest orbitals of each spin excluded from the correlated method being corrected; the interaction, pair density and density are then those of the remaining occupied orbitals.",
+      "default": "frozen_core: 0,",
+      "units": "count",
+      "allowed_range": "0 to the smaller occupied count. It must equal the frozen core of the correlated calculation.",
+      "effect": "LiH/cc-pVDZ: -37.39 mEh all-electron, -4.18 mEh with the lithium 1s frozen.",
+      "code": {
+        "file": "crates/qemicore-corr/src/dbbsc.rs",
+        "literal": "frozen_core: 0,       // all-electron; set it to match the correlated method"
+      }
+    },
+    {
+      "name": "cabs_threshold",
+      "summary": "Eigenvalue of the projected auxiliary overlap below which a CABS direction is dropped (CABS singles only).",
+      "default": "cabs_threshold: 1e-8,",
+      "units": "dimensionless (overlap eigenvalue)",
+      "allowed_range": "Finite and positive.",
+      "effect": "Raising it drops more CABS directions.",
+      "code": {
+        "file": "crates/qemicore-corr/src/dbbsc.rs",
+        "literal": "cabs_threshold: 1e-8, // as mp2_f12"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units; energies in Hartree, mu in inverse Bohr.",
+    "signs": "Both corrections are non-positive and are added: E = E_method + density.energy + cabs_singles.energy (BasisSetCorrection::total is their sum). The density correction belongs to the correlation energy, the CABS singles to the Hartree-Fock energy.",
+    "orbital_phase_and_ordering": "Chemists' notation (pi|qj) = <pq|ij>. Occupied orbitals first in each coefficient matrix; the frozen orbitals are the first frozen_core columns of each spin. The correction is invariant to orbital phases and to rotations among the correlated occupied orbitals.",
+    "normalization": "The pair density is normalised as in loos2019: n2 = 2 n_alpha n_beta for a determinant, so g0 = 1/2 without correlation. mean_mu is weighted by n_alpha n_beta over the points that carry a correction.",
+    "frozen_core": "p, q run over every orbital of the basis including the frozen ones; i, j, the pair density, the density and its gradient over the correlated occupied orbitals only (loos2019 Eqs. 15-16). The CABS singles always include every occupied orbital."
+  },
+  "error_term": {
+    "budget_terms": [
+      "Basis",
+      "Factorization"
+    ],
+    "estimation": "Heuristic, not calibrated. Basis: a fifth of the density correction for the correlation basis-set error it leaves; the G2 atomisation-energy errors of loos2019 fall to about a seventh with the correction, which is a statement about energy differences, not total energies. Factorization: a tenth of the CABS singles, because the complement is taken from a RIFIT (or any) auxiliary basis rather than an OptRI set. Without an auxiliary basis the budget carries a zero-magnitude Basis term saying that the Hartree-Fock basis-set error is neither corrected nor estimated. Measured context (full CI plus both corrections against the exact energy): He 16.13 -> 4.06 mEh in cc-pVDZ and 3.49 -> -0.73 mEh in cc-pVTZ; H2 11.08 -> 2.00 mEh and 2.14 -> 0.05 mEh."
+  },
+  "validity": {
+    "domain": [
+      "All-electron single-determinant references: RHF, ROHF and UHF for the density correction; closed-shell canonical RHF for the CABS singles and for run().",
+      "Small molecules: the electron-repulsion integrals are a dense array and the (pi|qj) block is held in core."
+    ],
+    "limitations": [
+      "Reached from a job as method.basis_correction on a closed-shell MP2, CCSD or CCSD(T) energy over the dense integrals (qemicore-workflow basis_correction), which adds the correction to the total energy and reports it; open shells, effective core potentials and fitted or direct routes are refused there.",
+      "No pseudopotential references: refused, because no source covers pseudo-valence densities. The caller must set Reference::effective_core; the module cannot detect an ECP from orbitals and integrals.",
+      "No CABS singles for open shells; no multideterminant reference; no LDA or spin-unpolarised functional; no self-consistency.",
+      "No density fitting; no memory reservation is taken for the integral copy and the transformed block.",
+      "The quadrature is the caller's grid. The default molecular grid misses the LiH electron count by 1.8e-5 and its correction by 1.6e-6 Eh; the fine grid brings that to 3e-8.",
+      "The correction overshoots for helium: -11.68 mEh in cc-pVDZ where the correlation energy is about 9.6 mEh short."
+    ],
+    "failure_modes": [
+      "QError::Unsupported for a pseudopotential reference, for an open-shell molecule in cabs_singles() and run(), and for an auxiliary basis that leaves no CABS direction; QError::InvalidInput for coefficients, occupations, integrals or a frozen-core count that do not fit the basis, an empty grid, a non-positive cabs_threshold, and a reference whose rebuilt occupied Fock block is not diagonal with the given orbital energies (1e-6); QError::Numeric for a non-finite integrand or a virtual/CABS level at or below an occupied one; integral, basis-evaluation and cancellation errors propagate."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N^5) for the integral transformation with N basis functions, O(N_grid N^2 o_alpha o_beta) for the interaction on the grid; the CABS singles are O(n^2 M^2) shell quartets over n orbital and M RI functions.",
+    "formal_memory": "8 N^4 bytes for the integral copy during the first transformation step, 8 N^2 o_alpha o_beta for the transformed block, 8 n^2 M^2 for each of the two mixed Coulomb arrays of the CABS singles.",
+    "measured": [
+      "Debug build, 2026-11-17: the seven closed-shell fixture cases (He, H2 in cc-pVDZ and cc-pVTZ, LiH twice on the fine grid, H2O/cc-pVDZ on about 31500 points), both functionals each, 5.6 s in total."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/tests/dbbsc.rs: closed_shell_corrections_match_the_independent_evaluation compares PBE-UEG and PBE-OT for He and H2 (cc-pVDZ, cc-pVTZ), LiH/cc-pVDZ (all-electron and frozen core) and H2O/cc-pVDZ (frozen core) against a one-time NumPy evaluation of the published equations over PySCF 2.13's orbitals, integrals, Becke grid and libxc PBE (fixtures/DBBSC.md): SCF 1e-8, both corrections to 5e-7 Eh (measured 5e-11 to 1.8e-7), the pair-weighted mean mu to 1e-4 relative, the electron count to 1e-5.",
+      "open_shell_corrections_match_the_independent_evaluation: the lithium atom in cc-pVDZ from ROHF and from UHF against the same script (measured 2e-8 Eh), and a closed-shell determinant passed as an unrestricted pair, bitwise.",
+      "one_electron_systems_are_not_corrected: the hydrogen atom and helium with its only pair frozen give exactly zero.",
+      "the_correction_shrinks_with_the_basis_and_closes_most_of_the_gap_to_the_exact_energy: He and H2, CCSD (full CI for two electrons) plus run() with cc-pVXZ-RIFIT against the exact nonrelativistic energies; the corrected error must be under 0.4 of the uncorrected one, the density correction must more than halve from cc-pVDZ to cc-pVTZ, and the mean mu must grow.",
+      "cabs_singles_are_those_of_the_mp2_f12_module: 1e-12 Eh against mp2_f12::run for He and H2 (which carries a PySCF fixture for them), and run() without an auxiliary basis.",
+      "the_correction_does_not_depend_on_the_thread_count: bitwise on 1 and 3 threads for H2.",
+      "refusals: pseudopotential flag, frozen core beyond the occupied orbitals, a wrong integral array, impossible occupations, open-shell CABS singles and run(), no CABS, bad thresholds.",
+      "Unit tests in dbbsc.rs: the limits and a hand evaluation of g0; the mu -> 0 (PBE) and large-mu (on-top) limits and monotonicity of the functional for both variants; the points that carry nothing."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set: He, H2, LiH, H2O and the lithium atom only. No published absolute correction for a small system was found to compare with; the external check is an independent evaluation of the same published equations."
+    },
+    "deviations": [
+      "Against the independent evaluation: He 5e-11 to 1.3e-10, H2 3e-10 to 4e-9, LiH (fine grid) 7e-9 to 3.4e-8, H2O 1.3e-7 to 1.8e-7, Li atom 9e-9 to 1.8e-8 Eh.",
+      "CABS singles against mp2_f12: under 1e-16 Eh."
+    ]
+  },
+  "reference_deviations": [
+    "B of g0 is computed from the analytic a_HD = -0.365835..., where the paper quotes and Quantum Package uses the rounded -0.36583; B differs by 1e-5.",
+    "Quantum Package also drops points where the on-top pair density is below 1e-6 of the squared density; this module applies only the two absolute floors.",
+    "The published recipes take an OptRI-type CABS for the singles; the auxiliary basis here is whatever the caller passes (a RIFIT set in the tests), as in mp2_f12."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "A non-positive interaction is treated as infinite and the point is dropped and flagged.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/dbbsc.rs",
+          "function": "point_value",
+          "literal": "if point.interaction <= 0.0 {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "beta is built from the PBE correlation energy per unit volume and the chosen on-top pair density, with the published prefactor.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/dbbsc.rs",
+          "function": "point_value",
+          "literal": "let beta = 3.0 * pbe / (2.0 * sqrt_pi * (1.0 - std::f64::consts::SQRT_2) * pair);"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Pseudopotential references and open-shell CABS singles are refused by name.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/dbbsc.rs",
+          "function": "check",
+          "literal": "what: \"density-based basis-set correction of a pseudopotential reference\".into(),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/dbbsc.rs",
+          "function": "cabs_singles",
+          "literal": "what: \"open-shell CABS singles\".into(),"
+        }
+      ]
+    }
+  ]
+}

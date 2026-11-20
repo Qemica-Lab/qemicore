@@ -1,0 +1,754 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "PNO-LCCSD(T) in projected-atomic-orbital domains, with dipole pair screening, sparse maps, domain-local density fitting and (T0) or (T1) in triple natural orbitals",
+    "aliases": [
+      "domain PNO-LCCSD(T)",
+      "PAO-domain PNO-LCCSD(T)",
+      "sparse-map PNO-LCCSD(T)",
+      "local-fit PNO-LCCSD(T0)",
+      "local-fit PNO-LCCSD(T1)",
+      "differential-overlap-domain PNO-LCCSD(T)"
+    ],
+    "module_path": "qemicore_corr::cc::pno::domain",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The pair-natural-orbital model - coupled cluster with the doubles of each strong pair in its truncated natural orbitals, singles in per-orbital spaces, weak pairs at second order and a second-order correction for the truncation - with reduced-scaling machinery, on two paths. run() takes global three-index factors (Cholesky or a density fit), transforms them once to the localised orbitals and to projected atomic orbitals (PAOs), and contracts every product over all N vectors. run_local_fit() takes the raw three-centre integrals (mu nu|P), the metric (P|Q) and the atom of each auxiliary function (qemicore_ints::df::three_centre), forms no global factor, and fits every product in a fitting context of its own: the auxiliary functions on the context's fitting domain, the principal submatrix of the metric inverted with qemicore_ints::df::inverse_root exactly as a global fit inverts the whole metric, and the orbitals and PAOs truncated to the basis functions on the fitting domain. Fitting domains: for a residual, the atoms of its own space and of the domains of the orbitals touching it; for a pair's construction, its probe domain; for a triple, its domain and those of the orbitals paired with it. On both paths: each localised orbital gets a domain of the atoms on which its Mulliken population is at least T_CutMKN (run, run_local_fit) or, through run_with_criterion and run_local_fit_with_criterion with DomainCriterion::DifferentialOverlap, the atoms carrying a normalised PAO whose differential overlap with the orbital, the square root of sum_g w_g phi_i(r_g)^2 mu~(r_g)^2 on a caller-supplied quadrature grid with non-negative weights (the DFT grid of qemicore_dft with its basis values), is at least T_CutDO; a grid that integrates the square of a normalised orbital or PAO to more than GRID_NORM_TOLERANCE from one is refused; a pair gets the union; PAOs are normalised, canonically orthogonalised at T_CutOrth and made semicanonical; a pair whose orbital domains share no atom gets a dipole estimate of its semicanonical MP2 energy and below T_CutDistant is distant (estimate only); every other pair gets its semicanonical first-order amplitudes in its domain, is weak below T_CutPairs, and its energy is also computed in a probe domain at DOMAIN_PROBE_FACTOR times the criterion's threshold. Local MP2 coupled through the occupied Fock block is solved in pair spaces twice (domains; strong pairs in their natural orbitals) and the difference is the second-order PNO correction. The projected CCSD equations are evaluated in the T1-dressed form, one fitting context per residual on the local-fit path (one shared context on the global path), each context computing its own dressed quantities; overlaps come from the PAO metric; sparse maps (touching orbitals, neighbouring orbitals, coupled spaces, and singles invisible to contexts they do not touch) decide which quantities exist. Triples: (T0) in triple natural orbitals built from the three pair densities carried into the union of the pair domains, the closed-shell (T) kernel of cc::pno::triples evaluated per triple in its own fitting context with the occupied index of the (pa|ql) t_lr term running over the orbitals forming strong pairs; or (T1) in the same spaces, each triple's connected and disconnected terms kept and the occupied Fock coupling between triples solved with the iteration of cc::pno::triples::iterative, another triple's amplitudes carried into a triple's space by the overlap of the two spaces' PAO coefficients in the PAO metric; or, on the global path only, canonical (T) on amplitudes expanded back to the whole virtual space. The domain error is reported, not applied: by default as the probe's change, on request (measure_full_space) as the semicanonical energy missed against the whole virtual space. The multiply-adds of every step are counted and reported.",
+    "equations": [
+      {
+        "latex": "|\\tilde\\mu\\rangle = \\Big(1 - \\sum_{k\\,\\mathrm{occ}} |k\\rangle\\langle k|\\Big)|\\mu\\rangle, \\qquad X_{a\\mu} = (C_v^{\\mathsf T} S)_{a\\mu}",
+        "cites": "pulay1983"
+      },
+      {
+        "latex": "A \\in [i] \\iff \\Big|\\sum_{\\mu\\in A} C_{\\mu i}(SC)_{\\mu i}\\Big| \\ge T_{\\mathrm{CutMKN}}, \\qquad [ij] = [i]\\cup[j]",
+        "cites": "mulliken1955"
+      },
+      {
+        "latex": "\\mathrm{DOI}(\\phi_i,\\tilde\\mu) = \\Big(\\sum_g w_g\\,\\phi_i(\\mathbf r_g)^2\\,\\frac{\\tilde\\mu(\\mathbf r_g)^2}{\\langle\\tilde\\mu|\\tilde\\mu\\rangle}\\Big)^{1/2} \\approx \\Big(\\int \\phi_i^2\\,\\hat{\\tilde\\mu}^2\\,d\\mathbf r\\Big)^{1/2}, \\qquad A \\in [i] \\iff \\max_{\\tilde\\mu\\in A}\\mathrm{DOI}(\\phi_i,\\tilde\\mu) \\ge T_{\\mathrm{CutDO}}",
+        "cites": "riplinger2016"
+      },
+      {
+        "latex": "E_{ij} \\approx -4\\sum_{a\\in[i]}\\sum_{b\\in[j]} \\frac{\\big[\\mu_{ia}\\cdot\\mu_{jb} - 3(\\mu_{ia}\\cdot\\hat R)(\\mu_{jb}\\cdot\\hat R)\\big]^2}{R^6\\,(\\varepsilon_a+\\varepsilon_b-f_{ii}-f_{jj})}",
+        "cites": "riplinger2013ccsd"
+      },
+      {
+        "latex": "\\tilde B_{ki} = B_{ki} + \\sum_b B_{kb}t_{ib}, \\quad \\tilde B_{ac} = B_{ac} - \\sum_k t_{ka}B_{kc}, \\quad \\tilde B_{ai} = B_{ai} + \\sum_b \\tilde B_{ab}t_{ib} - \\sum_k t_{ka}\\tilde B_{ki}",
+        "cites": "deprince2013"
+      },
+      {
+        "latex": "\\tilde R^{ij} = d_{ij}^{\\mathsf T}\\,\\Omega^{ij}[t]\\,d_{ij}, \\qquad t^{kl} = d_{kl}\\tilde t^{kl} d_{kl}^{\\mathsf T}, \\qquad S_{ij,kl} = d_{ij}^{\\mathsf T} d_{kl} = Z_{ij}^{\\mathsf T}\\bar S Z_{kl}",
+        "cites": "neese2009ccsd"
+      },
+      {
+        "latex": "R^{ij} = K^{ij} - (f_{ii}+f_{jj}-\\varepsilon_a-\\varepsilon_b)T^{ij} - \\sum_{k\\ne i} f_{ik}T^{kj} - \\sum_{k\\ne j} f_{kj}T^{ik}",
+        "cites": "pulay1986"
+      },
+      {
+        "latex": "E = E_{\\mathrm{CCSD}}[\\text{strong, PNO}] + E_{\\mathrm{LMP2}}[\\text{weak, domain}] + E_{\\mathrm{dip}}[\\text{distant}] + \\Delta E_{\\mathrm{PNO}} + E_{(T)}",
+        "cites": "riplinger2013ccsd"
+      },
+      {
+        "latex": "(X|Y)_{c} = \\sum_{P,Q\\in A_c} (X|P)\\,[J_{A_cA_c}^{-1}]_{PQ}\\,(Q|Y), \\qquad X, Y \\text{ over basis functions on the fitting domain of } c",
+        "cites": "werner2003"
+      },
+      {
+        "latex": "D^{ijk} = \\tfrac13\\big(W_{ij}D^{ij}W_{ij}^{\\mathsf T} + W_{ik}D^{ik}W_{ik}^{\\mathsf T} + W_{jk}D^{jk}W_{jk}^{\\mathsf T}\\big), \\qquad E_{(T0)} = \\sum_{ijk} \\frac{Z^{abc}_{ijk}(W^{abc}_{ijk}+V^{abc}_{ijk})}{3\\,(f_{ii}+f_{jj}+f_{kk}-\\varepsilon_a-\\varepsilon_b-\\varepsilon_c)}",
+        "cites": "riplinger2013triples"
+      },
+      {
+        "latex": "\\big(f_{ii}+f_{jj}+f_{kk}-\\varepsilon_a-\\varepsilon_b-\\varepsilon_c\\big)t^{abc}_{ijk} + \\sum_{l\\ne i} f_{il}\\,\\big[(S\\otimes S\\otimes S)\\,t_{ljk}\\big]^{abc} + \\sum_{l\\ne j} f_{jl}\\,\\big[(S\\otimes S\\otimes S)\\,t_{ilk}\\big]^{abc} + \\sum_{l\\ne k} f_{kl}\\,\\big[(S\\otimes S\\otimes S)\\,t_{ijl}\\big]^{abc} = W^{abc}_{ijk}, \\qquad E_{(T1)} = \\tfrac13\\sum_{ijk}\\sum_{abc} Z(t)^{abc}_{ijk}\\big(W^{abc}_{ijk}+V^{abc}_{ijk}\\big)",
+        "cites": "guo2018"
+      }
+    ],
+    "equation_source": "PAOs are Pulay's (1983). Mulliken populations are Mulliken's (1955). Selecting PAO domains by the differential overlap between a localised orbital and a PAO, compared with a threshold named T_CutDO, is the criterion of the DLPNO method as described with its sparse maps (Riplinger et al. 2016); the quadrature on the DFT grid, the atom granularity (an atom joins when any of its PAOs passes) and the grid-norm refusal are native, and the T_CutDO values of the Loose, Normal and Tight sets are taken from Liakos et al. (2015). Selecting PAO domains by Mulliken populations, prescreening pairs by a dipole estimate of their MP2 energy, and the strong/weak/distant split are the devices of Riplinger and Neese (2013); the thresholds and every detail here are native. The dipole formula was written out for this implementation from the multipole expansion of (ia|jb) (zero charge of rho_ia by orthogonality, dipole-dipole leading term, exchange-type integral left out) and is tested against exact semicanonical pair energies. The T1-dressed closed-shell CCSD equations are those of the t1-transformed Hamiltonian (DePrince and Sherrill 2013); the doubles equation was written as the canonical module's residual at t1 = 0 with every bare integral replaced by its dressed form in the orientation its creation and annihilation indices fix, and a unit test proves it equal to the canonical residual on random amplitudes. The projection of every term into pair spaces through overlap matrices is the PNO-projected CCSD of Neese, Hansen and Liakos (2009), derived here term by term from that residual rather than taken from a paper. Local MP2 in non-canonical occupied orbitals follows Pulay and Saebo (1986). Fitting each part of a local calculation over the auxiliary functions of its own region is the local density fitting of Werner, Manby and Knowles (2003); the contexts, their fitting domains and the truncation of orbitals to them are native rules, exact only when the domains are complete. Triple natural orbitals from averaged pair densities and the semicanonical (T0) are those of Riplinger, Sandhoefer, Hansen and Neese (2013), evaluated by the per-triple kernel of cc::pno::triples. (T1) is the iterative correction of Guo et al. (2018), solved by the iteration of cc::pno::triples::iterative; the overlaps between triple spaces are the PAO-metric overlaps every other coupling here uses."
+  },
+  "citations": [
+    {
+      "key": "pulay1983",
+      "reference": "P. Pulay, \"Localizability of dynamic electron correlation\", Chem. Phys. Lett. 100, 151 (1983).",
+      "covers": "Projected atomic orbitals as the local virtual basis, and correlation domains built from them."
+    },
+    {
+      "key": "mulliken1955",
+      "reference": "R. S. Mulliken, \"Electronic population analysis on LCAO-MO molecular wave functions. I\", J. Chem. Phys. 23, 1833 (1955).",
+      "covers": "The atomic population q_iA of an orbital, which selects the atoms of its domain."
+    },
+    {
+      "key": "riplinger2013ccsd",
+      "reference": "C. Riplinger and F. Neese, \"An efficient and near linear scaling pair natural orbital based local coupled cluster method\", J. Chem. Phys. 138, 034106 (2013).",
+      "covers": "PAO domains for the PNO construction, dipole-based pair prescreening, the strong/weak/distant pair hierarchy and the second-order PNO correction."
+    },
+    {
+      "key": "neese2009ccsd",
+      "reference": "F. Neese, A. Hansen and D. G. Liakos, \"Efficient and accurate approximations to the local coupled cluster singles doubles method using a truncated pair natural orbital basis\", J. Chem. Phys. 131, 064103 (2009).",
+      "covers": "The PNO-projected CCSD model whose projected equations are evaluated here."
+    },
+    {
+      "key": "deprince2013",
+      "reference": "A. E. DePrince III and C. D. Sherrill, \"Accuracy and Efficiency of Coupled-Cluster Theory Using Density Fitting/Cholesky Decomposition, Frozen Natural Orbitals, and a t1-Transformed Hamiltonian\", J. Chem. Theory Comput. 9, 2687 (2013).",
+      "covers": "Closed-shell CCSD from three-index factors in the t1-transformed Hamiltonian, the form in which the singles enter the pair-space residual."
+    },
+    {
+      "key": "pulay1986",
+      "reference": "P. Pulay and S. Saebo, \"Orbital-invariant formulation and second-order gradient evaluation in Moller-Plesset perturbation theory\", Theor. Chim. Acta 69, 357 (1986).",
+      "covers": "Local MP2 in occupied orbitals that do not diagonalise the Fock operator, solved here in pair spaces."
+    },
+    {
+      "key": "werner2003",
+      "reference": "H.-J. Werner, F. R. Manby and P. J. Knowles, \"Fast linear scaling second-order Moller-Plesset perturbation theory (MP2) using local and density fitting approximations\", J. Chem. Phys. 118, 8149 (2003).",
+      "covers": "Local density fitting: the integrals of each part of a local calculation fitted over the auxiliary functions of its own region."
+    },
+    {
+      "key": "riplinger2013triples",
+      "reference": "C. Riplinger, B. Sandhoefer, A. Hansen and F. Neese, \"Natural triple excitations in local coupled cluster calculations with pair natural orbitals\", J. Chem. Phys. 139, 134101 (2013).",
+      "covers": "Triple natural orbitals from the averaged pair densities and the semicanonical (T0) approximation."
+    },
+    {
+      "key": "guo2018",
+      "reference": "Y. Guo, C. Riplinger, U. Becker, D. G. Liakos, Y. Minenkov, L. Cavallo and F. Neese, \"Communication: An improved linear scaling perturbative triples correction for the domain based local pair-natural orbital based singles and doubles coupled cluster method [DLPNO-CCSD(T)]\", J. Chem. Phys. 148, 011101 (2018).",
+      "covers": "The iterative (T1) correction: triples amplitudes in triple natural orbitals solved with the off-diagonal occupied Fock coupling between triples instead of the semicanonical (T0) denominators (Triples::IterativeTno)."
+    },
+    {
+      "key": "riplinger2016",
+      "reference": "C. Riplinger, P. Pinski, U. Becker, E. F. Valeev and F. Neese, \"Sparse maps - A systematic infrastructure for reduced-scaling electronic structure methods. II. Linear scaling domain based pair natural orbital coupled cluster theory\", J. Chem. Phys. 144, 024109 (2016).",
+      "covers": "The differential overlap between a localised orbital and a PAO as the PAO-domain criterion with threshold T_CutDO (DomainCriterion::DifferentialOverlap)."
+    },
+    {
+      "key": "liakos2015",
+      "reference": "D. G. Liakos, M. Sparta, M. K. Kesharwani, J. M. L. Martin and F. Neese, \"Exploring the Accuracy Limits of Local Pair Natural Orbital Coupled-Cluster Theory\", J. Chem. Theory Comput. 11, 1525 (2015).",
+      "covers": "The T_CutDO values of the Loose, Normal and Tight sets (default_cut_differential_overlap), and nothing else about those settings."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "cut_mulliken",
+      "summary": "T_CutMKN: smallest absolute Mulliken population of a localised orbital on an atom for the atom to be in the orbital's domain.",
+      "default": "1e-3",
+      "units": "electrons (population, dimensionless)",
+      "allowed_range": "[0, 1); 0 puts every atom in every domain, the limit in which every domain is the whole virtual space",
+      "effect": "Smaller values give larger domains, larger pair spaces, more touching orbitals and coupled spaces, and a smaller domain error; the error is measured at second order and reported. A value that leaves an orbital on no atom is refused.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno/domain.rs",
+        "literal": "pub const DEFAULT_CUT_MULLIKEN: f64 = 1e-3;"
+      }
+    },
+    {
+      "name": "cut_orthogonal",
+      "summary": "T_CutOrth: eigenvalues of a domain's normalised PAO metric at or below it are dropped (canonical orthogonalisation).",
+      "default": "1e-7",
+      "units": "eigenvalue of a normalised overlap (dimensionless)",
+      "allowed_range": "(0, 1e-2]",
+      "effect": "Removes the redundancy of the PAOs. A complete domain must keep all v virtual directions or the run is refused; the non-zero eigenvalues are bounded below by the smallest atomic-orbital overlap eigenvalue.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno/domain.rs",
+        "literal": "pub const DEFAULT_CUT_ORTHOGONAL: f64 = 1e-7;"
+      }
+    },
+    {
+      "name": "cut_distant",
+      "summary": "T_CutDistant: a pair whose orbital domains share no atom and whose dipole estimate is smaller in magnitude is distant and enters with the estimate.",
+      "default": "1e-6",
+      "units": "Hartree",
+      "allowed_range": "[0, T_CutPairs]; 0 screens no pair",
+      "effect": "Distant pairs get no domain, amplitudes or integrals; their summed estimate is an entry of the truncation account with DISTANT_PAIR_FRACTION of it as uncertainty.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno/domain.rs",
+        "literal": "pub const DEFAULT_CUT_DISTANT: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "cut_pno",
+      "summary": "T_CutPNO: smallest occupation of a pair natural orbital kept; a field of PnoSettings.",
+      "default": "3.33e-7",
+      "units": "occupation number of the pair density (dimensionless)",
+      "allowed_range": "[0, 1); 0 keeps the whole domain for every strong pair",
+      "effect": "The accuracy control of the doubles. Tightening it enlarges every pair's space. A natural orbital of exactly zero occupation is dropped by every positive value, so the limit from above is not the value at zero. The natural orbitals are built in the pair's domain.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno.rs",
+        "literal": "Preset::Normal => (3.33e-7, 1e-4),"
+      }
+    },
+    {
+      "name": "cut_pairs",
+      "summary": "T_CutPairs: smallest magnitude of a pair's semicanonical MP2 energy in its domain for coupled-cluster treatment.",
+      "default": "1e-4",
+      "units": "Hartree",
+      "allowed_range": "[0, 1); 0 makes every unscreened pair strong",
+      "effect": "Weak pairs enter with their local MP2 energy in their domain.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno.rs",
+        "literal": "Preset::Normal => (3.33e-7, 1e-4),"
+      }
+    },
+    {
+      "name": "PAO_NORM_FLOOR",
+      "summary": "Squared norm below which a projected atomic orbital is treated as lying in the occupied space and left out of every domain basis.",
+      "default": "1e-10",
+      "units": "squared norm (dimensionless)",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Keeps rounding from being normalised into a direction; only PAOs that vanish to rounding are affected.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno/domain/paos.rs",
+        "literal": "pub const PAO_NORM_FLOOR: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "DISTANT_PAIR_FRACTION",
+      "summary": "Fraction of the distant pairs' summed dipole estimate budgeted as its error.",
+      "default": "1.0",
+      "units": "dimensionless",
+      "allowed_range": "fixed heuristic",
+      "effect": "Sets the width of the distant-pair entry of the account only.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno/domain.rs",
+        "literal": "pub const DISTANT_PAIR_FRACTION: f64 = 1.0;"
+      }
+    },
+    {
+      "name": "MAX_WORKSPACE_BYTES",
+      "summary": "Ceiling on the preparation, the pair storage and the solver storage together, shared with the factorised methods.",
+      "default": "1 << 32",
+      "units": "bytes",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "The preparation (workspace_bytes) is checked before any factor is read; the pair storage and the solver storage are added and checked again once the pair spaces are known. A smaller memory budget refuses earlier, by admission.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/factorized.rs",
+        "literal": "pub const MAX_WORKSPACE_BYTES: u64 = 1 << 32;"
+      }
+    },
+    {
+      "name": "triples",
+      "summary": "(T0) or (T1) in triple natural orbitals on domains (both paths), canonical (T) on the expanded amplitudes (global path only), or none.",
+      "default": "Triples::Canonical",
+      "units": "enumeration",
+      "allowed_range": "None | SemicanonicalTno | Canonical (refused by run_local_fit)",
+      "effect": "(T0) costs a bounded amount per triple; (T1) adds per iterate a sum over coupled triples of O(n^4) products and holds every triple's amplitudes at once; canonical (T) holds the o^2 v^2 amplitudes and costs o^3 v^4 and needs canonical supplied orbitals.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno.rs",
+        "literal": "triples: Triples::Canonical,"
+      }
+    },
+    {
+      "name": "cut_tno",
+      "summary": "T_CutTNO: smallest occupation of a triple natural orbital kept; a field of PnoSettings, read by (T0) and (T1).",
+      "default": "1e-9",
+      "units": "occupation number (dimensionless)",
+      "allowed_range": "[0, 1); 0 keeps the whole triple domain",
+      "effect": "Sets the size of each triple's space.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno.rs",
+        "literal": "pub const DEFAULT_CUT_TNO: f64 = 1e-9;"
+      }
+    },
+    {
+      "name": "DOMAIN_PROBE_FACTOR",
+      "summary": "The probe domains' Mulliken threshold as a fraction of T_CutMKN; the change of each unscreened pair's semicanonical energy on enlarging its domain to them is the account's domain entry unless the full-space measurement is asked for.",
+      "default": "0.1",
+      "units": "dimensionless",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Sets what the default domain entry measures; it is a probe, not a bound.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno/domain.rs",
+        "literal": "pub const DOMAIN_PROBE_FACTOR: f64 = 0.1;"
+      }
+    },
+    {
+      "name": "measure_full_space",
+      "summary": "Measure the domain error against the whole virtual space, O(N v^2) per pair, instead of by the probe.",
+      "default": "false",
+      "units": "boolean",
+      "allowed_range": "true | false",
+      "effect": "When true the domain entry is the semicanonical energy missed against the whole virtual space and the measurement counter is non-zero; the energy is unchanged.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno/domain.rs",
+        "literal": "measure_full_space: false,"
+      }
+    },
+    {
+      "name": "METRIC_THRESHOLD",
+      "summary": "Eigenvalue floor of each fitting context's metric, relative to its largest diagonal; the global fit's own threshold, applied through the same function.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "fixed implementation constant of qemicore_ints::df",
+      "effect": "Drops near-null metric directions of a local fit exactly as the global fit drops them.",
+      "code": {
+        "file": "crates/qemicore-ints/src/df.rs",
+        "literal": "pub const METRIC_THRESHOLD: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "cut_differential_overlap",
+      "summary": "T_CutDO, for DomainCriterion::DifferentialOverlap: smallest largest-differential-overlap of a localised orbital with a normalised PAO on an atom for the atom to be in the orbital's domain; default_cut_differential_overlap gives it per named set.",
+      "default": "1e-2",
+      "units": "differential overlap (dimensionless for normalised functions)",
+      "allowed_range": "finite, not negative; 0 puts every atom in every domain",
+      "effect": "Smaller values give larger domains. Mulliken populations remain the default criterion of run and run_local_fit; under this criterion cut_mulliken is not read. A value that leaves an orbital on no atom is refused.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno/domain.rs",
+        "literal": "Preset::Normal => 1e-2,"
+      }
+    },
+    {
+      "name": "GRID_NORM_TOLERANCE",
+      "summary": "Largest departure from one of the quadrature norm of a normalised localised orbital or PAO that the differential-overlap criterion accepts.",
+      "default": "1e-2",
+      "units": "dimensionless",
+      "allowed_range": "fixed implementation constant",
+      "effect": "A grid built for another geometry or basis is refused instead of selecting domains from noise; the coarse DFT grid departs by 3e-5 on the test systems.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno/domain/differential.rs",
+        "literal": "pub const GRID_NORM_TOLERANCE: f64 = 1e-2;"
+      }
+    },
+    {
+      "name": "singles_scale",
+      "summary": "Ratio of the singles threshold to T_CutPNO: each orbital's singles live in its diagonal-pair natural orbitals with occupation >= singles_scale * T_CutPNO.",
+      "default": "0.03",
+      "units": "dimensionless",
+      "allowed_range": "(0, 1]",
+      "effect": "Smaller values give the singles a larger space. Singles truncation is not corrected at second order, which is why their space is kept much larger than the doubles'. A native default.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno.rs",
+        "literal": "pub const SINGLES_PNO_SCALE: f64 = 0.03;"
+      }
+    },
+    {
+      "name": "frozen_core",
+      "summary": "Occupied orbitals excluded from the correlation treatment and from the localisation, lowest first.",
+      "default": "None",
+      "units": "orbital count",
+      "allowed_range": "None or 0..=occupied",
+      "effect": "Frozen orbitals stay in the reference and its Fock matrix and are left exactly as supplied. Freezing the core also removes the pairs whose natural orbitals converge slowest.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno.rs",
+        "literal": "frozen_core: None,"
+      }
+    },
+    {
+      "name": "energy_tolerance",
+      "summary": "Largest energy change between successive iterations at convergence, for local MP2 and for CCSD.",
+      "default": "1e-9",
+      "units": "Hartree",
+      "allowed_range": "positive and finite",
+      "effect": "Must hold together with residual_tolerance. Localised orbitals need more iterations than canonical ones because only the Fock diagonal is in the update.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno.rs",
+        "literal": "energy_tolerance: 1e-9,"
+      }
+    },
+    {
+      "name": "residual_tolerance",
+      "summary": "Largest Euclidean norm of the projected residual at convergence, for local MP2 and for CCSD.",
+      "default": "1e-7",
+      "units": "Hartree",
+      "allowed_range": "positive and finite",
+      "effect": "The residual is that of the projected equations, counted over both orderings of each pair so that at zero thresholds it is the canonical norm.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno.rs",
+        "literal": "residual_tolerance: 1e-7,"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Amplitude updates allowed for each solver before it is declared unconverged.",
+      "default": "100",
+      "units": "iterations",
+      "allowed_range": ">= 1",
+      "effect": "Exceeding it is an error carrying the iteration history; no energy is returned from unconverged amplitudes.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno.rs",
+        "literal": "max_iterations: 100,"
+      }
+    },
+    {
+      "name": "diis_space",
+      "summary": "Amplitude vectors DIIS extrapolates over.",
+      "default": "8",
+      "units": "vectors",
+      "allowed_range": "0..=20; 0 or 1 switches the extrapolation off",
+      "effect": "Convergence speed and memory; bounded by the canonical module's ceiling.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno.rs",
+        "literal": "diis_space: 8,"
+      }
+    },
+    {
+      "name": "PNO_RESIDUAL_FRACTION",
+      "summary": "Fraction of |dE_PNO| kept as the uncertainty of the coupled-cluster energy after dE_PNO has been added.",
+      "default": "1.0",
+      "units": "fraction of |dE_PNO|",
+      "allowed_range": "fixed heuristic",
+      "effect": "Sets the width of an uncalibrated interval only. dE_PNO is the truncation error of MP2, not of CCSD.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno.rs",
+        "literal": "pub const PNO_RESIDUAL_FRACTION: f64 = 1.0;"
+      }
+    },
+    {
+      "name": "WEAK_PAIR_FRACTION",
+      "summary": "Fraction of the weak pairs' MP2 energy kept as the uncertainty of treating them at second order.",
+      "default": "1.0",
+      "units": "fraction of |E_weak|",
+      "allowed_range": "fixed heuristic",
+      "effect": "Sets the width of an uncalibrated interval only.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno.rs",
+        "literal": "pub const WEAK_PAIR_FRACTION: f64 = 1.0;"
+      }
+    },
+    {
+      "name": "TRIPLES_TRUNCATION_FACTOR",
+      "summary": "Factor on the relative second-order truncation of the doubles, (|dE_PNO| + |E_weak|) / |E_MP2|, kept as the relative uncertainty of the triples correction.",
+      "default": "10.0",
+      "units": "dimensionless",
+      "allowed_range": "fixed heuristic",
+      "effect": "Sets the width of an uncalibrated interval only.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno.rs",
+        "literal": "pub const TRIPLES_TRUNCATION_FACTOR: f64 = 10.0;"
+      }
+    },
+    {
+      "name": "T0_ERROR_FRACTION",
+      "summary": "Fraction of the (T0) correction kept as the uncertainty of neglecting the off-diagonal occupied Fock elements and truncating to triple natural orbitals.",
+      "default": "0.15",
+      "units": "fraction of |E_(T0)|",
+      "allowed_range": "fixed heuristic",
+      "effect": "Sets the width of an uncalibrated interval only; chosen above the largest deviation measured without domains (12.6 percent). Nothing is budgeted when the occupied orbitals are canonical and T_CutTNO is zero, where (T0) is (T).",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno.rs",
+        "literal": "pub const T0_ERROR_FRACTION: f64 = 0.15;"
+      }
+    },
+    {
+      "name": "TNO_TRUNCATION_FRACTION",
+      "summary": "Fraction of the (T1) correction kept as the uncertainty of truncating to triple natural orbitals at a positive T_CutTNO; nothing is kept for the occupied Fock coupling, which (T1) solves.",
+      "default": "0.05",
+      "units": "fraction of |E_(T1)|",
+      "allowed_range": "fixed heuristic",
+      "effect": "Sets the width of an uncalibrated interval only. Measured against canonical (T) of the same truncated amplitudes at Normal thresholds and T_CutTNO = 1e-7 on the domain path: 3e-4 of the correction (water/6-31G), 1.1 and 1.4 percent ((H2)4 and (H2)6/6-31G, where triples with a weak pair are also left out).",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno.rs",
+        "literal": "pub const TNO_TRUNCATION_FRACTION: f64 = 0.05;"
+      }
+    },
+    {
+      "name": "LOCALIZATION_TOLERANCE",
+      "summary": "Largest optimal two-orbital rotation angle at which a pair is left alone; the localisation has converged when a whole sweep rotates nothing.",
+      "default": "1e-9",
+      "units": "radians",
+      "allowed_range": "fixed",
+      "effect": "An angle, so the criterion does not depend on the size of the molecule or the dipole origin. Truncated energies depend on the orbitals, so two calculations compare only as well as their localisations converged.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno/localize.rs",
+        "literal": "pub const LOCALIZATION_TOLERANCE: f64 = 1e-9;"
+      }
+    },
+    {
+      "name": "FLAT_PAIR",
+      "summary": "Size of sqrt(A^2 + B^2), relative to the largest squared localisation-operator element, below which a pair's rotation leaves the functional unchanged to rounding and is skipped.",
+      "default": "1e-12",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Keeps rounding noise from being read as an optimal angle for orbital pairs the functional does not distinguish.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno/localize.rs",
+        "literal": "pub const FLAT_PAIR: f64 = 1e-12;"
+      }
+    },
+    {
+      "name": "MAX_LOCALIZATION_SWEEPS",
+      "summary": "Sweeps over all orbital pairs allowed before the localisation is declared unconverged.",
+      "default": "500",
+      "units": "sweeps",
+      "allowed_range": "fixed",
+      "effect": "Exceeding it is a NUMERIC error; orbitals that are not stationary are never used.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno/localize.rs",
+        "literal": "pub const MAX_LOCALIZATION_SWEEPS: u32 = 500;"
+      }
+    },
+    {
+      "name": "CANONICAL_TOLERANCE",
+      "summary": "Largest |f_ia| and largest off-diagonal virtual |f_ab| for the reference to be accepted.",
+      "default": "1e-6",
+      "units": "Hartree",
+      "allowed_range": "fixed",
+      "effect": "A reference that is not Hartree-Fock, or whose virtual orbitals are not canonical, is refused: the semicanonical amplitudes and spaces assume both.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc.rs",
+        "literal": "pub const CANONICAL_TOLERANCE: f64 = 1e-6;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units; all energies in Hartree; work in multiply-adds; workspace in bytes.",
+    "signs": "Correlation energies negative; pno_correction not positive; distant- and weak-pair energies are reported as the energies applied, with the uncertainties as non-negative magnitudes.",
+    "orbital_phase_and_ordering": "Supply canonical Hartree-Fock orbitals of the factorised Hamiltonian (MeanField::Factors) or of the SCF whose energies are asserted (MeanField::Canonical), occupied columns first. The correlated occupied columns are localised and returned as localized_coefficients; pairs are reported (0,0), (0,1), ... in localised-orbital order; atoms are indexed as atom_of_function labels them.",
+    "normalization": "PAOs are normalised before orthogonalisation; every pair, singles and triple space is orthonormal in the virtual space; global factors as factorised CCSD takes them; a local fit absorbs J_AA^{-1/2} of its own auxiliary block.",
+    "frozen_core": "Off by default, recorded; frozen orbitals are neither localised nor correlated and enter the mean field and the occupied projector of the PAOs."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method",
+      "active_space",
+      "numeric",
+      "factorization"
+    ],
+    "estimation": "Method: the canonical methods' heuristic fractions, uncalibrated. ActiveSpace, one per line of the truncation account, ConfidenceBasis::Heuristic in the budget: distant pairs (DISTANT_PAIR_FRACTION of their dipole estimates), weak pairs (WEAK_PAIR_FRACTION of their local MP2 energy), pair natural orbitals (PNO_RESIDUAL_FRACTION of the second-order correction, exact for local MP2 in the domains), domains (by default the probe's change on enlarging the domains, on request the full-space measurement; Measured, a second-order figure, not applied, not a bound), triples (TRIPLES_TRUNCATION_FACTOR times the relative second-order truncation, plus T0_ERROR_FRACTION of (T0) unless exact, or for (T1) TNO_TRUNCATION_FRACTION of the correction at a positive T_CutTNO). Numeric: the last amplitude update. Factorization: factorised CCSD's heuristic scale on the global path; RI_ERROR_PER_ATOM per atom for a local fit. The fitting-domain truncation of the local fit is not a separate entry; measured against the global fit it was below 4e-8 Eh in the tests. The account covered the error against canonical CCSD(T) in every test case; an observation, not a calibration."
+  },
+  "validity": {
+    "domain": [
+      "Closed-shell molecules with a canonical Hartree-Fock reference in the factorised Hamiltonian, localisation data, the atom of each basis function and the dipole integrals."
+    ],
+    "limitations": [
+      "Not production DLPNO: the sparse-map neglects (exchange between orbitals whose domains share no atom, the Coulomb potential of singles of orbitals that do not touch a context, the parts of neighbouring spaces and orbitals outside a fitting domain) are exact only in the complete-domain limit and are not separately accounted; the fitting domains follow the PAO domains by a native rule, not a fitted-domain criterion of the literature.",
+      "On the local-fit path the preparation is the PAO metric, Fock matrix and coefficients, O(nbf^3); the raw three-centre integrals are an input of nbf^2 N_aux doubles that nothing here screens; the Mulliken populations and dipole integrals are O(nbf^2) per orbital. On the global path the factor transformation is O(N nbf^2 nmo).",
+      "(T0) neglects the occupied Fock coupling between triples (5 to 13 % of (T) for localised orbitals, measured without domains); (T1) solves it and equals canonical (T) with complete spaces, but holds every triple's amplitudes, terms and coupled overlaps at once. Neither is claimed to reproduce ORCA's DLPNO numbers. Canonical (T) is available on the global path only and is not reduced-scaling.",
+      "The domain error is reported, not corrected; by default only as a local probe.",
+      "Energy only; closed shell only. Rust API only at the time of writing: not reachable from a JobSpec method string.",
+      "With the default Mulliken criterion, T_CutMKN builds the PAO domains here, the role ORCA's documentation gives TCutDO, so the same number does not mean the same domains: at 1e-3 the oxygen lone pairs of water/cc-pVDZ get oxygen-only domains and the Tight-set energy moves well away from ORCA's, far beyond the differential-overlap gap. The differential-overlap criterion at the named sets' T_CutDO gives complete domains on water, ammonia, methane, ethane and the water dimer in cc-pVDZ (ORCA's energies on these do not change with TCutDO = 0 either) and local ones on separated H2 chains. Its domains are whole atoms; per-PAO selection is not done.",
+      "Measured against ORCA 6.1.1 DLPNO-CCSD(T1) at the same named sets (water, (H2)3, ammonia, methane, water dimer, ethane, cc-pVDZ, differential-overlap domains): the total-energy gap is smaller at Tight than at Normal and largest on ethane, comparable to ORCA's own truncation error rather than a tenth of it. The identified causes are native choices kept on purpose: the PNO correction here is the coupled local MP2 difference (ORCA's is semicanonical and several times smaller on these molecules, with the same PNO counts), ORCA selects fitting domains by TCutMKN apart from the PAO domains (most of the water gap at Tight), and triples with a weak pair are left out here (of the order of the water-dimer gap at Normal). Against our own fitted limit the truncation error is at most 4e-5 Eh except 1.3e-4 on the water dimer at Normal."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED for an open-shell reference, factors with more vectors than nbf(nbf+1)/2 (global path), a preparation or pair storage above MAX_WORKSPACE_BYTES, a reference that is not Hartree-Fock with canonical virtual orbitals in the factorised Hamiltonian (global path), canonical triples on non-canonical supplied orbitals, canonical triples on the local-fit path, and (T1) storage above MAX_WORKSPACE_BYTES with what is already held. INVALID_INPUT for settings out of range (field-named), atom labels or dipole integrals that do not match the basis, raw integrals, a metric, auxiliary labels or orbital energies that do not match (corr.fit, corr.reference), a T_CutMKN or T_CutDO that leaves an orbital on no atom, a T_CutDO that is negative or not finite, a quadrature grid that does not match the basis, has a negative or non-finite weight or value, or integrates a normalised orbital or PAO to more than GRID_NORM_TOLERANCE from one (corr.pno.domain.grid), a T_CutOrth that removes virtual directions from a complete domain, and everything factorised CCSD refuses about arrays, orbitals and factors. MEM_EXCEEDED when the differential-overlap pass, the preparation, the pair storage, the solver storage or the (T1) storage does not fit. NUMERIC for a localisation, local MP2, CCSD or (T1) iteration that does not converge (with history), a non-aufbau reference and a non-finite triples correction. CANCELLED propagates."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Global path: once O(N nbf^2 nmo) factor transformation; per strong pair and coupled space O(N m n) projections; one CCSD evaluation O(N n^3) per pair for the ladder and O(N n^2 + n^3) per coupling, N = all factor vectors. Local-fit path: once O(nbf^3) PAO quantities; per fitting context O(|A|^2 |T|^2 + |A| |T|^2 r) to fit (A = auxiliary functions, T = basis functions on the fitting domain, r = retained vectors), and the same per-pair terms with r in place of N; per triple O(r n^3 + n^3 (n + L)) with n its natural orbitals and L the orbitals paired with it; (T1) adds once the overlap of every coupled pair of triple spaces and, per iterate, O(n_tau n_sigma^3 + n_tau^2 n_sigma^2 + n_tau^3 n_sigma) per coupled pair. m = PAOs of a domain, n = natural orbitals of a pair.",
+    "formal_memory": "workspace_bytes (global) or local_fit_workspace_bytes (local fit, the PAO quantities alone: v nbf + 3 nbf^2 + 2 o nbf + o^2), rounded to a MiB; then per unscreened pair the domain basis, first-order K, T and density, natural orbitals, and two local MP2 solutions; then the solver: overlaps of coupled spaces, per context the projected factors and two-virtual factors it reads and its dressed occupied quantities, and the amplitudes with (4 + 2 diis) copies. Each local fitting context holds its fitted block r |T|^2 while it lives. Canonical triples add 2 o^2 v^2 and their own workspace. (T1) holds per triple W, V, the denominators and two amplitude sets, 2 diis_space extrapolation copies and n_tau n_sigma per coupled pair, admitted once the triple spaces are known against MAX_WORKSPACE_BYTES with everything already held.",
+    "measured": [
+      "Global path, hydrogen-molecule chains (6-31G, 4.5 bohr, Cholesky 1e-8, Normal, no triples): one CCSD evaluation 2.29e6, 7.13e6, 1.45e7, 2.45e7, 3.70e7 multiply-adds for 4, 6, 8, 10, 12 molecules, growing as n^2.27 from 10 to 12 (canonical particle ladder o^2 v^4 alone: n^6.00); the factor transformation grows as n^4.05.",
+      "Local-fit path, the same chains over cc-pVDZ-RIFIT with (T0): one CCSD evaluation 1.87e7, 3.75e7, 5.82e7, 7.92e7 for 6, 8, 10, 12 molecules, n^1.70 from 10 to 12; context fitting n^1.64, domain construction n^1.62, local MP2 per evaluation n^1.67, (T0) n^1.47, preparation n^3.00; the largest fitting domain is 16 atoms from 8 molecules on and one evaluation per context grows by 13 % from 10 to 12 molecules, so the remaining growth is the share of interior contexts. Strong pairs 2n-1, natural orbitals per pair 5.3, triples evaluated 2n-2 with 7.8 triple natural orbitals on average."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/src/cc/pno/domain/residual.rs (unit): the pair-space residual equals the canonical module's amplitude_equations projected into truncated random spaces, to 3.3e-16, on a synthetic factorised Hamiltonian with non-zero f_ov and off-diagonal Fock blocks, three ways: one global context, the global factors in per-residual contexts, and a domain-local fit of the same factors as raw integrals over a unit metric.",
+      "crates/qemicore-ints/src/df.rs (unit): the raw three-centre integrals fitted with inverse_root over every auxiliary function are df::fit's factors bitwise.",
+      "crates/qemicore-corr/tests/pno_domain.rs: global path at zero thresholds equal to canonical factorised CCSD(T) (water/6-31G, (H2)3/6-31G) below 1e-9 Eh; coarse domains measured and covered, the probe equal to the full-space measurement on water; dipole estimate against exact semicanonical energies; chain errors against canonical CCSD(T); global-path counters along chains; refusals; two-step admission; cancellation; 1/2/8-thread bitwise identity.",
+      "crates/qemicore-corr/tests/pno_domain_fit.rs: local fit with complete fitting domains equal to the global fit of the same integrals (water/6-31G over cc-pVDZ-RIFIT, zero and Normal thresholds, (T0)) to 1.4e-14 Eh; the local-fit error at Normal thresholds on (H2)4, (H2)6 and water; (T0) with canonical orbitals and complete spaces equal to canonical (T) to 2.5e-15 Eh; local-fit counters along chains of 6 to 12 molecules; 1/4-thread bitwise identity; refusal of canonical (T) and of mismatched raw integrals.",
+      "crates/qemicore-corr/tests/pno_iterative_triples.rs: on the local-fit path with complete spaces (water/6-31G frozen core, Foster-Boys) (T1) equals canonical (T) of the same amplitudes on the global fit to 1.6e-16 Eh, (T0) misses 8.6e-5 Eh; at Normal thresholds (T1) - (T0) and both against canonical (T) of the same amplitudes on (H2)4, (H2)6 and water; 1/4-thread bitwise identity of (T1); the account budgets the TNO truncation and not the (T0) neglect.",
+      "crates/qemicore-corr/tests/pno_domain_overlap.rs: the differential-overlap quadrature against the closed form for contracted s functions (H2/6-31G; relative error 5.7e-5, 2.8e-7, 7.3e-9 on the coarse, medium and fine DFT grids); symmetry, non-negativity and the Cauchy-Schwarz bound on water; domains on (H2)3/6-31G equal to those re-derived from PAOs built in the test, unchanged from coarse to fine grids with decision margins moving by 1e-8 from medium to fine; zero and below-every-score T_CutDO equal to the Mulliken path at T_CutMKN = 0 bit for bit on the factorised and local-fit paths, and run equal to run_with_criterion with Mulliken populations; refusals of bad thresholds, mismatched or negative-weight grids, a grid for a displaced molecule and an emptied domain; memory refusal, cancellation, and 1/2/8-thread bitwise identity.",
+      "crates/qemicore-corr/tests/pno_orca_comparison.rs (ignored unless QEMICORE_ORCA_DLPNO names a file of ORCA reference energies kept outside the repository; about two minutes for all six in release, much longer in debug because of the canonical references): Hartree-Fock, MP2, CCSD and (T) on exact integrals asserted equal to the reference within its printed digits and convergence for water, (H2)3, ammonia, methane, the water dimer and ethane in cc-pVDZ; the fitted limit and Normal/Tight CCSD(T1) of both codes, with Mulliken and with differential-overlap domains, measured against canonical CCSD(T) and printed, nothing about them asserted."
+    ],
+    "benchmark_sets": [
+      "Six small molecules in cc-pVDZ over cc-pVDZ-RIFIT, frozen heavy-atom 1s, Foster-Boys (water, (H2)3, ammonia, methane, water dimer, ethane), against canonical CCSD(T) and ORCA 6.1.1 DLPNO-CCSD(T1) at NormalPNO and TightPNO, measured once offline; neither the ORCA numbers nor the gaps to them are in the repository. With differential-overlap domains the total CCSD(T1) gap between the codes is comparable to ORCA's own truncation error, smaller at TightPNO than at NormalPNO on every molecule and largest on ethane. With Mulliken domains at T_CutMKN = 1e-3 the gap on water, ammonia and the water dimer is much larger and of the opposite sign (lone pairs on one atom only); the others are unchanged. A set of six is not a benchmark of the method's accuracy in general."
+    ],
+    "deviations": [
+      "Zero thresholds, global path: from canonical CCSD 3.5e-12 Eh and canonical (T) 9.0e-14 Eh.",
+      "Local fit with complete fitting domains against the global fit of the same integrals, water/6-31G/cc-pVDZ-RIFIT: 1.4e-14 Eh at zero and at Normal thresholds.",
+      "Local-fit error against the global fit at Normal thresholds: +1.2e-8 Eh ((H2)4), +3.9e-8 Eh ((H2)6), 0 (water, whose fitting domains are complete).",
+      "(T0), canonical orbitals, complete spaces: 2.5e-15 Eh from canonical (T) (water/6-31G frozen core).",
+      "Water/6-31G frozen core, Normal, T_CutMKN 1e-2: error against canonical CCSD(T) +4.81e-5 Eh, domain entry 4.74e-5 Eh by the probe and by the full-space measurement alike, account 5.27e-5 Eh.",
+      "Two H2 (6-31G): dipole estimate / exact semicanonical pair energy 1.0227, 1.0128, 1.0057 at 12, 16, 24 bohr; the deviation falls as R^-2.0, the energy as R^-5.97.",
+      "Hydrogen chains (6-31G, 4.5 bohr, Normal, canonical triples, global path): error against canonical CCSD(T) +9.1e-8, +4.9e-7, +6.1e-7 Eh for 2, 4, 6 molecules.",
+      "(T1), local fit, complete spaces, water/6-31G frozen core, Foster-Boys: 1.6e-16 Eh from canonical (T) of the same amplitudes in 17 updates; (T0) 8.6e-5 Eh short. Normal thresholds, T_CutTNO 1e-7, against canonical (T) of the same truncated amplitudes: (T1) +4.0e-7 / +8.4e-7 / +4.7e-7 Eh and (T0) +4.4e-7 / +9.1e-7 / +1.1e-4 Eh for (H2)4 / (H2)6 / water; (T1) - (T0) = -3.9e-8, -6.4e-8 and -1.1e-4 Eh."
+    ]
+  },
+  "reference_deviations": [
+    "Not ORCA's DLPNO-CCSD(T) and not expected to reproduce its numbers: domains and fitting domains come from native rules (PAO domains by Mulliken population by default, by differential overlap on request but whole atoms at a time, and fitting domains that follow the PAO domains where ORCA selects them by TCutMKN), the PNO correction is the coupled local MP2 difference in the domains, singles live in diagonal-pair natural orbitals at a tighter threshold, triples with a weak pair are left out, (T1) is iterated to convergence, and the domain error is reported rather than corrected. A comparison against ORCA reference energies supplied from outside the repository is in tests/pno_orca_comparison.rs (ignored by default).",
+    "Pair prescreening uses a dipole estimate only for pairs whose orbital domains share no atom; every other pair gets its semicanonical energy in its domain."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "With every threshold zero every atom is in every domain, no pair is screened, and the full-space measurement is off by default.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/domain.rs",
+          "function": "untruncated",
+          "literal": "cut_mulliken: 0.0,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/domain.rs",
+          "function": "untruncated",
+          "literal": "cut_distant: 0.0,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/domain.rs",
+          "function": "preset",
+          "literal": "measure_full_space: false,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Only a pair whose orbital domains share no atom is estimated by the dipole formula and can be screened.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/domain/pipeline.rs",
+          "function": "solve",
+          "literal": "let disjoint = i != j && !paos::intersects(&domains[i], &domains[j]);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Local MP2 is solved twice in pair spaces, and the full-space measurement runs only on request.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/domain/pipeline.rs",
+          "function": "solve",
+          "literal": "let lmp2_domain = lmp2::solve("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/domain/pipeline.rs",
+          "function": "solve",
+          "literal": "let lmp2_truncated = lmp2::solve("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/domain/pipeline.rs",
+          "function": "solve",
+          "literal": "let complete = if settings.measure_full_space && o > 0 {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A local fit inverts its auxiliary block of the metric with the global fit's own function.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/domain/fit.rs",
+          "function": "context",
+          "literal": "qemicore_ints::df::inverse_root(ctx, &sub)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/df.rs",
+          "function": "inverse_root",
+          "literal": "linalg::sqrt_inv_sym(ctx, metric, METRIC_THRESHOLD * largest(metric))"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The pair-space residual and local MP2 never read the canonical virtual basis.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-corr/src/cc/pno/domain/residual.rs",
+          "literal": "mo_ov"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-corr/src/cc/pno/domain/residual.rs",
+          "literal": "ints.x["
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-corr/src/cc/pno/domain/lmp2.rs",
+          "literal": "mo_ov"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-corr/src/cc/pno/domain/triples.rs",
+          "literal": "mo_ov"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Canonical (T) is refused by name on the local-fit path.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/domain.rs",
+          "function": "run_local_fit_with_criterion",
+          "literal": "what: \"canonical (T) with domain-local fitting\".into(),"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The factorisation term is added to the budget, labelled heuristic.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/domain/pipeline.rs",
+          "function": "solve",
+          "literal": "budget.push(factorization.error_term());"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/factorized.rs",
+          "function": "error_term",
+          "literal": "basis: ConfidenceBasis::Heuristic,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "(T1) on domains carries a coupled triple's amplitudes by the PAO-metric overlap of the two triple spaces and solves the coupling with the iteration of cc::pno::triples::iterative over the occupied Fock block of the localised orbitals.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/domain/triples.rs",
+          "function": "iterative",
+          "literal": "neighbour.overlap = overlap(ints, space, &built[neighbour.sigma].0, &mut flops);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/domain/triples.rs",
+          "function": "iterative",
+          "literal": "let iterated = iterative::solve(ctx, &fixed, &neighbours, &ints.f_oo, o, tolerances)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/domain/pipeline.rs",
+          "function": "solve",
+          "literal": "(Some(solution), Triples::IterativeTno, _) => {"
+        }
+      ]
+    },
+    {
+      "field": "parameters",
+      "statement": "The default entry points keep the Mulliken criterion; the differential-overlap criterion is reached only through the _with_criterion entry points.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/domain.rs",
+          "function": "run",
+          "literal": "&DomainCriterion::Mulliken,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/domain.rs",
+          "function": "run_local_fit",
+          "literal": "&DomainCriterion::Mulliken,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "An atom joins a differential-overlap domain when the largest DOI of the orbital with an admitted PAO on it reaches the threshold; PAOs below the norm floor are not consulted.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/domain/differential.rs",
+          "function": "overlap_scores",
+          "literal": "*slot = (*slot).max(doi);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/domain/differential.rs",
+          "function": "overlap_scores",
+          "literal": ".map(|mu| ints.metric[mu * nbf + mu] >= PAO_NORM_FLOOR)"
+        }
+      ]
+    }
+  ]
+}

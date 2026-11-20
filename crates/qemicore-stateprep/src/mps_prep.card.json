@@ -1,0 +1,239 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Preparation of a matrix-product state by sequential generation",
+    "aliases": [
+      "MPS state preparation",
+      "sequential preparation",
+      "tensor-network initial state",
+      "isometry synthesis by Householder reflections"
+    ],
+    "module_path": "qemicore_stateprep::mps_prep",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The state is brought to right-canonical form, where the tensor of site k is an isometry from the bond on its left to the two qubits of the site and the bond on its right. Applying the isometries of sites 0 to n-1 in turn to a bond register of ceil(log2 chi) qubits and fresh site qubits leaves the state on the site qubits and the bond register in zero. Each isometry is real and fixed only on the chi_k inputs |l>|00>; it is lowered as a product of Householder reflections, one per input. With earlier inputs already mapped, the reflection about w proportional to v - e exchanges the next image v with its basis state e and leaves the earlier basis states alone. A reflection about w is the inverse rotation-tree preparation of w, a multiply controlled Z about the all-zero state, and the preparation of w. When v is close to e the reflection about v + e is used instead, which sends v to minus e, and a multiply controlled Z about e repairs the sign. A site whose left bond has dimension one is lowered as a plain state preparation. Every step is an exact operator identity on the inputs.",
+    "equations": [
+      {
+        "latex": "V_k\\, |l\\rangle_{bond} |00\\rangle_{site} = \\sum_{s, r} A_k[s]_{l r}\\, |r\\rangle_{bond} |s\\rangle_{site}",
+        "cites": "schon2005"
+      },
+      {
+        "latex": "H_w = 1 - 2 |w\\rangle\\langle w| = P_w \\left(1 - 2 |0\\rangle\\langle 0|\\right) P_w^{\\dagger}, \\qquad w \\propto v - e \\;\\Rightarrow\\; H_w v = e",
+        "cites": "householder1958"
+      }
+    ],
+    "equation_source": "Sequential generation of a matrix-product state by isometries on a bond register is Schon et al. (2005). The reduction of an isometry to reflections is Householder's (1958) triangularisation, applied to the columns of the isometry; realising a reflection about a prepared state by conjugating a reflection about zero with the preparation is the standard construction and was written out for this gate set. The state preparation is qemicore_qir::state_prep (Mottonen et al. 2004). No equation number is quoted."
+  },
+  "citations": [
+    {
+      "key": "schon2005",
+      "reference": "C. Schon, E. Solano, F. Verstraete, J. I. Cirac and M. M. Wolf, \"Sequential Generation of Entangled Multiqubit States\", Phys. Rev. Lett. 95, 110503 (2005).",
+      "covers": "A matrix-product state as the output of isometries applied in sequence to one ancillary register."
+    },
+    {
+      "key": "householder1958",
+      "reference": "A. S. Householder, \"Unitary Triangularization of a Nonsymmetric Matrix\", J. ACM 5, 339 (1958).",
+      "covers": "Reducing the columns of a matrix to basis vectors by a product of reflections, used here to factor each isometry."
+    },
+    {
+      "key": "mottonen2004",
+      "reference": "M. Mottonen, J. J. Vartiainen, V. Bergholm and M. M. Salomaa, \"Quantum Circuits for General Multiqubit Gates\", Phys. Rev. Lett. 93, 130502 (2004).",
+      "covers": "The uniformly controlled rotations by which each reflection vector is prepared and unprepared."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_BOND",
+      "summary": "Largest bond dimension, after rank deficiency is removed, a state may have.",
+      "default": "64",
+      "units": "states",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "A state with a larger bond is refused with Unsupported. The circuit grows as the square of the bond dimension per site.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/mps_prep.rs",
+        "literal": "pub const MAX_BOND: usize = 64;"
+      }
+    },
+    {
+      "name": "NORM_TOLERANCE",
+      "summary": "How far the squared norm of the state may sit from one.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "A state outside it is refused and never rescaled.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/mps_prep.rs",
+        "literal": "pub const NORM_TOLERANCE: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "COINCIDENT",
+      "summary": "Squared distance between an image and its basis state below which no reflection is emitted.",
+      "default": "1e-28",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Skips reflections that would be the identity to rounding; a larger value would drop reflections that matter.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/mps_prep.rs",
+        "literal": "const COINCIDENT: f64 = 1e-28;"
+      }
+    },
+    {
+      "name": "RANK_TOLERANCE",
+      "summary": "Singular values at or below this fraction of the largest are removed when the state is brought to canonical form.",
+      "default": "1e-14",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Removes bond states that carry no weight, which lowers the bond dimension the circuit is built for without changing the state beyond rounding.",
+      "code": {
+        "file": "crates/qemicore-stateprep/src/numeric.rs",
+        "literal": "pub const RANK_TOLERANCE: f64 = 1e-14;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Amplitudes are dimensionless; rotation angles are radians with Ry(theta) = exp(-i theta Y/2).",
+    "signs": "The state is real and prepared with its signs: no global or relative phase is left over. The sign of the norm factor at the left boundary is kept in the first tensor.",
+    "orbital_phase_and_ordering": "The system register is the Jordan-Wigner register of the state's site order: site k on qubits 2k (alpha) and 2k+1 (beta), holding orbital ordering[k]. A state from a DMRG run in a permuted orbital order is prepared in that order, and the Hamiltonian it is used with must be mapped in the same one; no fermionic swap network is appended. The bond register follows the system register, then the scratch qubits.",
+    "normalization": "The state must be normalised to NORM_TOLERANCE and is refused otherwise. The change to right-canonical form is exact up to RANK_TOLERANCE.",
+    "frozen_core": "Not applicable. The circuit acts on qubits and never sees orbitals or integrals; any frozen-core choice was made when the state was computed."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The circuit prepares the given matrix-product state exactly, to rounding, and produces no energy. How far that state is from the ground state is the truncation error of whatever produced it and is reported there and by the overlap analysis.",
+    "estimation": "Nothing is estimated. The prepared amplitudes are compared with those of the state to 1e-10 on the statevector simulator, with the bond and scratch registers zero."
+  },
+  "validity": {
+    "domain": [
+      "Normalised real matrix-product states over four-state sites with bond dimension up to 64, in any gauge.",
+      "States from the native DMRG and states compressed from a CI vector."
+    ],
+    "limitations": [
+      "About 16 chi^2 arbitrary-angle rotations and as many CX gates per site: the scaling of the isometry's parameter count, with a constant about twice that of a dedicated isometry synthesis. Not a fault-tolerant compilation.",
+      "Complex tensors are not represented.",
+      "The register is in the state's site order; mapping back to another orbital order is the caller's.",
+      "The multiply controlled Z gates use a clean ladder with scratch qubits; no ancilla-free variant is offered."
+    ],
+    "failure_modes": [
+      "A state whose squared norm is further than NORM_TOLERANCE from one, or of zero norm: InvalidInput.",
+      "A bond dimension above MAX_BOND after canonicalisation: Unsupported.",
+      "A circuit estimated past the instruction ceiling or the memory budget: Unsupported or MemoryExceeded, before anything is built.",
+      "A singular value decomposition that does not converge: Numeric."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n chi^3) classical work for the canonical form and the reflections, and O(n chi^2) gates emitted.",
+    "formal_memory": "O(n chi^2) instructions, admitted against the memory budget; 2n + ceil(log2 chi) qubits plus ceil(log2 chi) - 1 scratch qubits.",
+    "measured": {
+      "not_yet": "Never timed. The largest circuit tested, the full CI state of an H4 chain at bond dimension 16, has a few thousand gates."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-stateprep/tests/preparation.rs: matrix_product_states_are_prepared_with_a_clean_bond_register — a product state, a bond of two, generic states of three and four orbitals at full and capped bond dimension and a state with a negative leading amplitude, simulated on qemicore_sim::statevector: every amplitude of the whole register to 1e-10 with the bond and scratch registers zero.",
+      "crates/qemicore-stateprep/tests/preparation.rs: full_ci_states_prepared_as_matrix_product_states_have_the_exact_energy — the full CI states of STO-3G H2 and an H4 chain, from the native DMRG and from a direct compression, prepared and measured against the Jordan-Wigner Hamiltonian of qemicore_ops: the exact energy to 1e-9.",
+      "crates/qemicore-stateprep/tests/preparation.rs: a_reordered_state_is_prepared_in_its_site_order, refusals_ceilings_cancellation_and_memory (a generic bond of 80 is refused).",
+      "crates/qemicore-stateprep/src/mps_prep.rs: the_reflections_reproduce_an_orthonormal_set_of_columns, a_column_that_is_already_its_basis_state_needs_no_reflection."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set exists for circuit constructions. The checks are exact identities on registers a statevector holds, listed under tests."
+    },
+    "deviations": {
+      "not_yet": "No state above bond dimension 16 has been simulated; the reflection factorisation is the same code at every dimension up to the ceiling."
+    }
+  },
+  "reference_deviations": [
+    "Dedicated isometry syntheses reach about half the two-qubit gate count; no external circuit was compared and the counts reported are those of this construction."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The state is brought to right-canonical form before anything is emitted.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/mps_prep.rs",
+          "function": "run",
+          "literal": "let (canonical, norm) = mps.right_canonical(ctx)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A reflection is the inverse preparation, a sign flip of the all-zero state, and the preparation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/mps_prep.rs",
+          "function": "emit_site",
+          "literal": "prepare.emit(ctx, circuit, local, true)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/mps_prep.rs",
+          "function": "emit_site",
+          "literal": "flip_basis_state(circuit, local, 0, scratch)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/mps_prep.rs",
+          "function": "emit_site",
+          "literal": "prepare.emit(ctx, circuit, local, false)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "An image with a positive component on its basis state is reflected to minus the basis state and the sign repaired.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/mps_prep.rs",
+          "function": "factor",
+          "literal": "let flip = alpha > 0.0;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/mps_prep.rs",
+          "function": "emit_site",
+          "literal": "flip_basis_state(circuit, local, reflection.basis, scratch)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A site with a left bond of dimension one is a plain state preparation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/mps_prep.rs",
+          "function": "emit_site",
+          "literal": "Prepare::new(&columns[0])?.emit(ctx, circuit, local, false)?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "The bond ceiling is tested on the canonical state, after rank deficiency is removed.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/mps_prep.rs",
+          "function": "run",
+          "literal": "if bond > MAX_BOND {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-stateprep/src/mps_prep.rs",
+          "function": "run",
+          "literal": "let bond = canonical.max_bond();"
+        }
+      ]
+    }
+  ]
+}

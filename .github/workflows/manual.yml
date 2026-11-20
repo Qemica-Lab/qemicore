@@ -1,0 +1,36 @@
+name: manual
+on: [push, pull_request]
+
+# A method with an incomplete card fails the build, and documented
+# defaults are *read from* the code rather than restated — so doc/code drift is
+# a test failure rather than a stale sentence.
+# A newer push to the same ref supersedes the run in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: Swatinem/rust-cache@v2
+      - name: method-card gate
+        run: cargo run -p card-check
+      # The generated reference is committed, so a card edit that is not
+      # regenerated is a build failure rather than a stale document somebody
+      # notices later. Regenerate with `cargo run -p manual-gen`.
+      - name: method reference is up to date
+        run: cargo run -p manual-gen -- --check
+      # The published error-code list ships as a release
+      # artifact, so a code changed without regenerating it would tag a contract
+      # the engine no longer honours.
+      - name: the published error codes are up to date
+        run: cargo run -p qemicore-cli -- codes --check doc/error-codes.json
+      # The typed Python models and the JSON Schema they are generated from
+      # are committed, so a schema type changed without regenerating
+      # them is a build failure. Regenerate with `cargo run -p py-models-gen`.
+      - name: the Python models are up to date
+        run: cargo run -p py-models-gen -- --check

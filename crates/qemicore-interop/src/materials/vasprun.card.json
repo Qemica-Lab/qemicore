@@ -1,0 +1,234 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "vasprun.xml reader",
+    "aliases": [
+      "VASP XML output",
+      "vasprun parser",
+      "pymatgen Vasprun-style extraction"
+    ],
+    "module_path": "qemicore_interop::materials::vasprun",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The text is parsed by the crate's own XML subset reader (materials::xml), which holds a bound on its tree against the memory budget. From the tree: `atominfo` gives the species and atoms; `structure[name=finalpos]` the final cell and fractional positions; `kpoints` the k-point list and weights; `parameters` is searched at any depth for ISPIN, LNONCOLLINEAR, NBANDS and NELECT. Ionic steps are counted as `<calculation>` blocks or as unnamed `<structure>` blocks under `<modeling>`, and the last is read: its structure, forces, stress, every named value of its `<energy>` block, its `<eigenvalues>` array and `dos/i[name=efermi]`. The eigenvalue array must declare the dimensions band, kpoint, spin and the fields eigene, occ; its shape is checked against the k-point list, NBANDS and ISPIN before the two flat arrays are admitted and filled.",
+    "equations": [
+      {
+        "latex": "i(s,k,b) = (s\\,N_k + k)\\,N_b + b",
+        "cites": "vaspwiki_vasprun"
+      }
+    ],
+    "equation_source": "No working equation beyond the index of a band in the flat arrays, which follows the nesting of the file's sets (spin outermost, band innermost). The layout of the file is from the VASP Wiki as read on 2026-10-14; which element paths that covers and which it does not is stated in the module documentation and under validity.limitations."
+  },
+  "citations": [
+    {
+      "key": "vaspwiki_vasprun",
+      "reference": "The VASP Wiki, https://vasp.at/wiki/, wikitext of the pages \"vasprun.xml\", \"LORBIT\", \"ISPIN\", \"NBANDS\", \"NELECT\", \"LSORBIT\" and \"Fcc Si DOS\" as served on 2026-10-14: program documentation, not a paper.",
+      "covers": "Every element path, attribute and unit the reader treats as verified; the module documentation lists which section shows which, and separately what no page shows."
+    },
+    {
+      "key": "kresse1996",
+      "reference": "G. Kresse and J. Furthmueller, \"Efficient iterative schemes for ab initio total-energy calculations using a plane-wave basis set\", Phys. Rev. B 54, 11169 (1996).",
+      "covers": "The program whose output file is read; cited as the program's reference, not for the file layout."
+    },
+    {
+      "key": "xml2008",
+      "reference": "T. Bray, J. Paoli, C. M. Sperberg-McQueen, E. Maler and F. Yergeau (eds.), \"Extensible Markup Language (XML) 1.0 (Fifth Edition)\", W3C Recommendation, 26 November 2008.",
+      "covers": "The rules of the XML subset both readers go through (materials::xml): characters, names, attribute values, comments, references, line ends, well-formedness. Read on 2026-10-14; sections are cited in that module's documentation."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_ENERGY_TERMS",
+      "summary": "Most named values one `<energy>` block may hold; names are checked for repeats against one another and the ceiling keeps that check small.",
+      "default": "64",
+      "units": "named values",
+      "allowed_range": "a compile-time constant; the VASP Wiki lists six names",
+      "effect": "Raising it admits larger energy blocks at a quadratic cost in the repeat check; it changes no result for a block under it.",
+      "code": {
+        "file": "crates/qemicore-interop/src/materials/vasprun.rs",
+        "literal": "pub const MAX_ENERGY_TERMS: usize = 64;"
+      }
+    },
+    {
+      "name": "MAX_DEPTH",
+      "summary": "Deepest nesting of XML elements the shared reader accepts; a deeper document is refused by name and line before it costs memory.",
+      "default": "64",
+      "units": "nested elements",
+      "allowed_range": "a compile-time constant of materials::xml",
+      "effect": "Raising it admits deeper documents; the reader is iterative, so the ceiling bounds its stack of open elements and nothing else.",
+      "code": {
+        "file": "crates/qemicore-interop/src/materials/xml.rs",
+        "literal": "pub const MAX_DEPTH: usize = 64;"
+      }
+    },
+    {
+      "name": "MAX_SOURCE_BYTES",
+      "summary": "Largest source text the reader accepts. A file handed to the wrong reader is refused by size before it is refused line by line.",
+      "default": "64 * 1024 * 1024",
+      "units": "bytes",
+      "allowed_range": "a compile-time constant shared by every reader of the crate",
+      "effect": "Raising it admits larger inputs at a proportionally larger reserved tree; it changes no result for an input under it.",
+      "code": {
+        "file": "crates/qemicore-interop/src/text.rs",
+        "literal": "pub const MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "The file's own, unconverted: lattice vectors in angstrom, positions fractional, energies and eigenvalues in eV, forces in eV/angstrom, masses in atomic mass units, stress in the unit the VASP Wiki labels kB (kilobar in VASP usage; no page read states the equivalence in so many words, so the field is named stress_kb). K-point coordinates are kept as written; the wiki calls them coordinates in reciprocal space and says no more. That eigenvalues and the Fermi energy are in eV is not stated for those elements on any page read.",
+    "signs": "Every value keeps the sign it is written with. The sign convention of the stress tensor is not stated on the pages read and is not interpreted.",
+    "normalization": "None. Occupations are kept as written and never summed or rescaled; whether a filled band of a run without spin polarisation reads 1 or 2 is not stated on the pages read. K-point weights are kept as written (the wiki says they sum to 1; this is not enforced).",
+    "frozen_core": "Not applicable: the file records a pseudopotential calculation and the reader keeps each species' valence-electron count and potential label as written.",
+    "orbital_phase_and_ordering": "No orbitals are read. Atoms are in the order of the `atoms` table, which is the order of positions and forces. Bands are in file order; the flat eigenvalue and occupation arrays run spin outermost, then k-point, then band. A species index counts from zero where the file counts from one."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Reading a file computes nothing: the record reports numbers another program computed, with that program's error and none added.",
+    "estimation": "Nothing is estimated. Numbers are read with a correctly rounded parser from the decimals in the file; no arithmetic is done on them."
+  },
+  "validity": {
+    "domain": [
+      "vasprun.xml files of single-point, relaxation and molecular-dynamics runs, for the final structure, the k-points, and the structure, forces, stress, named energies, band energies, occupations and Fermi energy of the last ionic step."
+    ],
+    "limitations": [
+      "Validated on three fixtures typed by hand from the VASP Wiki, not on a file written by VASP: no such file was read and the program cannot be run here.",
+      "Not verified against documentation: that an ionic step's structure, forces, stress and energy sit inside `<calculation>` (the wiki says steps of a run with ionic motion are flat blocks under `<modeling>`); both layouts are read and a file with both is refused.",
+      "Not verified against documentation: the inside of `<eigenvalues>` (dimensions band, kpoint, spin; fields eigene, occ; set comments `spin N`, `kpoint N`), the path dos/i[name=efermi], the eV unit of both, the scale of occupations, how `<parameters>` writes a tag, and that a logical is written T or F.",
+      "Only ISPIN, LNONCOLLINEAR, NBANDS and NELECT are read from `<parameters>`; every other setting, the INCAR block, the density of states, projections, dielectric functions, electronic steps and all ionic steps but the last are passed over.",
+      "No energy is chosen as the total energy: e_fr_energy, e_wo_entrp, e_0_energy and any other named value are returned under their own names.",
+      "The step's own structure and the finalpos structure are both returned and not compared; forces and stress belong to the former.",
+      "The XML subset has no DTDs, entities beyond the five predefined, CDATA sections, mixed content or non-ASCII names; each is refused by name and line."
+    ],
+    "failure_modes": [
+      "A Fortran field that overflowed to asterisks, or any token that is not a finite decimal: QError::InvalidInput at the line of the token, never a zero and never a skipped value.",
+      "A truncated file, as an interrupted run leaves it: refused by the XML reader as an unclosed element.",
+      "An array that declares other dimensions or fields than the ones read, a set labelled otherwise than its position, or counts that disagree (atoms and positions or forces, k-points and weights or k-point sets, bands between k-points, NBANDS, ISPIN): QError::InvalidInput naming the element and its line.",
+      "A file whose `<parameters>` does not give LNONCOLLINEAR reads with `noncollinear` None: the caller then cannot tell spinor bands from spin-degenerate ones from this record alone.",
+      "More than two spin sets, steps in both layouts, or an energy block above the ceiling: QError::Unsupported with the line."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n) in the length of the file: one survey pass, one parse, and a bounded number of passes over the elements read.",
+    "formal_memory": "O(elements) for the tree, bounded before it is built from the counts of `<`, `=` and `&` and reserved while the file is read; plus 16 bytes per band energy and occupation, admitted exactly before allocation.",
+    "measured": {
+      "not_yet": "Never timed. The cost is linear in a text of at most 64 MiB and nothing in a calculation waits on it; a measurement would be made if a molecular-dynamics file near the ceiling made it matter."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-interop/tests/vasprun.rs: a_single_point_file_reads_field_by_field, spin_polarised_bands_are_two_sets_and_the_last_step_is_read and the_flat_layout_of_the_wiki_reads_its_last_step, three hand-written fixtures against every field typed by hand.",
+      "crates/qemicore-interop/tests/vasprun.rs: an_overflowed_fortran_field_refuses_the_file_at_its_line, malformed_numbers_and_shapes_are_refused_with_their_line and missing_and_repeated_sections_are_refused_by_name, each refusal with its line number.",
+      "crates/qemicore-interop/tests/vasprun.rs: absent_optional_sections_are_none_and_spinor_bands_are_marked and text_that_is_not_the_xml_read_is_refused_by_the_xml_reader.",
+      "crates/qemicore-interop/tests/vasprun.rs: the_reader_honours_its_context (cancellation, a starved budget, and the eigenvalue admission to the byte) and mutated_files_return_and_never_panic (4500 fixed-seed mutations).",
+      "crates/qemicore-interop/src/materials/xml.rs: the inline tests of the XML subset reader, and tests/vasprun.rs: mutated_documents_go_through_the_xml_reader_and_never_panic (6000 fixed-seed mutations)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for a file format. The validation that would take its place is a corpus of vasprun.xml files written by VASP across versions and run types, and none is checked in: nothing here was run against a real file."
+    },
+    "deviations": {
+      "not_yet": "No file produced by VASP has been read. The fixtures are hand-written and their numbers illustrative; comparison with pymatgen or ASE on a corpus of real files is the validation this reader lacks, and the first thing it would settle is the `<calculation>` layout and the eigenvalue array."
+    }
+  },
+  "reference_deviations": [
+    "Far narrower than pymatgen's Vasprun: the final structure, k-points, four parameters and the last ionic step; no density of states, projections, dielectric data or trajectory.",
+    "An overflowed field is an error here; whether pymatgen or ASE accept one was not checked. No energy is singled out, where pymatgen's final_energy and ASE's get_potential_energy (as the wiki's own examples use them) each report one.",
+    "Units are the file's; nothing is converted to the units of the rest of this workspace."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The eigenvalue array is read only if it declares the dimensions band, kpoint, spin and the fields eigene, occ.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/vasprun.rs",
+          "function": "eigenvalues",
+          "literal": "table(array, &[\"band\", \"kpoint\", \"spin\"], &[\"eigene\", \"occ\"])?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The final structure is the block named finalpos, and the text goes through the crate's XML reader.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/vasprun.rs",
+          "function": "run",
+          "literal": "required_labelled(root, \"structure\", \"finalpos\")?,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/vasprun.rs",
+          "function": "run",
+          "literal": "xml::parse(ctx, FORMAT, text)?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A file with ionic steps in both layouts is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/vasprun.rs",
+          "function": "last_step",
+          "literal": "if calculations > 0 && flat > 0 {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Numbers go through the strict Fortran decimal grammar, and a token of asterisks is named as an overflowed field.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/vasprun.rs",
+          "function": "eigenvalues",
+          "literal": "xml::fixed::<2>(row, fortran_decimal)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/xml.rs",
+          "function": "number",
+          "literal": "token.bytes().all(|byte| byte == b'*')"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The eigenvalue and occupation arrays are admitted against the memory budget before they are allocated.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/vasprun.rs",
+          "function": "eigenvalues",
+          "literal": "xml::admit_rows(ctx, total, 2 * size_of::<f64>())?;"
+        }
+      ]
+    },
+    {
+      "field": "conventions.orbital_phase_and_ordering",
+      "statement": "With LNONCOLLINEAR set one spin set is required; otherwise the number of spin sets must equal ISPIN where it is given.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/vasprun.rs",
+          "function": "eigenvalues",
+          "literal": "if parameters.noncollinear == Some(true) {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/vasprun.rs",
+          "function": "eigenvalues",
+          "literal": "&& usize::from(ispin) != spins"
+        }
+      ]
+    }
+  ]
+}

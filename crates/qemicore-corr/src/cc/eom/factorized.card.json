@@ -1,0 +1,283 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Singlet EOM-EE-CCSD from three-index integral factors",
+    "aliases": [
+      "DF-EOM-CCSD",
+      "RI-EOM-CCSD",
+      "CD-EOM-CCSD",
+      "density-fitted EOM-CCSD",
+      "Cholesky EOM-CCSD"
+    ],
+    "module_path": "qemicore_corr::cc::eom::factorized",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Singlet EOM-EE-CCSD excitation energies of a closed-shell CCSD ground state, with the two-electron integrals supplied as three-index factors B^Q_{mu nu} (pivoted Cholesky vectors, or a density fit over a named auxiliary basis) instead of the nbf^4 array, and the product Hbar R evaluated in the closed-shell coordinates of the singlet sector (r_i^a, and the opposite-spin r_ij^ab = r_ji^ba) instead of over spin orbitals. The product is the derivative of the factorised CCSD residual along R: <mu|[Hbar, R]|Phi> = d/de Omega_mu(T + eR) at e = 0, Omega_mu(T) = <mu|e^{-T} H e^{T}|Phi>. Omega is a polynomial of degree four in the amplitudes, so the five-point central difference [8(Omega(h) - Omega(-h)) - (Omega(2h) - Omega(-2h))]/12h is exact for it at any step; the step is STENCIL_STEP divided by the vector's norm, and only rounding remains. The residual evaluated is the function factorised CCSD solves (cc::ccsd::amplitude_equations with the particle ladder and the six (ia|bc) terms contracted from the factors), called, not copied; the diagonal Fock term, linear, is added exactly. The reference weight r0 = <Phi|[Hbar, R]|Phi>/omega is the derivative of the CCSD energy functional, a quadratic, by the three-point difference. The amplitudes are checked against the factorised reference (energy and residual) before anything is built on them. The eigenproblem is solved by the dense module's own Davidson iteration, guess construction (CIS from the stored (ia|jb) and (ij|ab) blocks, then unit doubles), preconditioner, normalisation, phase, singles weight and per-state budget, which are shared as code. No v^4 block, no o v^3 block, no nbf^4 array and no spin-orbital array is formed. The residual evaluations are the factorised module's and run on its blocked products (2026-11).",
+    "equations": [
+      {
+        "latex": "\\langle\\mu|[\\bar H, R]|\\Phi\\rangle = \\omega\\, r_\\mu,\\qquad \\bar H = e^{-T} H e^{T},\\qquad r_0 = \\langle\\Phi|[\\bar H, R]|\\Phi\\rangle/\\omega",
+        "cites": "stanton1993"
+      },
+      {
+        "latex": "\\langle\\mu|[\\bar H, R]|\\Phi\\rangle = \\frac{d}{d\\epsilon}\\,\\Omega_\\mu(T+\\epsilon R)\\Big|_{\\epsilon=0},\\qquad \\Omega_\\mu(T) = \\langle\\mu|e^{-T} H e^{T}|\\Phi\\rangle",
+        "cites": "koch1990"
+      },
+      {
+        "latex": "\\Omega'(0) = \\frac{8\\,[\\Omega(h)-\\Omega(-h)] - [\\Omega(2h)-\\Omega(-2h)]}{12h}\\quad\\text{(exact for a quartic in }\\epsilon\\text{)}",
+        "cites": "abramowitz1964"
+      },
+      {
+        "latex": "(pq|rs) \\approx \\sum_Q B^Q_{pq} B^Q_{rs},\\qquad X_{ij}^{ab} = \\sum_{cd}\\Big[\\sum_Q B^Q_{ac} B^Q_{bd}\\Big]\\tau_{ij}^{cd}",
+        "cites": "deprince2013"
+      }
+    ],
+    "equation_source": "The EOM eigenvalue problem in the space of singles and doubles and r0 are Stanton and Bartlett's (1993). That the EOM matrix is the Jacobian of the coupled-cluster amplitude equations is the coupled-cluster response result of Koch and Jorgensen (1990), and follows here from R commuting with T. The five-point central-difference formula is the standard one (Abramowitz and Stegun, numerical differentiation); its exactness for polynomials of degree four and the degree of the CCSD residual in the amplitudes (two in T2, four in T1) are elementary. The residual itself is the dense module's closed-shell CCSD residual (provenance on the cc::ccsd card) with the particle ladder from factors as in cc::factorized::ccsd (DePrince and Sherrill 2013). Using an exact difference of the residual as the EOM product was chosen for this implementation so that no second transcription of the equations exists; it is established numerically against the dense spin-orbital product element by element."
+  },
+  "citations": [
+    {
+      "key": "stanton1993",
+      "reference": "J. F. Stanton and R. J. Bartlett, \"The equation of motion coupled-cluster method. A systematic biorthogonal approach to molecular excitation energies, transition probabilities, and excited state properties\", J. Chem. Phys. 98, 7029 (1993).",
+      "covers": "The EOM-CCSD eigenvalue problem for excitation energies and the reference weight r0."
+    },
+    {
+      "key": "koch1990",
+      "reference": "H. Koch and P. Jorgensen, \"Coupled cluster response functions\", J. Chem. Phys. 93, 3333 (1990).",
+      "covers": "The coupled-cluster Jacobian, the derivative of the amplitude equations, whose eigenvalues are the excitation energies."
+    },
+    {
+      "key": "abramowitz1964",
+      "reference": "M. Abramowitz and I. A. Stegun (eds.), Handbook of Mathematical Functions, National Bureau of Standards Applied Mathematics Series 55 (1964), inequality 7.1.13.",
+      "covers": "Central-difference formulas for the first derivative, among them the five-point one used here."
+    },
+    {
+      "key": "deprince2013",
+      "reference": "A. E. DePrince III and C. D. Sherrill, \"Accuracy and Efficiency of Coupled-Cluster Theory Using Density Fitting/Cholesky Decomposition, Frozen Natural Orbitals, and a t1-Transformed Hamiltonian\", J. Chem. Theory Comput. 9, 2687 (2013).",
+      "covers": "Closed-shell CCSD from three-index integrals with the particle ladder built from the virtual-virtual factors; the residual whose derivative is taken here."
+    },
+    {
+      "key": "davidson1975",
+      "reference": "E. R. Davidson, \"The iterative calculation of a few of the lowest eigenvalues and corresponding eigenvectors of large real-symmetric matrices\", J. Comput. Phys. 17, 87 (1975).",
+      "covers": "The subspace eigensolver with a diagonal preconditioner (the dense module's, shared)."
+    },
+    {
+      "key": "hirao1982",
+      "reference": "K. Hirao and H. Nakatsuji, \"A generalization of the Davidson's method to large nonsymmetric eigenvalue problems\", J. Comput. Phys. 45, 246 (1982).",
+      "covers": "The non-symmetric Davidson iteration (the dense module's, shared)."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "STENCIL_STEP",
+      "summary": "Step of the difference formulas as a fraction of the Euclidean norm of the vector the product is taken with.",
+      "default": "0.125",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "The formulas are exact for the polynomials they are applied to at any step, so the step trades rounding against rounding only; for terms growing as (1 + 2u)^4 the rounding of the derivative is smallest near u = 1/6. Measured: the product equals the dense spin-orbital one to 5e-15 relative to its largest element.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom/factorized.rs",
+        "literal": "pub const STENCIL_STEP: f64 = 0.125;"
+      }
+    },
+    {
+      "name": "FIT_ERROR_PER_ATOM",
+      "summary": "Fitting error budgeted per atom on an excitation energy when the factors are a density fit.",
+      "default": "3e-4",
+      "units": "Hartree per atom",
+      "allowed_range": "fixed heuristic",
+      "effect": "Sets the width of an uncalibrated interval only. Three times RI-MP2's per-atom figure, because an excitation energy is first order in the integrals a correlation-fitting set fits least well. Measured on water/cc-pVDZ (frozen core, four singlets): cc-pVDZ-RIFIT errors 2.2e-4 to 4.7e-4 Eh with canonical orbital energies and 1.8e-5 to 2.7e-4 with the mean field from the fit; def2-universal-JKFIT below 2.6e-5. Budgeted 9e-4.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom/factorized.rs",
+        "literal": "pub const FIT_ERROR_PER_ATOM: f64 = 3e-4;"
+      }
+    },
+    {
+      "name": "singlets",
+      "summary": "Singlet excited states computed, lowest first; the dense module's setting.",
+      "default": "3",
+      "units": "states",
+      "allowed_range": "1 to o v + o v (o v + 1)/2; triplets must be zero here",
+      "effect": "As on the dense module's card.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom.rs",
+        "literal": "singlets: 3,"
+      }
+    },
+    {
+      "name": "residual_tolerance",
+      "summary": "Largest Euclidean norm of the eigenvector residual at convergence; the dense module's setting.",
+      "default": "1e-6",
+      "units": "Hartree",
+      "allowed_range": "positive finite",
+      "effect": "As on the dense module's card. Each Davidson product costs four residual evaluations here.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom.rs",
+        "literal": "residual_tolerance: 1e-6,"
+      }
+    },
+    {
+      "name": "energy_tolerance",
+      "summary": "Largest change of an excitation energy between successive iterations at convergence; the dense module's setting.",
+      "default": "1e-8",
+      "units": "Hartree",
+      "allowed_range": "positive finite",
+      "effect": "As on the dense module's card.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/eom.rs",
+        "literal": "energy_tolerance: 1e-8,"
+      }
+    },
+    {
+      "name": "MAX_WORKSPACE_BYTES",
+      "summary": "Ceiling on the workspace of the factorised coupled-cluster methods, this one included.",
+      "default": "1 << 32",
+      "units": "bytes",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "A problem whose workspace_bytes exceeds it is refused by name before any allocation. There is no orbital ceiling: the dense module's 64 correlated orbitals do not apply.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/factorized.rs",
+        "literal": "pub const MAX_WORKSPACE_BYTES: u64 = 1 << 32;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units. Excitation energies in Hartree and in electron-volts; total energies electronic, without nuclear repulsion; workspace in bytes.",
+    "signs": "As the dense module. Excitation energies are positive for a reference that is the ground state. Factors are vector-major, B^Q_{mu nu} at Q*nbf^2 + mu*nbf + nu, each vector symmetric, as cc::factorized::Factors states.",
+    "orbital_phase_and_ordering": "As cc::factorized::Reference: occupied columns first, frozen ones lowest; with MeanField::Factors any closed-shell determinant is accepted, with MeanField::Canonical the orbitals are asserted canonical. Orbital labels on the reported amplitudes are columns of the coefficient matrix.",
+    "normalization": "As the dense module: singles [i*v+a] and opposite-spin doubles [((i*o+j)*v+a)*v+b], normalised over distinct spin-orbital excitations, largest singles amplitude positive; r0 reported separately. Within a degenerate level the individual vectors are arbitrary.",
+    "frozen_core": "Taken from the CCSD result, as in the dense module."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method",
+      "numeric",
+      "factorization"
+    ],
+    "estimation": "Method and numeric: the dense module's terms per state, unchanged (shared code). Factorization, ConfidenceBasis::Heuristic, on every state. Cholesky: factorised CCSD's scale (CHOLESKY_ERROR_PER_OCCUPIED times the largest remaining diagonal times the correlated occupied orbitals) applied to the excitation energy; on water/cc-pVDZ, frozen core, the excitation-energy errors at thresholds 1e-3, 1e-4, 1e-5, 1e-6 are at most 1.8e-4, 1.7e-5, 2.3e-6, 8.9e-7 Eh against 3.4e-3, 3.9e-4, 4.0e-5, 3.6e-6 budgeted. Density fitting: FIT_ERROR_PER_ATOM (3e-4 Eh) per atom, chosen from the measurement quoted on that parameter. Both are scales observed on one molecule, not bounds and not calibrations. No term for transition properties, which are not computed."
+  },
+  "validity": {
+    "domain": [
+      "Singlet excited states of closed-shell CCSD ground states over real orthonormal orbitals, the integrals as symmetric three-index factors (Cholesky at a stated threshold of at most 1e-2 Eh, or a density fit), and a workspace of at most 4 GiB. No orbital ceiling."
+    ],
+    "limitations": [
+      "Singlets only: triplets are refused by name (a triplet vector leaves the closed-shell parametrisation whose derivative gives the product) and remain with the dense module.",
+      "No transition properties, left eigenvectors or Lambda equations: they need the transposed product, which is not evaluated here. Oscillator strengths remain with the dense module.",
+      "One product costs four evaluations of the factorised CCSD residual, each N v^4/2 + o^2 v^4/2 in the particle ladder; a hand-linearised product would cost about one and a half. The gain over the dense module is memory and the lifted orbital ceiling, not time per product.",
+      "No array with three or four virtual indices: the residual's (ia|bc) terms are contracted from the factors as its ladder is (since 2026-10-15). What remains is of the amplitudes' size and grows as the fourth power of the system only as they do: the CIS matrix (o v)^2 and five o^2 v^2 vectors per Davidson subspace vector, which on small molecules is the largest term.",
+      "The fitted-factor term is a scale from one molecule; a correlation-fitting set gives errors up to 4.7e-4 Eh on water/cc-pVDZ, a JK-fitting set twenty times less.",
+      "Rust API only at the time of writing: not reachable from a JobSpec method string."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED for triplets, an open-shell reference, factors with more vectors than nbf(nbf+1)/2, a subspace above MAX_SUBSPACE and a workspace above MAX_WORKSPACE_BYTES. INVALID_INPUT for settings out of range, more roots than the singlet space holds, a reference with every occupied orbital frozen, inconsistent arrays, non-orthonormal orbitals, factors that do not match the basis or their stated origin, and amplitudes that do not match the reference in shape or energy or whose residual exceeds AMPLITUDE_RESIDUAL_TOLERANCE. MEM_EXCEEDED when workspace_bytes does not fit the budget. NUMERIC (carrying the iteration history) for roots that do not converge and for a complex pair among the requested roots. CANCELLED propagates."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per Davidson product four factorised CCSD residual evaluations: 2 N v^4 + 2 o^2 v^4 in the particle ladder, 4 (N o v^3 + o^3 v^3) in the (kc|bd) slabs, plus four times the dense iteration's O(o^3 v^3) terms. Once: factorised CCSD's preparation, the residual check, and the CIS diagonalisation O((o v)^3).",
+    "formal_memory": "workspace_bytes: factorised CCSD's kept blocks and factors (o^4 + o^3 v + 2 o^2 v^2 + N v^2 + N o v) plus the larger of its preparation (N nmo^2 + N (o^2 + o v + v^2) + t nbf nmo) and the iteration: one residual evaluation (20 o^2 v^2 + 6 o^3 v + 3 o^4 + 4 N o v + N o^2 + N + t (v^2 + o v^2)), 5 (o v + o^2 v^2) for the amplitudes, the shifted amplitudes and the two differences, 3 (o v)^2 for CIS, and 5 (o v + o^2 v^2) per Davidson subspace vector. Rounded up to a mebibyte and reserved before any allocation. No v^4, no o v^3, no nbf^4 and no spin-orbital term.",
+    "measured": [
+      "Water/cc-pVDZ, frozen core, three singlets over cc-pVDZ-RIFIT: 7 MiB admitted against 76 MiB for the dense module, which is refused under that limit. The same 7 MiB with and without the stored (ia|bc) block: on this molecule the Davidson subspace binds.",
+      "Methane/cc-pVTZ, frozen core (o=4, v=81: 85 correlated orbitals, which the dense module refuses by its 64-orbital ceiling and whose own workspace formula would ask 12.3 GiB), density-fitted SCF and cc-pVTZ-RIFIT (201 vectors), one release run on 14 threads of a laptop other jobs were using: factorised CCSD in 3.6 s (107 MiB admitted), then the three lowest singlets - the triply degenerate T2 level at 11.659 eV, singles weight 0.948 - in 40.9 s and 56 products, 175 MiB admitted. Wall times are upper figures, not benchmarks. Measured with the (ia|bc) block stored, before 2026-10-15."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/src/cc/eom/factorized.rs (unit): the product equals the dense spin-orbital product extracted to the singlet coordinates element by element (5e-15 of the largest element) on a model Hamiltonian that is exactly its own factorisation, at amplitudes that solve nothing, and so does the reference product; linearity; the Davidson roots of a converged ground state equal the lowest eigenvalues of the whole singlet matrix built column by column and diagonalised at once (within 3e-11 Eh); the workspace formula and the triplet refusal.",
+      "crates/qemicore-corr/tests/eom_factorized.rs: with Cholesky vectors at 1e-12 every root (within 7e-15 Eh), its r0, singles weight and eigenvector equal the dense cc::eom::run on water/6-31G (frozen core), LiH/6-31G and LiH/STO-3G; for H2/6-31G every singlet equals the full-CI singlet from diagonalising the determinant Hamiltonian (within 1e-14 Eh; 9.8e-15 measured 2026-11-15); fitted (cc-pVDZ-RIFIT) and Cholesky (1e-4) errors on water/cc-pVDZ inside the factorisation term; water/cc-pVDZ under a limit the dense module is refused by, and one byte below workspace_bytes refused; refusals of triplets, open shells, foreign, unconverged and misshapen amplitudes and too many roots; cancellation before and during the iteration; bitwise identity on 1, 2 and 8 threads.",
+      "crates/qemicore-corr/tests/eom_factorized.rs: with coarse Cholesky vectors (1e-3) on water/6-31G, frozen core, three singlets equal the dense module's on the four-index array the vectors stand for to 4.4e-15 Eh, while the same factors move every root by at least 3.4e-4 Eh from the exact-integral result."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set has been run. The reference is the dense module in this crate, itself validated against full CI and the definition of Hbar."
+    },
+    "deviations": [
+      "Exact factors (Cholesky 1e-12) against the dense module: every excitation energy within 7e-15 Eh and every eigenvector element within 2e-14 on the molecules tested.",
+      "Water/cc-pVDZ, frozen core, first four singlets: cc-pVDZ-RIFIT with canonical orbital energies errs by -4.7e-4, -2.2e-4, -3.1e-4, -2.5e-4 Eh; with the mean field from the fit by +1.8e-5, +2.4e-4, +2.4e-4, +2.7e-4; def2-universal-JKFIT by at most 2.6e-5. Cholesky at 1e-3, 1e-4, 1e-5, 1e-6: at most 1.8e-4, 1.7e-5, 2.3e-6, 8.9e-7 Eh."
+    ]
+  },
+  "reference_deviations": [
+    "The product is an exact difference of the factorised CCSD residual rather than a hand-linearised sigma build with its own intermediates, as in psi4, Q-Chem or PySCF; it costs about two to three times more per product and cannot drift from the ground-state equations.",
+    "Singlets only and no transition properties, where the dense module and other codes give both.",
+    "The factorisation error is budgeted on every state and labelled heuristic; other codes report none."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The product is the five-point difference of the factorised CCSD residual, the shared function, with the particle ladder and the (ia|bc) terms from the factors.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom/factorized.rs",
+          "function": "right_hand_sides",
+          "literal": "amplitude_equations(ctx, self.sys, self.combined, self.virtuals, t1, t2)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom/factorized.rs",
+          "function": "sigma",
+          "literal": "(8.0 * n - f) * scale - self.gap(index) * d"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom/factorized.rs",
+          "function": "run",
+          "literal": "let virtuals = Virtuals::Factored(&factored);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The eigenproblem is solved by the dense module's Davidson driver, and no dense transformation or spin-orbital Hamiltonian is built.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom/factorized.rs",
+          "function": "run",
+          "literal": "solve_with(&spin_ctx, &mut apply, plan, &diagonal, start, settings)?"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-corr/src/cc/eom/factorized.rs",
+          "literal": "ao2mo::full(&ctx"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-corr/src/cc/eom/factorized.rs",
+          "literal": "Hbar::build(&ctx"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "Every state carries a factorisation term labelled heuristic; a fit's width is FIT_ERROR_PER_ATOM per atom.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom/factorized.rs",
+          "function": "excitation_term",
+          "literal": "let width = FIT_ERROR_PER_ATOM * n_atoms as f64;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/factorized.rs",
+          "function": "error_term",
+          "literal": "basis: ConfidenceBasis::Heuristic,"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Triplets are refused by name.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/eom/factorized.rs",
+          "function": "check_spin",
+          "literal": "if settings.triplets == 0 {"
+        }
+      ]
+    }
+  ]
+}

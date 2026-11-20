@@ -1,0 +1,534 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "NEVPT2",
+    "aliases": [
+      "n-electron valence state perturbation theory, second order",
+      "SC-NEVPT2",
+      "PC-NEVPT2",
+      "uncontracted NEVPT2",
+      "QD-NEVPT2",
+      "quasi-degenerate NEVPT2"
+    ],
+    "module_path": "qemicore_corr::mrpt::nevpt2",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Second-order perturbation theory on a complete-active-space reference with Dyall's zeroth-order Hamiltonian, evaluated by explicit determinant algebra. The reference is re-solved from the supplied all-orbital integrals (lowest state of the (N_alpha, N_beta) sector) and the generalised Fock matrix is built from its one-particle density; orbitals are reordered and the correlated-core and external Fock blocks diagonalised. In semicanonical orbitals the Dyall Hamiltonian is block diagonal over blocks — the determinants sharing one occupation of the non-active spin orbitals, whose active part runs over a complete sector with up to two electrons added or removed — where it is the dense active Hamiltonian of the block's sector plus the orbital energies of its holes and external electrons. Factored evaluation (the default): every term of H|0> is brought to the form X+ O C, with X+ the external creators and C the core annihilators in a fixed order, and the content of the block is the active-space vector O|Psi>. O is a combination — with the integrals (pq|rs), p and r active or external, q and s correlated core or active, and the core Fock matrix as coefficients — of a small family of operator strings (1; a_u; a+_t; a_v a_u; a+_t a+_u; a+_t a_u; a+_t a_v a_u; a+_t a+_u a_v) applied to the reference determinant by determinant in the active space. Each family is held in an orthonormal basis, by Householder factorisation without a threshold or in the sector's determinants when the family is as large as its sector, so every block is an explicit vector on which the active Hamiltonian acts as a dense matrix; no determinant carries a core or an external orbital. Frame evaluation (the reference implementation): H|0> is formed by applying every one- and two-electron term to every reference determinant in the determinant space of all orbitals. From the blocks, in either evaluation: strongly contracted, one perturber per set of core and external spatial indices — the projection of H|0> on all its blocks, in every spin arrangement — with energy -N/(<H_D> - E_0), all eight classes of this one form; partially contracted (optional), the internally contracted functions E_pq E_rs|0> built as explicit vectors and orthonormalised, the Hylleraas functional minimised in their span by diagonalising the projected Dyall Hamiltonian (once per class and coincidence pattern of the labels in the factored evaluation, because the functions carry no integral; once per index set in the frame); uncontracted (optional), the first-order function unrestricted in each block, evaluated in the eigenbasis of each sector's active Hamiltonian. No reduced density matrix beyond the one-particle density of the Fock matrix is formed, nothing is screened, and no denominator is shifted. Several states (run_quasidegenerate, run_quasidegenerate_contracted; always in the frame): each of the d lowest states of the sector's own spin is treated as run_root treats it, and in its frame the Hamiltonian is also applied to the other states, so that <I|H|Psi_1^J> is a sum over the sets of core and external indices of dot products. With the strongly contracted first-order function that is -<I|H P_l H|J>/gap_l; with the partially contracted one, the group's amplitudes -(X^T (H_D - E_0) X)^-1 X^T P_l H|J> on the orthonormal internally contracted functions X of state J, contracted with X^T P_l H|I>. The effective Hamiltonian has each state's own SC- or PC-NEVPT2 total on its diagonal and the symmetric average of the two couplings off it, and is diagonalised. Contracted intermediates (factored evaluation, on request, strongly contracted energy only): the two families of 2m^3 + m primitives per spin, those of V(-1)_a and V(+1)_i, are not formed. Every such primitive is one ladder operator c_u on a pair vector |P>, the reference or a^+_t a_v applied to it in one spin, so the family's overlap is the transition density <P'|c^+_u' c_u|P> and its Hamiltonian matrix <P'|c^+_u' H c_u|P> with H c_u|P> = c_u H|P> + [H, c_u]|P>: one application of the active Hamiltonian per pair vector in the reference's own sector, and a commutator that is a sum of one-body operators on pair vectors, with the two-electron integrals contracted into sum_rs (uq|rs) E_rs|P> before any product with a bra is taken. No four-particle density matrix appears and no vector of the family is kept. The overlap among the primitives is diagonalised and the family held in the orthonormal combinations of its eigenvectors, the largest min(primitives, sector dimension) of them with those at or under INTERMEDIATE_RANK of the largest eigenvalue set to zero; everything after that is the factored evaluation unchanged.",
+    "equations": [
+      {
+        "latex": "\\hat H_D=\\sum_i\\varepsilon_i\\hat E_{ii}+\\sum_a\\varepsilon_a\\hat E_{aa}+\\sum_{tu}h^{\\mathrm{eff}}_{tu}\\hat E_{tu}+\\tfrac12\\sum_{tuvw}(tu|vw)(\\hat E_{tu}\\hat E_{vw}-\\delta_{uv}\\hat E_{tw})+C",
+        "cites": "dyall1995"
+      },
+      {
+        "latex": "\\Psi_l^{(k)}=\\hat P_{S_l^{(k)}}\\hat H\\Psi_0,\\quad N_l=\\langle\\Psi_l|\\Psi_l\\rangle,\\quad E^{(2)}_{SC}=-\\sum_{l,k}\\frac{N_l^{(k)}}{\\langle\\Psi_l|\\hat H_D|\\Psi_l\\rangle/N_l-E_0}",
+        "cites": "angeli2001"
+      },
+      {
+        "latex": "E^{(2)}_{UC}\\le E^{(2)}_{PC}\\le E^{(2)}_{SC}\\le 0",
+        "cites": "angeli2002"
+      },
+      {
+        "latex": "H^{\\mathrm{eff}}_{IJ}=\\delta_{IJ}\\left(E_J+E^{(2)}_J\\right)+\\tfrac12\\left(\\langle I|\\hat H|\\Psi_1^{J}\\rangle+\\langle J|\\hat H|\\Psi_1^{I}\\rangle\\right)\\ (I\\neq J)",
+        "cites": "angeli2004"
+      },
+      {
+        "latex": "[\\hat H,\\hat a_{u\\sigma}]=-\\sum_q\\Big(h_{uq}-\\sum_s(us|sq)\\Big)\\hat a_{q\\sigma}-\\sum_q\\hat a_{q\\sigma}\\hat G^{uq},\\qquad[\\hat H,\\hat a^\\dagger_{t\\sigma}]=\\sum_q h_{tq}\\hat a^\\dagger_{q\\sigma}+\\sum_q\\hat a^\\dagger_{q\\sigma}\\hat G^{tq},\\qquad\\hat G^{uq}=\\sum_{rs}(uq|rs)\\hat E_{rs}",
+        "cites": "kollmar2021nevpt"
+      },
+      {
+        "latex": "\\langle P'|\\hat c^\\dagger_{u'}\\hat H\\hat c_u|P\\rangle=\\langle P'|\\hat c^\\dagger_{u'}\\big(\\hat c_u\\hat H|P\\rangle+[\\hat H,\\hat c_u]|P\\rangle\\big),\\qquad|P\\rangle\\in\\{|0\\rangle,\\ \\hat a^\\dagger_{t\\tau}\\hat a_{v\\tau}|0\\rangle\\}",
+        "cites": "kollmar2021nevpt"
+      }
+    ],
+    "equation_source": "Definitions of the Dyall Hamiltonian, the perturber classes and the strongly and partially contracted spaces from the cited papers. The working equations are original: projections, norms and expectation values are taken on explicit vectors, not through the papers' three- and four-particle density-matrix formulas. The factored form — the active operator of H|0> for each class and spin arrangement, tabulated in the module documentation of mrpt/factored/classes.rs — is derived there from the second-quantised Hamiltonian normal-ordered with respect to the core; no spin adaptation is imposed, the perturber being the projection on every determinant with the given spatial labels in the M_S component of the reference. The quasi-degenerate treatment is that of Angeli, Borini, Cestari and Cimiraglia (2004): the second-order effective Hamiltonian over the CAS states with each state's own first-order function; its symmetric (Van Vleck) average is this implementation's choice of Hermitian form, and the couplings through partially contracted functions are written here from the definition of the partially contracted first-order function, not taken from that paper's working equations. The contracted intermediates answer Kollmar, Sivalingam, Guo and Neese (2021), who establish NEVPT2 without the four-particle density matrix at the cost of the three-particle one; the working equations are this implementation's own — the commutator of the active Hamiltonian with one ladder operator, applied to pair vectors — derived here and verified against the explicit vectors. No equation or contraction scheme of that paper was consulted or used."
+  },
+  "citations": [
+    {
+      "key": "angeli2001",
+      "reference": "C. Angeli, R. Cimiraglia, S. Evangelisti, T. Leininger and J.-P. Malrieu, \"Introduction of n-electron valence states for multireference perturbation theory\", J. Chem. Phys. 114, 10252 (2001).",
+      "covers": "The NEVPT2 model: Dyall's Hamiltonian as zeroth-order operator, the eight classes of perturbers by change in the number of active electrons, and the strongly contracted first-order space with one perturber per set of inactive and external indices."
+    },
+    {
+      "key": "angeli2002",
+      "reference": "C. Angeli, R. Cimiraglia and J.-P. Malrieu, \"n-electron valence state perturbation theory: A spinless formulation and an efficient implementation of the strongly contracted and of the partially contracted variants\", J. Chem. Phys. 117, 9138 (2002).",
+      "covers": "The spin-free definition of the strongly and partially contracted variants and the ordering of their energies. Only the definitions are used; none of the paper's density-matrix working equations is implemented."
+    },
+    {
+      "key": "dyall1995",
+      "reference": "K. G. Dyall, \"The choice of a zeroth-order Hamiltonian for second-order perturbation theory with a complete active space self-consistent-field reference function\", J. Chem. Phys. 102, 4909 (1995).",
+      "covers": "The zeroth-order Hamiltonian that is two-electron inside the active space and a diagonal Fock operator outside it."
+    },
+    {
+      "key": "angeli2004",
+      "reference": "C. Angeli, S. Borini, M. Cestari and R. Cimiraglia, \"A quasidegenerate formulation of the second order n-electron valence state perturbation theory approach\", J. Chem. Phys. 121, 4043 (2004).",
+      "covers": "QD-NEVPT2: the second-order effective Hamiltonian over several CAS states, each with its own Dyall Hamiltonian and first-order function."
+    },
+    {
+      "key": "kollmar2021nevpt",
+      "reference": "C. Kollmar, K. Sivalingam, Q. Guo and F. Neese, An efficient implementation of the NEVPT2 and CASPT2 methods avoiding higher-order density matrices, Journal of Chemical Physics 155, 234104 (2021), doi:10.1063/5.0072129.",
+      "covers": "That NEVPT2 can be evaluated without the four-particle density matrix, at the cost of the three-particle one, by contracting the integrals into intermediates first: the aim of Intermediates::Contracted. No article text, code, tables, equations or contraction scheme is incorporated; the working equations of this module are its own."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "frozen_core",
+      "summary": "Core orbitals kept doubly occupied in every perturber.",
+      "default": "0",
+      "units": "orbitals",
+      "allowed_range": "0 to the number of core orbitals",
+      "effect": "Excludes the first frozen_core core orbitals of the partition from every excitation and from the semicanonical rotation.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/nevpt2.rs",
+        "literal": "frozen_core: 0,"
+      }
+    },
+    {
+      "name": "partially_contracted",
+      "summary": "Also evaluate the partially contracted energy.",
+      "default": "false",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "Adds the construction and orthonormalisation of each group's internally contracted functions.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/nevpt2.rs",
+        "literal": "partially_contracted: false,"
+      }
+    },
+    {
+      "name": "uncontracted",
+      "summary": "Also evaluate the uncontracted energy.",
+      "default": "false",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "Adds a dense eigendecomposition of every active sector's Hamiltonian.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/nevpt2.rs",
+        "literal": "uncontracted: false,"
+      }
+    },
+    {
+      "name": "overlap_threshold",
+      "summary": "Eigenvalue of a group's unit-diagonal overlap matrix below which a contracted direction is discarded; partially contracted energy only.",
+      "default": "OVERLAP_THRESHOLD",
+      "units": "dimensionless",
+      "allowed_range": "strictly between 0 and 1",
+      "effect": "Larger values discard more nearly dependent directions and can raise the partially contracted energy slightly; the discarded count is reported.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/nevpt2.rs",
+        "literal": "overlap_threshold: OVERLAP_THRESHOLD,"
+      }
+    },
+    {
+      "name": "evaluation",
+      "summary": "How the energies are evaluated: factored, with the determinant algebra confined to the active space and the core and external labels carried by the integrals, or in the determinant frame of all orbitals.",
+      "default": "Evaluation::Factored",
+      "units": "choice",
+      "allowed_range": "Evaluation::Factored or Evaluation::Frame",
+      "effect": "Factored has no ceiling on the total number of orbitals other than memory admission. Frame is the reference implementation, refused above FRAME_ORBITALS orbitals and MAX_SUPPORT amplitudes. The two evaluate the same definitions and agree to roundoff where both run.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/nevpt2.rs",
+        "literal": "evaluation: Evaluation::Factored,"
+      }
+    },
+    {
+      "name": "OVERLAP_THRESHOLD",
+      "summary": "Default overlap eigenvalue threshold.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "fixed default",
+      "effect": "The value overlap_threshold takes unless the caller sets another; see that parameter for its effect.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt.rs",
+        "literal": "pub const OVERLAP_THRESHOLD: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "NORM_THRESHOLD",
+      "summary": "Squared norm below which an internally contracted function is discarded before the overlap matrix is formed.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Functions that vanish identically, or nearly, are not normalised into noise.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt.rs",
+        "literal": "pub const NORM_THRESHOLD: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "FRAME_ORBITALS",
+      "summary": "Ceiling on the total number of orbitals — core, active and external — of the frame evaluation.",
+      "default": "32",
+      "units": "orbitals",
+      "allowed_range": "fixed implementation ceiling of the frame",
+      "effect": "The frame writes a determinant of all orbitals as one 64-bit word and refuses more. It does not apply to the factored evaluation, whose ceiling is orbital_ceiling: the largest count workspace_bytes admits.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt.rs",
+        "literal": "pub const FRAME_ORBITALS: usize = 32;"
+      }
+    },
+    {
+      "name": "MAX_SUPPORT",
+      "summary": "Ceiling on the determinant amplitudes of the first-order space, summed over its blocks, in the frame evaluation.",
+      "default": "1 << 24",
+      "units": "amplitudes",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "A larger first-order space is refused by the frame; nothing is screened to fit. The factored evaluation never stores the first-order space and has no such ceiling.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt.rs",
+        "literal": "pub const MAX_SUPPORT: usize = 1 << 24;"
+      }
+    },
+    {
+      "name": "REFERENCE_TOLERANCE",
+      "summary": "Largest residual of the reference as an eigenvector of the active-space projection of the rotated Hamiltonian.",
+      "default": "1e-9",
+      "units": "relative to max(1 Eh, energy scale)",
+      "allowed_range": "fixed numerical guard",
+      "effect": "A reference failing it after the semicanonical rotation is refused.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt.rs",
+        "literal": "pub const REFERENCE_TOLERANCE: f64 = 1e-9;"
+      }
+    },
+    {
+      "name": "COUPLING_FLOOR",
+      "summary": "Squared coupling, relative to the squared norm of H|0> outside the active space, at or below which a coupling is treated as roundoff.",
+      "default": "1e-20",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Such a state does not count towards the smallest denominator and, when it lies at or under the reference, is left out of a spectral sum; a larger coupling to such a state is refused.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt.rs",
+        "literal": "pub const COUPLING_FLOOR: f64 = 1e-20;"
+      }
+    },
+    {
+      "name": "SMALL_DENOMINATOR",
+      "summary": "Denominator below which the expansion is reported as suspect.",
+      "default": "0.1",
+      "units": "Hartree",
+      "allowed_range": "fixed",
+      "effect": "Reported through small_denominator(); not a refusal.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt.rs",
+        "literal": "pub const SMALL_DENOMINATOR: f64 = 0.1;"
+      }
+    },
+    {
+      "name": "METHOD_ERROR_FRACTION",
+      "summary": "Fraction of the second-order energy budgeted as method error.",
+      "default": "0.25",
+      "units": "dimensionless",
+      "allowed_range": "fixed heuristic",
+      "effect": "Sets the symmetric Method term of the budget; uncalibrated.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt.rs",
+        "literal": "pub const METHOD_ERROR_FRACTION: f64 = 0.25;"
+      }
+    },
+    {
+      "name": "intermediates",
+      "summary": "How the factored evaluation holds the two largest primitive families: explicit vectors or contracted intermediates.",
+      "default": "Intermediates::Explicit",
+      "units": "choice",
+      "allowed_range": "Intermediates::Explicit or Intermediates::Contracted; the latter with the strongly contracted energy and the factored evaluation only",
+      "effect": "Contracted forms the overlap and Hamiltonian matrices of the V(-1)_a and V(+1)_i families from vectors of the reference's sector and keeps no vector of the families; the energy is the explicit one to the convergence of INTERMEDIATE_RANK (measured 5e-17 Eh at most on 11 small references). The other six classes keep their bits.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/nevpt2.rs",
+        "literal": "intermediates: Intermediates::Explicit,"
+      }
+    },
+    {
+      "name": "INTERMEDIATE_RANK",
+      "summary": "Eigenvalue of a contracted family's overlap matrix, relative to its largest, at or under which a direction is left out.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "A direction left out carries at most that fraction of a perturber's norm; one kept has Hamiltonian elements accurate to roundoff divided by its eigenvalue, whose effect on an energy does not grow as the eigenvalue falls. The explicit bases need no such threshold.",
+      "code": {
+        "file": "crates/qemicore-corr/src/mrpt/nevpt2.rs",
+        "literal": "pub const INTERMEDIATE_RANK: f64 = 1e-10;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree. Energies are electronic and include the supplied Hamiltonian's constant once; the nuclear repulsion is added only by mrpt::run, from the CASSCF result.",
+    "signs": "Real chemists' integrals (pq|rs), flat ((p*n+q)*n+r)*n+s. Determinants are bit strings with alpha (even bit) and beta (odd bit) interleaved by orbital, as in casci. Second-order energies are negative; denominators are zeroth-order excitation energies and positive for a well-defined expansion. In the factored evaluation a block's vector is the active part O|Psi> of X+ O C|0>, with external creators and core annihilators each in ascending (orbital, spin) order; the sign of moving the core annihilators through the active electrons is common to a block and dropped.",
+    "orbital_phase_and_ordering": "Core and active index lists strictly ascending and disjoint; every other orbital is external. Internally the orbitals are reordered to frozen core, correlated core, active, external; correlated core and external orbitals are rotated to diagonalise their generalised Fock blocks, ascending in energy; frozen and active orbitals are not rotated. The returned rotation has the frame orbitals as columns in the supplied ones.",
+    "normalization": "The reference is the normalised lowest eigenvector of the active sector, solved internally. The first-order function is in intermediate normalisation; reference_weight is 1/(1+<Psi1|Psi1>).",
+    "frozen_core": "frozen_core counts core orbitals, the first of the partition's core list, that stay doubly occupied in every function of the first-order space. Default 0: all core electrons are correlated. Frozen orbitals are not rotated and are excluded from the semicanonicalisation."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method"
+    ],
+    "estimation": "Method: a symmetric interval of METHOD_ERROR_FRACTION times the magnitude of the strongly contracted second-order energy, tagged heuristic and described as uncalibrated in its source string. It is not a bound and is not derived from any property of the calculation other than the size of the correction. mrpt::run appends the CASSCF convergence term."
+  },
+  "validity": {
+    "domain": [
+      "Real orthonormal spin-independent orbitals with all one- and two-electron integrals as one dense array; a complete-active-space reference that is the lowest state of its (N_alpha, N_beta) sector, of any spin projection (run), or state k of the lowest states of the sector's own spin (run_root with casci::Root::OfSpin).",
+      "Every active sector with up to two electrons added or removed that the first-order space reaches within the dense determinant ceiling of casci (4096).",
+      "Factored evaluation (default): any number of core and external orbitals that workspace_bytes admits. The integrals kept are 8 (m+v)^2 (c+m)^2 bytes for c correlated core, m active and v external orbitals, held twice while rotated; orbital_ceiling returns the largest admitted count — for CAS(6,6) with 8 correlated core orbitals 141 orbitals within 64 MiB, 585 within 1 GiB and 2326 within 16 GiB. The caller's own 8 n^4-byte integral array is not counted and binds first.",
+      "Frame evaluation: at most FRAME_ORBITALS (32) orbitals in all and MAX_SUPPORT determinant amplitudes in the first-order space."
+    ],
+    "limitations": [
+      "Dense in the active space: explicit vectors over complete determinant sectors, so an active space is bounded by 4096 determinants in every sector reached. There is no density-fitted or sparse-CI formulation; the input is the dense n^4 integral array.",
+      "The supplied integrals must pass the symmetry check of casci (1e-12 relative to the largest element) over the whole array, and are refused before any energy is formed when they do not. The plain transformation ao2mo::full leaves an asymmetry of about 2e-16 max|C|^4 - 1.9e-13 for H2O/aug-cc-pVDZ, 2.1e-10 for N2/aug-cc-pVDZ with coefficients up to 34 - so its output in a basis with diffuse functions does not pass. That is the producer's to remove, not this module's: casscf::run returns all-orbital integrals in which the rounding has been averaged away exactly (CasscfResult::integral_symmetry records it), and ao2mo::symmetry::full does the same for a caller who transforms integrals by hand; both act only within the derived rounding bound of the transformation. N2/aug-cc-pVDZ CAS(6,6), 46 orbitals, runs through casscf::run and mrpt::run: E(SC) = -0.165447 Eh, E(PC) = -0.166862 Eh.",
+      "State-specific: run takes the lowest state of the sector, run_root an excited state of the sector's own spin, with Dyall's Hamiltonian and the semicanonical orbitals from that state's own density. run_quasidegenerate and run_quasidegenerate_contracted couple the states of one spin through an effective Hamiltonian, strongly or partially contracted, in the determinant frame only (at most 32 orbitals): the factored evaluation holds no first-order function to couple through, and there is no uncontracted coupling. An excited reference can have perturbers below it in zeroth order (measured: the second triplet of H4/STO-3G CAS(2,3) in RHF orbitals, 3.7e-2 Eh below in the uncontracted space), which is refused.",
+      "The strongly contracted energy is defined in semicanonical core and external orbitals; where their Fock eigenvalues are degenerate those orbitals are not unique and the strongly contracted energy inherits the arbitrariness (measured: 1.8e-8 Eh on HCN/cc-pVDZ and 1.2e-8 Eh on HF/cc-pVTZ between two choices within a degenerate external pair). The partially contracted and uncontracted energies do not.",
+      "The partially contracted energy is invariant to the active orbitals only up to the directions the overlap threshold discards. On H2O/aug-cc-pVDZ CAS(4,4), mixing an occupied with an empty active orbital changes it by 5.6e-7 Eh at the default threshold (2862 functions discarded instead of 1856) and by less than 1e-9 at a threshold of 1e-13.",
+      "Second-order theory does not repair an inadequate active space: on six stretched hydrogens with four active orbitals the corrected energy is tens of mEh from full CI (tests/mrpt_physics.rs).",
+      "No gradients, properties or relativistic variants.",
+      "Intermediates::Contracted evaluates the strongly contracted energy only: the partially contracted and uncontracted energies need the vectors it does not form and are refused with it, as is the frame. It removes the (2m^3 + m)-vector families from memory but not the dense Hamiltonian of every sector with one or two electrons added or removed, which the other six classes still use, so the active-space ceiling of the evaluation is unchanged; its contraction is serial, and on the small active spaces tested it is slower than the explicit vectors (H2O/STO-3G CAS(4,4), debug build: 149 ms against 4.5 ms)."
+    ],
+    "failure_modes": [
+      "INVALID_INPUT for malformed integrals, partitions and sectors, more frozen than core orbitals, an overlap threshold outside (0, 1), and in the frame more than FRAME_ORBITALS orbitals; UNSUPPORTED when a perturber sector exceeds the determinant ceiling, in the frame above the support ceiling, and for a size whose workspace overflows a 64-bit byte count; MEM_EXCEEDED when workspace_bytes does not fit; NUMERIC when the rotated reference fails its residual guard or a coupled perturber does not lie above the reference in the Dyall Hamiltonian; CANCELLED on cancellation, which the factored evaluation checks in every loop over label sets and between the five stages it reports as progress.",
+      "run_quasidegenerate, run_quasidegenerate_contracted: INVALID_INPUT for fewer than two states; the refusals of casci::lowest_of_spin for a model space that cuts a degenerate level; and every refusal of run_root in the frame for each state — with Contraction::Partial a partially contracted function below its reference included.",
+      "Intermediates::Contracted: UNSUPPORTED together with the partially contracted or uncontracted energy, and with Evaluation::Frame, from run, run_root and workspace_bytes alike."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Factored, with c correlated core, m active and v external orbitals, d the largest active-sector dimension and D the reference dimension: O((m+v)^2 (c+m)^2 (c+m+v)) for the integral rotation; O(d^2) Slater-Condon elements per sector matrix (up to 13 sectors); O(m^3 D) determinant operations and O(m^2 d^2) for the active-space vectors of the classes with two outer labels; O(c^2 v^2) label sets, each a few products of matrices no larger than m^2 x m^2, except the c + v label sets of the one-electron classes at O(m^3 d + d^2) each; O(d^3) per sector more for the uncontracted energy; the orthonormalisation of up to m^3 functions over 2d amplitudes, once per class, for the partially contracted energy. Frame, with S the first-order support and N electrons in n orbitals: O(n^5) integral rotation; O(D N^2 n^2) determinant operations for H|0>; O(S d) for the strongly contracted energy; O(d^3) per sector plus O(S d) for the uncontracted energy; per group of f contracted functions over L determinants O(f^2 L + f L d) for the partially contracted energy. With contracted intermediates the two dressed families cost 2m^2 + 1 applications of the active Hamiltonian in the reference's sector and O(m^6 D) ladder applications for the integral contraction and the products with the bras, D the reference sector's dimension, and one eigendecomposition of a (2m^3 + m)-dimensional matrix per spin, in place of 2m^3 + m vectors of the neighbouring sector and their dense Hamiltonian products.",
+    "formal_memory": "Factored: the integrals (pq|rs) with p, r active or external and q, s correlated core or active, 8 (m+v)^2 (c+m)^2 bytes, and as much again while they are rotated — the two-external classes (ai|bj), (ai|bu) and (au|bv) are the leading part, 8 v^2 (c+m)^2; 8 d^2 bytes per active sector reached (up to 13), twice with the uncontracted energy; each primitive family in its orthonormal basis, at most 8 d (2 m^3 + m) bytes for the one-electron classes; one template's contracted functions; one group's buffers per worker thread. Frame: 8 d^2 bytes per sector, 8 S bytes for H|0>, one rotated n^4 integral array, block tables; three times the sector matrices more for the uncontracted energy; one group's functions per worker thread for the partially contracted one. workspace_bytes returns the admitted figure for the evaluation selected; the caller's 8 n^4-byte input array is additional. With contracted intermediates: 2(2m^2 + 1) + m^2 vectors of the reference's sector while a family is contracted, and six matrices of (2m^3 + m)^2 numbers, in place of the family's vectors.",
+    "measured": [
+      "Debug build, one laptop, canonical RHF orbitals, frame evaluation: H2O/6-31G CAS(4,4), 13 orbitals, support 28,944: all three contractions in 0.15 s; H2O/6-31G CAS(6,6) with the 1s frozen, support 52,100: strongly contracted alone 3.3 s, all three contractions 13 s.",
+      "Debug build, same laptop under load from other jobs, H2O/cc-pVDZ CAS(4,4) with the 1s frozen, 24 orbitals, support 107,068, all three contractions: factored 0.09 to 0.5 s, frame 0.6 to 3 s; the two agree to 1e-15.",
+      "Release build, same conditions, factored evaluation with the 1s orbitals frozen, strongly contracted alone / with partially contracted / all three: HF/cc-pVTZ CAS(4,4), 44 orbitals: 17 / 18 / 19 ms. C2H4/cc-pVDZ CAS(4,4), 48 orbitals, support 2.4 million: 24 / 25 / 26 ms; CAS(6,6), support 18 million: 0.13 / 0.30 / 0.65 s, workspace 31 MiB beside a 40 MiB input array. H2O/cc-pVTZ CAS(4,4), 58 orbitals: about 0.1 s; CAS(6,6), support 4.2 million: 0.16 to 0.48 / 0.28 to 0.91 / 0.54 to 2.6 s over repeated runs, workspace 30 MiB beside an 86 MiB input array.",
+      "Release build: H2O/cc-pVTZ, 58 orbitals, CASSCF(4,4) in 6.1 s, then all three contractions through mrpt::run in 0.15 s."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/tests/mrpt_states.rs: run_root on excited states (each of three singlets and three triplets of LiH/STO-3G CAS(2,3), core 1s, RHF orbitals) against the independent dense evaluation of mrpt_support with its reference the eigenvector nearest the state energy by inverse iteration and its Fock matrix and Dyall Hamiltonian from that state's density: reference energy, PC and uncontracted NEVPT2 by both evaluations and CASPT2 by both evaluations and its first-order dimension, all to 1e-9; SC factored against frame to 1e-10. run_states on a 2:1 LiH state average equals run_root on each state bitwise, its CASSCF lines are the states' energies, a one-state average is the state-specific baseline to 1e-10, and each entry point refuses the other's input.",
+      "crates/qemicore-corr/tests/mrpt_exact.rs: zero correction with every orbital active; equality with mp2::run to 1e-10 with no active orbital, all-electron and frozen-core, for all three contractions; the uncontracted and partially contracted energies equal an independent dense evaluation (operators from spin-free generators over the full determinant space, non-canonical orbitals, Gauss elimination) to 1e-9 on H4 singlet and triplet, LiH with and without frozen core, H6 CAS(4,4) and CAS(2,2); the uncontracted energy equals half the Richardson-extrapolated second derivative of the exact ground energy of H_D + lambda (H - H_D); each of the eight classes in isolation in model Hamiltonians; the bound E(UC) <= E(PC) <= E(SC) <= 0 throughout.",
+      "crates/qemicore-corr/tests/mrpt_invariance.rs: invariance of all three energies to rotations inside the core, active and external spaces and to the position of the orbitals; exact additivity (1e-10) over non-interacting systems: H2 beside He, two H2 as CAS(4,4), H4 beside an all-active H2.",
+      "crates/qemicore-corr/tests/mrpt_physics.rs: water with both bonds stretched to twice equilibrium, H6, and the H4 singlet-triplet gap against full CI; regularity where CASPT2 has an intruder.",
+      "crates/qemicore-corr/tests/mrpt_contract.rs: refusals by name, the ceilings from the shape alone, cancellation, memory admission at exactly workspace_bytes, bitwise identity on 1, 2 and 8 threads.",
+      "crates/qemicore-corr/tests/mrpt_factored_agree.rs: the factored evaluation against the frame on every case of mrpt_exact.rs and mrpt_physics.rs and more — H4 singlet and both M_S components of the triplet, LiH with degenerate external orbitals, H2O/STO-3G and H2O/6-31G, H6 with even and odd electron counts and a high-spin quartet, frozen core, non-canonical and interleaved orbitals, CASSCF references of water at one and two bond lengths, H6 and H4, no active orbital, every orbital active, each of the eight classes in isolation: total, every class, first-order norm and reference weight to 1e-10 for the strongly contracted and uncontracted energies and 1e-9 for the partially contracted one, smallest denominator to 1e-9, equal counts of perturbers, support and contracted functions, and a semicanonical rotation equal to the bit.",
+      "crates/qemicore-corr/tests/mrpt_factored_large.rs: agreement with the frame on H2O/cc-pVDZ (24 orbitals); above 32 orbitals, where the frame refuses: equality with mp2::run to 1e-10 at 41 orbitals with no active orbital; exact additivity (1e-10; 1e-9 for the partially contracted energy) of H2O/cc-pVDZ CAS(4,4) beside a non-interacting neon atom, 38 orbitals, against the frame's energy of the molecule plus mp2::run of the atom, class by class; on H2O/aug-cc-pVDZ (41 orbitals) CAS(4,4) and CAS(6,6) and on HCN/cc-pVDZ (33 orbitals) with its pi space active: negative class energies that add up, E(UC) <= E(PC) <= E(SC) class by class, invariance to rotations inside the core, active and external spaces, and bitwise identity on 1, 2 and 8 threads.",
+      "crates/qemicore-corr/tests/mrpt_factored_contract.rs: refusals by name; the frame's 32-orbital and support ceilings beside the factored evaluation admitting and running the same shapes; the determinant ceiling of a perturber sector and of the reference; the admission following 16 (m+v)^2 (c+m)^2 + 64 n^2 bytes exactly as external orbitals are added; orbital_ceiling as the last admitted count; refusal one byte short of workspace_bytes and success at it; cancellation before the run and at each of the stage boundaries, with no memory left reserved; bitwise identity across repeated runs and thread counts; a perturber below the reference refused by both evaluations.",
+      "crates/qemicore-corr/tests/integral_symmetry.rs: LiH/aug-cc-pVDZ CAS(2,2), 32 orbitals, whose CASSCF integrals were refused at 3e-12 before the producers settled their symmetry: both evaluations agree to 1e-9 on the symmetrised integrals, integrals settled by ao2mo::symmetry::full at the same orbitals give the same energy, and the unsettled transform is still refused by name; SC, PC and CASPT2 energies of H2O/STO-3G CAS(4,4) asserted bit for bit against values recorded before the change.",
+      "tests/tests/ecp_multireference.rs: nevpt2_matches_pyscf - the strongly contracted energy on the ECP valence reference (ECP-NEVPT2, 2026-10-27) against PySCF 2.13's mrpt.NEVPT (SC-NEVPT2) on the same polished CASSCF state (tests/fixtures/ecp-mr): HI (2,2) at 3.0 Angstrom and H2Te (4,4) at 2.6 Angstrom with the default frozen core (4s4p, the conventional core less the 28-electron ECP; PySCF has no frozen-core NEVPT2, so its reference is computed in the frozen-core-folded Hamiltonian) and with none, AgH (2,2), the SrH doublet (3,4) (PySCF's spin-free formulation; this module's M_S-component perturbers agree) within 1.3e-11 Eh (def2-SVP); NaH (LANL2DZ+6-31G) within 1.8e-9 Eh above each code's reference. The per-class split agrees with PySCF's to 1e-11 once both CASSCF states are converged to |g| < 1e-9; at PySCF's unpolished |g| ~ 2e-6 the classes differ by up to 1.4e-8. all_electron_molecules_reproduce_the_all_electron_route: ECP-NEVPT2 of LiH/def2-SVP equals the all-electron NEVPT2 within 1.8e-15 Eh.",
+      "crates/qemicore-corr/tests/mrpt_quasidegenerate.rs: run_quasidegenerate keeps the bits of its diagonal, effective Hamiltonian and energies recorded from the library before the partially contracted coupling existed (LiH/STO-3G, Hartree-Fock orbitals, 3.015, 5 and 7 bohr, two and three singlets, 4 cases), and run_quasidegenerate_contracted with Contraction::Strong returns the same bits. With Contraction::Partial the diagonal is the frame's PC-NEVPT2 total of each state bit for bit and at or under the strongly contracted one, and diagonal, couplings and energies agree to 1e-9 Eh (measured 1e-14) with mrpt_support::dense_quasidegenerate, an independent evaluation over the full determinant space with each state's Dyall Hamiltonian in the orbitals as given and the couplings from the full Hamiltonian matrix. A sigma-pi state is uncoupled to 1e-12 Eh; mrpt::run_quasidegenerate_contracted on a state-averaged CASSCF(2,2) adds the nuclear repulsion and its diagonal is each state's PC-NEVPT2 total of run_states.",
+      "crates/qemicore-corr/tests/mrpt_intermediates.rs: Intermediates::Contracted against the explicit vectors on 11 references — LiH/STO-3G CAS(2,2) and CAS(2,3) (ground and second singlet, triplet, frozen core), H2/6-31G CAS(2,2), H2O/STO-3G CAS(4,4) and the three-electron CAS(3,3), H2O/6-31G CAS(2,2), CAS(4,3) and CAS(4,4) — the strongly contracted energy, its V(-1)_a and V(+1)_i classes and the first-order norm to 1e-10 Eh (measured: 5e-17 Eh at most), the other six classes bit for bit, equal perturber counts; the same bits on 1, 2 and 8 threads; the three refusals. Both routes against PySCF 2.13.0 SC-NEVPT2 (mrpt.NEVPT) on its own CASSCF states of LiH and H2O in STO-3G and H2 and H2O in 6-31G, generated once: second-order energies to 1e-8 Eh (measured 0.9e-9 to 5.3e-9, with RHF energies that already differ by up to 2.4e-8 Eh through the two programs' basis tables)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set has been run. Validation is against exact limits, an independent dense evaluation and full CI computed natively in minimal and split-valence bases."
+    },
+    "deviations": [
+      "No published NEVPT2 energy is asserted: none was available to the author with geometry, basis, active space and frozen-core convention to the digits a test needs.",
+      "Measured against full CI (STO-3G, all electrons correlated, CASSCF(4,4) reference): H2O at equilibrium, errors CASSCF 4.01, SC 1.62, PC 1.60, uncontracted 1.60 mEh; at twice the equilibrium bond length CASSCF 1.15, SC 0.41, PC 0.40 mEh, where RHF-based MP2 is 107 and CCSD -9.8 mEh. H6 chain: 13.1 mEh (SC) at 1.8 bohr spacing and 57.6 mEh at 3.0 bohr, where four active orbitals are too few.",
+      "Strong contraction recovers 97.9 to 99.998 percent of the uncontracted energy on the systems tested (lowest: H4 triplet; H2O/6-31G CAS(4,4) 99.87, CAS(6,6) 98.79); partial contraction 99.93 percent or more.",
+      "Above the frame's ceiling there is no independent total energy to compare with; what is asserted there is listed under tests. Measured, RHF orbitals, 1s frozen, strongly contracted / partially contracted / uncontracted, in Hartree: H2O/aug-cc-pVDZ (41 orbitals) CAS(4,4) -0.2207898819 / -0.2208188222 / -0.2208295298 and CAS(6,6) -0.2077543191 / -0.2083291665 (uncontracted not run in the suite); HCN/cc-pVDZ (33) CAS(4,4) -0.2246613466 / -0.2250232344 / -0.2250287062; HF/cc-pVTZ (44) CAS(4,4) -0.2637025954 / -0.2638865388 / -0.2638866185; C2H4/cc-pVDZ (48) CAS(4,4) -0.2608750767 / -0.2609074963 / -0.2609078233 and CAS(6,6) -0.2573171984 / -0.2575275656 / -0.2575569577; H2O/cc-pVTZ (58) CAS(4,4) -0.2646949792 / -0.2648198575 / -0.2648500971 and CAS(6,6) -0.2441726972 / -0.2453435174 / -0.2454375176. The cases of 44 orbitals and more were run once in a release build and are not in the test suite.",
+      "Measured once in a release build on those cases: bitwise identity on 1, 2 and 8 threads; invariance to rotations inside the correlated core and the external space to 2e-15 (water, ethylene; on HF the strongly contracted energy moves by 1.2e-8 with a degenerate external pair); additivity beside a non-interacting neon atom to 1e-15 at 58, 62 and 72 orbitals; H2O/cc-pVTZ with CASSCF(4,4) orbitals: CASSCF -76.0829665383, SC -76.2969143489, PC -76.2973524953, uncontracted -76.2973945287.",
+      "No QD-NEVPT2 energy with partially contracted functions of another program or of a paper is asserted: PySCF has no quasi-degenerate NEVPT2, and output of the one other program installed may not enter the repository. It is verified against a second, dense implementation of its definition."
+    ]
+  },
+  "reference_deviations": [
+    "Evaluated by explicit determinant algebra instead of the spin-free density-matrix formulas of the cited papers: perturbers are vectors, not contractions of three- and four-particle densities with Koopmans matrices. The energies are the same quantities.",
+    "The default evaluation factors each function of the first-order space into integrals carrying its core and external labels and an explicit active-space vector, which is neither the frame's full-space determinant vector nor the cited papers' density-matrix contraction. It is the same quantity: the two evaluations agree to roundoff on every case both run.",
+    "The uncontracted variant is the totally uncontracted second-order energy of the Dyall Hamiltonian, which the cited papers define but do not implement as a production method.",
+    "Linear dependence among partially contracted functions is removed with a norm threshold and an eigenvalue threshold on the unit-diagonal overlap, this implementation's own choice, and the count discarded is reported.",
+    "The quasi-degenerate effective Hamiltonian is symmetrised by averaging the two couplings (Van Vleck form). On LiH/STO-3G at 7 bohr with Hartree-Fock orbitals the strongly and partially contracted couplings of the two lowest singlets differ by more than an order of magnitude (4.9e-3 against under 2e-4 Eh): the two contractions are different effective Hamiltonians, not approximations of one number.",
+    "Intermediates::Contracted is written for vectors of the reference's sector, not for reduced density matrices: the overlap matrix it diagonalises is a three-particle quantity in spin orbitals and the Hamiltonian matrix the four-particle one contracted with the integrals, but neither a three- nor a four-particle density matrix is stored as such, and only the two one-electron classes are evaluated this way."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The reference and its generalised Fock matrix are solved internally from the supplied integrals, and H|0> is formed by explicit application of ladder operators to determinants: of all orbitals in the frame, of the active orbitals in the factored evaluation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/frame.rs",
+          "function": "build_with",
+          "literal": "let operator = dyall::run_root(ctx, h, space, reference.sector, root)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/frame.rs",
+          "function": "assemble",
+          "literal": "frame.residual = interact(ctx, &mut frame, &one_body, &two_body, h, source.model)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored/problem.rs",
+          "function": "build",
+          "literal": "let state = casci::solve(ctx, &active, reference.sector, root)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored/algebra.rs",
+          "function": "apply",
+          "literal": "let Some((next, sign)) = ladder(state, op.bit, op.create) else {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The factored evaluation is the default and the frame is selected only on request.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/nevpt2.rs",
+          "function": "default",
+          "literal": "evaluation: Evaluation::Factored,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/nevpt2.rs",
+          "function": "run_root",
+          "literal": "if settings.evaluation == Evaluation::Factored {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A primitive family is orthonormalised by Householder reflections with no threshold: a column that is already zero gets no reflector and nothing is discarded.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored/algebra.rs",
+          "function": "factorise",
+          "literal": "if norm == 0.0 {"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-corr/src/mrpt/factored/algebra.rs",
+          "literal": "THRESHOLD"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A strongly contracted perturber that does not lie above the reference is refused, not shifted.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/nevpt2.rs",
+          "function": "perturber",
+          "literal": "if gap <= 0.0 {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored/energy.rs",
+          "function": "strong",
+          "literal": "if gap <= 0.0 {"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-corr/src/mrpt/nevpt2.rs",
+          "literal": "Shift"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-corr/src/mrpt/factored/energy.rs",
+          "literal": "Shift"
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "In the frame the first-order space is bounded by MAX_SUPPORT and refused above it; the factored evaluation has no orbital or support ceiling of its own and is admitted against the memory budget.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/frame.rs",
+          "function": "shape",
+          "literal": "if support > MAX_SUPPORT as u128 {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored.rs",
+          "function": "evaluate",
+          "literal": "ctx.memory().check(retained + transient)?;"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-corr/src/mrpt/factored.rs",
+          "literal": "MAX_SUPPORT"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-corr/src/mrpt/factored/problem.rs",
+          "literal": "MAX_ORBITALS"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-corr/src/mrpt/factored/classes.rs",
+          "literal": "MAX_ORBITALS"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The budget holds one heuristic method term on the strongly contracted energy.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/nevpt2.rs",
+          "function": "run_root",
+          "literal": "budget.push(method_term(\"SC-NEVPT2\", strongly_contracted.correction));"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored.rs",
+          "function": "finish",
+          "literal": "budget.push(method_term(\"SC-NEVPT2\", energies.strong.correction));"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt.rs",
+          "function": "method_term",
+          "literal": "basis: ConfidenceBasis::Heuristic,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The partially contracted coupling uses the amplitudes of the group's own first-order equations on the eigenvectors with a positive denominator, the ones the energy sums.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/nevpt2.rs",
+          "function": "partial_coupled",
+          "literal": ".filter(|&k| values[k] > 0.0)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/nevpt2.rs",
+          "function": "couple_partial",
+          "literal": "partial_coupled(ctx, frame, group, w, &primitives, threshold, &others)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The contracted intermediates apply the active Hamiltonian to pair vectors of the reference's sector and contract the integrals before any product with a bra; the route is refused with the other two contractions.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored/intermediates.rs",
+          "function": "build",
+          "literal": "source.apply(vector, image);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/factored/intermediates.rs",
+          "function": "build",
+          "literal": "let element = eri(u, q, pair / m, pair % m);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/mrpt/nevpt2.rs",
+          "function": "check_settings",
+          "literal": "if settings.partially_contracted || settings.uncontracted {"
+        }
+      ]
+    }
+  ]
+}

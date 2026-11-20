@@ -1,0 +1,322 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "General semilocal ECP integrals (local plus s-f projectors, streamed, no atom/AO envelope)",
+    "aliases": [
+      "ECPscalar",
+      "semilocal effective core potential integrals",
+      "type-1 and type-2 ECP integrals",
+      "def2-ECP integrals",
+      "Stuttgart-Koln pseudopotential integrals"
+    ],
+    "module_path": "qemicore_ints::relativistic::semilocal::general",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "For every ECP centre C the operator U_C = U_L(r_C) + sum_{l<=3} (U_l - U_L)(r_C) sum_m |lm><lm| is integrated over contracted Cartesian or pure shells up to g. The local part (type 1) is analytic for every admitted radial power through the McMurchie-Davidson three-centre Gaussian kernel of the native engine, with a primitive Gaussian-product screen (bound below 1e-18) for nonsingular powers. Projector pairs with both shells on C are exact: the angular factor is the closed-form sphere integral of Y_lm times the Cartesian monomial, the radial factor Gamma((k+1)/2)/(2 p^((k+1)/2)). Every other projector pair is reduced to one radial integral: each shell's angular projection A_{mu,lm}(r) = int dOmega Y_lm phi_mu(C + r Omega) is analytic in angle through the plane-wave expansion of exp(2 alpha r S.Omega) into scaled modified spherical Bessel functions and real harmonics of the AO direction, and int r^2 Delta U_l(r) sum_m A_mu,lm A_nu,lm dr is integrated on composite Gauss-Legendre panels fitted to the exponents and the AO-to-centre distances (geometric panels from the origin, uniform panels of width 1/sqrt(2 alpha) over every narrow off-centre peak, a width cap from the most diffuse channel exponent). Each panel is integrated at 16 and at 24 points; the largest elementwise change is the reported quadrature estimate, a centre that exceeds the tolerance is refined by halving every panel, and a centre that still fails is refused by name. Work is streamed: one centre at a time, panels in fixed groups, projections only for shells whose radial window reaches the centre's potential, pair sums only where two windows overlap. Memory is priced up front by workspace_bytes and admitted through the context; there is no atom, shell or 32-AO limit. Parallel tasks own disjoint shells or shell pairs and are combined in index order, so results are bitwise identical at any thread count. directional_terms carries dual numbers through the same code with the panels fixed, giving the first derivative of the complete valence attraction along one nuclear direction.",
+    "equations": [
+      {
+        "latex": "U_C=U_L(r_C)+\\sum_{l\\le3}\\big(U_l-U_L\\big)(r_C)\\sum_m|lm\\rangle\\langle lm|,\\quad U(r)=\\sum_t c_t r^{n_t}e^{-\\zeta_t r^2}",
+        "cites": "mcmurchie1981ecp"
+      },
+      {
+        "latex": "A_{\\mu,lm}(r)=\\sum_p c_p\\sum_{n,\\lambda}r^n e^{-\\alpha_p(r-d)^2}\\tilde\\imath_\\lambda(2\\alpha_p d r)M_{\\mu,lm,n\\lambda},\\quad M=\\sum_{abc}\\binom{i}{a}\\binom{j}{b}\\binom{k}{c}(-S)^{ijk-abc}\\,4\\pi\\sum_\\mu Y_{\\lambda\\mu}(\\hat S)\\int Y_{lm}Y_{\\lambda\\mu}\\Omega^{abc}d\\Omega",
+        "cites": "floresmoreno2006"
+      },
+      {
+        "latex": "\\langle\\mu|\\Delta U_lP_l|\\nu\\rangle=\\int_0^\\infty r^2\\Delta U_l(r)\\sum_m A_{\\mu,lm}(r)A_{\\nu,lm}(r)\\,dr,\\qquad \\int_0^\\infty r^ke^{-pr^2}dr=\\frac{\\Gamma((k+1)/2)}{2p^{(k+1)/2}}",
+        "cites": "shaw2017"
+      },
+      {
+        "latex": "\\tilde\\imath_\\lambda(x)=e^{-x}\\frac{x^\\lambda}{(2\\lambda+1)!!}\\sum_k\\frac{(x^2/2)^k}{k!\\prod_{j=1}^k(2\\lambda+2j+1)},\\quad \\tilde\\imath_{n+1}=\\tilde\\imath_{n-1}-\\frac{2n+1}{x}\\tilde\\imath_n",
+        "cites": "dlmf_bessel"
+      }
+    ],
+    "equation_source": "The semilocal operator form, the plane-wave reduction of the angular projection and the type-1/type-2 split follow the standard ECP-integral literature as summarized in the module documentation; the three papers cited for them were not read for this card and their bibliographic details were entered from memory, unverified. The projection formula, the binomial shift and the selection rules were derived for this implementation and are checked against a brute-force product sphere rule (g shells, f projectors, both Bessel regimes). The real harmonics are the basis crate's Schlegel-Frisch solid harmonics renormalized on the sphere; orthonormality, harmonicity through degree seven and the addition theorem are tested. The Bessel series and recurrence are DLMF 10.47-10.53. The local kernel is the existing native McMurchie-Davidson three-centre Gaussian integral."
+  },
+  "citations": [
+    {
+      "key": "mcmurchie1981ecp",
+      "reference": "L. E. McMurchie and E. R. Davidson, \"Calculation of integrals over ab initio pseudopotentials\", J. Comput. Phys. 44, 289 (1981) (entered from memory, unverified).",
+      "covers": "The semilocal ECP operator and the type-1/type-2 decomposition with angular projection onto real harmonics; the paper was not read for this card."
+    },
+    {
+      "key": "floresmoreno2006",
+      "reference": "R. Flores-Moreno, R. J. Alvarez-Mendez, A. Vela and A. M. Koster, \"Half-numerical evaluation of pseudopotential integrals\", J. Comput. Chem. 27, 1009 (2006) (entered from memory, unverified).",
+      "covers": "Analytic angular integration with numerical radial quadrature for ECP integrals, the scheme chosen here; the paper was not read for this card."
+    },
+    {
+      "key": "shaw2017",
+      "reference": "R. A. Shaw and J. G. Hill, \"Prescreening and efficiency in the evaluation of integrals over ab initio effective core potentials\", J. Chem. Phys. 147, 074108 (2017) (entered from memory, unverified).",
+      "covers": "Screening and radial-quadrature strategies for type-2 ECP integrals (libecpint); the paper was not read for this card."
+    },
+    {
+      "key": "dlmf_bessel",
+      "reference": "NIST Digital Library of Mathematical Functions, modified spherical Bessel functions: https://dlmf.nist.gov/10.47, https://dlmf.nist.gov/10.49, https://dlmf.nist.gov/10.51 and https://dlmf.nist.gov/10.53.",
+      "covers": "The power series, closed forms for orders zero and one, and the three-term recurrence of i_n used for the scaled functions."
+    },
+    {
+      "key": "mcmurchie1978",
+      "reference": "L. E. McMurchie and E. R. Davidson, \"One- and two-electron integrals over Cartesian Gaussian functions\", J. Comput. Phys. 26, 218 (1978).",
+      "covers": "The native Hermite-Gaussian kernel used for the analytic local (type-1) part and the effective-charge nuclear attraction."
+    },
+    {
+      "key": "schlegel1995",
+      "reference": "H. B. Schlegel and M. J. Frisch, \"Transformation between Cartesian and pure spherical harmonic Gaussians\", Int. J. Quantum Chem. 54, 83 (1995).",
+      "covers": "The real solid harmonics of qemicore_basis::ordering, renormalized on the unit sphere here."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "Settings::tolerance",
+      "summary": "Largest accepted elementwise change between the 16- and 24-point panel rules.",
+      "default": "1e-12",
+      "units": "Hartree (Hartree/Bohr for directional derivatives)",
+      "allowed_range": "1e-14 through 1e-6",
+      "effect": "A centre whose change exceeds it is refined (every panel halved) and refused by name after the last round; the accepted values are the 24-point ones.",
+      "code": {
+        "file": "crates/qemicore-ints/src/relativistic/semilocal/general.rs",
+        "literal": "tolerance: 1e-12,"
+      }
+    },
+    {
+      "name": "Settings::max_rounds",
+      "summary": "Panel refinement rounds per centre.",
+      "default": "2",
+      "units": "rounds",
+      "allowed_range": "1 through 3",
+      "effect": "Round k splits every panel into 2^(k-1) equal pieces; no fallback to an earlier round.",
+      "code": {
+        "file": "crates/qemicore-ints/src/relativistic/semilocal/general.rs",
+        "literal": "max_rounds: 2,"
+      }
+    },
+    {
+      "name": "COARSE_POINTS",
+      "summary": "Gauss-Legendre points of the comparison rule on each panel.",
+      "default": "16",
+      "units": "points per panel",
+      "allowed_range": "Compiled constant.",
+      "effect": "With FINE_POINTS defines the quadrature estimate; on the fixture molecules the change is below 3e-15 Ha in the first round.",
+      "code": {
+        "file": "crates/qemicore-ints/src/relativistic/semilocal/general.rs",
+        "literal": "const COARSE_POINTS: usize = 16;"
+      }
+    },
+    {
+      "name": "FINE_POINTS",
+      "summary": "Gauss-Legendre points of the accepted rule on each panel.",
+      "default": "24",
+      "units": "points per panel",
+      "allowed_range": "Compiled constant.",
+      "effect": "The returned projector integrals are the 24-point panel sums.",
+      "code": {
+        "file": "crates/qemicore-ints/src/relativistic/semilocal/general.rs",
+        "literal": "const FINE_POINTS: usize = 24;"
+      }
+    },
+    {
+      "name": "NEGLIGIBLE",
+      "summary": "-ln of the cutoff for radial windows and the potential's reach.",
+      "default": "46.0",
+      "units": "dimensionless (e^-46 is about 1e-20)",
+      "allowed_range": "Compiled constant.",
+      "effect": "Shell projections and channel Gaussians below e^-46 (times the coefficient and a polynomial allowance) are not integrated; this bounds both screening and the radial domain.",
+      "code": {
+        "file": "crates/qemicore-ints/src/relativistic/semilocal/general.rs",
+        "literal": "const NEGLIGIBLE: f64 = 46.0;"
+      }
+    },
+    {
+      "name": "CHUNK_NODES",
+      "summary": "Fine radial nodes per streamed panel group.",
+      "default": "480",
+      "units": "nodes",
+      "allowed_range": "Compiled constant.",
+      "effect": "Bounds the live projection buffer to nbf x 16 x 800 scalars; grouping depends only on the panel count, never on threads.",
+      "code": {
+        "file": "crates/qemicore-ints/src/relativistic/semilocal/general.rs",
+        "literal": "const CHUNK_NODES: usize = 480;"
+      }
+    },
+    {
+      "name": "MAX_FUNCTIONS",
+      "summary": "Largest AO count admitted.",
+      "default": "16384",
+      "units": "AO functions",
+      "allowed_range": "Compiled overflow guard; memory admission normally decides first.",
+      "effect": "Refuses larger bases before any quote or allocation.",
+      "code": {
+        "file": "crates/qemicore-ints/src/relativistic/semilocal/general.rs",
+        "literal": "pub const MAX_FUNCTIONS: usize = 16384;"
+      }
+    },
+    {
+      "name": "MAX_PANELS",
+      "summary": "Largest radial panel count for one centre and round.",
+      "default": "1 << 15",
+      "units": "panels",
+      "allowed_range": "Compiled constant.",
+      "effect": "A geometry/exponent combination needing more panels is refused rather than integrated slowly.",
+      "code": {
+        "file": "crates/qemicore-ints/src/relativistic/semilocal/general.rs",
+        "literal": "pub const MAX_PANELS: usize = 1 << 15;"
+      }
+    },
+    {
+      "name": "INVERSE_SQUARE_LMAX_PAIR",
+      "summary": "Largest l_a + l_b of the analytic local r^-2 kernel.",
+      "default": "5",
+      "units": "angular momentum",
+      "allowed_range": "Fixed by the tested depth of the native Kummer ladder.",
+      "effect": "A local r^-2 term with an f-f or higher pair in the basis is refused by name; projector channels integrate r^-2 terms without this limit. def2-ECPs and cc-pVnZ-PP potentials have no r^-2 terms.",
+      "code": {
+        "file": "crates/qemicore-ints/src/relativistic/semilocal/general.rs",
+        "literal": "const INVERSE_SQUARE_LMAX_PAIR: u32 = 5;"
+      }
+    },
+    {
+      "name": "SERIES_LIMIT",
+      "summary": "Switch from the power series to the upward recurrence of the scaled Bessel functions.",
+      "default": "16.0",
+      "units": "dimensionless argument 2 alpha d r",
+      "allowed_range": "Compiled constant.",
+      "effect": "Both regimes are within 6.5e-16 relative of independent references for orders 0-7; tangents within 2.4e-15.",
+      "code": {
+        "file": "crates/qemicore-ints/src/relativistic/semilocal/general/bessel.rs",
+        "literal": "pub(super) const SERIES_LIMIT: f64 = 16.0;"
+      }
+    },
+    {
+      "name": "MAX_CHANNEL_L",
+      "summary": "Highest projector channel the data layer admits.",
+      "default": "3",
+      "units": "angular momentum",
+      "allowed_range": "Compiled constant (decided 2026-10-25: f, no g).",
+      "effect": "A g or higher channel is refused by name at construction rather than dropped or merged into the local part.",
+      "code": {
+        "file": "crates/qemicore-basis/src/ecp.rs",
+        "literal": "const MAX_CHANNEL_L: u32 = 3;"
+      }
+    },
+    {
+      "name": "MAX_TERMS",
+      "summary": "Largest Gaussian term count of the local part or of one channel.",
+      "default": "16",
+      "units": "terms",
+      "allowed_range": "Compiled constant.",
+      "effect": "Covers the def2-ECPs (at most 10 per channel, I/Xe d) and the cc-pVnZ-PP potentials (at most 6).",
+      "code": {
+        "file": "crates/qemicore-basis/src/ecp.rs",
+        "literal": "const MAX_TERMS: usize = 16;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units: Hartree, Bohr; exponents in Bohr^-2; radial powers are actual powers of r (the r^(n-2) file convention is converted by the caller).",
+    "signs": "run returns the ECP operator only, with the channel coefficients' own signs; terms returns -sum_A Z_eff,A/r_A plus that operator, ion repulsion with the same effective charges, and the valence occupation after the molecular charge. Atoms without a site keep their physical charge.",
+    "orbital_phase_and_ordering": "The basis's AO order and its Cartesian/pure convention (qemicore_basis::ordering), unchanged; no orbitals are formed.",
+    "normalization": "Every Cartesian component individually normalized (Shell::component_norm), then the pure transform. ECP coefficients are never normalized.",
+    "frozen_core": "Not applicable: the core is removed by the potential; removed_core_electrons is reported separately from any frozen-core choice."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "An integral evaluator assembles no ErrorBudget. Its numerical error is the projector quadrature, named and returned per centre as SiteQuadrature::change (and derivative_change) and summed in EcpMatrix::quadrature_change / Terms::quadrature_change; a consumer that builds an energy budget carries that term. Local and one-centre integrals are analytic.",
+    "estimation": "Largest elementwise change between 16- and 24-point Gauss-Legendre rules on the same panels, required below Settings::tolerance (default 1e-12 Ha). On the eight PySCF fixtures the change is at most 2.7e-15 Ha and the actual deviation from PySCF's ECPscalar at most 2.2e-12 Ha on elements up to 232 Ha."
+  },
+  "validity": {
+    "domain": [
+      "Contracted Cartesian or pure shells s through g (def2-SVP/TZVP/QZVP for Rb-Rn), 1-32 primitives, exponents in [1e-7, 1e9] Bohr^-2.",
+      "Local parts and s, p, d, f projector channels with actual radial powers -2, -1, 0, 2; ECP exponents in [1e-3, 1e7] Bohr^-2 and coefficients within 1e8. def2-ECPs (local part = highest channel, s/p/d differences) and the 4d/5p cc-pVnZ-PP potentials (explicit f projector).",
+      "Any number of atoms and ECP centres and up to 16384 AOs, subject to memory admission; coordinates within 1e4 Bohr."
+    ],
+    "limitations": [
+      "No g or higher projector (data layer refusal): the 5d/6p cc-pVnZ-PP and lanthanide ECPs are not representable.",
+      "No spin-orbit ECP terms and no separable/nonlocal projector forms.",
+      "A local r^-2 term with an f-f or higher shell pair is refused (native kernel depth).",
+      "Projector pairs are screened by radial windows at e^-46; pairs of very distant atoms contribute nothing below that bound.",
+      "Dispatched by qemicore_scf::model::general (valence RHF/UHF/ROHF and their gradients) and, through it, by the def2-SVP/def2-TZVP ECP-RHF/UHF/ROHF jobs; physical basis/ECP pairing is not validated here.",
+      "directional_terms differentiates the attraction along one direction per call with the panels fixed; a full nuclear gradient needs 3N calls and is not an SCF gradient (kinetic, overlap and two-electron derivatives are elsewhere)."
+    ],
+    "failure_modes": [
+      "QError::InvalidInput for settings, molecule, shell, site, exponent or coefficient outside the documented domain, a duplicate or mismatched site, a local r^-2 term with f-f pairs, or too many panels; QError::MemoryExceeded when workspace_bytes is not admitted; QError::Cancelled at every panel group and shell row; QError::Numeric when a centre fails refinement after the last round (message names the atom, the change and the tolerance) or a value is not finite."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Local part O(N_shell^2 x local terms x centres) analytic kernels after screening; projector part per centre O(P x (S_c x K x lambda x 16 + Q_c x 16)) for P radial nodes (a few hundred to a few thousand), S_c shells and Q_c shell pairs within the centre's reach, K primitives.",
+    "formal_memory": "workspace_bytes = (3 nbf^2 + 800 x 16 nbf + per-shell angular tensors) scalars plus the returned f64 matrix (two for directional) and 1 MiB; independent of the atom count.",
+    "measured": {
+      "not_yet": "Not timed in the performance harness. In an unoptimized debug build each PySCF fixture matrix takes well under a second (PbH4/def2-SVP, 48 Cartesian AOs, 5 atoms; AgI, 64 AOs, two ECP centres)."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-ints/tests/ecp_general.rs: def2_ecp_matrices_match_pyscf and f_projector_ecp_matrices_match_pyscf compare the full Cartesian ECP matrix with PySCF 2.13 ECPscalar for HI, AgH, Xe, AuH, PbH4 and AgI in def2-SVP/def2-ECP and HI, AgH in cc-pVDZ-PP (s-f projectors), all in a generic orientation, with PySCF's own basis/ECP numbers (fixtures/ecp_general/README.md); largest deviation 2.2e-12 Ha, tolerance 1e-10.",
+      "rhf_*_matches_pyscf (eight tests): a dense test RHF on T + terms() attraction and native ERIs reproduces PySCF's spherical RHF energy for every fixture within 1.6e-12 Ha (tolerance 1e-8) and the effective-charge ion repulsion within 1e-10.",
+      "spherical_matrices_are_the_cartesian_ones_transformed, results_are_bitwise_identical_across_thread_counts (1-4 threads), directional_derivatives_match_central_differences (AgI, 1.8e-9 against a 1e-4 Bohr central difference; rigid translation leaves the attraction unchanged).",
+      "Unit tests in general/tests.rs: brute-force sphere quadrature of every projection (g shells, f projectors, both Bessel regimes, Cartesian and pure), projection tangents, complete s-f channels on one centre equal the local operator, agreement with the bounded s/p/d reference quadrature (2e-10) and exact one-centre API (1e-12), refusals (settings, sites, shells, exponents, memory admission at exactly workspace_bytes, cancellation, unconverged quadrature), and the old bounded evaluators refusing an f channel by name; angular.rs (orthonormality, harmonicity, addition theorem through degree seven), bessel.rs (two independent references), radial.rs (panel coverage and contiguity)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set applies to integrals; molecular energies with these potentials are compared with PySCF in tests/tests/def2_ecp_jobs.rs, which is not a physical-accuracy benchmark."
+    },
+    "deviations": [
+      "Against PySCF 2.13 ECPscalar (libcint/PySCF ECP code): at most 2.2e-12 Ha over every element of the eight fixture matrices; RHF energies built on them within 1.6e-12 Ha."
+    ]
+  },
+  "reference_deviations": [
+    "PySCF stores a def2-ECP as an 'ul' local channel plus semilocal channels already formed as U_l - U_L, with radial index n meaning r^(n-2); the fixtures convert that index to the actual power. The Basis Set Exchange def2-SVP export carries the same numbers with the highest angular momentum as the local part (identical to PySCF's file for every Rb-Rn element PySCF ships)."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Projector pairs with both shells on the centre are integrated exactly.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/relativistic/semilocal/general.rs",
+          "function": "semilocal_site",
+          "literal": "gaussian_moment(k, x + y + t.exponent())"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A centre is accepted only when every elementwise rule change passes the tolerance.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/relativistic/semilocal/general.rs",
+          "function": "semilocal_site",
+          "literal": "if changes.iter().all(|&c| c <= settings.tolerance) {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The scaled Bessel functions switch from the series to the recurrence above the series limit.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/relativistic/semilocal/general/bessel.rs",
+          "function": "scaled",
+          "literal": "if value <= SERIES_LIMIT {"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A g or higher projector is refused at construction.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-basis/src/ecp.rs",
+          "literal": "if l > MAX_CHANNEL_L {"
+        }
+      ]
+    }
+  ]
+}

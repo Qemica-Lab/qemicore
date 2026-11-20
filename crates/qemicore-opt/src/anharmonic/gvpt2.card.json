@@ -1,0 +1,204 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Second-order vibrational perturbation theory with Fermi resonances treated",
+    "aliases": [
+      "GVPT2",
+      "DVPT2",
+      "deperturbed VPT2",
+      "Fermi resonance treatment",
+      "Fermi polyads"
+    ],
+    "module_path": "qemicore_opt::anharmonic::gvpt2",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The second-order theory of qemicore_opt::anharmonic::vpt2 on the same quartic force field, with three additions. Detection: every cubic coupling phi_ijk with omega_i + omega_j - omega_k (i = j for an overtone) inside a detuning window is a candidate, reported with its detuning, its coupling matrix element W (phi_iik/4 for an overtone, phi_ijk/(2 sqrt 2) for a combination, between the vibrationless states) and the two-level error W^4/Delta^3; a candidate whose two-level error reaches a threshold is treated. Deperturbation: the term with a treated denominator is removed from every anharmonic constant it enters (x_ii and x_ik for an overtone, x_ij, x_ik and x_jk for a combination), which removes from every term value exactly the second-order contribution of that coupling. Variational step: a level is found in its polyad, the states connected to it by treated couplings n -> n + e_i + e_j - e_k and by those to others, with the deperturbed term values on the diagonal and the first-order cubic matrix elements off it; the eigenvalue assigned to the level is the one whose eigenvector has the largest weight on it, pairs taken greedily from the largest weight down. A treatment option stops after detection, after deperturbation, or runs the variational step. With nothing treated every constant is the plain second-order one bit for bit.",
+    "equations": [
+      {
+        "latex": "|\\omega_i+\\omega_j-\\omega_k| \\le \\Delta_{\\max},\\qquad \\left|\\frac{W^4}{(\\omega_i+\\omega_j-\\omega_k)^3}\\right| \\ge t,\\qquad W = \\frac{\\phi_{iik}}{4}\\ (i=j),\\quad W=\\frac{\\phi_{ijk}}{2\\sqrt2}\\ (i\\ne j)",
+        "cites": "martin1995"
+      },
+      {
+        "latex": "\\langle n+2e_i-e_k|V|n\\rangle = \\frac{\\phi_{iik}}{2}\\,\\frac{\\sqrt{(n_i+1)(n_i+2)}}{2}\\sqrt{\\frac{n_k}{2}},\\qquad \\langle n+e_i+e_j-e_k|V|n\\rangle = \\phi_{ijk}\\sqrt{\\frac{n_i+1}{2}}\\sqrt{\\frac{n_j+1}{2}}\\sqrt{\\frac{n_k}{2}}",
+        "cites": "barone2005"
+      }
+    ],
+    "equation_source": "The two-level test is that of Martin, Lee, Taylor and Francois. The removal of resonant denominators followed by diagonalisation of the resonant block is the generalised second-order scheme Barone describes; the list of constants each denominator enters, the general-n matrix elements and the polyad closure were derived for this module from harmonic-oscillator matrix elements, and the deperturbed term values were checked against the sum-over-states form for every n in the derivation and against the plain constants in the tests."
+  },
+  "citations": [
+    {
+      "key": "martin1995",
+      "reference": "J. M. L. Martin, T. J. Lee, P. R. Taylor, and J.-P. Francois, \"The anharmonic force field of ethylene, C2H4, by means of accurate ab initio calculations\", J. Chem. Phys. 103, 2589 (1995).",
+      "covers": "The two-level test for a Fermi resonance, the fourth power of the coupling over the cube of the detuning, and the default threshold of one wavenumber; also the practice of removing resonant terms from the anharmonic constants."
+    },
+    {
+      "key": "barone2005",
+      "reference": "V. Barone, \"Anharmonic vibrational properties by a fully automated second-order perturbative approach\", J. Chem. Phys. 122, 014108 (2005).",
+      "covers": "Second-order perturbation theory with resonant terms removed and the resonant states coupled and diagonalised variationally. The second-order corrections to the off-diagonal elements and the Darling-Dennison treatment that later work adds are not implemented."
+    },
+    {
+      "key": "nielsen1951",
+      "reference": "H. H. Nielsen, \"The Vibration-Rotation Energies of Molecules\", Rev. Mod. Phys. 23, 90 (1951).",
+      "covers": "Dimensionless normal coordinates, the force-constant expansion and the second-order term formula."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_detuning",
+      "summary": "Largest absolute detuning of a candidate resonance.",
+      "default": "200.0",
+      "units": "cm-1",
+      "allowed_range": "positive and finite",
+      "effect": "A wider window reports and may treat couplings between states further apart; the two-level threshold still decides which are treated.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/gvpt2.rs",
+        "literal": "pub const DEFAULT_MAX_DETUNING: f64 = 200.0;"
+      }
+    },
+    {
+      "name": "two_level_threshold",
+      "summary": "Smallest two-level error of a treated candidate.",
+      "default": "1.0",
+      "units": "cm-1",
+      "allowed_range": "non-negative and finite; zero treats every candidate in the window",
+      "effect": "Lowering it treats weaker resonances; a treated weak resonance changes the levels by less than the threshold, so the choice moves results by about that much.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/gvpt2.rs",
+        "literal": "pub const DEFAULT_TWO_LEVEL_THRESHOLD: f64 = 1.0;"
+      }
+    },
+    {
+      "name": "treatment",
+      "summary": "Flag only, deperturb, or deperturb and diagonalise the polyads.",
+      "default": "Variational",
+      "units": "enumeration",
+      "allowed_range": "Flag, Deperturbed, Variational",
+      "effect": "Flag reproduces plain second order; Deperturbed removes the resonant terms with no coupling restored; Variational restores the coupling exactly within each polyad.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/gvpt2.rs",
+        "literal": "treatment: Treatment::Variational,"
+      }
+    },
+    {
+      "name": "MAX_POLYAD",
+      "summary": "Largest polyad diagonalised.",
+      "default": "64",
+      "units": "states",
+      "allowed_range": "fixed",
+      "effect": "A level whose treated couplings connect it to more states is refused rather than cut.",
+      "code": {
+        "file": "crates/qemicore-opt/src/anharmonic/gvpt2.rs",
+        "literal": "pub const MAX_POLYAD: usize = 64;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Everything in cm-1, as the rest of the family.",
+    "signs": "A detuning is omega_i + omega_j - omega_k. Levels are G(n) - G(0). The coupling is reported with the sign of the force constant.",
+    "orbital_phase_and_ordering": "No orbitals. Candidates are ordered by first, second, then third mode. A level's polyad lists the level first and then the states in the order the couplings reach them; its weights follow that order.",
+    "normalization": "Force constants in dimensionless normal coordinates with unrestricted sums, as qemicore_opt::anharmonic::force_field. Polyad weights are squared eigenvector components and sum to one.",
+    "frozen_core": "Not applicable to electrons. Coriolis coupling, the Watson pseudopotential and terms beyond quartic are omitted and listed on the result."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Vibrational levels are not the electronic total energy the budget describes.",
+    "estimation": "No error estimate. The treatment removes the leading resonant error; what remains is of third order in the anharmonicity for a fixed mixing, as the test measures, and is not bounded."
+  },
+  "validity": {
+    "domain": [
+      "Asymmetric tops and diatomics with distinct harmonic frequencies and isolated or small clusters of Fermi resonances of the type omega_i + omega_j close to omega_k."
+    ],
+    "limitations": [
+      "Only cubic (Fermi) resonances are detected and treated; Darling-Dennison resonances 2 omega_i close to 2 omega_j are neither. Both, with intensity-oriented coefficient tests and second-order polyad couplings, are in qemicore_opt::anharmonic::resonance, which reproduces this module bit for bit when they are off.",
+      "Polyad couplings are first order; the second-order corrections to the off-diagonal elements are not added.",
+      "Coriolis terms are omitted, as throughout the family.",
+      "Degenerate modes are refused, as in plain second order.",
+      "The assignment of a strongly mixed polyad eigenvalue to a state is by largest weight; at near 50:50 mixing the labels are a convention and the weights say so."
+    ],
+    "failure_modes": [
+      "An exact resonance with a non-zero coupling that is not removed, which can only happen under the flag treatment, is refused as a numerical error naming the modes.",
+      "A polyad larger than the ceiling is refused as unsupported.",
+      "A non-positive window or a negative threshold is refused as invalid input; cancellation is honoured."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(M^3) for detection and constants; each level adds the diagonalisation of its polyad, at most 64 states.",
+    "formal_memory": "O(M^2) beside the force field, and one polyad matrix per level requested.",
+    "measured": {
+      "not_yet": "Not timed; negligible beside the force field."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-opt/tests/anharmonic_resonance.rs: two oscillators at 2 omega_0 - omega_1 = -10 cm-1 coupled by phi_001 = 40 and bounded by quartic terms, diagonalised exactly in a converged product basis written in the test support: the variational dyad is within 0.1 cm-1 of the exact pair while plain second order is off by more than 2, and when the anharmonicity is scaled down at fixed mixing the variational error falls by more than six per halving while the plain error falls by less than 2.5.",
+      "crates/qemicore-opt/tests/anharmonic_resonance.rs: a combination resonance omega_0 + omega_1 close to omega_2 against exact diagonalisation within 0.05 cm-1; a detuned pair is left alone and equals plain second order; the three treatments are ordered as documented and a threshold above the two-level error flags without treating.",
+      "src/anharmonic/gvpt2.rs unit tests: flagging alone reproduces the plain constants bit for bit; deperturbation removes exactly the second-order shift of each state; an exact resonance is refused when only flagged and is a dyad matching the closed 2 by 2 form when treated; invalid settings, degenerate modes and cancellation are refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published deperturbed constants of a real molecule have been reproduced."
+    },
+    "deviations": {
+      "not_yet": "No comparison against another program has been made; it would differ by the omitted Coriolis terms and the second-order off-diagonal corrections."
+    }
+  },
+  "reference_deviations": [
+    "The off-diagonal polyad elements are first order only, where some programs add second-order corrections.",
+    "Darling-Dennison resonances are not treated.",
+    "Coriolis contributions to the constants are omitted."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "A treated overtone denominator is left out of x_ii.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/gvpt2.rs",
+          "function": "constants",
+          "literal": "if !removed(key(i, i, k)) {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The zero-point energy is plain second order's.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/gvpt2.rs",
+          "function": "run",
+          "literal": "let zero_point_energy = vpt2::zero_point(field);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Polyads are diagonalised by the family's scaled eigensolver.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/gvpt2.rs",
+          "function": "level",
+          "literal": "let (values, vectors) = eigh_scaled(ctx, &matrix)?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A polyad larger than the ceiling is refused, not cut.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/anharmonic/gvpt2.rs",
+          "function": "link",
+          "literal": "if states.len() == MAX_POLYAD {"
+        }
+      ]
+    }
+  ]
+}

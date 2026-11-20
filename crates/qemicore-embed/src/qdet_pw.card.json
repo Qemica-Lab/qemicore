@@ -1,0 +1,500 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Point-defect pipeline: supercell, plane-wave Kohn-Sham reference at Gamma and quantum defect embedding with a pluggable solver step",
+    "aliases": [
+      "QDET from Kohn-Sham",
+      "plane-wave quantum defect embedding",
+      "defect supercell builder",
+      "localization factor active space"
+    ],
+    "module_path": "qemicore_embed::qdet_pw",
+    "entry_points": [
+      "run()",
+      "run_with()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "supercell repeats a primitive cell periodic in three directions n1 x n2 x n3 times (image-major) and removes or substitutes the copy of one primitive site in the image at the origin, whose Cartesian position is the defect centre; a net charge is passed to the plane-wave cycle, which compensates it with a uniform background. run computes the Kohn-Sham ground state of that supercell with qemicore_pw::scf::run at Gamma only, unpolarised, with fixed occupations, refusing odd electron counts (open-shell defects) before any plane-wave work; from_ground takes such a ground state from elsewhere. Every computed band is placed on the FFT grid and made real: within each group of bands degenerate to DEGENERACY_TOLERANCE the real and imaginary parts are orthonormalised through the eigenvectors of their overlap matrix, keeping as many as the group has bands, and the discarded eigenvalues are reported (a topmost group whose partners were not computed is dropped). The Kohn-Sham Hamiltonian over the real orbitals is projected from the eigenvalues. Each orbital gets the localization factor L_V, the norm inside a sphere of the given radius around the defect with periodic images, and its participation volume 1/int|f|^4 as a fraction of the cell; a degenerate group is active when its mean L_V reaches the threshold. The two-body integrals among active orbitals are sums over the density sphere of 4 pi / G^2 times products of pair-density Fourier coefficients, plus the Madelung constant of the supercell times the G = 0 charges (the convention of qemicore_wannier::interactions); the bare interaction is v, and the constrained (or full) static RPA interaction is formed by the transition-space closed form of qemicore_embed::qdet over the occupied-to-empty transitions of the computed bands with Kohn-Sham energies. The one-body term is the Kohn-Sham Hamiltonian minus the Hartree and exchange of the effective interaction on the active occupied orbitals (the Hartree-Fock double counting). Both effective Hamiltonians are handed to the solver step in the S_z = 0 sector: exact diagonalisation by default, a given qemicore_wannier::solver::Solver (the quantum Krylov solver of qemicore_estim from above this crate), or a Registry under a crossover Verdict whose choice and fallback are recorded; the lowest states come back with <S^2>, multiplicities and vertical excitation energies. run_with and from_ground_with take Options, whose default is run and from_ground to the bit. With double_counting = ExactG0W0 and the constrained interaction, the one-body term of the screened Hamiltonian is H^KS - v_xc - W rho^A + Delta Sigma_xc (qemicore_embed::qdet_dc): the matrix elements of the ground state's exchange-correlation potential on the grid (nonlinear core correction included), the Hartree term of the screened interaction on the active occupied orbitals, bare exchange with the occupied bands outside the active space, and the correlation self-energy of the bands outside the active space with the fully screened interaction, from the direct-RPA excitations of all occupied-to-empty transitions of the computed bands over the same pair densities, in closed form and averaged at the G0W0 quasiparticle energies of the two orbitals. The bare Hamiltonian keeps the Hartree-Fock form. With head = Screened (and a screened interaction) the G = 0 term of the screened interaction is no longer the bare Madelung constant xi of the supercell but xi_eps, the Madelung constant of the kernel 4 pi/(q.eps.q): the bands are recomputed at Gamma by qemicore_wannier::bloch at the ground state's fixed potential (and refused if their levels differ from the ground state's by more than HEAD_LEVEL_TOLERANCE), the static macroscopic dielectric tensor eps of the same transitions that screen (those internal to the active space left out for cRPA) is assembled by qemicore_wannier::crpa::macroscopic_dielectric from the k.p head and wings of qemicore_wannier::head, nonlocal commutator included, and the body of qemicore_wannier::polarisation inside the wavefunction cutoff, and xi_eps = xi(eps^-1/2 Lambda)/sqrt(det eps) is evaluated by screened_madelung on the rescaled lattice. The interaction changes by (xi_eps - xi) times the product of the pair charges, delta_ab delta_cd; the wings between head and body are dropped. With spin_flips = k the sectors S_z = 1, ..., k (k more alpha and k fewer beta electrons than pairs) of every effective Hamiltonian are solved by the same solver step, asking for as many states as the sector holds at most; their states come back with <S^2>, a multiplicity and the excitation energy from the lowest S_z = 0 state. No spin operator is applied: the sector's particle numbers restrict it to S >= k. A registry records one choice per Hamiltonian and sector.",
+    "equations": [
+      {
+        "latex": "L_V(\\psi_n)=\\int_{V\\subseteq\\Omega}|\\psi_n(\\mathbf r)|^2\\,d\\mathbf r",
+        "cites": "sheng2022"
+      },
+      {
+        "latex": "t_{pq}=H^{KS}_{pq}-\\sum_{k\\in occ\\cap A}\\left[2W_{pqkk}-W_{pkqk}\\right]",
+        "cites": "ma2021"
+      },
+      {
+        "latex": "(ab|cd)=\\frac{1}{\\Omega}\\sum_{\\mathbf G\\neq0}\\frac{4\\pi}{G^2}\\tilde\\rho_{ab}(\\mathbf G)^*\\tilde\\rho_{cd}(\\mathbf G)+\\xi\\,\\tilde\\rho_{ab}(0)\\tilde\\rho_{cd}(0)",
+        "cites": "makov1995"
+      },
+      {
+        "latex": "W^E=v+v\\chi_0^EW^E,\\qquad \\chi_0^E=\\chi_0-\\chi_0^A",
+        "cites": "ma2021"
+      },
+      {
+        "latex": "t^{eff}=H-V_{xc}-W^R(\\omega=0)\\rho^A+\\Delta\\Sigma_{xc},\\qquad \\Delta\\Sigma_{xc}=iG^R_0W_0",
+        "cites": "sheng2022"
+      },
+      {
+        "latex": "[\\Delta\\Sigma_c]_{pq}(\\omega)=\\sum_s\\sum_{n\\in E}\\frac{w^s_{pn}w^s_{qn}}{\\omega-\\varepsilon_n\\pm\\Omega_s},\\qquad w^s_{pn}=\\sqrt2\\sum_{ia}(pn|ia)(X+Y)^s_{ia}",
+        "cites": "vansetten2013"
+      },
+      {
+        "latex": "[\\Delta\\Sigma_c]_{pq}=\\tfrac12\\left[\\Delta\\Sigma_{c,pq}(E_p)+\\Delta\\Sigma_{c,pq}(E_q)\\right],\\qquad E_p=\\varepsilon_p+\\Sigma_{x,pp}+\\Sigma_{c,pp}(E_p)-V_{xc,pp}",
+        "cites": "sheng2022"
+      },
+      {
+        "latex": "W_{abcd}\\to W_{abcd}+(\\xi_\\varepsilon-\\xi)\\,\\tilde\\rho_{ab}(0)\\tilde\\rho_{cd}(0),\\qquad \\xi_\\varepsilon=\\xi(\\varepsilon^{-1/2}\\Lambda)/\\sqrt{\\det\\varepsilon}",
+        "cites": "gygi1986"
+      },
+      {
+        "latex": "\\hat q\\cdot\\varepsilon\\cdot\\hat q=1/[\\tilde\\varepsilon(\\hat q)^{-1}]_{00}",
+        "cites": "wiser1963"
+      }
+    ],
+    "equation_source": "The localization factor is Eq. 30 of Sheng et al. and the double counting Eq. 11 of Ma et al. (Eq. 6 of Sheng et al.), both read from the arXiv versions of the papers, written here in spatial orbitals for a closed-shell active density; the partially screened interaction is Eq. 6 of Ma et al. at zero frequency, evaluated in the space of the computed bands by the closed form derived in qemicore_embed::qdet. The plane-wave Coulomb sum with the Madelung term follows the convention of qemicore_wannier::interactions. No external code is transcribed. The exact double counting is Eqs. 24-29 of Sheng et al., read from the arXiv version (2203.05493): t_dc = V_xc + W^R(0) rho^A - i G^R W_0 with G^R the reference's Green's function over the orbitals outside the active space, made static by averaging the self-energy at the two quasiparticle energies. Its frequency convolution is not done by the paper's contour deformation but in closed form over the RPA excitations of the reference's own orbitals, the spectral form of the fully analytic G0W0; that form is checked against qemicore_corr::gw::exact for the same integrals. The screened head follows the convention of qemicore_wannier::crpa (its card's xi_eps equation): the integrable singularity of the screened kernel at q -> 0 is represented by the Madelung constant of that kernel, obtained from the bare one by the substitution q = eps^-1/2 q'. Sheng et al. give no treatment of the G = 0 term; this is this repository's convention, not theirs."
+  },
+  "citations": [
+    {
+      "key": "ma2021",
+      "reference": "H. Ma, N. Sheng, M. Govoni and G. Galli, Quantum Embedding Theory for Strongly Correlated States in Materials, Journal of Chemical Theory and Computation 17, 2116-2125 (2021).",
+      "covers": "The effective Hamiltonian over an active space of Kohn-Sham orbitals, the partially screened interaction of the environment (their Eq. 6), and the Hartree-Fock-type double-counting correction subtracted from the Kohn-Sham Hamiltonian (their Eq. 11)."
+    },
+    {
+      "key": "sheng2022",
+      "reference": "N. Sheng, C. Vorwerk, M. Govoni and G. Galli, Green's Function Formulation of Quantum Defect Embedding Theory, Journal of Chemical Theory and Computation 18 (2022).",
+      "covers": "The localization factor that selects the active Kohn-Sham orbitals (their Eq. 30); the statement that the Hartree-Fock double counting (their Eq. 6) is approximate within DFT; the exact double counting at the G0W0 level (their Eqs. 24-26) and its static form at the quasiparticle energies (Eq. 29), implemented as the opt-in ExactG0W0 choice."
+    },
+    {
+      "key": "makov1995",
+      "reference": "G. Makov and M. C. Payne, \"Periodic boundary conditions in ab initio calculations\", Phys. Rev. B 51, 4014 (1995).",
+      "covers": "The leading image term of a localized charge in a periodic cell with a neutralizing background, removed by the Madelung term in the Coulomb integrals and reported, not applied, as the monopole energy of a charged supercell."
+    },
+    {
+      "key": "vansetten2013",
+      "reference": "M. J. van Setten, F. Weigend and F. Evers, \"The GW-Method for Quantum Chemistry Applications: Theory and Implementation\", J. Chem. Theory Comput. 9, 232 (2013), doi:10.1021/ct300648t (bibliographic record checked 2026-10-18; the paper was not read).",
+      "covers": "The fully analytic G0W0 self-energy from the RPA eigenproblem, in the form of qemicore_corr::gw::exact, here with off-diagonal elements and the intermediate orbitals restricted to the environment."
+    },
+    {
+      "key": "gygi1986",
+      "reference": "F. Gygi and A. Baldereschi, \"Self-consistent Hartree-Fock and screened-exchange calculations in solids: Application to silicon\", Phys. Rev. B 34, 4405 (1986).",
+      "covers": "Integration of the Coulomb singularity at q = 0 with an auxiliary function of the same singularity: the Madelung constant of the bare and of the screened kernel as the G = 0 term of an interaction on a supercell."
+    },
+    {
+      "key": "wiser1963",
+      "reference": "N. Wiser, \"Dielectric constant with local field effects included\", Phys. Rev. 129, 62 (1963).",
+      "covers": "The macroscopic dielectric tensor, local fields included, as the inverse of the head of the inverse dielectric matrix; the tensor that screens the head."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "DEGENERACY_TOLERANCE",
+      "summary": "Largest difference of two Kohn-Sham eigenvalues that puts them in one degenerate group.",
+      "default": "1e-6",
+      "units": "Hartree",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Groups are made real together and are never split by the active-space selection; a group straddling the Fermi level is refused as open-shell.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet_pw.rs",
+        "literal": "pub const DEGENERACY_TOLERANCE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "REALITY_TOLERANCE",
+      "summary": "Largest discarded overlap eigenvalue at which a group of Gamma states is accepted as spanning a real subspace of its own dimension.",
+      "default": "1e-6",
+      "units": "dimensionless",
+      "allowed_range": "fixed implementation constant",
+      "effect": "A group beyond it is refused (or, at the top of the computed bands, dropped and reported).",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet_pw.rs",
+        "literal": "pub const REALITY_TOLERANCE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "OCCUPATION_TOLERANCE",
+      "summary": "Largest departure of a band occupation from zero or one that still counts as a closed-shell filling.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "fixed implementation constant",
+      "effect": "A fractional occupation is refused by name.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet_pw.rs",
+        "literal": "pub const OCCUPATION_TOLERANCE: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "MAX_SUPERCELL_ATOMS",
+      "summary": "Most atoms in a supercell.",
+      "default": "512",
+      "units": "atoms",
+      "allowed_range": "fixed implementation constant",
+      "effect": "A larger supercell is refused before anything is built.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet_pw.rs",
+        "literal": "pub const MAX_SUPERCELL_ATOMS: usize = 512;"
+      }
+    },
+    {
+      "name": "double_counting",
+      "summary": "Which double counting the screened effective Hamiltonian's one-body term subtracts: the Hartree-Fock form or the exact one at the G0W0 level.",
+      "default": "HartreeFock",
+      "units": "choice",
+      "allowed_range": "HartreeFock or ExactG0W0; ExactG0W0 only with the constrained-RPA interaction",
+      "effect": "ExactG0W0 replaces the one-body term of the screened Hamiltonian; the interaction and the bare Hamiltonian are unchanged. The default reproduces the entry points without options bit for bit.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet_dc.rs",
+        "literal": "#[default]\n    HartreeFock,"
+      }
+    },
+    {
+      "name": "QP_WEIGHT",
+      "summary": "Weight Z of a solution of an active orbital's G0W0 quasiparticle equation above which the search for the heaviest solution stops.",
+      "default": "0.5",
+      "units": "dimensionless",
+      "allowed_range": "fixed implementation constant",
+      "effect": "The weights of all solutions sum to one, so a solution above one half is the heaviest; without one the heaviest of the intervals searched is taken and its weight reported.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet_dc.rs",
+        "literal": "pub const QP_WEIGHT: f64 = 0.5;"
+      }
+    },
+    {
+      "name": "QP_MAX_INTERVALS",
+      "summary": "Most pole-free intervals searched for the quasiparticle of one orbital, outwards from its first-order estimate.",
+      "default": "4096",
+      "units": "intervals",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Bounds the search when no solution holds more than half the weight.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet_dc.rs",
+        "literal": "pub const QP_MAX_INTERVALS: usize = 4096;"
+      }
+    },
+    {
+      "name": "RESIDUE_FLOOR",
+      "summary": "Smallest residue at which a pole of the self-energy bounds a search interval and counts for the reported pole distance.",
+      "default": "1e-14",
+      "units": "Hartree^2",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Poles an orbital does not couple to by symmetry are not treated as walls.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet_dc.rs",
+        "literal": "pub const RESIDUE_FLOOR: f64 = 1e-14;"
+      }
+    },
+    {
+      "name": "QP_TOLERANCE",
+      "summary": "Relative width of the bracket at which the bisection for a quasiparticle energy stops.",
+      "default": "1e-13",
+      "units": "dimensionless",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Quasiparticle energies are converged to rounding; at most QP_MAX_BISECTIONS (400) halvings are made.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet_dc.rs",
+        "literal": "pub const QP_TOLERANCE: f64 = 1e-13;"
+      }
+    },
+    {
+      "name": "head",
+      "summary": "The G = 0 term of the screened interaction: the bare Madelung constant of the supercell, or that of the kernel screened by the macroscopic dielectric tensor.",
+      "default": "Bare",
+      "units": "choice",
+      "allowed_range": "Bare or Screened; Screened only with a screened interaction",
+      "effect": "Screened adds (xi_eps - xi) delta_ab delta_cd to the screened interaction: a constant in a sector of fixed particle number, which moves excitation energies only through the exchange term of the Hartree-Fock double counting. The default reproduces the entry points without options bit for bit.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet_pw.rs",
+        "literal": "#[default]\n    Bare,"
+      }
+    },
+    {
+      "name": "HEAD_LEVEL_TOLERANCE",
+      "summary": "Largest difference between a level of the ground state and the same level of the recomputed bands the dielectric tensor is built from.",
+      "default": "1e-5",
+      "units": "Hartree",
+      "allowed_range": "fixed implementation constant",
+      "effect": "A larger difference is refused: the tensor would not belong to the bands that screen the interaction.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet_pw.rs",
+        "literal": "pub const HEAD_LEVEL_TOLERANCE: f64 = 1e-5;"
+      }
+    },
+    {
+      "name": "spin_flips",
+      "summary": "Sectors of nonzero spin projection solved beside S_z = 0 for every effective Hamiltonian: with k, the sectors S_z = 1, ..., k.",
+      "default": "0",
+      "units": "sectors",
+      "allowed_range": "0 to the smaller of the number of active electron pairs and of empty active orbitals",
+      "effect": "Each sector S_z = k holds only states of spin S >= k (triplets and higher for k = 1) and is returned with <S^2>, multiplicities and excitation energies measured from the lowest S_z = 0 state. The S_z = 0 results do not change.",
+      "code": {
+        "file": "crates/qemicore-embed/src/qdet_pw.rs",
+        "literal": "spin_flips: 0, // the S_z = 0 sector alone"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: energies in Hartree, lengths and the sphere radius in Bohr; localization factors and participation fractions are dimensionless.",
+    "signs": "Chemists' notation for the two-body elements, in the form of qemicore_corr::active::ActiveHamiltonian. The static polarisation is negative, so screening lowers every diagonal element.",
+    "orbital_phase_and_ordering": "Orbitals keep the band order; inside a degenerate group they are the real orthonormal basis from the overlap eigenvectors of the real and imaginary parts, in descending eigenvalue order. Active orbitals are ascending, occupied first. Orbital signs do not enter any reported quantity.",
+    "normalization": "Real orbitals are normalised on the grid to 1e-8 (checked); localization factors lie in [0, 1]; participation volumes are divided by the cell volume.",
+    "frozen_core": "Occupied orbitals outside the active space enter only through the Kohn-Sham Hamiltonian; the effective Hamiltonian's constant is zero and only energy differences between its states mean anything."
+  },
+  "error_term": {
+    "budget_terms": [
+      "active_space",
+      "embedding",
+      "finite_size",
+      "basis"
+    ],
+    "estimation": "Every result carries the largest mean localization factor of a group left out of the active space and the reality residual of the Gamma states (measured), the size of the screening on the diagonal elements (measured, or a term without a number for the bare interaction), the last density residual of the plane-wave cycle (measured), the monopole image energy of a charged cell with no dielectric screening (reported, not applied), and terms without a number for the screening model (static RPA over Kohn-Sham energies, truncated at the computed empty bands, with an unscreened long-wavelength head or, when the head is screened, the principal values of the tensor and the two Madelung constants), the double counting when it is the Hartree-Fock form, the supercell size and the cutoff. size_term turns two supercells into a measured change of the lowest excitation energy, labelled as not a bound. With the exact double counting that last term is replaced by four: the largest element of its difference from the Hartree-Fock one-body term (measured), the smallest distance of a quasiparticle energy from an environment pole with weight on that orbital (measured), the smallest quasiparticle weight Z (measured), and a term without a number for the low-level model."
+  },
+  "validity": {
+    "domain": [
+      "Closed-shell point defects (vacancy or substitution, any charge state with an even electron count) in supercells of primitive cells periodic in three directions, H to Ar, Gamma-only unpolarised Kohn-Sham references with fixed occupations, active spaces within the exact solver's ceiling and at most 2048 screening transitions."
+    ],
+    "limitations": [
+      "Exercised only on a model defect: one hydrogen of a compressed H2 molecular crystal (5.5 Bohr cubic cell, 2 x 2 x 1 supercell) replaced by helium with charge +1, the HeH+ cation, at a 3 Ha cutoff far below the pseudopotential hints. No real defect, no converged supercell or cutoff, and no comparison with a published QDET number has been run.",
+      "Open-shell defects (odd electron count, spin-polarised or smeared references, a partly filled degenerate group) are refused: a neutral vacancy with one unpaired electron has no route here. The opt-in sectors S_z = 1, ..., k are those of the closed-shell reference's active space: they give its triplets (and higher) with <S^2>, not a defect whose Kohn-Sham ground state is itself spin-polarised, such as NV- in diamond.",
+      "The default double counting is the Hartree-Fock form of Ma et al. The exact double counting at the G0W0 level of Sheng et al. is opt-in, for the constrained interaction only, and is evaluated over the computed bands: its RPA and its self-energy are truncated at the top computed band, the G = 0 term of the interaction in the quasiparticle energies is the bare Madelung term, and it has been run only on the model defect, where it is validated by identities (below) and not by a published number. There the static approximation is strained: the lowest RPA excitation (0.11 Ha, host band to the cation's empty orbital) is far below the Kohn-Sham gap of the active orbitals (0.76 Ha), a quasiparticle energy lies 0.026 Ha from an environment pole, and the triplet moves from 0.331 Ha to 0.718 Ha. Those numbers describe the crude model, not the method.",
+      "Screening is static, by the computed bands only (truncated at the top computed band), with Kohn-Sham energies; by default the long-wavelength head of the screened interaction is not screened, so the G = 0 term stays the bare Madelung term. The opt-in screened head uses the static macroscopic tensor of the computed bands at Gamma only (on the model defect its principal values are 1.00, 1.52 and 2.57: ten bands hold no transition polarised along the short axis), drops the wings that couple head and body, and is not applied inside the quasiparticle energies of the exact double counting; no published QDET treatment of this term was found to compare with.",
+      "Gamma only; no Wannierisation of the defect orbitals; no finite-size correction applied; no QuantumRegion (whose orbitals are atomic-orbital coefficients) is produced."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED for a primitive cell not periodic in three directions, a supercell above 512 atoms, an odd electron count, a k mesh other than Gamma, spin-polarised or smeared settings or ground states, an unconverged ground state, fractional or partly filled degenerate occupations, an active space above the exact solver's ceiling, more than 2048 screening transitions (for the exact double counting, of all transitions of the computed bands), screening without a gap, the exact double counting with any interaction but the constrained RPA, a screened head with the bare interaction, and whatever qemicore_wannier's bloch, polarisation and head modules refuse of the ground state. INVALID_INPUT for a zero repetition, a site out of range, a substitution by the host element, a vacancy that leaves no atom, a plane-wave charge that is not the defect's, a radius or threshold out of range, no state requested, a selection that leaves no active orbital (with the largest mean factor), and more spin flips than the active space has electron pairs or empty orbitals. NUMERIC for Gamma states that are not real up to their degeneracy, unnormalised bands, a screening matrix that is not positive definite, a ground state without an exchange-correlation potential on the orbitals' grid, recomputed bands that differ from the ground state's, and a dielectric tensor that is not positive definite. MEM_EXCEEDED on admission; CANCELLED propagates; whatever the plane-wave cycle and the solver step refuse."
+    ]
+  },
+  "scaling": {
+    "formal_time": "The plane-wave ground state, then one FFT per band and per pair density over G grid points, O(T^2 G) for the T x T transition kernel, O(T^3) for its Cholesky factor and O(m^2 T^2) for the screened elements among m active orbitals, plus the solver step. The exact double counting adds one FFT per pair of an active orbital with any band, a dense symmetric eigenproblem over all T_all transitions of the computed bands, O(T_all^3), and O(T_all^2 m B) for the transition amplitudes over B bands. The screened head adds one non-self-consistent diagonalisation at Gamma, the q = 0 polarisation inside the wavefunction cutoff and its k.p head and wings.",
+    "formal_memory": "Four grid fields per band, two kernel-weighted vectors per transition and active pair, and the T x T kernel, admitted before any work. The exact double counting admits its pair vectors, the T_all x T_all kernel and the T_all x m x B couplings separately.",
+    "measured": {
+      "not_yet": "No performance benchmark is claimed. In an unoptimised build the test's 8-atom supercell (169 plane waves, 20 x 20 x 12 grid, 10 bands) takes about 8 s for the ground state and well under a second for each embedding."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-embed/tests/qdet_pw.rs: the HeH+ substitution in a 2 x 2 x 1 hydrogen-crystal supercell end to end: the supercell's atoms, electron count and defect centre; the real orbitals' levels equal to the Kohn-Sham eigenvalues to 1e-10 with a reality residual below 1e-10; the sigma orbital (L_V 0.97, the smallest participation volume) and the lowest empty sigma* band selected, nothing else above 0.4; the Kohn-Sham block diagonal with the levels; the Fock matrix of the bare and the screened effective Hamiltonian at the Kohn-Sham determinant equal to H^KS to 1e-12; with zero interaction the one-body term equal to H^KS and the exact states 2 eps_sigma and eps_sigma + eps_sigma* to 1e-12; singlet, triplet, singlet for both interactions; RPA <= cRPA < bare on every diagonal element; every named error term present; bitwise identity on one and two threads; a registry under a quantum verdict with no quantum solver falling back to exact diagonalisation with the same states; refusals of slabs, zero repetitions, out-of-range sites, self-substitution, oversized supercells, odd electron counts (neutral He substitution, neutral H vacancy), k meshes, smearing, a mismatched charge, a zero threshold and an empty selection.",
+      "crates/qemicore-embed/tests/qdet_pw_exact.rs: (1) every computed band active (six bands, four occupied) with the exact double counting: no screening transition, the interaction equal to the bare one, zero environment exchange and correlation, the one-body term equal to H^KS - V_xc - Hartree to 1e-12; independently of this crate, the occupied trace of the V_xc matrix equal to the integral of v_xc times the engine's density to 1e-8, of the Hartree term to 2 E_H plus the Madelung term to 1e-6, and of the one-body term (Madelung term removed) to the plane-wave engine's kinetic + local + nonlocal energy to 1e-5 (measured 9e-8 Ha); the Fock matrix of the exact Hamiltonian at the Kohn-Sham determinant shifted from H^KS by Sigma_x - V_xc. (2) sigma and sigma* active among ten bands: default options equal to from_ground to the bit, error terms included; the exact double counting keeps the interaction and the bare states, gives a symmetric one-body term assembled from the reported parts, quasiparticles that satisfy their equation to 1e-8, the four added terms in place of the Hartree-Fock one, singlet, triplet, singlet; refusal for the bare and RPA interactions; bitwise identity on one and two threads.",
+      "crates/qemicore-embed/tests/qdet_pw_exact.rs (3), the screened head on the same model with ten bands: screened_madelung equal to xi for the unit tensor (1e-12), to xi/c for c times the unit tensor and to the bare constant of the explicitly rescaled cell over sqrt(det) for a diagonal tensor (1e-10), symmetric under exchanging the two equal axes, and refusing a tensor that is not positive definite; the tensor's largest principal value above 1.2 with local fields lowering every diagonal element, 0 < xi_eps/xi < 1 (0.2667 to 0.1933 Ha), as many transitions as screen; the interaction changed by exactly (xi_eps - xi) delta_ab delta_cd (1e-9) and the bare Hamiltonian not at all; with the Hartree-Fock double counting the occupied active level moved by xi_eps - xi relative to the empty one (triplet 0.331 to 0.404 Ha), with the exact double counting every excitation energy unchanged to 1e-9; the RPA tensor with one more transition and no smaller principal value; with every band active a unit tensor and results equal to the bit; refusal with the bare interaction; bitwise identity on one and two threads.",
+      "crates/qemicore-embed/tests/qdet_pw_exact.rs (4), the S_z = 1 sector on the same model with ten bands: with one flip the S_z = 0 states and one-body term unchanged to the bit; for the bare and the screened Hamiltonian, and again with the exact double counting and the screened head switched on together, the (2, 0) sector holding one state, a triplet with <S^2> = 2 to 1e-10 at the energy and excitation energy of the S_z = 0 triplet to 1e-10; a registry under a quantum verdict recording four choices (two Hamiltonians, two sectors) with the same states; a second flip refused as INVALID_INPUT."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No defect benchmark is reproduced: with pseudopotentials limited to hydrogen through argon at debug-test cutoffs, the published QDET defects (NV- in diamond and others) are out of reach of a test. The exact double counting's published effect (the NV- 3E state from 1.32 to 2.15 eV in Sheng et al.) is likewise out of reach: no number from that paper is reproduced."
+    },
+    "deviations": {
+      "not_yet": "No deviation from a reference implementation is recorded; the identities tested (double counting, zero-interaction limit, screening order, determinism) hold to the stated tolerances."
+    }
+  },
+  "reference_deviations": [
+    "Published QDET uses converged supercells with hundreds of atoms, screening by all empty states through a sum-over-states-free (or projective) evaluation, often beyond the RPA and at finite frequency, and since 2022 the exact double counting at the G0W0 level; this implementation uses the computed bands, the static RPA, and by default the Hartree-Fock double counting; its opt-in exact double counting sums the self-energy in closed form over the RPA excitations of the computed bands where the published one uses contour deformation without empty-state truncation. Its excitation energies are not comparable with published ones."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The active space is chosen by the mean localization factor of each degenerate group.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_pw.rs",
+          "function": "from_ground_with",
+          "literal": "if factor >= settings.threshold {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The one-body term is the Kohn-Sham Hamiltonian minus the mean field of the effective interaction on the active occupied orbitals.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_pw.rs",
+          "function": "effective_one_body",
+          "literal": "one_body.set(p, q, kohn_sham.get(p, q) - mean_field);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The Coulomb integrals carry the Madelung constant of the supercell on the G = 0 charges.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_pw.rs",
+          "function": "integral",
+          "literal": "reduce::dot(&a.0, &b.0) + self.xi * a.1 * b.1"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The screened interaction is the transition-space closed form shared with the dense-integral module.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_pw.rs",
+          "function": "from_ground_with",
+          "literal": "let mut interaction = qdet::screen("
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "An odd electron count is refused as an open-shell defect.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_pw.rs",
+          "function": "closed_shell",
+          "literal": "open-shell defect"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A registry under a verdict chooses the solver and its choice is recorded.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_pw.rs",
+          "function": "from_ground_with",
+          "literal": "let (solution, choice) = registry.solve(&ctx, verdict, problem)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The exact one-body term is the reference's Hamiltonian less its exchange-correlation potential and the Hartree term of the effective interaction, plus the environment's exchange and correlation self-energy.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_dc.rs",
+          "function": "one_body",
+          "literal": "let exact = base - input.potential.get(p, q) - mean_field + bare_exchange + dynamic;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The correlation self-energy is averaged at the two quasiparticle energies and summed over intermediate orbitals outside the active space only.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_dc.rs",
+          "function": "one_body",
+          "literal": "let dynamic = 0.5 * (first.0 + second.0);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_dc.rs",
+          "function": "one_body",
+          "literal": "excitations.correlation(input, p, q, quasiparticles[p].energy, |n| !inside(n));"
+        }
+      ]
+    },
+    {
+      "field": "parameters",
+      "statement": "The quasiparticle is the heaviest solution, and the search stops at one above half the weight.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_dc.rs",
+          "function": "quasiparticle",
+          "literal": "if 1.0 / (1.0 - slope) > QP_WEIGHT {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The exchange-correlation potential subtracted is the ground state's own, on the grid.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_pw.rs",
+          "function": "exchange_correlation",
+          "literal": ".xc_potential()"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "run and from_ground are the entry points with options at their defaults.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_pw.rs",
+          "function": "from_ground",
+          "literal": "from_ground_with(ctx, cell, ground, settings, &Options::default(), step)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The screened head adds the difference of the two Madelung constants times the pair charges to the screened interaction.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_pw.rs",
+          "function": "from_ground_with",
+          "literal": "shift * active_pairs[pq].1 * active_pairs[rs].1;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_pw.rs",
+          "function": "screened_madelung",
+          "literal": "Ok(interactions::madelung(ctx, &mapped)? / determinant.sqrt())"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The dielectric tensor is that of the transitions which screen, with local fields.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_pw.rs",
+          "function": "screened_head",
+          "literal": "let macroscopic = crpa::macroscopic_dielectric(ctx, point, &limit)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_pw.rs",
+          "function": "screened_head",
+          "literal": "target: target.to_vec(),"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A spin-flip sector has k more alpha and k fewer beta electrons than pairs, and more flips than pairs or empty orbitals are refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet.rs",
+          "function": "flipped_sectors",
+          "literal": "alpha: pairs + k,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet.rs",
+          "function": "flipped_sectors",
+          "literal": "if spin_flips > most {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The spin-flip sectors go through the same solver step as the S_z = 0 sector.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-embed/src/qdet_pw.rs",
+          "function": "from_ground_with",
+          "literal": "let found = solve_problem(&qdet::flipped_problem("
+        }
+      ]
+    }
+  ]
+}

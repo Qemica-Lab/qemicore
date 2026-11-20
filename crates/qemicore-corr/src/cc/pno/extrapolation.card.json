@@ -1,0 +1,229 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Two-point extrapolation of PNO-LCCSD(T) to the complete pair natural orbital space",
+    "aliases": [
+      "CPS extrapolation",
+      "complete PNO space extrapolation",
+      "CPS(6/7)",
+      "CPS(5/6)",
+      "PNO threshold extrapolation"
+    ],
+    "module_path": "qemicore_corr::cc::pno::extrapolation",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The domain-based PNO-LCCSD(T) calculation of cc::pno::domain is done at two values of T_CutPNO, a looser 10^-X and a tighter 10^-Y, with every other setting identical, and the correlation energy is continued linearly past the tighter one: E_CPS = E_X + F (E_Y - E_X), with the empirical factor F = 1.5 published for X/Y = 5/6 and 6/7. The corrected CCSD correlation energy of each calculation (strong pairs in their natural orbitals, weak and distant pairs at second order, plus the second-order incompleteness correction dE_PNO) and its triples correction are extrapolated separately with the same factor and summed. The combination is evaluated as (1 - F) E_X + F E_Y, so that F = 0 and F = 1 return the two calculations' energies bit for bit. On global three-index factors (run) and with domain-local fitting (run_local_fit) the two calculations are run one after the other through the domain module's own entry point and share no work. The step taken beyond the tighter calculation is reported, in magnitude, as a heuristic uncertainty.",
+    "equations": [
+      {
+        "latex": "E^{\\mathrm{corr}}_{\\mathrm{CPS}} = E^{X} + F\\,\\left(E^{Y} - E^{X}\\right) = (1-F)\\,E^{X} + F\\,E^{Y},\\qquad T_{\\mathrm{CutPNO}} = 10^{-X},\\ 10^{-Y},\\quad Y = X + 1,\\quad F = 1.5",
+        "cites": "altun2020"
+      },
+      {
+        "latex": "u = \\left|E^{\\mathrm{CCSD}}_{\\mathrm{CPS}} - E^{\\mathrm{CCSD},Y}\\right| + \\left|E^{(T)}_{\\mathrm{CPS}} - E^{(T),Y}\\right| = |F-1|\\left(\\left|E^{\\mathrm{CCSD},Y}-E^{\\mathrm{CCSD},X}\\right| + \\left|E^{(T),Y}-E^{(T),X}\\right|\\right)",
+        "cites": "altun2020"
+      }
+    ],
+    "equation_source": "The scheme, the recommended factor F = 1.5 for both 5/6 and 6/7, the statement that the best factor lies within 1.5 +/- 0.2, and the requirement that the two calculations use exactly the same settings apart from T_CutPNO were read from the open-access text of Altun, Neese and Bistoni (PMC7586325) on 2026-11-15. The formula itself is an image there; its written form E_X + F (E_Y - E_X) with F = 1.5 was read from the ORCA 5.0 tutorial on extrapolation techniques (faccts.de/docs/orca/5.0/tutorials/workflows/extrapol.html), which cites that paper, on the same day. The rearrangement to (1 - F) E_X + F E_Y is elementary and is made here for the bitwise limits; a unit test compares the two forms. The uncertainty is not from the paper: it is a native heuristic, the size of the extrapolation step, and the second equation only defines it. Extrapolating CCSD and (T) separately with one factor is the extrapolation of the total, by linearity; whether the paper fitted separate factors for the two parts was not established from the text read."
+  },
+  "citations": [
+    {
+      "key": "altun2020",
+      "reference": "A. Altun, F. Neese and G. Bistoni, \"Extrapolation to the Limit of a Complete Pair Natural Orbital Space in Local Coupled-Cluster Calculations\", J. Chem. Theory Comput. 16, 6142 (2020).",
+      "covers": "The two-point extrapolation in T_CutPNO, the factor 1.5 for thresholds a decade apart (5/6 and 6/7), and the rule that everything else is the same in the two calculations."
+    },
+    {
+      "key": "riplinger2013ccsd",
+      "reference": "C. Riplinger and F. Neese, \"An efficient and near linear scaling pair natural orbital based local coupled cluster method\", J. Chem. Phys. 138, 034106 (2013).",
+      "covers": "The model whose energies are extrapolated, through cc::pno::domain: strong and weak pairs and the second-order correction for the PNO truncation."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "cut_pno_loose",
+      "summary": "The looser of the two T_CutPNO values, 10^-X: the first point of the extrapolation.",
+      "default": "1e-6",
+      "units": "occupation number of the pair density (dimensionless)",
+      "allowed_range": "(0, 1), strictly above cut_pno_tight",
+      "effect": "With cut_pno_tight a decade below it, 1e-6 is the published 6/7 scheme and 1e-5 the published 5/6 scheme. Any other spacing is accepted and is outside what the factor was fitted for.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno/extrapolation.rs",
+        "literal": "pub const DEFAULT_CUT_PNO_LOOSE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "cut_pno_tight",
+      "summary": "The tighter of the two T_CutPNO values, 10^-Y: the second point, beyond which the energy is continued.",
+      "default": "1e-7",
+      "units": "occupation number of the pair density (dimensionless)",
+      "allowed_range": "(0, 1), strictly below cut_pno_loose; zero is refused because the complete space leaves nothing to extrapolate",
+      "effect": "Sets the cost: the tighter calculation is the more expensive of the two, and the two share no work.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno/extrapolation.rs",
+        "literal": "pub const DEFAULT_CUT_PNO_TIGHT: f64 = 1e-7;"
+      }
+    },
+    {
+      "name": "factor",
+      "summary": "F in E_X + F (E_Y - E_X): how far past the tighter calculation the energy is continued, in units of the change between the two.",
+      "default": "1.5",
+      "units": "dimensionless",
+      "allowed_range": "[0, 2]; 0 returns the looser calculation's energies and 1 the tighter one's, bit for bit",
+      "effect": "F = 1/(1 - r) is exact when the truncation error falls by the ratio r per step, so 1.5 assumes one third of the error survives a decade of T_CutPNO. On the small molecules measured here less survives and 1.5 overshoots; see validation.deviations.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno/extrapolation.rs",
+        "literal": "pub const DEFAULT_FACTOR: f64 = 1.5;"
+      }
+    },
+    {
+      "name": "MAX_FACTOR",
+      "summary": "Largest factor accepted: a native bound at which the step equals the measured change between the two points.",
+      "default": "2.0",
+      "units": "dimensionless",
+      "allowed_range": "fixed implementation bound",
+      "effect": "A factor above it, a negative one or one that is not finite is refused by name; the published optimum is inside 1.5 +/- 0.2.",
+      "code": {
+        "file": "crates/qemicore-corr/src/cc/pno/extrapolation.rs",
+        "literal": "pub const MAX_FACTOR: f64 = 2.0;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units; all energies in Hartree; thresholds on natural-orbital occupations are dimensionless.",
+    "signs": "Correlation energies are negative. The steps ccsd_step and triples_step are the extrapolated value minus the tighter calculation's and carry their sign; the uncertainty is the sum of their magnitudes.",
+    "orbital_phase_and_ordering": "As the route extrapolated: canonical RHF orbitals, occupied columns first; both calculations run in the same localised orbitals, localised twice by the same deterministic sweep.",
+    "normalization": "As cc::pno::domain. Only T_CutPNO differs between the two calculations: T_CutPairs, T_CutTNO, the frozen core, the triples mode, the convergence settings, the domain, orthogonality and distant-pair thresholds and the domain criterion are the supplied ones at both points. The singles threshold is singles_scale times T_CutPNO and so follows each point. The cut_pno field of the supplied settings is not read.",
+    "frozen_core": "As the route extrapolated, the same in both calculations."
+  },
+  "error_term": {
+    "budget_terms": [
+      "method",
+      "active_space",
+      "numeric"
+    ],
+    "estimation": "The budget is the tighter calculation's own budget, every term kept (its method term, its heuristic active-space terms for the pair natural orbitals, the weak pairs and the triples, its numeric term, and on factors its factorisation term), followed by two terms, both ConfidenceBasis::Heuristic. Active space: the magnitude of the extrapolation step, |E_CPS - E_Y| for CCSD plus the same for the triples - the part of the answer no calculation produced. Numeric: the convergence residues of the two calculations as the combination weighs them beyond the tighter one's own term, |1 - F| times the looser one's plus max(|F| - 1, 0) times the tighter one's. Keeping the tighter calculation's pair-natural-orbital term beside the step counts that truncation twice, deliberately: the extrapolation is assumed, not shown, to remove part of it. Nothing is a bound and the factor is not calibrated for this implementation. Against canonical CCSD(T) the step plus the tighter calculation's account covered the error on all 16 points measured; the step alone on 14."
+  },
+  "validity": {
+    "domain": [
+      "Wherever the domain routes run: closed-shell molecules with a canonical RHF reference, on global three-index factors or with domain-local fitting.",
+      "As published, thresholds a decade apart at 1e-5/1e-6 or 1e-6/1e-7 on systems large enough that a third of the pair-natural-orbital error survives each decade; that regime was not reached by any test here."
+    ],
+    "limitations": [
+      "The factor is the published one, fitted to another program's DLPNO-CCSD(T) energies on its benchmark sets. It is not calibrated for this implementation, whose second-order correction is exact relative to the domains where that program's is semicanonical.",
+      "Measured with the dense-integral model of the same equations, without domains (removed 2026-11-18): on every molecule small enough to have a canonical answer the corrected energy converges faster with T_CutPNO than F = 1.5 assumes, and the extrapolation overshoots: it was closer to canonical CCSD(T) than the tighter calculation on 4 of 16 points and closer than the looser on 14 of 16. On these systems the tighter calculation alone is the better number. No system in the regime the factor was fitted for has been run.",
+      "The uncertainty is the step, a heuristic: it is zero at F = 1 by construction and says nothing there.",
+      "The two calculations are run one after the other and share nothing, so the pair costs the sum of the two.",
+      "Energy only. Rust API only at the time of writing: not reachable from a JobSpec method string."
+    ],
+    "failure_modes": [
+      "INVALID_INPUT naming corr.pno.extrapolation.cut_pno_loose or cut_pno_tight for a threshold outside (0, 1) or thresholds that do not strictly tighten, and corr.pno.extrapolation.factor for a factor outside [0, 2] or not finite; all before any work. Everything else is the extrapolated route's: its refusals of references, settings and data, MEM_EXCEEDED at the single calculation's workspace (the two points use it in turn), NUMERIC for equations that do not converge at either point, CANCELLED before, during and between the points, without a partial result. INTERNAL if one calculation has a triples correction and the other has none, which the entry points cannot produce."
+    ]
+  },
+  "scaling": {
+    "formal_time": "The domain route's, twice. The combination itself is a handful of floating-point operations.",
+    "formal_memory": "The extrapolated route's for one calculation: the two points are solved in turn under the same admission, and the two results are kept.",
+    "measured": {
+      "not_yet": "No timing of the extrapolated domain routes has been recorded; the pair costs the two single calculations, whose own card records theirs."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/tests/pno_extrapolation.rs: on water/6-31G with global Cholesky factors each component of run is domain::run at its threshold (energies, orbital domains, the threshold used) with the supplied cut_pno ignored; the extrapolated CCSD and (T) equal the published form to 1e-15 Eh, with the step, the uncertainty and the budget (the tighter calculation's terms plus the step and the residue); F = 0 and F = 1 through extrapolate return the looser and the tighter energies; refusals by field before any work; run_local_fit components equal their single runs, and canonical triples are refused as for one run.",
+      "crates/qemicore-corr/src/cc/pno/extrapolation.rs (unit): the defaults, the bitwise limits of the combination and its agreement with the published form, refusals by field."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set has been run, and none of the published accuracy figures (S66 and others) has been reproduced: they need systems far beyond the tiny ones the tests are limited to, and another program's energies."
+    },
+    "deviations": [
+      "Measured with the dense-integral model of the same equations, without domains (removed 2026-11-18), not with the domain routes. Total correlation energy error against canonical CCSD(T), Eh, as looser / tighter / extrapolated with F = 1.5, every pair strong, canonical triples. water/cc-pVDZ frozen core, Foster-Boys: 5/6 -3.2e-6 / -2.2e-6 / -1.6e-6; 6/7 -2.2e-6 / -5.8e-7 / +2.0e-7. Pipek-Mezey: 5/6 -1.6e-4 / -1.4e-5 / +5.8e-5; 6/7 -1.4e-5 / -5.4e-6 / -1.3e-6.",
+      "water/6-31G all electron, Foster-Boys: 5/6 -3.8e-4 / -1.6e-5 / +1.7e-4; 6/7 -1.6e-5 / -9.2e-6 / -5.8e-6. Pipek-Mezey: 5/6 -5.4e-4 / +2.0e-4 / +5.7e-4; 6/7 +2.0e-4 / +3.0e-4 / +3.5e-4 (the tighter calculation is the worse one here, and the extrapolation continues the wrong way).",
+      "NH3/cc-pVDZ frozen core, Foster-Boys: 5/6 -2.4e-4 / -2.1e-5 / +8.8e-5; 6/7 -2.1e-5 / -3.4e-6 / +5.6e-6. Pipek-Mezey: 5/6 -3.0e-4 / -3.4e-5 / +9.7e-5; 6/7 -3.4e-5 / -5.1e-6 / +9.6e-6.",
+      "HF/cc-pVDZ frozen core, Foster-Boys: 5/6 -1.6e-5 / +1.6e-7 / +8.2e-6; 6/7 +1.6e-7 / +1.6e-12 / -8.2e-8. Pipek-Mezey: 5/6 -1.9e-4 / -1.3e-5 / +7.5e-5; 6/7 -1.3e-5 / -1.7e-6 / +3.9e-6.",
+      "Over those 16 points the extrapolation was closer to canonical than the tighter calculation on 4 and than the looser on 14. The factor that would have landed on the canonical total lay between 1.0 and 1.2 on 10 of them (range -2.1 to 3.0). One-off measurements not kept as tests: water/aug-cc-pVDZ with a frozen core, both localisations, 0 of 4 points better than the tighter calculation, exact factors 1.04 to 1.29 for CCSD; (H2O)2/6-31G with a frozen core at 6 bohr, 2 of 4.",
+      "The same extrapolation applied to the uncorrected strong-pair CCSD energy (not offered) overshot as well on these molecules: its error falls by a factor of 4 to 60 per decade, not 3."
+    ]
+  },
+  "reference_deviations": [
+    "The published scheme is defined for DLPNO-CCSD(T) as implemented in ORCA, with its TightPNO settings held fixed. Here the energies extrapolated are this crate's: an exact second-order dE_PNO from two converged local MP2 calculations instead of a semicanonical per-pair correction, and semicanonical pair prescreening by each pair's energy in its own domain. The factor is transplanted, not refitted.",
+    "CCSD and the triples are extrapolated separately with one factor, which is identical to extrapolating their sum; the triples default to the canonical (T) expression on the truncated amplitudes, which the published work does not use.",
+    "The factor is a free parameter in [0, 2] and thresholds need not be a decade apart; the publication recommends 1.5 for 5/6 and 6/7 only.",
+    "The error indication (the step) and the budget are native; the publication reports benchmark statistics, not a per-calculation uncertainty."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The combination is written so that F = 0 and F = 1 return the two energies exactly, and the default factor and thresholds are the published 6/7 scheme.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/extrapolation.rs",
+          "function": "continued",
+          "literal": "(1.0 - factor) * loose + factor * tight"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-corr/src/cc/pno/extrapolation.rs",
+          "literal": "pub const DEFAULT_FACTOR: f64 = 1.5;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The domain routes run the single calculation twice through its own entry point.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/extrapolation.rs",
+          "function": "run",
+          "literal": "domain::run_with_criterion("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/extrapolation.rs",
+          "function": "run_local_fit",
+          "literal": "domain::run_local_fit_with_criterion("
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The budget starts from the tighter calculation's and gains the step as a heuristic active-space term.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/extrapolation.rs",
+          "function": "extrapolate",
+          "literal": "let mut budget = tight.budget().clone();"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/extrapolation.rs",
+          "function": "extrapolate",
+          "literal": "TermKind::ActiveSpace,\n        uncertainty,\n        ConfidenceBasis::Heuristic,"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A tighter threshold that is not strictly below the looser one, and a factor outside the accepted range, are refused by field.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/extrapolation.rs",
+          "function": "check_extrapolation",
+          "literal": "if settings.cut_pno_tight >= settings.cut_pno_loose {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/cc/pno/extrapolation.rs",
+          "function": "check_extrapolation",
+          "literal": "(0.0..=MAX_FACTOR).contains(&settings.factor)"
+        }
+      ]
+    }
+  ]
+}

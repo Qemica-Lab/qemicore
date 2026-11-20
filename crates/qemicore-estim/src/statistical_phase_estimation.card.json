@@ -1,0 +1,268 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Statistical phase estimation",
+    "aliases": [
+      "Lin-Tong ground-state energy estimation",
+      "Heisenberg-limited early fault-tolerant energy estimation",
+      "filtered spectral CDF estimation",
+      "randomised Fourier phase estimation"
+    ],
+    "module_path": "qemicore_estim::statistical_phase_estimation",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Estimates the lowest energy level the initial state has weight on, given a lower bound eta on that weight, from single-ancilla Hadamard tests at randomly drawn depths. The spectrum is scaled into [-pi/3, pi/3] by tau = pi/(3 radius) about the identity coefficient c, radius being the one-norm of the other coefficients. The spectral cumulative distribution C(x) of the state is smoothed by a filter F, the 2 pi-periodic square wave convolved with a wrapped Gaussian of width s and truncated at an odd harmonic d; the smoothed distribution is a Fourier sum over the signal Z_j = <psi|U^j|psi>, U = exp(-i(H - c) tau). One sample draws an odd j with probability proportional to exp(-s^2 j^2/2)/j, runs one shot of each quadrature at depth j, and contributes to an unbiased estimate of the smoothed distribution at every x at once. The search is a bisection over a fixed grid of spacing delta = 2 tau epsilon/3: a grid point is high when the estimate exceeds eta/2; a high point proves the ground level is at most delta above it and a low point that it is more than delta below it, so adjacent points bracket the level within 3 delta and the midpoint is within epsilon. Filter error is budgeted at eta/8 (Gaussian tail and truncation, eta/16 each) and statistical error at eta/8, by Hoeffding's inequality with a union bound over every grid point, which is what licenses an adaptive search on one data set. With a product formula the search finds the lowest eigenphase of the formula; the result is then labelled an estimate and the measured product-formula term is reported separately.",
+    "equations": [
+      {
+        "latex": "F(x) = \\tfrac12 + \\tfrac{2}{\\pi}\\sum_{j\\,\\mathrm{odd},\\, j\\le d} w_j \\sin(jx),\\qquad w_j = e^{-s^2j^2/2}/j",
+        "cites": "lin2022"
+      },
+      {
+        "latex": "\\tilde C(x) = \\sum_k p_k F(x - x_k) = \\tfrac12 + \\tfrac{2}{\\pi}\\sum_j w_j\\,\\mathrm{Im}\\big(e^{ijx} Z_j\\big),\\qquad C(x-\\delta) - \\tfrac{\\eta}{8} \\le \\tilde C(x) \\le C(x+\\delta) + \\tfrac{\\eta}{8}",
+        "cites": "lin2022"
+      },
+      {
+        "latex": "g = \\tfrac12 + \\tfrac{2W}{\\pi}\\big(X\\sin Jx + Y\\cos Jx\\big),\\quad W = \\sum_j w_j,\\quad \\mathbb{E}\\,g = \\tilde C(x)",
+        "cites": "lin2022"
+      },
+      {
+        "latex": "N = \\Big\\lceil \\frac{16 W^2 \\ln(2M/\\delta_f)}{\\pi^2 (\\eta/8)^2} \\Big\\rceil",
+        "cites": "hoeffding1963"
+      }
+    ],
+    "equation_source": "The structure - a Fourier-filtered Heaviside, importance sampling of the Fourier index, single-shot Hadamard tests, a search for the first jump of the spectral distribution, and the window pi/3 - is that of Lin and Tong. The filter, its two error bounds, the Hoeffding sample count with its constant 16/pi^2, the grid search and the decision rule are derived in the documentation of this module and are not taken from the paper."
+  },
+  "citations": [
+    {
+      "key": "lin2022",
+      "reference": "L. Lin and Y. Tong, \"Heisenberg-limited ground-state energy estimation for early fault-tolerant quantum computers\", PRX Quantum 3, 010318 (2022).",
+      "covers": "The algorithm's structure and the scalings quoted for it: maximal evolution time O~(1/epsilon) and total evolution time O~(1/(epsilon eta^2)). The paper's filter, its CERTIFY subroutine and its constants are not reproduced; see reference_deviations."
+    },
+    {
+      "key": "hoeffding1963",
+      "reference": "W. Hoeffding, \"Probability inequalities for sums of bounded random variables\", J. Am. Stat. Assoc. 58, 13 (1963).",
+      "covers": "The tail bound for the mean of bounded independent samples that gives the sample count."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "failure_probability",
+      "summary": "Probability with which the stated precision may fail in sampled mode.",
+      "default": "0.01",
+      "units": "probability",
+      "allowed_range": "strictly between 0 and 1",
+      "effect": "Enters the sample count logarithmically.",
+      "code": {
+        "file": "crates/qemicore-estim/src/statistical_phase_estimation.rs",
+        "literal": "failure_probability: 0.01,"
+      }
+    },
+    {
+      "name": "window",
+      "summary": "tau times the spectral radius bound: the scaled spectrum lies in [-pi/3, pi/3].",
+      "default": "std::f64::consts::FRAC_PI_3",
+      "units": "radians",
+      "allowed_range": "fixed",
+      "effect": "Fixes the evolution time of one application at pi/(3 radius). A tighter radius bound than the coefficient one-norm would shorten every circuit; none is taken from the caller.",
+      "code": {
+        "file": "crates/qemicore-estim/src/statistical_phase_estimation.rs",
+        "literal": "pub const WINDOW: f64 = std::f64::consts::FRAC_PI_3;"
+      }
+    },
+    {
+      "name": "resolution",
+      "summary": "Phase resolution delta of the filter and spacing of the search grid.",
+      "default": "2.0 * tau * epsilon / 3.0",
+      "units": "radians",
+      "allowed_range": "at most pi/6",
+      "effect": "The deepest circuit is proportional to 1/delta and so to 1/epsilon.",
+      "code": {
+        "file": "crates/qemicore-estim/src/statistical_phase_estimation.rs",
+        "literal": "let resolution = 2.0 * tau * epsilon / 3.0;"
+      }
+    },
+    {
+      "name": "statistical_tolerance",
+      "summary": "Deviation t allowed between the estimate and the smoothed distribution at every grid point.",
+      "default": "eta / 8.0",
+      "units": "dimensionless",
+      "allowed_range": "fixed fraction of the overlap bound",
+      "effect": "The sample count is proportional to 1/t^2, so to 1/eta^2.",
+      "code": {
+        "file": "crates/qemicore-estim/src/statistical_phase_estimation.rs",
+        "literal": "let t = eta / 8.0;"
+      }
+    },
+    {
+      "name": "decision_threshold",
+      "summary": "A grid point is high when the estimate exceeds half the overlap bound.",
+      "default": "0.5 * eta",
+      "units": "dimensionless",
+      "allowed_range": "fixed fraction of the overlap bound",
+      "effect": "With filter and statistical errors of eta/8 each, a high point has cumulative weight above eta/4 within delta and a low one at most 3 eta/4.",
+      "code": {
+        "file": "crates/qemicore-estim/src/statistical_phase_estimation.rs",
+        "literal": "if value > 0.5 * eta {"
+      }
+    },
+    {
+      "name": "sampling",
+      "summary": "Analytic Fourier sum, the Hoeffding sample count, or a fixed count.",
+      "default": "Sampling::Guaranteed",
+      "units": "enumeration",
+      "allowed_range": "Analytic, Guaranteed, or Fixed(n) with 1 <= n <= 2^32",
+      "effect": "A fixed count below the Hoeffding count returns a result labelled Heuristic with no error stated.",
+      "code": {
+        "file": "crates/qemicore-estim/src/statistical_phase_estimation.rs",
+        "literal": "sampling: Sampling::Guaranteed,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies are in the unit of the Hamiltonian's coefficients, Hartree throughout this workspace, and evolution times in its inverse. Depth is a count of controlled applications of the base unitary in one circuit. Repetitions are shots: one preparation of the state, one circuit, one readout of the ancilla (or of every qubit for a Pauli measurement). Total evolution time is evolution time summed over shots.",
+    "signs": "U = exp(-i(H - c) tau), so Z_j = sum_k p_k exp(-i j x_k) with x_k = tau (E_k - c). The engine's circuit carries the identity term; its measured pair is rotated by exp(+i c j tau) classically. The returned interval is (low, high] in energy.",
+    "orbital_phase_and_ordering": "Qubit j is bit j of a basis-state index, least significant first, and spin orbital j is qubit j under the Jordan-Wigner mapping of qemicore_ops, spin orbital 2p being the alpha spin of spatial orbital p. The system occupies the lowest qubits of every simulated register; the ancilla and the registers of the unitary follow. No orbital phase is fixed here: the state is whatever vector the caller supplies.",
+    "normalization": "The spectral weights p_k sum to one for a normalised state. The radius is the one-norm of the non-identity coefficients, a bound on the norm of H - c.",
+    "frozen_core": "Not applicable. The module works on a qubit Hamiltonian and a state vector and never sees orbitals; a frozen core, if any, was applied when the Hamiltonian was built. The field is present because the card schema requires it of every method."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The result carries its own error statement (a half-width with a failure probability, or a first-order standard-deviation bound), its assurance label and the product-formula term as separate fields of solver::Solution, but does not emit a typed budget term: how a statistical term composes with the algorithmic terms of a quantum energy is decided where the job is assembled, which this crate does not own.",
+    "estimation": "With exact evolution and the analytic or guaranteed sampling the result is a Bound: |E - E0| <= precision with probability at least 1 - failure_probability (probability one when analytic), conditional on the overlap assumption p0 >= eta, which the method cannot check. With a product formula it is an Estimate: the same statement about the formula's lowest supported eigenphase, assuming the formula's eigenphases lie in the window; the measured product-formula term is reported separately. With fewer samples than the Hoeffding count it is Heuristic and no error is stated."
+  },
+  "validity": {
+    "domain": [
+      "Any Hermitian Pauli sum that is not a multiple of the identity, with an initial state whose weight on its lowest supported level is at least the stated bound.",
+      "Exact evolution up to 10 qubits; product formulas within the register ceiling of the Hadamard test."
+    ],
+    "limitations": [
+      "The overlap bound is an assumption. If it is false the search returns the lowest level at which the cumulative weight does reach about the claimed bound, with the same confident error statement; the classical default beside the result is the only check, and exists only for small systems.",
+      "The ground level found is the lowest the state has weight on, not the lowest eigenvalue of the Hamiltonian.",
+      "The spectral radius is bounded by the coefficient one-norm, which is loose for chemistry Hamiltonians and lengthens every circuit proportionally.",
+      "Constants are those of an elementary derivation and are not optimised; the paper's logarithmic factors and constants are not claimed.",
+      "In product-formula mode nothing certifies that the formula's eigenphases stay inside the window.",
+      "The sample count grows as 1/eta^2: at eta = 0.01 it is of order 1e8 to 1e9 and a run is impractical on this simulator."
+    ],
+    "failure_modes": [
+      "A non-positive or non-finite precision, a precision coarser than three quarters of the radius bound, an overlap or failure probability outside (0, 1), a Hamiltonian that is a multiple of the identity, a fixed sample count of zero: InvalidInput.",
+      "A precision that needs more than 2^20 applications in one circuit, the exact evolution on a system without its spectrum, a sample count above 2^32: Unsupported.",
+      "Per-harmonic tables over the memory budget: MemoryExceeded. Cancellation: Cancelled."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Deepest circuit d tau with d = O((1/delta) log(1/eta)), delta proportional to epsilon. Samples N = O(log^2(d) log(M/delta_f)/eta^2); total evolution time 2 N tau E[J] with E[J] = O(1/(s W)). Classical work O(d) per grid evaluation and O(N) to draw.",
+    "formal_memory": "80 bytes per harmonic, reserved while the run holds its tables.",
+    "measured": {
+      "not_yet": "No timings have been taken in either profile. The test suite runs in the debug profile on one to six system qubits (fifteen for one thread-identity run and for refusals) and says nothing about throughput."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-estim/tests/statistical_phase_estimation.rs: the_exact_signal_gives_the_ground_energy_within_the_stated_precision - error at most epsilon at three precisions on H2 and four- and six-site Ising rings against the exact ground energy, the bracket containing it, and the deepest circuit doubling as epsilon halves.",
+      "crates/qemicore-estim/tests/statistical_phase_estimation.rs: the_sampled_estimator_meets_its_guarantee - five seeds at the Hoeffding count within epsilon, with the predicted total evolution time.",
+      "crates/qemicore-estim/tests/statistical_phase_estimation.rs: samples_grow_as_the_inverse_square_of_the_overlap - the sample count against the documented formula, and its growth by four and a logarithm when eta halves.",
+      "crates/qemicore-estim/tests/statistical_phase_estimation.rs: a_low_overlap_state_still_gives_the_ground_energy - a sampled run at ground weight 0.15.",
+      "crates/qemicore-estim/tests/statistical_phase_estimation.rs: a_false_overlap_claim_finds_a_higher_level - what a violated assumption does.",
+      "crates/qemicore-estim/tests/statistical_phase_estimation.rs: a_product_formula_adds_its_own_labelled_term - the estimate within epsilon plus the measured product-formula bound.",
+      "crates/qemicore-estim/tests/statistical_phase_estimation.rs: refusals_ceilings_cancellation_and_memory - every refusal above.",
+      "crates/qemicore-estim/src/statistical_phase_estimation.rs: the_filter_approximates_the_square_wave_as_bounded - the truncated filter within eta/8 of the square wave away from its jumps, and the tail bound against a direct sum."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no external benchmark set for early-fault-tolerant energy estimators in this repository. Every reference is exact and native: dense diagonalisation and exact evolution through qemicore_ops and qemicore_tensor, the closed-form ground energy of the transverse-field Ising ring, and the closed-form levels of minimal-basis H2."
+    },
+    "deviations": {
+      "not_yet": "No comparison against an external package has been run, by design: nothing external is available at build or test time. Agreement is established against qemicore_ops, qemicore_qir and closed forms only."
+    }
+  },
+  "reference_deviations": [
+    "The filter is the periodic square wave convolved with a wrapped Gaussian and truncated, not the Chebyshev-based mollifier of Lin and Tong; its approximation bounds are derived in the module.",
+    "The search is a bisection over a fixed grid with one batch of samples and a union bound over all grid points, not the paper's CERTIFY subroutine with majority votes over independent batches.",
+    "The spectral radius is the coefficient one-norm without the identity term, and the energy is shifted by that term classically.",
+    "No constant, logarithmic factor or theorem of the paper is asserted; only its scalings are quoted, and the constants reported are this module's own."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The filter's Gaussian tail is set to eta/16 through the two-sided normal quantile.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/statistical_phase_estimation.rs",
+          "function": "design",
+          "literal": "let width = resolution / normal_two_sided_quantile(eta / 16.0)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The harmonic count is the smallest odd one whose truncation bound is at most eta/16.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/statistical_phase_estimation.rs",
+          "function": "design",
+          "literal": "while truncation_bound(width, harmonics) > eta / 16.0 {"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The sample count is the Hoeffding count with a union bound over every grid point.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/statistical_phase_estimation.rs",
+          "function": "design",
+          "literal": "16.0 * weight * weight * (2.0 * grid_points as f64 / failure).ln()"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A grid point is high when the estimate exceeds half the overlap bound.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/statistical_phase_estimation.rs",
+          "function": "run",
+          "literal": "if value > 0.5 * eta {"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "A product formula turns the bound into an estimate, and too few samples into a heuristic.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/series.rs",
+          "function": "standing",
+          "literal": "(true, Evolution::Trotter { .. }) => Assurance::Estimate,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/series.rs",
+          "function": "standing",
+          "literal": "(false, _) => Assurance::Heuristic,"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "One shot reads -1 when the ancilla reads 1, which has probability (1 - mu)/2.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-estim/src/series.rs",
+          "function": "collect",
+          "literal": "let shot = |mu: f64, draw: f64| if draw < 0.5 * (1.0 - mu) { -1.0 } else { 1.0 };"
+        }
+      ]
+    }
+  ]
+}

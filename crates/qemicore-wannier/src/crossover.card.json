@@ -1,0 +1,168 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Classical crossover baseline on a half-filled Hubbard cluster",
+    "aliases": [
+      "crossover comparison",
+      "classical baseline",
+      "ED/AFQMC/DMFT comparison"
+    ],
+    "module_path": "qemicore_wannier::crossover",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Runs every classical solver of this crate on one half-filled bipartite Hubbard cluster and reports them side by side, per site: exact diagonalisation (qemicore_wannier::ed) when the sector holds at most 250000 states, with its Lanczos residual and the exact double occupancy; constrained-path AFQMC (qemicore_wannier::afqmc) with its reblocked statistical error (Trotter error not included) and the mixed, trial-biased double occupancy; and single-site DMFT (qemicore_wannier::dmft) on the density of states of the same cluster (the eigenvalues of its hopping matrix, equal weights) at mu = U/2, an infinite-lattice local approximation reported without an error bar but with its convergence flag, fit residual, bath mismatch and Z. Each row carries the method's own cost counters. DMRG is listed as omitted: the native DMRG lives in qemicore_stateprep, above this crate in the layering. A solver failure fails the comparison rather than dropping its row. The result renders as a plain-text table.",
+    "equations": [
+      {
+        "latex": "E/N:\\ E_{\\mathrm{ED}} \\pm r,\\quad E_{\\mathrm{AFQMC}} \\pm \\sigma,\\quad E_{\\mathrm{DMFT}} = \\tfrac12\\langle H_{\\mathrm{hyb}}\\rangle + U\\langle n_\\uparrow n_\\downarrow\\rangle",
+        "cites": "georges1996"
+      }
+    ],
+    "equation_source": "No new equations: each row is the method of its own module and card; the DMFT energy per site is the one defined in qemicore_wannier::dmft, following Georges et al. (1996)."
+  },
+  "citations": [
+    {
+      "key": "georges1996",
+      "reference": "A. Georges, G. Kotliar, W. Krauth and M. J. Rozenberg, \"Dynamical mean-field theory of strongly correlated fermion systems and the limit of infinite dimensions\", Rev. Mod. Phys. 68, 13 (1996).",
+      "covers": "The DMFT row and its energy per site."
+    },
+    {
+      "key": "zhang1997",
+      "reference": "S. Zhang, J. Carlson and J. E. Gubernatis, \"Constrained path Monte Carlo method for fermion ground states\", Phys. Rev. B 55, 7464 (1997).",
+      "covers": "The AFQMC row and its estimator."
+    },
+    {
+      "key": "lanczos1950",
+      "reference": "C. Lanczos, \"An iteration method for the solution of the eigenvalue problem of linear differential and integral operators\", J. Res. Natl. Bur. Stand. 45, 255 (1950).",
+      "covers": "The exact-diagonalisation row."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "ED ceiling",
+      "summary": "Sector dimension above which the exact row is omitted with its reason.",
+      "default": "250_000",
+      "units": "states",
+      "allowed_range": "fixed",
+      "effect": "Set by qemicore_wannier::ed.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/ed.rs",
+        "literal": "pub const MAX_DIMENSION: usize = 250_000;"
+      }
+    },
+    {
+      "name": "DMFT chemical potential",
+      "summary": "The DMFT row is run at mu = U/2, half filling of the particle-hole symmetric density of states of a bipartite cluster.",
+      "default": "0.5 * cluster.u",
+      "units": "energy unit",
+      "allowed_range": "fixed",
+      "effect": "Not adjustable: the comparison is defined at half filling.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/crossover.rs",
+        "literal": "mu: 0.5 * cluster.u,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies per site in the unit of t; double occupancies per site.",
+    "signs": "As in qemicore_wannier::hubbard: K_ij = -t_ij, U >= 0.",
+    "orbital_phase_and_ordering": "Rows in the order ED, AFQMC, DMFT; omitted methods listed with reasons.",
+    "normalization": "Every energy is divided by the number of sites; the DMFT energy is already per site.",
+    "frozen_core": "Not applicable: a lattice model has no core orbitals."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A side-by-side report of other methods' numbers; it adds no error of its own and emits no term.",
+    "estimation": "Each row states what its error column is: a residual bound, a statistical standard error, or none for an approximation."
+  },
+  "validity": {
+    "domain": [
+      "Half-filled bipartite Hubbard clusters with an even number of sites, U >= 0, within each solver's ceilings."
+    ],
+    "limitations": [
+      "No DMRG row: the native DMRG sits above this crate in the layering.",
+      "The DMFT row describes an infinite lattice with the cluster's density of states, not the cluster; its difference from ED is the comparison, not an error.",
+      "The AFQMC double occupancy is a mixed estimate and biased by the trial.",
+      "Clusters whose free trial is an open shell (the 2 x 2 square, rings of 4m sites) fail unless the AFQMC settings choose the UHF trial."
+    ],
+    "failure_modes": [
+      "An odd number of sites returns InvalidInput; a frustrated cluster returns Unsupported.",
+      "Any solver error is returned as the comparison's error."
+    ]
+  },
+  "scaling": {
+    "formal_time": "The sum of the three solvers' costs.",
+    "formal_memory": "The largest of the three.",
+    "measured": [
+      "Release build: 0.3 s for the six-site chain and 0.4 s for the 2 x 4 ladder at the default settings, on a shared, loaded machine; measured once while this was written."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-wannier/tests/crossover.rs: the half-filled six-site chain at U = 4: three rows, the ED row equal to qemicore_wannier::ed, AFQMC within three standard errors of it, DMFT without an error bar, DMRG omitted; odd and frustrated clusters refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark beyond exact diagonalisation of the same cluster."
+    },
+    "deviations": {
+      "not_yet": "No external code was run for comparison."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "Not applicable to molecular codes."
+  },
+  "claims": [
+    {
+      "field": "validity.limitations",
+      "statement": "DMRG is listed as omitted with its layering reason.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crossover.rs",
+          "function": "run",
+          "literal": "method: Method::Dmrg,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The exact row is included only within the ED ceiling.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crossover.rs",
+          "function": "run",
+          "literal": "if dimension <= ed::MAX_DIMENSION as u128 {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The DMFT row uses the cluster's own density of states.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crossover.rs",
+          "function": "run",
+          "literal": "let lattice = dmft::Lattice::from_cluster(ctx, cluster)?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Frustrated clusters are refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/crossover.rs",
+          "function": "run",
+          "literal": "if cluster.sublattice().is_none() {"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,229 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Textbook quantum phase estimation over a program node",
+    "aliases": [
+      "QPE",
+      "phase estimation",
+      "quantum phase estimation",
+      "Fourier-based phase estimation"
+    ],
+    "module_path": "qemicore_qir::qpe",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Builds the standard phase-estimation circuit over any node that can be controlled: a Hadamard on each of t phase qubits, the controlled unitary applied 2^j times from phase qubit j, the inverse quantum Fourier transform on the phase register, and optionally its measurement. The unitary may be a qubitization walk, a product formula, a Pauli exponential or a plain circuit; its controlled form is lowered once, by its native route where it has one, and repeated. The Fourier transform is the exact textbook circuit of Hadamards, controlled phases and a final reversal, with each controlled phase as two CX gates and three phase gates. On an eigenvector with eigenvalue exp(2 pi i phi) where 2^t phi is an integer the phase register holds that integer exactly. The node reports 2^t - 1 calls to the controlled unitary and one Fourier transform without being lowered, for registers far past what a circuit can hold.",
+    "equations": [
+      {
+        "latex": "\\frac{1}{2^{t/2}} \\sum_{y=0}^{2^t-1} e^{2\\pi i \\varphi y}\\,|y\\rangle\\,|\\psi\\rangle \\;\\xrightarrow{\\ \\mathrm{QFT}^{\\dagger}\\ }\\; |2^t\\varphi\\rangle\\,|\\psi\\rangle \\quad (2^t\\varphi \\in \\mathbb{Z})",
+        "cites": "cleve1998"
+      },
+      {
+        "latex": "\\mathrm{QFT}\\,|x\\rangle = 2^{-t/2} \\sum_{y} e^{2\\pi i x y/2^t}\\,|y\\rangle",
+        "cites": "nielsen2000"
+      }
+    ],
+    "equation_source": "Phase estimation by controlled powers and an inverse Fourier transform is Kitaev (1995) in the form of Cleve et al. (1998); the circuit and the Fourier transform are as in Nielsen and Chuang, Sec. 5.1 and 5.2. No equation number is quoted: the Fourier circuit is checked against the definition entry by entry and the estimation by its readout on exact eigenphases."
+  },
+  "citations": [
+    {
+      "key": "kitaev1995",
+      "reference": "A. Yu. Kitaev, \"Quantum measurements and the Abelian stabilizer problem\", arXiv:quant-ph/9511026 (1995).",
+      "covers": "Phase estimation as a quantum algorithm."
+    },
+    {
+      "key": "cleve1998",
+      "reference": "R. Cleve, A. Ekert, C. Macchiavello and M. Mosca, \"Quantum algorithms revisited\", Proc. R. Soc. Lond. A 454, 339 (1998).",
+      "covers": "The circuit with controlled powers of the unitary and an inverse Fourier transform, and its exactness when the phase has t binary digits."
+    },
+    {
+      "key": "nielsen2000",
+      "reference": "M. A. Nielsen and I. L. Chuang, \"Quantum Computation and Quantum Information\", Cambridge University Press, 2000.",
+      "covers": "The textbook circuits for the Fourier transform and for phase estimation (Sec. 5.1 and 5.2), and the readout distribution when the phase is not a t-bit fraction, which this module does not reshape."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "bits",
+      "summary": "Size of the phase register: the phase is read to this many binary digits.",
+      "default": "8",
+      "units": "qubits",
+      "allowed_range": "1 to MAX_BITS",
+      "effect": "Each further bit halves the resolution of the phase and doubles the number of controlled unitaries, 2^bits - 1 in all. Eight is a placeholder for a default, not a recommendation: the right value follows from the precision wanted.",
+      "code": {
+        "file": "crates/qemicore-qir/src/qpe.rs",
+        "literal": "bits: 8,"
+      }
+    },
+    {
+      "name": "measure",
+      "summary": "Whether the circuit ends with a measurement of the phase register into one classical bit per phase qubit.",
+      "default": "true",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "With it the circuit is a complete experiment; without it the circuit is one unitary and can be inverted, controlled by hand or multiplied out.",
+      "code": {
+        "file": "crates/qemicore-qir/src/qpe.rs",
+        "literal": "measure: true,"
+      }
+    },
+    {
+      "name": "MAX_BITS",
+      "summary": "Largest phase register, set by the exact Fourier transform.",
+      "default": "52",
+      "units": "qubits",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "Beyond it the transform's smallest rotation, pi/2^(t-1), is below the resolution of a double. Lowering stops far earlier, at MAX_GATES; the counts are available up to this ceiling.",
+      "code": {
+        "file": "crates/qemicore-qir/src/fourier.rs",
+        "literal": "pub const MAX_BITS: usize = 52;"
+      }
+    },
+    {
+      "name": "MAX_GATES",
+      "summary": "Ceiling on the instructions a lowering emits, shared by every lowering in the crate.",
+      "default": "1 << 24",
+      "units": "instructions",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "A circuit that would pass it is refused with the count named; nothing is truncated. The structural counts of the node remain available without lowering.",
+      "code": {
+        "file": "crates/qemicore-qir/src/program.rs",
+        "literal": "pub const MAX_GATES: usize = 1 << 24;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "The readout is an integer y in [0, 2^t); the estimated phase is y/2^t of a full turn. Converting it to an energy is the caller's: lambda cos(2 pi y/2^t) for a walk operator, -2 pi y/(2^t time) modulo the period for an evolution.",
+    "signs": "The eigenvalue is exp(+2 pi i phi) and the readout is 2^t phi mod 2^t, so a negative phase reads as its complement. An evolution exp(-iHt) therefore reads minus the energy. The controlled unitary is |0><0| x 1 + |1><1| x U with the global phase of U carried exactly as a phase on the control: the pi of a walk's reflection and the offset of a Hamiltonian's identity term are in the readout.",
+    "orbital_phase_and_ordering": "Qubit j is bit j of a basis-state index, least significant first, the convention of qemicore_ops, so a Pauli sum and the circuit that encodes it agree about the system qubits 0..n with no relabelling. Registers follow in the fixed order system, selection, control, phase, scratch. No orbitals enter: the input is a qubit operator, and whatever fermion-to-qubit mapping produced it fixed the orbital order upstream. Phase qubit j is bit j of the readout and controls the power 2^j; it is measured into classical bit j.",
+    "normalization": "Not applicable in the basis-set sense. The circuit does not prepare the system register: the overlap of the supplied state with the eigenvector of interest is the caller's, and the readout distribution is weighted by it.",
+    "frozen_core": "Not applicable. The method acts on a qubit operator or a circuit and never sees orbitals; any frozen-core choice was made when the Hamiltonian was built."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The module emits a circuit and no energy. The discretisation error of a t-bit readout and the success probability are properties of the algorithm that an estimator must budget for; that budgeting is in qemicore_resource, which takes the precision as an input.",
+    "estimation": "Nothing is estimated. The tests cover only phases that are exact t-bit fractions, where the readout is deterministic; the spread of the readout for other phases is the textbook one and is not characterised here."
+  },
+  "validity": {
+    "domain": [
+      "Unitary nodes that can be controlled once: Pauli exponentials, product formulas, state preparations, SELECT, block encodings, walk operators, Fourier transforms, multiply controlled gates, unitary circuits, and powers and adjoints of these.",
+      "Phase registers small enough that 2^bits - 1 copies of the controlled unitary fit MAX_GATES when a circuit is wanted; any size up to MAX_BITS when only the counts are wanted."
+    ],
+    "limitations": [
+      "Textbook estimation only. Iterative (single-ancilla) estimation, Heisenberg-limited window states, robust or Bayesian estimation and the early-fault-tolerant variants are not implemented.",
+      "A power of the unitary is its repetition. No node's power is lowered more cheaply than that, although for some (an evolution, by rescaling the time) one exists.",
+      "The Fourier transform is exact, with no truncation of small rotations and no semiclassical (measured) form.",
+      "The system state is not prepared and its overlap with the target eigenvector is not estimated.",
+      "A unitary that is already controlled, or another phase estimation, cannot be the unitary: one level of control is lowered."
+    ],
+    "failure_modes": [
+      "Zero phase bits are refused with InvalidInput; more than MAX_BITS with Unsupported.",
+      "A node that cannot be controlled is refused when the estimation is constructed, with Unsupported.",
+      "A circuit of more than MAX_GATES instructions, or past the memory budget, is refused before the powers are appended. At 2^bits - 1 copies this is reached quickly.",
+      "A phase that is not a t-bit fraction gives a distribution of readouts, not one value; a caller expecting a deterministic answer will misread a single shot."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(2^t G + t^2) to lower, for a controlled unitary of G gates.",
+    "formal_memory": "The same number of instructions, admitted against the memory budget.",
+    "measured": {
+      "not_yet": "Never timed. The lowering is linear in the size of the circuit it emits and the circuits tested are small; no performance figure is claimed."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-qir/tests/lowering.rs: phase_estimation_reads_the_bits_of_an_exact_eigenphase. U = exp(-i theta Z) with theta = 2 pi 3/8 and three phase bits: the register reads 3 on |1> and 5 on |0> with amplitude one to 1e-13, the phase of the amplitude included.",
+      "crates/qemicore-qir/tests/lowering.rs: phase_estimation_over_an_evolution_reads_the_energy_with_its_offset. A product formula of commuting terms, exact as an evolution, with energies that are multiples of 2 pi/16: four phase bits read each of the four basis states' energies, and read different values once an identity term is added, which holds only because the controlled formula carries that term's phase.",
+      "crates/qemicore-qir/tests/lowering.rs: phase_estimation_over_the_walk_reads_the_arccosine_of_the_energy. The walk of H = X + Z, lambda = 2, E = +/- sqrt 2: from |L>|E> three phase bits read 1 or 7 (3 or 5) with probability one half each to 1e-12, with the scratch register clean and the structural counts equal to those of the lowered circuit.",
+      "crates/qemicore-qir/src/fourier.rs: the_circuit_is_the_transform_of_the_definition_with_no_phase_to_spare, the Fourier circuit and its inverse against the definition entry by entry on zero to five qubits.",
+      "crates/qemicore-qir/src/qpe.rs: the_circuit_has_the_textbook_shape, structure_is_counted_far_past_what_can_be_lowered, malformed_estimations_are_refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set exists for circuit constructions in the sense one exists for thermochemistry. The checks are exact identities on registers small enough to hold a dense unitary, listed under tests."
+    },
+    "deviations": {
+      "not_yet": "The readout distribution for phases that are not t-bit fractions is not tested against its closed form."
+    }
+  },
+  "reference_deviations": [
+    "All estimation tests use exact t-bit eigenphases and registers of at most seven qubits.",
+    "No sampled measurement is exercised: this crate has no simulator, and the tests read probabilities from the dense state before the measurement."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "A power of the unitary is the controlled unitary repeated 2^j times from phase qubit j.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/qpe.rs",
+          "function": "lower",
+          "literal": "for _ in 0..1u64 << j {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/qpe.rs",
+          "function": "lower",
+          "literal": "let controlled = self.unitary.build(ctx, true)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The phase register is finished with the inverse Fourier transform.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/qpe.rs",
+          "function": "lower",
+          "literal": "Fourier::new(self.bits, true)?.emit(ctx, &mut circuit, &phase)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The node reports 2^bits - 1 controlled unitaries without lowering.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/qpe.rs",
+          "function": "calls",
+          "literal": "(1u64 << self.bits) - 1"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/qpe.rs",
+          "function": "counts",
+          "literal": "self.unitary.tally(true)?.times(self.calls())?.plus(Counts {"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A controlled phase estimation is refused, so one level of control is all that is lowered.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-qir/src/program.rs",
+          "literal": "refuse_nested(controlled, \"phase estimation\")?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "The circuit is admitted against the gate ceiling and the budget before the powers are appended.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/qpe.rs",
+          "function": "lower",
+          "literal": "admit(ctx, (controlled.len() as u64).saturating_mul(self.calls()))?;"
+        }
+      ]
+    }
+  ]
+}

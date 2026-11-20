@@ -1,0 +1,216 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Downfolded model with typed error terms and its Hubbard-class reduction",
+    "aliases": [
+      "downfolded Hamiltonian",
+      "ab-initio model in a Wannier basis",
+      "epsilon_downfolding terms",
+      "Hubbard model source"
+    ],
+    "module_path": "qemicore_wannier::model",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Assembles the real-space Hamiltonian, the interactions with their kind, the electron filling of the subspace (occupations projected onto the Wannier functions, both spins), centres and spreads into one object, and measures what the reduction lost as named terms, each with a basis of Measured, Bound or Heuristic. Interpolation terms compare bands interpolated at caller-supplied k points outside the mesh with first-principles eigenvalues there: band by band for an isolated group; for entangled bands, every first-principles eigenvalue inside the frozen window against the nearest interpolated one, and every interpolated eigenvalue against the nearest first-principles one. The boundary term is the largest |H(R)| on the boundary of the Wigner-Seitz supercell or at its largest distance. The Hubbard-class reduction groups functions whose centres coincide into sites, keeps H(0) within each site, the hoppings at the smallest inter-site centre distance and the on-site U_ii, and reports the norm and the largest element of the dropped hoppings, the largest dropped interaction, and the largest change of a band on the sampled k points. The interaction terms are the image-charge estimate and, when interactions from a coarser mesh are supplied, their measured change. For a screened interaction the model carries its kind and its record (band count, dielectric cutoff, mesh, target bands) and four screening terms: the bare minus screened on-site element, the last step of the band sequence and of the cutoff sequence the interaction was computed with, and the estimate of what the unscreened Q = 0 term leaves; the warnings of the screened interaction are copied onto the model. A `screening.model` term without a number names what no term covers, and the total downfolding term carries no number and says why.",
+    "equations": [
+      {
+        "latex": "H=\\sum_{ij,R}H_{ij}(R)\\,c^\\dagger_{i0}c_{jR}+\\tfrac12\\sum U_{ij}\\,n_i n_j+\\dots,\\qquad H_{Hubbard}=\\sum_{\\langle iR,jR'\\rangle}t\\,c^\\dagger c+\\sum_i U_{ii}\\,n_{i\\uparrow}n_{i\\downarrow}",
+        "cites": "hubbard1963"
+      },
+      {
+        "latex": "n=\\frac{2}{N}\\sum_{k,n}f_{nk}\\sum_j|V_{nj}(k)|^2",
+        "cites": "marzari2012"
+      },
+      {
+        "latex": "\\Delta_{inside}=\\max_{k\\notin mesh,\\ \\varepsilon^{DFT}\\in W_{frozen}}\\ \\min_m\\big|\\varepsilon^{DFT}_{nk}-\\varepsilon^{W}_{mk}\\big|",
+        "cites": "souza2001"
+      }
+    ],
+    "equation_source": "The model Hamiltonian form is Hubbard's (1963); the Wannier-basis construction and the frozen window whose bands the model must reproduce are those of Marzari et al. (2012) and Souza et al. (2001). The error terms and their names are defined by this module, following the requirement of the architecture document (section 14.2) that the downfolding term be reported and be Heuristic unless a larger subspace was run."
+  },
+  "citations": [
+    {
+      "key": "hubbard1963",
+      "reference": "J. Hubbard, \"Electron correlations in narrow energy bands\", Proc. R. Soc. Lond. A 276, 238 (1963).",
+      "covers": "The lattice model with nearest-neighbour hopping and an on-site repulsion."
+    },
+    {
+      "key": "marzari2012",
+      "reference": "N. Marzari, A. A. Mostofi, J. R. Yates, I. Souza and D. Vanderbilt, \"Maximally localized Wannier functions: Theory and applications\", Rev. Mod. Phys. 84, 1419 (2012).",
+      "covers": "Review of the method, its conventions and Wannier interpolation."
+    },
+    {
+      "key": "souza2001",
+      "reference": "I. Souza, N. Marzari and D. Vanderbilt, \"Maximally localized Wannier functions for entangled energy bands\", Phys. Rev. B 65, 035109 (2001).",
+      "covers": "Outer and frozen energy windows and the iterative minimisation of the gauge-invariant spread over subspaces."
+    },
+    {
+      "key": "aryasetiawan2004",
+      "reference": "F. Aryasetiawan, M. Imada, A. Georges, G. Kotliar, S. Biermann and A. I. Lichtenstein, \"Frequency-dependent local interactions and low-energy effective models from electronic structure calculations\", Phys. Rev. B 70, 195104 (2004).",
+      "covers": "The constrained random-phase approximation for the screened interaction of a downfolded model, computed by `qemicore_wannier::crpa`; this module types its measured convergence."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "site_tolerance",
+      "summary": "Centre distance below which two Wannier functions belong to the same site in the Hubbard-class reduction.",
+      "default": "1e-3",
+      "units": "Bohr",
+      "allowed_range": "Fixed.",
+      "effect": "Functions closer than this share a site and their mutual H(0) block is kept; the nearest-neighbour distance is the smallest centre distance above it.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/model.rs",
+        "literal": "pub const SITE_TOLERANCE: f64 = 1e-3;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: energies in Hartree, lengths in Bohr, wavevectors in inverse Bohr, spreads in Bohr squared. k points are reciprocal fractional coordinates; a mesh of N1 x N2 x N3 holds k = (i/N1, j/N2, l/N3) at index (i N2 + j) N3 + l. Every error term states its own unit; all are in Hartree.",
+    "signs": "Error terms are magnitudes. The filling counts electrons of both spins per cell.",
+    "orbital_phase_and_ordering": "Functions are in the order of the gauge throughout; the reduced model keeps the lattice vectors and ordering of the full one with dropped elements set to zero.",
+    "normalization": "The dropped-hopping norm is the square root of the sum of |H_ij(R)|^2 / n_R over dropped elements, so a boundary vector is not counted once per image.",
+    "frozen_core": "Not applicable in the molecular sense: the states come from norm-conserving pseudopotentials, so only the valence electrons the pseudopotential declares exist here; no orbital is frozen by this module."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The module measures components of the downfolding term and returns them typed on the model, but it does not emit a term into the job-level error budget: that wiring belongs to the job layer, and the total downfolding error has no number here at all.",
+    "estimation": "Measured terms are differences computed against independent data: interpolated against first-principles bands off the mesh, the reduced model against the full one, interactions against those of a coarser mesh, a screened interaction against the bare one of the same assembly and against itself at one step fewer bands and one step lower dielectric cutoff. Heuristic terms are the boundary magnitude of H(R), the image-charge estimate, the estimate of the unscreened Q = 0 term, and the `screening.model` and total terms, which have no number. No term is a rigorous bound and none claims to be."
+  },
+  "validity": {
+    "domain": [
+      "Any consistent set of Bloch states, gauge, tight-binding model and optional interactions from this crate; isolated groups and disentangled subspaces."
+    ],
+    "limitations": [
+      "`screening.model` has no number: for bare interactions the difference to a screened value is not evaluated; for screened ones the static limit and the RPA itself are in no term. The two sequence terms have a number only when the screened interaction was computed with its sequences (`crpa::run`), and they measure bands and cutoff, not the mesh.",
+      "The total downfolding error is not bounded or estimated; no larger subspace is run to measure subspace convergence.",
+      "Sites of the Hubbard-class reduction are defined by coincident centres: hybrids on one atom whose centres are displaced along bonds are separate sites, and their on-atom hoppings are then the nearest-neighbour ones.",
+      "Interpolation terms are over the k points the caller supplies, not over the zone; the reduction's band change is over the same sample."
+    ],
+    "failure_modes": [
+      "Inputs that do not belong together, reference bands that do not cover an isolated group, malformed reference bands and coarser interactions of another size or another kind (bare against screened) return INVALID_INPUT.",
+      "Reference bands of a spin-polarised ground state return UNSUPPORTED from `reference`."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Dominated by O(N_ref (N_R J^2 + J^3)) for interpolated bands at the reference k points, three times over (full and reduced model).",
+    "formal_memory": "A copy of the tight-binding model and of the interactions.",
+    "measured": [
+      "Debug, 2026-10-14: negligible beside the stages that feed it; the first-principles reference of six k points and sixteen bands for silicon takes 4 s in `qemicore_pw::bands`."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-wannier/tests/silicon.rs: valence model: filling 8 to 1e-9, measured interpolation terms falling with the mesh (37.0, 21.2, 8.9 mHa), 24 kept hoppings, dropped-hopping norm above its largest element, on-site U equal to the interactions' diagonal, a dropped interaction at least U'; disentangled model: filling 8 to 1e-8, frozen-window and whole-model terms Measured and inside the stated tolerance.",
+      "crates/qemicore-wannier/tests/chain.rs: one-band model of a hydrogen chain: filling 1 to 1e-3, two kept hoppings at the chain spacing, the dropped hopping equal to the second-neighbour hopping and the dropped interaction to the first-neighbour V to 1e-12, and the mesh-convergence term Measured and equal to the change of U from the coarser mesh, without a number when none is supplied.",
+      "crates/qemicore-wannier/tests/coulomb.rs: for a model with known interactions the finite-size term is Heuristic and equals the stated estimate, and the screening and total terms carry no number.",
+      "crates/qemicore-wannier/tests/crpa_limits.rs: with a constrained-RPA interaction the model has kind CrpaStatic, screening.effect, screening.bands and screening.cutoff Measured and equal to the differences of the returned sequences, screening.head Heuristic and equal to the returned estimate, screening.model without a number, the Hubbard U equal to the screened on-site elements and the warnings of the interaction; an interaction screened at one setting leaves the two sequence terms without a number; a bare coarser interaction is refused; a bare model has none of the screening terms and no warning.",
+      "crates/qemicore-wannier/tests/crpa_real.rs: the one-band model of a hydrogen chain carries the screened U 0.5388 Ha with screening.effect 0.0592 Ha, screening.bands 4.8 mHa and screening.cutoff 4.6 mHa measured, and screening.head 0.7 mHa heuristic."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set is run for this module."
+    },
+    "deviations": [
+      "None recorded against another implementation. Measured on silicon at 5 Ha: the nearest-neighbour reduction of the bond-centred valence model changes a band by up to 89 mHa on the sampled points."
+    ]
+  },
+  "reference_deviations": [
+    "Published downfolded models usually quote hoppings and screened interactions without the interpolation, truncation or convergence error; here each is a named term with its basis, and what the screening does not cover is itself a term.",
+    "No `_hr.dat` or RESPACK-layout interaction file is written by this module; the tight-binding part can be exported from `interpolate`."
+  ],
+  "claims": [
+    {
+      "field": "validity.limitations",
+      "statement": "The screening-model term carries no number, for bare and for screened interactions alike.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/model.rs",
+          "function": "run",
+          "literal": "name: \"screening.model\",\n        value: None,"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The total downfolding term carries no number and is Heuristic.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/model.rs",
+          "function": "run",
+          "literal": "name: \"downfolding.total\",\n        value: None,\n        unit: \"Ha\",\n        basis: Basis::Heuristic,"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "No term is given the basis of a rigorous bound.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-wannier/src/model.rs",
+          "literal": "basis: Basis::Bound"
+        }
+      ]
+    },
+    {
+      "field": "parameters.site_tolerance",
+      "statement": "Hoppings at the smallest centre distance above the site tolerance are the ones kept.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/model.rs",
+          "function": "reduce",
+          "literal": "let neighbour = d > SITE_TOLERANCE"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The filling is the occupation projected onto the Wannier functions, both spins.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/model.rs",
+          "function": "run",
+          "literal": "filling *= 2.0 / bloch.kpoints() as f64;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The sequence terms are the change over the last step and are Measured; without a sequence they have no number.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/model.rs",
+          "function": "sequence_term",
+          "literal": "let [.., previous, last] = rungs else {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/model.rs",
+          "function": "sequence_term",
+          "literal": "value: None,"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Coarser interactions of another kind are refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/model.rs",
+          "function": "run",
+          "literal": "Some(coarser) if coarser.kind != v.kind => {"
+        }
+      ]
+    }
+  ]
+}

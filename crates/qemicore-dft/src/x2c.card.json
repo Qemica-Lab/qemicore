@@ -1,0 +1,231 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native SF-X2C-1e density-functional reference",
+    "aliases": [
+      "native X2C-RKS",
+      "native X2C-UKS"
+    ],
+    "module_path": "qemicore_dft::x2c",
+    "entry_points": [
+      "run()",
+      "run_with_nuclei()",
+      "work_plan_with_nuclei()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Plan the combined grid and primitive-aware X2C SCF memory before allocating. Reserve the native molecular grid, AO values and gradients conservatively; construct the existing XcContribution from a native LDA/GGA/hybrid Functional; invoke the contributed X2C RKS/UKS iteration. Retain actual grid controls/point count, integrated auxiliary electron count and final XC energy. The density_model and uncertainty_omission explicitly label the untransformed two-component AO-density approximation and unestimated grid/functional/physical errors. Grid storage is released before returning the retained SCF state. Additive explicit-model APIs validate Gaussian RMS radii before allocating the grid and pass the model to the native SCF bridge; the same model supplies V/W and nuclear pair energy. Existing APIs and normal jobs remain point-nuclear. Normal jobs retain explicit Gaussian RMS radii in atom order and Bohr in canonical identity and plan/result metadata. The model is part of the Hamiltonian fingerprint; cache guards verify the exact model/radii and Gaussian nuclear pair energy. Point defaults remain serialization-compatible. Reports label unvalidated radius/isotope suitability and omission of nuclear self energies. The gradient path retains the actual functional object and grid through the converged-state consumer, adds fixed-density XC basis/moving-grid/Becke-weight derivatives to the native decoupled-core Coulomb/scaled-exchange stationary Lagrangian, and uses actual KS orbital energies for Pulay weights. No additional SCF or functional reconstruction by name is performed. Normal gradient jobs expose the standard Cartesian gradient and a distinct versioned KS gradient convention; energy-only defaults and fingerprints are unchanged.",
+    "equations": [
+      {
+        "latex": "D=\\begin{pmatrix}V&T\\\\T&W/(4c^2)-T\\end{pmatrix},\\quad M=\\mathrm{diag}(S,T/(2c^2)),\\quad DC=MCE",
+        "cites": "orca_x2c_equations"
+      },
+      {
+        "latex": "X=C_S^+(C_L^+)^{-1},\\quad \\widetilde S=S+X^T T X/(2c^2),\\quad R=S^{-1/2}(S^{-1/2}\\widetilde S S^{-1/2})^{-1/2}S^{1/2}",
+        "cites": "orca_x2c_equations"
+      },
+      {
+        "latex": "h=R^T[V+TX+X^T T+X^T(W/(4c^2)-T)X]R",
+        "cites": "orca_x2c_equations"
+      },
+      {
+        "latex": "E=\\sum_\\sigma\\mathrm{Tr}(P_\\sigma h)+\\frac12\\sum_\\sigma\\mathrm{Tr}[P_\\sigma(J[P_\\alpha+P_\\beta]-a_x K[P_\\sigma])]+E_{xc}+E_{nuc}",
+        "cites": "kohn1965"
+      }
+    ],
+    "equation_source": "Native one-electron X2C equations combined with the existing variational spin-resolved HF/KS energy functional. XC energy is not half a density-potential trace. This explicit untransformed two-component density approximation omits density/XC and two-electron picture change."
+  },
+  "citations": [
+    {
+      "key": "orca_x2c_equations",
+      "reference": "ORCA 6.1.1 Manual, section 2.12.5, Exact Two-Component Theory (X2C), equations 2.48-2.51. https://orca-manual.mpi-muelheim.mpg.de/contents/essentialelements/relativistic.html#exact-two-component-theory-x2c",
+      "covers": "The scalar one-electron X2C matrix transformation, renormalization and distinction from spin-dependent and two-electron corrections."
+    },
+    {
+      "key": "codata2018_x2c",
+      "reference": "CODATA recommended values of the fundamental physical constants: 2018, inverse fine-structure constant 137.035999084. https://physics.nist.gov/cuu/pdf/wall_2018.pdf",
+      "covers": "The speed of light in atomic units, pinned consistently with Qemicore's existing CODATA 2018 base constants."
+    },
+    {
+      "key": "szabo1996",
+      "reference": "A. Szabo and N. S. Ostlund, \"Modern Quantum Chemistry: Introduction to Advanced Electronic Structure Theory\" (Dover, 1996).",
+      "covers": "The energy expression used here, and the H2/STO-3G worked example that is the golden value in tests/tests/golden.rs."
+    },
+    {
+      "key": "kohn1965",
+      "reference": "W. Kohn and L. J. Sham, \"Self-Consistent Equations Including Exchange and Correlation Effects\", Phys. Rev. 140, A1133 (1965).",
+      "covers": "The Kohn-Sham construction in which an exchange-correlation energy and its potential are added to the mean-field problem."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_AOS",
+      "summary": "Maximum original AO dimension for the bounded SCF reference.",
+      "default": "32",
+      "units": "AO functions",
+      "allowed_range": "1 through 32; compiled domain",
+      "effect": "Bounds dense ERIs and SCF scratch before allocation; the primitive X2C limit remains 128 AOs.",
+      "code": {
+        "file": "crates/qemicore-scf/src/x2c.rs",
+        "literal": "pub const MAX_AOS: usize = 32;"
+      }
+    },
+    {
+      "name": "WORKSPACE_BYTES",
+      "summary": "Fixed dense/direct SCF workspace admission class.",
+      "default": "64",
+      "units": "MiB",
+      "allowed_range": "compiled 64 MiB workspace reservation",
+      "effect": "Reserves SCF scratch in addition to 1 MiB retained state and nested molecular Hamiltonian allocations; releases on every return.",
+      "code": {
+        "file": "crates/qemicore-scf/src/x2c.rs",
+        "literal": "const WORKSPACE_BYTES: u64 = 64 << 20;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units; electronic, nuclear and total energies in Hartree. Density and coefficients remain in the original two-component AO representation.",
+    "signs": "Rest mass is subtracted. Nuclear V is negative. Electronic states are the upper N roots even when their energies are negative.",
+    "orbital_phase_and_ordering": "Input AO order is preserved. Native eigensolvers fix phases and ascending eigenvalue ordering. Degenerate electronic rotations cancel from the polar transformation.",
+    "normalization": "R preserves the original overlap metric. Gaussian derivative factors retain the original AO normalization before the usual Cartesian-to-pure transform. Primitive expansion uses the stored normalized coefficients divided by normalized single-primitive coefficients, coalescing exact exponents only and preserving original AO columns.",
+    "frozen_core": "All physical electrons participate. RKS requires positive closed-shell occupation; UKS requires valid positive alpha/beta occupation fitting the basis. No ECP or frozen-core model is used."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "Heuristic stationarity only; grid, functional, basis, finite-nucleus, spin-orbit, density/XC and two-electron picture-change errors are not estimated. No calibrated physical accuracy is claimed."
+  },
+  "validity": {
+    "domain": [
+      "X2C Cartesian optimize with engine.opt.verify=true performs an independent unscreened analytic harmonic check at the exact final Bohr geometry after convergence. x2c.optimization.verification retains the complete final Hessian/modes, full Cartesian max/RMS forces, and energy/gradient agreement with the final trial. minimum_verified requires both references to pass force thresholds, energy/gradient differences at most 1e-7 Ha/2e-8 Ha per Bohr, and strictly positive non-rigid wavenumbers. Constraints are accepted but this is not constrained Lagrangian curvature; nonstationary constrained solutions and zero/negative modes are not verified. Finite-grid rotation, branch continuity, electronic stability and physical minima remain uncertified. Omitted/false verification preserves old identities; conservative admission and complete replay cover both history and harmonic evidence.",
+      "Public X2C-RHF/UHF/ROHF/RKS/UKS analytic frequencies preserve the actual point/Gaussian nuclear model, dense/direct ERIs, ROHF convention and KS functional/grid. One unscreened native reference supplies the energy and complete analytic Hessian; physical-mass mode analysis reuses native rigid-body projection. Additive x2c.frequencies metadata reports controls, raw gradient/Hessian, first/mixed counts, modes and energy/metric diagnostics. Combined construction, retained state/tables, Hessian/mode and bounded publication/cache replay are admitted before SCF. Complete native replay precedes cache reuse; no numerical fallback, extra SCF, external runtime, IR/Raman or minimum/physical certificate. Thermochemistry is opt-in on a frequency job: naming engine.thermo.temperature, pressure, entropy (harmonic or quasi-rrho) or a frequency/zpe/thermal/entropy scale evaluates the ordinary rigid-rotor/harmonic-oscillator kernel on the job's own harmonic wavenumbers, input geometry and plan masses and publishes the ordinary block as x2c.frequencies.thermochemistry, with the mass-preserving rotational symmetry number, the electronic term from the reference multiplicity only and the ordinary low-frequency warning. The block's masses_u holds explicit masses only, as in the ordinary block; the masses used are in the frequency plan. masses_u alone requests none and keeps previous identities. A vibrational wavenumber that is not strictly positive refuses the correction with X2C_THERMO_REFUSED and keeps the frequencies, and so do positive finite conditions at which the kernel reports no finite correction; conditions that are not positive and finite are refused before SCF. Named isotopes, isotope mixtures, rotor controls and thermochemical conditions on an optimization are refused. No anharmonic, hindered-rotor, low-lying-state or physical thermochemical accuracy is claimed.",
+      "Positive closed-shell or collinear unrestricted occupation, 32 original/128 expanded AOs in the native s/p/d integral domain; ordinary dense/direct ERIs, core guess and DIIS only.",
+      "Native convergence/settings bounds and finite exact-exchange fraction in [0,1]. The caller supplies a variationally consistent contribution and accounts for its storage.",
+      "1..=90 radial points, angular degree 5..=41, 1..=128 atoms; pruned or unpruned product grids. Combined admission uses an unpruned point upper bound and includes nested table/SCF checks.",
+      "Explicit-model native APIs additionally accept 1..=128 Gaussian RMS radii in atom order, each in [1e-8,1e3] Bohr. These numerical bounds are not a physical radius calibration. Normal JobSpec/CLI methods additionally accept explicit Gaussian nuclear models.",
+      "Analytic gradient domain: at most 32 atoms/AOs, 12 primitives per contracted Cartesian/pure s/p/d shell and 128 expanded AOs. Fixed exponents/contractions/radii and a smooth stationary branch with unchanged quadrature membership. No derivative of discrete grid selection is claimed.",
+      "Explicit second-order reference preparation additionally provides native relaxed RKS/UKS Cartesian Hessians. Mixed complete X2C core/nuclear pair and fixed-fraction hybrid ERI/Pulay contractions combine with actual mixed XC geometry energy and both ordered first-response relaxation terms. The full physical spin-summed PFP multiplier is differentiated using total density and Fock responses. First-order-only references refuse Hessians; their storage and arithmetic are unchanged. Second-order construction prices LDA spatial Hessians or GGA third tables. Hessian admission includes 1 MiB owned output, 16 MiB compact responses and the maximum native first/mixed/XC workspace (at least 194 MiB additional). Energy reconstruction, primitive metric, ordered asymmetry, translation and CPKS diagnostics are retained; cancellation publishes no partial output. No extra SCF, ordinary-core substitution or displaced production evaluation."
+    ],
+    "limitations": [
+      "No specialized relativistic basis data, spin-orbit coupling, two-electron picture change, minimum-verification integration or heavy-element accuracy certification. A separate native property consumer supplies scalar picture-changed electric dipoles from these densities; it is not a field-response derivative or a correction to the untransformed XC density convention.",
+      "The caller must supply consistent V and W. The matrix API cannot infer which physical potential produced either matrix. Native assembly uses the supplied contractions unchanged.",
+      "Requires a branch gap of at least c squared, orthogonalized Dirac elements no larger than 100 c squared and inverse polar-factor Frobenius norm no larger than 1e4. These are conservative numerical-domain restrictions, not physical error bounds.",
+      "Point and Gaussian molecular Hamiltonian builders decontract and recontract; decouple and direct integral builders retain their direct finite-basis semantics. Primitive electronic roots are not contracted eigenvalues. Near-duplicate primitives and ill-conditioned original contractions are refused, not silently projected or pruned.",
+      "The contribution's declared name is not a canonical hash of a custom functional composition. The SCF bridge does not verify the scientific correctness of a user-supplied functional."
+    ],
+    "failure_modes": [
+      "Refuses malformed occupations/settings/exchange fractions, overlap pruning, unresolved X2C metrics, memory failure, cancellation and SCF nonconvergence.",
+      "No restricted open-shell KS, spin-orbit, density/XC or two-electron picture change, general properties, minimum-verification integration, stability or second-order SCF rescue.",
+      "The first-response library API retains the actual functional and geometry-prepared caller-supplied grid with one unscreened X2C RKS/UKS state. Complete core/nuclear and hybrid integral derivatives, both-spin explicit XC geometry response and native metric-transport CPKS are combined without another SCF. Both physical spin Focks are reconstructed, including RKS; no functional reconstruction by name or ordinary-core substitution. Fixed contractions, radii, occupations, grid topology and cutoff branches are required; distinct grid centres even for Gaussian nuclei. Combined construction includes native planning, 12 MiB reference storage, actual-capacity LDA/GGA tables and native callback scratch. Direction admission is the maximum of 48 MiB X2C work and source-priced XC/CPKS peaks including 16 MiB ERI-provider scratch. Output reservations survive independently of the reference; cancellation returns no partial response."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Dense decoupling O(N^3); point-nuclear integrals sum fixed-order primitive-pair, nucleus and Hermite contractions over shell pairs. Analytic gradients add XC derivative tables and 3*N_atom native decoupling/unscreened dual-integral directions without another SCF solve.",
+    "formal_memory": "Grid retention reserves 1 MiB + max_points*(128 + 32*nbf) bytes, including value/gradient tables. Combined admission adds twice that class and 128 bytes/point plus 1 MiB to the native SCF work plan, covering nested allocation checks and XC quadrature scratch. Gradients additionally admit 48 MiB + 160*max_points*nbf + 2 MiB beyond the ordinary energy plan. The XC value/gradient/Hessian tables reserve 80*max_points*nbf + 1 MiB and are released before native decoupling response; nested table checks have separate headroom.",
+    "measured": {
+      "not_yet": "No production scaling study; this is the bounded native reference implementation."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-workflow/tests/x2c/ks.rs: native/job agreement, named and ordered custom functionals, resolved grid identity, memory admission, typed failures and stale KS cache rejection.",
+      "cli/qemicore-cli/tests/x2c/ks.rs: standalone JSON/TOML plan/run, reports, local cache and bitwise 1/2/8-thread results with an empty executable PATH.",
+      "crates/qemicore-dft/src/x2c/tests.rs: independent four-index energy/Fock reconstruction for native LDA/GGA/hybrids, dense/direct agreement, RKS/UKS closed-shell reduction, nonrelativistic isolation, exact-exchange HF limit, empty beta occupation, grid/memory/cancellation/nonconvergence and bitwise 1/2/8-thread checks. Also covers polyatomic/multiorbital water and CH, native grid refinement, and live SCF cancellation.",
+      "crates/qemicore-scf/src/x2c/ks.rs: compile-fail guard against an ordinary UhfResult.",
+      "crates/qemicore-dft/tests/x2c_response.rs: two-step independent spin density/Fock/energy differences, same-gradient checks, LDA/GGA/hybrid and same-named custom functionals, point/Gaussian dense/direct, spin/exact-exchange limits, translation/metric/count identities, worker bits, retained output, admission and cancellation.",
+      "crates/qemicore-dft/tests/x2c_hessian.rs: every Cartesian column against two-step independent native analytic gradients, LDA/GGA/hybrid and custom/pruned grids, point/Gaussian dense/direct, multioccupied and pure/Cartesian shell cases, unchanged first response, spin/HF/full-space limits, translation/energy/metric diagnostics, worker bits, admission/ownership and staged cancellation.",
+      "crates/qemicore-dft/src/x2c/tests.rs: explicit Gaussian RKS/UKS energy/Fock reconstruction, dense/direct and HF limits, model retention, point compatibility and pre-grid validation/admission.",
+      "crates/qemicore-workflow/tests/x2c/nuclei.rs and cli/qemicore-cli/tests/x2c/nuclei.rs: all five native/job comparisons, point identity compatibility, ordered radius/hash changes, stale model/radius/pair-energy cache refusal, typed failures, JSON/TOML reports and standalone empty-PATH thread checks. crates/qemicore-common/src/schema/x2c.rs: typed Bohr radius round trips and unknown-field/unit refusals.",
+      "crates/qemicore-dft/src/x2c/gradient/tests.rs: LDA/GGA/hybrid RKS/UKS point/Gaussian two-step native energy differences at a preset 5e-6 Ha/Bohr gate, dense/direct agreement, closed-shell/exact-exchange/empty-beta limits, bitwise 1/2/8-thread results, unchanged energy-only bits, admission, cancellation, one SCF history and supplied-contribution refusal guards.",
+      "crates/qemicore-workflow/tests/x2c/ks_gradient.rs and cli/qemicore-cli/tests/x2c/ks.rs: native/job equality, two-step energies, distinct KS convention, grid-dependent planning and live/cold/warm admission, cache tampering/full audit, cancellation, JSON/TOML, named/custom functionals, standalone empty PATH and 1/2/8-thread bits.",
+      "crates/qemicore-workflow/tests/x2c_frequencies.rs and x2c_frequencies/safety.rs: public/native equality for every family, point/Gaussian dense/direct and both ROHF conventions; actual custom mixtures, masses, monatomic limits, exact/short/parent/occupied warm admission, full tamper replay, early/late cancellation and 1/2/8-worker identity."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No validated heavy-element molecular benchmark set or specialized relativistic basis collection is bundled."
+    },
+    "deviations": {
+      "not_yet": "Analytic and independent native numerical checks only; no external-engine benchmark values are claimed."
+    }
+  },
+  "reference_deviations": [
+    "Energy/analytic-gradient/first-response/relaxed-Hessian SF-X2C-1e with ordinary two-electron and XC terms on the untransformed two-component AO density; no physical heavy-element validation or complete relativistic DFT. Public harmonic jobs consume the native response/Hessian APIs; opt-in optimization harmonic verification uses the same native route without physical minimum certification.",
+    "Normal X2C-RKS/UKS energy jobs use this bridge with canonical native named or ordered custom functionals and resolved grids; reports/cache metadata label the auxiliary density/spin and unknown physical uncertainty. General properties, minimum-verification integration, calibration targets and general heavy-element accuracy remain unsupported."
+  ],
+  "claims": [
+    {
+      "field": "validity.domain",
+      "statement": "The relaxed native Hessian uses supplied complete X2C mixed terms, actual XC geometry curvature and first CPKS relaxation with the full multiplier derivative.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/x2c/response/hessian.rs",
+          "function": "hessian",
+          "literal": "stationary::hybrid_lagrangian("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/x2c/response/hessian.rs",
+          "function": "hessian",
+          "literal": "xc.energy(ctx, densities, &u, &v)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/x2c/response/hessian.rs",
+          "function": "hessian",
+          "literal": "weighted_derivative("
+        }
+      ]
+    },
+    {
+      "field": "validity.domain",
+      "statement": "Native first response retains the actual functional/grid, converges an unscreened X2C state and solves metric-transport CPKS with complete-core perturbations.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/x2c/response.rs",
+          "function": "build",
+          "literal": "ks::run_unscreened_with_nuclei("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/x2c/response.rs",
+          "function": "directional",
+          "literal": "supplied::assemble_hybrid("
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/x2c/response.rs",
+          "function": "directional",
+          "literal": "cpks::directional::solve_uks("
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The native DFT adapter admits the combined memory before constructing its grid/contribution and calls the explicit X2C bridge.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/x2c.rs",
+          "function": "with_reference",
+          "literal": "ctx.memory().check(plan.memory_bytes)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/x2c.rs",
+          "function": "with_reference",
+          "literal": "XcContribution::new(ctx, mol, basis, functional, grid)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/x2c.rs",
+          "function": "with_reference",
+          "literal": "ks::run_with_nuclei(ctx, mol, basis, settings, spin, &contribution, nuclei)?"
+        }
+      ]
+    }
+  ]
+}

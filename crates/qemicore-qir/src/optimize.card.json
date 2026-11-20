@@ -1,0 +1,322 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Unitary-preserving circuit optimization passes",
+    "aliases": [
+      "circuit optimizer",
+      "peephole optimization",
+      "gate cancellation",
+      "rotation merging",
+      "pass manager",
+      "Clifford+T count"
+    ],
+    "module_path": "qemicore_qir::optimize",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "A pipeline of rewrite passes over a logical circuit, each an identity of operators including the global phase, and a report of what the circuit costs before and after in Clifford+T terms (T count, Toffoli count, CX count, two-qubit count, arbitrary rotations, depth). The circuit is threaded into one doubly linked list of instructions per qubit. A scan tries each gate in instruction order: it looks forward along the gate's qubits for a gate to combine with, and when a gate is combined away the gates just before it are tried again, so nested pairs unwind in one scan. Cancel-inverses removes a gate directly followed by its inverse on the same operands. Merge-rotations adds the angles of two gates of one axis family (Z: Z, S, T, their adjoints, Rz, Phase; X: X, Sx, its adjoint, Rx; Y: Y, Ry), moving the phase difference to the global phase. Commute-cancel does both across gates the first one commutes with, by one sufficient rule: every gate but H and Swap is diagonal in a product of Pauli eigenbases, one per operand, and two gates that read every shared qubit in the same basis commute. Canonicalize-rotations reduces each rotation angle to [-pi, pi], removes rotations within a tolerance of the identity and names those within the tolerance of a multiple of pi/4 that has a name. Resynthesize-runs, optional, replaces a run of one-qubit gates by its ZYZ Euler rotations when that is shorter and the rotations multiply back to the run. The standard pipeline repeats until a round returns its input. Measurements, resets and conditioned gates are never rewritten or crossed.",
+    "equations": [
+      {
+        "latex": "R_P(\\theta_1)\\,R_P(\\theta_2) = R_P(\\theta_1 + \\theta_2), \\qquad R_P(\\theta) = e^{-i\\theta P/2}, \\qquad R_P(\\theta + 2\\pi) = -R_P(\\theta)",
+        "cites": "nam2018"
+      },
+      {
+        "latex": "U = e^{i\\alpha}\\,R_z(\\beta)\\,R_y(\\gamma)\\,R_z(\\delta)",
+        "cites": "barenco1995"
+      },
+      {
+        "latex": "\\left\\| R_P(\\delta) - 1 \\right\\| = 2\\left|\\sin(\\delta/4)\\right| \\le |\\delta|/2",
+        "cites": "nam2018"
+      }
+    ],
+    "equation_source": "Rotation merging and cancellation through commuting gates as circuit optimizations are described by Nam et al. (2018); the rules here are a small, independently derived subset and are not transcribed from that paper. The ZYZ decomposition of a one-qubit unitary into three rotations and a phase is in Barenco et al. (1995); no lemma number is quoted. The third line is elementary and is cited to the first key only because every equation must resolve to a citation; it is the bound behind the reported discarded angle."
+  },
+  "citations": [
+    {
+      "key": "nam2018",
+      "reference": "Y. Nam, N. J. Ross, Y. Su, A. M. Childs and D. Maslov, \"Automated optimization of large quantum circuits with continuous parameters\", npj Quantum Inf. 4, 23 (2018).",
+      "covers": "Rotation merging, gate cancellation and commutation-based rewriting as an optimization pipeline. It does not cover the specific rules, their order or their implementation here, and none of that paper's phase-polynomial or template passes are implemented."
+    },
+    {
+      "key": "barenco1995",
+      "reference": "A. Barenco, C. H. Bennett, R. Cleve, D. P. DiVincenzo, N. Margolus, P. Shor, T. Sleator, J. A. Smolin and H. Weinfurter, \"Elementary gates for quantum computation\", Phys. Rev. A 52, 3457 (1995).",
+      "covers": "The decomposition of a one-qubit unitary into three rotations and a phase, used by the resynthesis pass."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "angle_tolerance",
+      "summary": "How close, in radians, a rotation angle must be to zero to be removed, or to a named multiple of pi/4 to be named.",
+      "default": "1e-13",
+      "units": "radians",
+      "allowed_range": "0 to MAX_ANGLE_TOLERANCE",
+      "effect": "It is the only source of inexactness in the pipeline. Each rotation removed or named changes the unitary by at most half its distance to the multiple in operator norm; the distances are summed and reported as discarded_angle. Zero names only exact multiples. The default is above the rounding of a few additions of angles and below anything a circuit means.",
+      "code": {
+        "file": "crates/qemicore-qir/src/optimize.rs",
+        "literal": "angle_tolerance: 1e-13,"
+      }
+    },
+    {
+      "name": "max_rounds",
+      "summary": "Most rounds of the pipeline before it stops whether or not it has reached a fixed point.",
+      "default": "8",
+      "units": "rounds",
+      "allowed_range": "at least 1",
+      "effect": "A circuit that needs more rounds is returned as far as it got, with converged false in the report. It does not affect correctness, only how much is removed.",
+      "code": {
+        "file": "crates/qemicore-qir/src/optimize.rs",
+        "literal": "max_rounds: 8,"
+      }
+    },
+    {
+      "name": "resynthesize",
+      "summary": "Whether to include the Euler resynthesis of one-qubit runs.",
+      "default": "false",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "It shortens runs of four or more one-qubit gates to three rotations and so trades named Clifford and T gates for arbitrary angles. Off by default because a Clifford+T estimate is usually worse for it.",
+      "code": {
+        "file": "crates/qemicore-qir/src/optimize.rs",
+        "literal": "resynthesize: false,"
+      }
+    },
+    {
+      "name": "MAX_ANGLE_TOLERANCE",
+      "summary": "Largest angle tolerance accepted.",
+      "default": "1e-8",
+      "units": "radians",
+      "allowed_range": "fixed",
+      "effect": "A larger tolerance is refused: above it the canonicalization would be an approximation of the circuit and not a clean-up of rounding.",
+      "code": {
+        "file": "crates/qemicore-qir/src/optimize.rs",
+        "literal": "pub const MAX_ANGLE_TOLERANCE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "RESYNTHESIS_TOLERANCE",
+      "summary": "Largest entrywise deviation the three Euler rotations may show from the run they replace.",
+      "default": "1e-13",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "A decomposition outside it is discarded and the run left exactly as it was, so a numerically delicate run costs a missed rewrite and never a wrong one.",
+      "code": {
+        "file": "crates/qemicore-qir/src/optimize/passes.rs",
+        "literal": "pub const RESYNTHESIS_TOLERANCE: f64 = 1e-13;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Angles in radians. Counts are of gates; depth is the longest chain of instructions sharing a qubit, as Circuit::depth defines it.",
+    "signs": "Rotations are exp(-i theta P/2). Every rewrite that is exact only up to a phase moves that phase into the circuit's global phase, so the output equals the input as an operator and not only up to a phase. A full turn of a rotation is the phase pi.",
+    "orbital_phase_and_ordering": "Operands are controls first and target last. Two operand lists name the same gate in any order for the ends of CZ and Swap, the controls of CCX and all three operands of CCZ, and only in the same order otherwise. A merged or commuted gate is placed at the position of the later of the two. No orbitals enter.",
+    "normalization": "Not applicable. The T count is T plus T-dagger; the Toffoli count is CCX plus CCZ; a gate is Clifford only by construction, so a rotation at a Clifford angle counts as a rotation until canonicalization has named it.",
+    "frozen_core": "Not applicable. The method acts on a qubit operator or a circuit and never sees orbitals; any frozen-core choice was made when the Hamiltonian was built."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The passes produce a circuit and no energy. The one inexact step is bounded in operator norm by half the reported discarded angle; converting that into an energy needs the algorithm the circuit belongs to, which this module does not know.",
+    "estimation": "The discarded angle is accumulated exactly as the passes run, as the sum of the distances from each rewritten rotation to the multiple it was taken for. With the default tolerance it is at rounding level on every circuit tested."
+  },
+  "validity": {
+    "domain": [
+      "Any logical circuit over the gate set, including ones with measurement, reset and classical control, which are kept and act as barriers on the qubits they touch.",
+      "Circuits produced by the lowerings of this crate, whose joins (the X pairs of a SELECT tree walk, the basis changes and ladders between Trotter steps) are what the passes remove."
+    ],
+    "limitations": [
+      "The commutation rule is sufficient and not necessary: commutations that are not basis-diagonal are not seen, so cancellations can be missed. None can be made wrongly.",
+      "No phase-polynomial optimization, no Toffoli or CX-count resynthesis, no template matching, no ancilla-assisted rewriting and no routing. T count is reduced only by merging and cancelling adjacent or commuting phase gates.",
+      "No optimality is claimed for any metric; the report states before and after.",
+      "A scan retries only the immediate predecessors of a removed gate; a gate further back that the removal has unblocked is found in the next round.",
+      "A worst-case circuit, long chains of mutually commuting gates on shared qubits, makes a commute-cancel scan quadratic.",
+      "Resynthesis writes rotations, so it can raise the cost of a circuit on a Clifford+T machine even as it lowers the gate count."
+    ],
+    "failure_modes": [
+      "An angle tolerance that is negative, not finite or above MAX_ANGLE_TOLERANCE, and zero rounds, are refused with InvalidInput.",
+      "A pipeline stopped by max_rounds returns converged false; the circuit is still equivalent to the input.",
+      "A caller who sets a large tolerance and ignores discarded_angle has an approximate circuit without noticing; the ceiling on the tolerance bounds how approximate.",
+      "A circuit of which two copies do not fit the memory budget is refused."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(G) per pass for cancel, merge, canonicalize and resynthesize on a circuit of G gates; commute-cancel is O(G) when commuting chains are short and O(G^2) in the worst case. Times the number of rounds.",
+    "formal_memory": "O(G): the circuit, one working copy and three link words per instruction.",
+    "measured": {
+      "not_yet": "Never timed. The lowering is linear in the size of the circuit it emits and the circuits tested are small; no performance figure is claimed."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-qir/tests/passes.rs: every_pass_preserves_the_unitary_of_randomised_circuits. Forty circuits of seventy gates over the whole gate set on three to five qubits from a fixed-seed SplitMix64 generator, with angles drawn so that cancellations, merges and named angles occur; each of the five passes alone leaves the dense unitary unchanged to 1e-12, global phase included, and each pass rewrites at least half of the circuits.",
+      "crates/qemicore-qir/tests/passes.rs: the_pipeline_preserves_the_unitary_and_never_costs_more. Thirty circuits of ninety gates through the standard pipeline with and without resynthesis: unitary unchanged to 1e-12, converged, fewer gates, no more Toffolis or two-qubit gates, the output a fixed point, and the same output from the same input.",
+      "crates/qemicore-qir/tests/passes.rs: the tests of what each pass does and does not do, on circuits built for it: adjacent_inverse_pairs_cancel_in_every_operand_order_that_is_the_same_gate, pairs_that_are_not_inverses_or_not_adjacent_are_left_alone, rotations_on_one_axis_merge_and_the_phase_goes_to_the_circuit, named_gates_merge_into_named_gates_and_a_two_gate_name_is_left_alone, z_gates_pass_a_control_and_x_gates_a_target_to_cancel_or_merge, gates_that_do_not_commute_block_the_cancellation, identity_rotations_are_removed_and_named_angles_named, a_run_of_one_qubit_gates_becomes_at_most_three_rotations.",
+      "crates/qemicore-qir/tests/passes.rs: nothing_is_cancelled_or_moved_across_a_measurement_or_a_conditioned_gate.",
+      "crates/qemicore-qir/tests/passes.rs: the_pipeline_merges_the_joins_of_trotter_steps and the_pipeline_preserves_a_lowered_walk_operator, on circuits the lowerings produce.",
+      "crates/qemicore-qir/src/optimize/passes.rs: every_axis_gate_is_the_stated_phase_times_the_stated_rotation, the_canonical_form_of_a_rotation_is_the_rotation (every multiple of pi/4 from -17 to 17 on each axis, and off-multiple angles), gates_the_rule_calls_commuting_commute_as_matrices (every pair of placed gates on three qubits the rule accepts, multiplied out in both orders), the_euler_decomposition_reproduces_products_of_the_gate_set.",
+      "crates/qemicore-qir/src/optimize.rs: counts_are_read_off_the_gates, the_standard_pipeline_is_the_documented_one, malformed_options_are_refused, the_budget_and_a_cancellation_are_honoured, a_round_limit_that_stops_the_pipeline_early_is_reported."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark suite of circuits was run and no reduction figure is claimed. The standard optimizer benchmarks are not vendored, and comparing against another optimizer is outside what this crate may depend on."
+    },
+    "deviations": {
+      "not_yet": "No comparison of the achieved counts against any published optimizer; only equivalence and determinism are established."
+    }
+  },
+  "reference_deviations": [
+    "Equivalence is established on circuits of at most five qubits and ninety gates, by dense multiplication. Larger circuits are rewritten by the same local rules but are not checked.",
+    "How much the pipeline removes on circuits of practical size is not measured."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The commutation rule reads the control of a CX in the Z basis and its target in the X basis, and gives H and Swap no basis.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/optimize/passes.rs",
+          "function": "basis",
+          "literal": "Gate::Cx => Some(if operand == 0 { Basis::Z } else { Basis::X }),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/optimize/passes.rs",
+          "function": "basis",
+          "literal": "Gate::H | Gate::Swap => None,"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A scan never looks past a measurement, a reset or a conditioned gate on a shared qubit.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/optimize/passes.rs",
+          "function": "attempt",
+          "literal": "let Slot::Gate(other, other_qubits) = &work.slots[j] else {"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "The phase of a merge goes to the circuit's global phase.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/optimize/passes.rs",
+          "function": "attempt",
+          "literal": "work.phase += phase;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/optimize/passes.rs",
+          "function": "combine",
+          "literal": "return Some(Combined::Gate(rotation(axis, t1 + t2), p1 + p2));"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The angle dropped in naming a rotation is accumulated and returned.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/optimize/passes.rs",
+          "function": "apply",
+          "literal": "discarded += residual;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/optimize.rs",
+          "function": "run",
+          "literal": "discarded_angle += rewrite.discarded_angle;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The standard pipeline is cancel, merge, commute-cancel, optional resynthesis, canonicalize, and stops when a round returns its input.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/optimize.rs",
+          "function": "standard",
+          "literal": ".with(passes::CancelInverses)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/optimize.rs",
+          "function": "standard",
+          "literal": ".with(passes::MergeRotations)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/optimize.rs",
+          "function": "standard",
+          "literal": ".with(passes::CommuteCancel);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/optimize.rs",
+          "function": "standard",
+          "literal": "Ok(pipeline.with(passes::CanonicalizeRotations { tolerance }))"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/optimize.rs",
+          "function": "run",
+          "literal": "Some(next) if next != current => current = next,"
+        }
+      ]
+    },
+    {
+      "field": "parameters.RESYNTHESIS_TOLERANCE",
+      "statement": "A resynthesised run is accepted only after its rotations multiply back to the run, and only when shorter.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/optimize/passes.rs",
+          "function": "euler_zyz",
+          "literal": "(*p * phase - *want).abs() <= RESYNTHESIS_TOLERANCE"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/optimize/passes.rs",
+          "function": "resynthesize",
+          "literal": "if gates.len() >= run.len() {"
+        }
+      ]
+    },
+    {
+      "field": "parameters.angle_tolerance",
+      "statement": "A tolerance above the ceiling is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/optimize.rs",
+          "function": "standard",
+          "literal": "(0.0..=MAX_ANGLE_TOLERANCE).contains(&tolerance)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "No pass uses a hash map or a random source, so the output is a function of the input alone.",
+      "evidence": [
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-qir/src/optimize.rs",
+          "literal": "HashMap"
+        },
+        {
+          "kind": "absent",
+          "file": "crates/qemicore-qir/src/optimize/passes.rs",
+          "literal": "HashMap"
+        }
+      ]
+    }
+  ]
+}

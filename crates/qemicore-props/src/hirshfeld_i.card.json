@@ -1,0 +1,58 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Iterative Hirshfeld stockholder populations",
+    "aliases": ["Hirshfeld-I", "iterative stockholder"],
+    "module_path": "qemicore_props::hirshfeld_i",
+    "entry_points": ["partition_grid()"],
+    "version_introduced": "0.1.0", "phase": 1
+  },
+  "theory": {
+    "algorithm": "Starting from supplied atomic populations, interpolate each reference density between its adjacent integer ions, partition the supplied molecular density by stockholder weights, and iterate the integrated populations. Optional linear mixing changes the next references, not the reported unmixed residual. Integer reference generation is a separate provider.",
+    "equations": [
+      {"latex": "N_A^{k+1}=\\int \\frac{\\rho_A(N_A^k;r)}{\\sum_B\\rho_B(N_B^k;r)}\\rho(r)\\,dr", "cites": "bultinck2007hirshfeldi"},
+      {"latex": "\\rho_A(n+f;r)=(1-f)\\rho_A(n;r)+f\\rho_A(n+1;r)", "cites": "bultinck2007hirshfeldi"}
+    ],
+    "equation_source": "Bultinck et al. Eqs. (18)-(19). Qemicore adds explicit finite iteration/range controls, optional population mixing and unassigned-mass diagnostics; no author implementation is copied or linked."
+  },
+  "citations": [
+    {"key": "bultinck2007hirshfeldi", "reference": "P. Bultinck, C. Van Alsenoy, P. W. Ayers and R. Carbo-Dorca, Critical analysis and extension of the Hirshfeld atoms in molecules, J. Chem. Phys. 126, 144111 (2007), doi:10.1063/1.2715563.", "covers": "Iterated stockholder populations and adjacent integer-ion density interpolation, not Qemicore's particular native reference solver."}
+  ],
+  "parameters": [
+    {"name": "max_iterations", "summary": "Maximum fixed-point population evaluations.", "default": "200", "units": "iterations", "allowed_range": "Integer one through ten thousand.", "effect": "An exhausted limit retains the actual final populations with converged=false.", "code": {"file": "crates/qemicore-props/src/hirshfeld_i.rs", "literal": "max_iterations: 200"}},
+    {"name": "convergence", "summary": "Unmixed population residual and unassigned-mass threshold.", "default": "1e-6", "units": "electrons", "allowed_range": "Strictly positive finite real number.", "effect": "Controls the discrete iteration only, not quadrature, basis or physical charge accuracy.", "code": {"file": "crates/qemicore-props/src/hirshfeld_i.rs", "literal": "convergence: 1e-6"}},
+    {"name": "mixing", "summary": "Fraction of the new populations used for the next reference densities.", "default": "1.0", "units": "dimensionless", "allowed_range": "Finite real number in (0,1].", "effect": "Damps reference updates; cannot manufacture convergence by shrinking the reported residual.", "code": {"file": "crates/qemicore-props/src/hirshfeld_i.rs", "literal": "mixing: 1.0"}}
+  ],
+  "conventions": {
+    "units": "Molecular and atomic densities in electrons per Bohr cubed; quadrature weights in Bohr cubed; populations, charges and residuals in electrons.",
+    "signs": "All sampled reference and molecular densities and quadrature weights must be finite and nonnegative. Workflow charges are nuclear charge minus population.",
+    "orbital_phase_and_ordering": "Core samples preserve caller point and atom order. The native adapter uses the unchanged embedded molecular AO basis and its pure/Cartesian conventions. Its integer-ion density is analytically averaged over angles.",
+    "normalization": "No electron rescaling, reference floor or charge correction. Molecular mass where every reference is zero remains unassigned. Reference all-space electron normalization is the provider's responsibility; native ions check Tr(PS).",
+    "frozen_core": "No implicit core reconstruction or pseudopotential correction; ordinary native all-electron SCF-reference density is used. Correlated energies do not imply a correlated charge density."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The fixed-point partition does not estimate a Hartree error or a certified physical charge uncertainty.",
+    "estimation": "Unmixed residual, quadrature counts and unassigned mass are diagnostics. Neither grid/basis convergence nor unique or physical atomic charges are certified."
+  },
+  "validity": {
+    "domain": ["Finite nonnegative sampled molecular and integer-reference densities with explicit inclusive reference population bounds and positive finite numerical controls."],
+    "limitations": ["The native workflow supports at most 128 atoms, at most 2097152 unpruned grid points and at most 128 functions per reference atom. References cover Z-2..Z+2 restricted to zero through 36 electrons (krypton's); absent ions, impossible occupations and extrapolation are refused.", "Integer ions use native RHF or Roothaan ROHF with explicit Aufbau/Hund multiplicities 1s 2s 2p 3s 3p 4s 3d 4p (4s2 3dn high spin from 21 electrons, which gives chromium-like counts a quintet where neutral Cr's NIST ground level is a septet), then analytic angular averaging. This is not a term-averaged ATOMSCF solver, atomic-term search, free-anion binding certificate or assertion of literature charge agreement.", "No runtime chemistry engine, atomic density download, implicit CM5 correction, relativistic picture change or basis-convergence certificate. Legacy neutral Hirshfeld/CM5 is unchanged.", "Interpolation and radial kernels are scalar-generic; public fixed-point branching and native molecular samples use f64. This does not provide a differentiated self-consistent charge response."],
+    "failure_modes": ["Invalid or incompletely overwritten provider samples, negative densities, out-of-range populations, nonfinite arithmetic, memory exhaustion and cancellation return typed errors. The native job retains converged molecular energy with an explicit unavailable property warning; cycle limits retain nonconverged populations with a separate warning."]
+  },
+  "scaling": {
+    "formal_time": "O(iterations times atoms times points) for sampled fixed-point partitioning, plus provider work. The native adapter lazily caches distinct integer-ion SCFs and per-atom radial samples.",
+    "formal_memory": "O(atoms times points) core storage with fixed MiB admission. Native grid/sample/cache, atomic SCF, shared density sampling and core regions are charged together before allocation; supplied molecular inputs and caller-retained outputs are additional.",
+    "measured": {"not_yet": "No production timing or scaling benchmark is claimed for the new native iterative partition."}
+  },
+  "validation": {
+    "tests": ["Core unit tests cover exact sampled fixed points, distinct starts and mixing, integer endpoints, iteration limits, missing reference mass, dual interpolation, admission, malformed samples and cancellation.", "Native atomic tests compare analytic spherical averages with independent angular quadrature for Cartesian/pure spdfg shells and radial normalization against overlap traces. Integer H and O ions test explicit spin and electron counts.", "Workflow tests exercise water conservation and equivalent hydrogens, controls and identity, explicit cycle limits, malformed cache records, native open-shell density and exact memory admission. Standalone CLI tests exercise JSON/TOML, reports and cache with an empty executable search path."],
+    "benchmark_sets": {"not_yet": "No published Hirshfeld-I molecular charges or experimental benchmarks are claimed; native numerical invariants do not establish chemical accuracy."},
+    "deviations": ["The native RHF/ROHF plus spherical-average reference convention differs from the paper's specialized atomic reference calculations. Finite reference ranges, iteration controls and quadrature diagnostics are explicit implementation limits."]
+  },
+  "reference_deviations": ["Standalone native Rust using embedded basis data, with no external executable, Python, chemistry framework, downloaded ionic library or author code."],
+  "claims": [
+    {"field": "theory.algorithm", "statement": "Convergence requires both the unmixed population residual and unassigned mass to meet the threshold.", "evidence": [{"kind": "within", "file": "crates/qemicore-props/src/hirshfeld_i.rs", "function": "partition_grid", "literal": "residual <= settings.convergence && unassigned_electrons <= settings.convergence"}]},
+    {"field": "validity.limitations", "statement": "Integer-ion references use an explicit core guess rather than reusing the neutral SAD approximation.", "evidence": [{"kind": "present", "file": "crates/qemicore-workflow/src/hirshfeld_i/atomic.rs", "literal": "guess: InitialGuess::Core"}]}
+  ]
+}

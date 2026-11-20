@@ -1,0 +1,61 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Cutoff, k-mesh and supercell extrapolation terms",
+    "aliases": ["convergence extrapolation", "plane-wave cutoff term", "k-point term", "supercell finite-size term", "Richardson extrapolation", "Aitken delta-squared"],
+    "module_path": "qemicore_resource::materials::convergence",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Takes a short sequence of the user's own runs along one convergence axis (cutoff in Hartree, k points per direction or a linear k density, supercell edge length), each a parameter and an energy of one fixed cell, and fits an asymptotic form the caller names to its last runs: a geometric tail on equally spaced parameters (three runs, Aitken's delta-squared sum), a power law with fitted exponent (three runs; the step ratio is strictly increasing in the exponent and is solved by bisection on (0, 64]), or a power law of stated exponent (two runs, Richardson's extrapolation; for a supercell edge L the leading finite-size term of a charged cell is L^-1 and of a neutral cell with a dipole L^-3). The distance of the last run from the fitted limit sets the interval on the limit's side; when the sequence has one run to spare the same form is fitted to the window ending one run earlier and the difference of the two limits widens both sides. Sequences that oscillate, grow or do not decay as assumed are refused.",
+    "equations": [
+      {"latex": "E_\\infty - E_3 = \\frac{d_2\\, r}{1 - r},\\quad d_k = E_{k+1} - E_k,\\ r = d_2/d_1 \\in (0,1)", "cites": "aitken1926"},
+      {"latex": "\\frac{E_1 - E_2}{E_2 - E_3} = \\frac{x_1^{-p} - x_2^{-p}}{x_2^{-p} - x_3^{-p}},\\qquad E_\\infty = E_3 - \\frac{E_2 - E_3}{x_2^{-p} - x_3^{-p}}\\, x_3^{-p}", "cites": "richardson1911"},
+      {"latex": "E_\\infty = \\frac{x_2^{p} E_2 - x_1^{p} E_1}{x_2^{p} - x_1^{p}}", "cites": "richardson1911"},
+      {"latex": "E(L) = E_\\infty + \\frac{a_1}{L} + \\frac{a_3}{L^3} + O(L^{-5})", "cites": "makov1995"}
+    ],
+    "equation_source": "The geometric tail is the sum of a geometric series, the form Aitken's delta-squared process assumes; the two power-law forms are Richardson's deferred approach to the limit with a known or a fitted exponent; the supercell exponents are the leading monopole and dipole terms of Makov and Payne's expansion of the energy of a charged or polar periodic cell. The interval construction (tail plus the spread of the previous window) is this module's own heuristic and is labelled as such."
+  },
+  "citations": [
+    {"key": "aitken1926", "reference": "A. C. Aitken, \"On Bernoulli's numerical solution of algebraic equations\", Proc. R. Soc. Edinburgh 46, 289 (1926).", "covers": "The delta-squared acceleration of a geometrically converging sequence, which the geometric form evaluates."},
+    {"key": "richardson1911", "reference": "L. F. Richardson, \"The approximate arithmetical solution by finite differences of physical problems involving differential equations, with an application to the stresses in a masonry dam\", Phil. Trans. R. Soc. Lond. A 210, 307 (1911).", "covers": "Extrapolation to the limit of a sequence whose error is a power of the step parameter, with the exponent stated or fitted."},
+    {"key": "makov1995", "reference": "G. Makov and M. C. Payne, \"Periodic boundary conditions in ab initio calculations\", Phys. Rev. B 51, 4014 (1995).", "covers": "The L^-1 (charged cell) and L^-3 (dipole) leading finite-size terms that motivate the stated supercell exponents."}
+  ],
+  "parameters": [
+    {"name": "max_runs", "summary": "Most runs one extrapolation accepts: the size ceiling.", "default": "64", "units": "runs", "allowed_range": "Two (stated exponent) or three (other forms) up to 64.", "effect": "Only the last two or three runs and the window before them are used; the ceiling bounds validation work.", "code": {"file": "crates/qemicore-resource/src/materials/convergence.rs", "literal": "pub const MAX_RUNS: usize = 64;"}},
+    {"name": "max_exponent", "summary": "Largest exponent the fitted power law searches.", "default": "64.0", "units": "dimensionless", "allowed_range": "Fixed; exponents in (0, 64] are found.", "effect": "A step ratio that needs a larger exponent is refused: such a sequence is better described as geometric.", "code": {"file": "crates/qemicore-resource/src/materials/convergence.rs", "literal": "pub const MAX_EXPONENT: f64 = 64.0;"}},
+    {"name": "spacing_tolerance", "summary": "Relative tolerance on the equal spacing the geometric form requires.", "default": "1e-9", "units": "relative", "allowed_range": "Fixed.", "effect": "Unequally spaced parameters are refused under the geometric form; the power-law forms accept any increasing parameters.", "code": {"file": "crates/qemicore-resource/src/materials/convergence.rs", "literal": "pub const SPACING_TOLERANCE: f64 = 1e-9;"}}
+  ],
+  "conventions": {
+    "units": "Energies in Hartree, of one fixed cell; the parameter in whatever unit the axis uses (Hartree for a cutoff, points per direction or a density for a k mesh, a length for a supercell edge). Only ratios of parameters enter.",
+    "signs": "The tail is the limit minus the last run. The interval is asymmetric: the side of the limit carries the tail's magnitude plus the spread, the other side the spread alone.",
+    "orbital_phase_and_ordering": "Not applicable: no orbitals. Parameters must be strictly increasing; the last runs are the most converged.",
+    "normalization": "None: the term is in the energy of the cell the runs are of. A caller with per-atom energies multiplies by the atom count before composing.",
+    "frozen_core": "Not applicable: the runs carry whatever core treatment the caller used."
+  },
+  "error_term": {"budget_terms": ["plane_wave_cutoff", "k_point", "supercell"], "estimation": "Heuristic: the interval is the distance of the last run from the limit of an assumed asymptotic form, widened by the difference of the limits of the last two windows when a run is to spare; nothing calibrates or bounds it, and a sequence outside the form is refused rather than assigned an interval."},
+  "validity": {
+    "domain": ["Monotone, contracting sequences in the asymptotic regime of the named form: plane-wave cutoffs with norm-conserving potentials, k meshes of insulators, supercells of a defect or a charged cell."],
+    "limitations": ["The form is the caller's knowledge; the module cannot tell a geometric from a power-law sequence with three runs, and the two forms give different limits.", "Smeared metals' k-mesh sequences oscillate and are refused; no smearing-aware extrapolation is offered.", "Only the last two or three runs are fitted; earlier runs are used only for the one-window check."],
+    "failure_modes": ["Too few or too many runs, non-finite or non-positive parameters, parameters not strictly increasing, unequal spacing under the geometric form, or a stated exponent that is not finite and positive are refused as InvalidInput.", "Oscillating, growing, stalled or non-power-law sequences are refused as Unsupported with the steps; a cancelled context returns Cancelled."]
+  },
+  "scaling": {"formal_time": "O(n) validation of n runs and a fixed 200-step bisection.", "formal_memory": "O(1) beyond the caller's runs; nothing is reserved.", "measured": {"not_yet": "Not timed: microseconds."}},
+  "validation": {
+    "tests": [
+      "crates/qemicore-resource/tests/materials_convergence.rs: a_geometric_sequence_is_summed_exactly. Limit to 1e-14 from three runs, the earlier window agreeing with a fourth, a flat sequence with zero tail.",
+      "crates/qemicore-resource/tests/materials_convergence.rs: a_power_law_has_its_exponent_and_limit_recovered. Exponents 0.5, 1.5 and 3 recovered to 1e-9, limits to 1e-11, the interval on the limit's side.",
+      "crates/qemicore-resource/tests/materials_convergence.rs: makov_payne_supercell_extrapolation_is_exact_for_its_own_form_and_reports_the_next_order. L^-1 and L^-3 sequences exact under their exponents; an added L^-3 term under p = 1 appears as the spread between windows.",
+      "crates/qemicore-resource/tests/materials_convergence.rs: sequences_outside_the_assumed_form_are_refused, malformed_sequences_are_refused_and_the_run_is_cancellable, each_axis_has_its_budget_kind."
+    ],
+    "benchmark_sets": {"not_yet": "Validated on synthetic sequences with closed-form limits only; no published convergence study was reproduced."},
+    "deviations": {"not_yet": "No reference implementation was compared; the forms are textbook."}
+  },
+  "reference_deviations": {"not_yet": "No external code provides these terms; the workflow's own ladder reports measured differences of rungs, which this extrapolation complements rather than replaces."},
+  "claims": [
+    {"field": "theory.algorithm", "statement": "A geometric tail needs a step ratio strictly between zero and one.", "evidence": [{"kind": "within", "file": "crates/qemicore-resource/src/materials/convergence.rs", "function": "extrapolate", "literal": "if !(ratio > 0.0 && ratio < 1.0) {"}]},
+    {"field": "error_term.estimation", "statement": "The spread of the previous window widens both sides of the interval.", "evidence": [{"kind": "within", "file": "crates/qemicore-resource/src/materials/convergence.rs", "function": "run", "literal": "(tail.abs() + spread, spread)"}]},
+    {"field": "error_term.estimation", "statement": "Every term is labelled heuristic.", "evidence": [{"kind": "within", "file": "crates/qemicore-resource/src/materials/convergence.rs", "function": "run", "literal": "ConfidenceBasis::Heuristic"}]}
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native same-basis affine origin matching",
+    "aliases": ["fractional origin congruence search"],
+    "module_path": "qemicore_pbc::origin",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Canonicalize two supplied affine operation sets and require tolerance-separated translations for each rotation. Compare rotation multiplicities. Select up to three independent R-I rows by exact bounded-integer rank tests, preferring short rows. Enumerate all same-rotation target translations and bounded integer images of those selected rows. Solve each pivot system with the free coordinates zero and wrap the candidate origin. Test the complete transformed source set bijectively against the target. Try the zero origin first. Stream candidates with explicit candidate and pair-comparison ceilings; never return a partial match on exhaustion.",
+    "equations": [
+      {"latex": "f_t=f_s-p,\\qquad t_t=t_s+(R-I)p\\pmod{\\mathbb Z^3}", "cites": "origin_affine_convention"}
+    ],
+    "equation_source": "Direct substitution of f_source=f_target+p into the affine point action R f+t. The cited definition uses x_standard=P*x_input+p_reference; this API fixes P=I and its returned origin is minus that reference p. Independent-row selection, image bounds, pivot conventions and verification are native algorithms, not imported code."
+  },
+  "citations": [
+    {"key": "origin_affine_convention", "reference": "Spglib documentation, Definitions and conventions, Space group operation and change of basis, equations 5 and 8 (definitions valid since 1.8.1). https://spglib.readthedocs.io/en/stable/definition.html", "covers": "Affine point action and coordinate-change convention only; no Spglib runtime, data table or matching implementation is used."}
+  ],
+  "parameters": [
+    {"name": "max_operations", "summary": "Hard per-set operation-count ceiling.", "default": "384", "units": "affine operations", "allowed_range": "One through 384 operations in each input set.", "effect": "Bounds copied storage, sorting and integer-row scans. Fractional tolerance is separately required from the caller in the inclusive interval 1e-12 through 1e-6; it has no default.", "code": {"file": "crates/qemicore-pbc/src/origin.rs", "literal": "source.len() > 384"}}
+  ],
+  "conventions": {
+    "units": "All coordinates and residuals are fractional and dimensionless. No Cartesian metric is used.",
+    "signs": "The returned origin is subtracted from source site coordinates. Target translations equal source translations plus (R-I)*origin. The lattice basis is unchanged.",
+    "orbital_phase_and_ordering": "No orbitals or electronic state. Operation copies are sorted by integer rotation then wrapped fractional translations. Search order and results do not depend on input permutation or thread count.",
+    "normalization": "All three directions are periodic. Origins and translations are wrapped into [0,1); same-rotation input entries must differ by more than twice the caller tolerance in at least one modulo-integer component.",
+    "frozen_core": "No Hamiltonian, atomic species, charges, occupation or frozen core is inferred or changed."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A coordinate-origin match has no energy uncertainty term.",
+    "estimation": "Reports the largest matched fractional translation residual. This is ordinary floating-point arithmetic, not an outward-rounded certificate or a statistical error estimate."
+  },
+  "validity": {
+    "domain": ["Two nonempty sets of at most 384 affine operations in the same three-dimensional periodic basis, with unimodular rotations bounded by 1024 and finite translation magnitudes below 2^52.", "The caller establishes crystallographic metric/site validity and group closure independently; the API matches supplied sets, not physical structures."],
+    "limitations": ["All seven native integration cases and the private rank/pivot regression pass after the endpoint lint repair; compiled registry, strict lint, warnings-denied documentation and offline workspace compilation pass.", "No basis/setting search, Hall catalogue, space-group number, Wyckoff assignment, crystal standardization or job integration. A matched origin need not be unique.", "No noisy-set fitting. Exact-arithmetic row enumeration contains a representative of every exact solution, but floating-point absence is not a nonexistence certificate. Free directions and pivot conditioning can affect numerical residuals."],
+    "failure_modes": ["Invalid settings, empty/oversized sets, nonunimodular or oversized rotations, unresolved translations and duplicate/tolerance-ambiguous operations return typed input errors. Candidate/pair exhaustion is UNSUPPORTED without partial output. Cancellation and admission errors propagate."]
+  },
+  "scaling": {
+    "formal_time": "O(n^2) input separation checks and at most max_candidates whole-set tests, each O(n^2), additionally bounded by max_pair_tests. At most three recursion levels; bounded rotation/constraint scans and sorting are outside pair counts.",
+    "formal_memory": "O(n) copied operation sets and sorting scratch, plus fixed pivot/candidate/visited arrays. At most 768 operations are copied; this is below the shared 1 MiB tracking threshold. No dynamically allocated output or candidate history.",
+    "measured": {"not_yet": "No production crystallographic matching benchmark or database coverage campaign."}
+  },
+  "validation": {
+    "tests": ["All seven integrations pass outside the checkout with empty PATH: all four constraint ranks and free directions; C/I/F/R centering multiplicities; invariant screw/glide/translation mismatches; exact and one-short work ceilings; malformed/ambiguous inputs and cancellation; input permutation, integer images and 1/2/8-thread equality; independently detected shifted FCC motifs with point-action commuting diagrams.", "The private regression passes in the periodic library suite: exact integer rank and nonleading pivot-column solves, independently checked against every original constraint row."],
+    "benchmark_sets": {"not_yet": "Native mathematical and motif fixtures only; no external symmetry runtime or downloaded database."},
+    "deviations": ["Explicit minus-origin convention, bounded native independent-row enumeration and full-set bijection verification; not API-compatible with a reference symmetry engine."]
+  },
+  "reference_deviations": ["No external runtime, new dependency, data table or script is introduced."],
+  "claims": [
+    {"field": "validity.failure_modes", "statement": "Candidate exhaustion is checked before accepting another origin.", "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/origin.rs", "function": "test", "literal": "if self.candidates == self.settings.max_candidates"}]}
+  ]
+}

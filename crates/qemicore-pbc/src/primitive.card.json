@@ -1,0 +1,59 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native primitive-cell reduction",
+    "aliases": ["translation-lattice reduction"],
+    "module_path": "qemicore_pbc::primitive",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Detect the input-cell group natively and extract its complete pure-translation subgroup of order m. Resolve every fractional translation on denominator m, revalidate the rational subgroup against the original sites, and reduce the integer rows m I and m t to a row Hermite basis H using checked unimodular integer row operations. Require determinant H = m squared. Transform the cell and sites by H/m, retain the first representative of each unambiguous equal-element orbit, require exactly m inputs per primitive site, and redetect the reduced group to exclude remaining pure translations. No centering database or external numerical library is used.",
+    "equations": [
+      {"latex": "A_p=A H^T/m,\\qquad\\det H=m^2,\\qquad V_p=V/m", "cites": "primitive_basis_conventions"}
+    ],
+    "equation_source": "The translation subgroup and finite-group order argument supply the denominator m. The basis transformation and volume ratio follow from the lattice convention. The Hermite construction, rationalization guards and orbit checks are native implementation choices; no source supplies their numerical tolerance or certifies the implementation."
+  },
+  "citations": [
+    {"key": "crystallographic_translation_subgroups", "reference": "International Tables for Crystallography, Volume A, Chapter 8.1, introduction to space-group symmetry. https://it.iucr.org/Ab/ch8o1v0001/ch8o1.pdf", "covers": "Translation subgroups, quotient groups and finite-group order relations; not implementation tolerances."},
+    {"key": "primitive_basis_conventions", "reference": "Spglib documentation, Definitions and conventions, change of basis and transformation to the primitive cell. https://spglib.readthedocs.io/en/stable/definition.html", "covers": "Column-basis transformation and primitive/conventional cell conventions. No spglib code, library, database, setting compatibility or runtime dependency is used."},
+    {"key": "integer_row_hermite", "reference": "FLINT documentation, fmpz_mat.h, Hermite normal form. https://flintlib.org/doc/fmpz_mat.html", "covers": "Row Hermite normal form and unimodular row-transformation convention only. The bounded integer algorithm is implemented natively, without FLINT. The determinant/index relation is checked independently through maximal-minor gcd tests."}
+  ],
+  "parameters": [
+    {"name": "translation_fraction_tolerance", "summary": "Fixed componentwise periodic discrepancy allowed when resolving finite translations on denominator m.", "default": "1e-12", "units": "fractional coordinate", "allowed_range": "Fixed at the existing native group-composition matching tolerance of 1e-12.", "effect": "Refuses unresolved rational translations rather than changing the geometry tolerance. Cartesian rationalization displacement must separately fit the caller's typed site tolerance, and the rational subgroup is revalidated against all sites.", "code": {"file": "crates/qemicore-pbc/src/primitive.rs", "literal": "(delta - delta.round()).abs() <= 1e-12"}}
+  ],
+  "conventions": {
+    "units": "Cell vectors and site tolerance are typed lengths, Bohr internally. Transformation numerators and multiplicity are exact dimensionless integers; sites are dimensionless fractional coordinates.",
+    "signs": "Positive Hermite pivots preserve input cell handedness. The explicit integer row matrix H acts on ordered input vectors; no Cartesian body rotation or origin shift is applied.",
+    "orbital_phase_and_ordering": "There are no electronic orbitals. Reduced sites follow first appearance in input order; mapping and representatives preserve the source relation. Equivalent permutations can change representation identity.",
+    "normalization": "Input volume and site count are multiplicity times their primitive counterparts. Every reduced site has exactly one full translation orbit. Sites are wrapped but never averaged or fitted.",
+    "frozen_core": "No electronic charge, spin, core approximation, Ewald point charge or Hamiltonian is inferred or transformed. This is a geometric native Rust API."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "No energy or electronic uncertainty budget is produced or altered.",
+    "estimation": "The largest measured source-to-representative periodic Cartesian distance is retained. It is a geometric residual, not a physical-accuracy certificate. Integer arithmetic is checked; coordinate arithmetic is ordinary f64 and has no outward enclosure."
+  },
+  "validity": {
+    "domain": ["Bulk three-dimensional native H-Rn crystals within the existing symmetry detector's finite search, matrix-entry, metric and unique-image tolerance domain."],
+    "limitations": ["All nine native integer/integration tests, the primitive-cell API doctest, all-target strict lint, warnings-denied documentation and offline workspace compilation pass. No broad crystallographic or physical-accuracy certificate is claimed.", "Input and reduced group searches retain the existing 384-operation ceiling and explicitly supplied work limits. Exhaustion is a refusal, not a partial primitive cell.", "The returned input-relative Hermite basis is not a conventional, Niggli-reduced or space-group-standardized setting. No international space-group number, Hall symbol, Wyckoff label, magnetic symmetry or periodic electronic engine is supplied.", "Ambiguous, coincident, mixed-element or unequal site orbits are refused. Noisy structures are not symmetrized, and motif selection can be refused if redetection finds additional translations.", "Optional cell.symmetry job integration passes its 291-case common/workflow/periodic/standalone-CLI cohort and final scoped lint, documentation and offline workspace gates. It returns this primitive geometry separately and does not transform the Ewald calculation or caller charges. Jobs without the optional block retain their canonical inputs and cache identities. The separate Niggli APIs have independent verification records."],
+    "failure_modes": ["Partial periodicity, invalid geometry/tolerance, unresolved rational translations, inconsistent lattice index, integer overflow, ambiguous or unequal site orbits, incomplete searches, memory exhaustion and cancellation return typed errors without a partial reduction."]
+  },
+  "scaling": {
+    "formal_time": "Two bounded native symmetry searches, translation-subgroup revalidation, small integer Euclidean row reduction, and quadratic site-orbit matching. Search and closure work are explicitly bounded by the inherited detector limits.",
+    "formal_memory": "Linear retained site/mapping storage and fixed group storage remain reserved until drop; native search and site-bijection scratch are separately admitted. Matching inside the symmetry validator can require quadratic site scratch.",
+    "measured": {"not_yet": "No production crystallographic performance or broad chemical coverage benchmark has been run."}
+  },
+  "validation": {
+    "tests": ["All seven integration tests pass outside the checkout with empty PATH and private scratch: conventional centerings and rhombohedral translations; mixed-denominator supercells with recovered hidden rotations; diamond/binary motifs; shifted, reordered, sheared and left-handed cells; element-distinguished motifs and duplicate refusal; invalid inputs/resource failures; and thread-identical primitive representation.", "Both private integer tests pass in the fresh 21-case periodic library suite: independent maximal-minor gcd lattice indices, integral containment and permutation-invariant Hermite output over 124 generated matrices; checked overflow, rank failure and cancellation. Reconstruction and volume gates remain at the predeclared 2e-12; no tolerance is relaxed."],
+    "benchmark_sets": {"not_yet": "No external symmetry-engine comparison or published structure-database benchmark is claimed. Known finite translation groups and independent lattice/motif reconstruction provide the initial native references."},
+    "deviations": ["Basis and site order intentionally follow the native input-relative convention, not an external engine's standardized setting. Failure is explicit instead of silently adjusting tolerance or averaging sites."]
+  },
+  "reference_deviations": ["The implementation uses native checked integer and existing geometric kernels only. Literature and documentation inform conventions; no external chemistry or symmetry runtime, downloaded table or new dependency is required."],
+  "claims": [
+    {"field": "theory.algorithm", "statement": "Rational translations are revalidated against the original crystal before lattice reduction.", "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/primitive.rs", "function": "integer_translations", "literal": "symmetry::validate_group(ctx, crystal, &rational, tolerance)?"}]},
+    {"field": "conventions.normalization", "statement": "Every retained primitive site must have exactly the detected translation multiplicity.", "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/primitive.rs", "function": "reduce_sites", "literal": "populations.iter().any(|&n| n != multiplicity as usize)"}]},
+    {"field": "scaling.formal_memory", "statement": "Site-dependent storage is admitted before either symmetry search.", "evidence": [{"kind": "within", "file": "crates/qemicore-pbc/src/primitive.rs", "function": "run", "literal": "let storage = admit(ctx, crystal.sites().len(), 256)?;"}]}
+  ]
+}

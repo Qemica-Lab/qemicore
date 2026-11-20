@@ -1,0 +1,231 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Batched point-potential integrals",
+    "aliases": [
+      "point-charge potential integrals",
+      "chain-of-spheres analytic kernel",
+      "pseudospectral A matrix"
+    ],
+    "module_path": "qemicore_ints::seminumerical_k",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The matrix A(r_g) of the potential of every basis-function product at a point, evaluated for batches of points and never returned as n^2 numbers per point. Two contracted forms are the interface: contract() multiplies A(r_g) into one vector per point as each shell-pair block is evaluated, for any number of vector tables at once, and weighted() sums A(r_g) against one weight per point. The shell-pair blocks come from the engine's existing McMurchie-Davidson point-potential kernel (the one the electrostatic-potential property uses): Hermite expansion once per primitive pair, Boys ladder and Hermite Coulomb table once per point. Shell pairs are walked in index order within a batch of BATCH points; batches are the parallel tasks and each writes only its own rows. Optional screening skips a shell pair at a point when a rigorous bound on its block, times the 1-norm of the vector segment it would multiply (or the weight's magnitude), is below a threshold, and the sum of what was skipped is returned as a per-point bound.",
+    "equations": [
+      {
+        "latex": "A_{\\mu\\nu}(\\mathbf r_g)=\\int\\frac{\\phi_\\mu(\\mathbf r)\\phi_\\nu(\\mathbf r)}{|\\mathbf r-\\mathbf r_g|}\\,d\\mathbf r,\\qquad G_{g\\nu}=\\sum_\\sigma A_{\\nu\\sigma}(\\mathbf r_g)F_{g\\sigma},\\qquad V_{\\mu\\nu}=\\sum_g w_g A_{\\mu\\nu}(\\mathbf r_g)",
+        "cites": "neese2009"
+      },
+      {
+        "latex": "A^{ab}(\\mathbf r_g)=\\frac{2\\pi}{p}\\sum_{tuv}E^{x}_tE^{y}_uE^{z}_v\\,R^{0}_{tuv}(p,\\mathbf P-\\mathbf r_g)",
+        "cites": "mcmurchie1978"
+      },
+      {
+        "latex": "|A_{\\mu\\nu}(\\mathbf r)|\\le B_{IJ}(\\mathbf r)=\\sum_{ab}W_{ab}\\min\\!\\Big(1,\\tfrac12\\sqrt{\\pi/(p'|\\mathbf r-\\mathbf P'|^2)}\\Big),\\qquad W_{ab}=\\Theta_I\\Theta_J|c_ac_b|m_am_b\\,e^{-\\mu'R_{AB}^2}\\frac{2\\pi}{p'}",
+        "cites": "mcmurchie1978"
+      }
+    ],
+    "equation_source": "The first line is the definition used by the chain-of-spheres paper, in this module's index order. The second is the engine's existing kernel as documented in backend/native/mcmurchie_davidson.rs. The third is derived in this module's documentation and is this code's own: each Cartesian primitive is majorised by an s Gaussian of reduced exponent (1 - POLYNOMIAL_SHARE) a times the maximum of r^l exp(-POLYNOMIAL_SHARE a r^2), the product of two majorants is an s-type product Gaussian whose potential is (2 pi / p') F_0, and F_0(T) <= min(1, sqrt(pi/T)/2). The cited paper supplies the product-Gaussian potential, not the bound."
+  },
+  "citations": [
+    {
+      "key": "mcmurchie1978",
+      "reference": "L. E. McMurchie and E. R. Davidson, \"One- and two-electron integrals over Cartesian Gaussian functions\", J. Comput. Phys. 26, 218 (1978).",
+      "covers": "The Hermite-Gaussian expansion and the Hermite Coulomb recurrence the point-potential blocks are evaluated with; this module calls the engine's existing kernel and adds no integral code of its own."
+    },
+    {
+      "key": "neese2009",
+      "reference": "F. Neese, F. Wennmohs, A. Hansen and U. Becker, \"Efficient, approximate and parallel Hartree-Fock and hybrid DFT calculations. A 'chain-of-spheres' algorithm for the Hartree-Fock exchange\", Chem. Phys. 356, 98 (2009).",
+      "covers": "The seminumerical exchange: one electron integrated on a grid, the other analytically through the point-potential matrix, contracted as F = XP, G = A F, K = X G."
+    },
+    {
+      "key": "friesner1985",
+      "reference": "R. A. Friesner, \"Solution of self-consistent field electronic structure equations by a pseudospectral method\", Chem. Phys. Lett. 116, 39 (1985).",
+      "covers": "The pseudospectral idea the chain-of-spheres algorithm descends from: a two-electron integral with one coordinate on a grid and the other analytic."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "threshold",
+      "summary": "A shell pair is skipped at a point when its rigorous block bound times the contraction partner's 1-norm, or times the weight's magnitude, is below this.",
+      "default": "1e-12",
+      "units": "Hartree per unit of the contracted vector for contract(); Hartree per unit weight for weighted()",
+      "allowed_range": "Finite and positive under PairScreening::Rigorous; PairScreening::Unscreened evaluates every shell pair at every point and has no threshold.",
+      "effect": "Raising it skips more shell-pair blocks and raises the reported neglected bound in proportion; it does not change which integrals the surviving blocks contain.",
+      "code": {
+        "file": "crates/qemicore-ints/src/seminumerical_k.rs",
+        "literal": "pub const DEFAULT_THRESHOLD: f64 = 1e-12"
+      }
+    },
+    {
+      "name": "batch",
+      "summary": "Points per parallel task; also the number of points one Hermite expansion is reused across.",
+      "default": "128",
+      "units": "grid points",
+      "allowed_range": "A compile-time constant, not a job setting.",
+      "effect": "A scheduling and scratch constant. The numbers do not depend on it: every row is written by one task and accumulated in shell-pair order.",
+      "code": {
+        "file": "crates/qemicore-ints/src/seminumerical_k.rs",
+        "literal": "pub const BATCH: usize = 128"
+      }
+    },
+    {
+      "name": "polynomial_share",
+      "summary": "Fraction of a primitive's exponent spent on majorising its Cartesian polynomial in the screening bound.",
+      "default": "0.25",
+      "units": "dimensionless",
+      "allowed_range": "A compile-time constant; any value strictly between 0 and 1 gives a valid bound, and s shells spend nothing.",
+      "effect": "Larger values shrink the polynomial factor and widen the majorising Gaussian, weakening the overlap prefactor the pair screening relies on. It changes how much is skipped, never whether the bound holds.",
+      "code": {
+        "file": "crates/qemicore-ints/src/seminumerical_k.rs",
+        "literal": "const POLYNOMIAL_SHARE: f64 = 0.25"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units: points in Bohr, integrals in Hartree per unit probe charge.",
+    "signs": "A is the potential of the positive distribution phi_mu phi_nu at a unit positive probe: no electron charge, no minus sign. The nuclear-attraction matrix is the weighted sum with weights -Z at the nuclei.",
+    "orbital_phase_and_ordering": "Basis-function order of the basis set's shells, pure shells transformed inside the kernel. Tables are point-major, points x nbf; the contracted output is point-major with the tables interleaved per point and read through Contracted::row(point, table).",
+    "normalization": "Normalised contracted functions as the basis set defines them, including the per-component Cartesian normalisation.",
+    "frozen_core": "Not applicable: an integral kernel over all basis functions."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The kernel returns a rigorous bound on what its screening neglected (Contracted::neglected per point, Weighted::neglected per element) as a diagnostic of the build, not as an energy term: what that bound means for an energy depends on the contraction the caller performs, and the seminumerical-exchange module that consumes it reports its own term.",
+    "estimation": "No estimate is made; the neglected contribution is bounded. Unscreened results are exact to the kernel's rounding. The bound covers the skipped blocks in exact arithmetic and not the rounding of the evaluated ones."
+  },
+  "validity": {
+    "domain": [
+      "Any Gaussian basis the native engine accepts (angular momentum up to 6, Cartesian or pure shells) and any finite points, including points on nuclei and on Gaussian product centres."
+    ],
+    "limitations": [
+      "The bound decays with the shell pair's separation through its overlap prefactor but only as 1/r with the distance to the point, which is the true decay for a pair that carries charge. A pair without net charge decays faster and the bound does not see it.",
+      "No derivative integrals. No reuse of Hermite tables across batches: each batch rebuilds the expansion of every surviving primitive pair.",
+      "The weighted sum holds one group of per-batch n x n matrices at a time and is serial across groups."
+    ],
+    "failure_modes": [
+      "QError::InvalidInput for an empty basis, an empty point set, no tables, a table whose length is not points x nbf, a weight count that differs from the point count, non-finite points, table entries or weights, a shell index outside the basis, and a threshold that is not finite and positive; QError::Unsupported for angular momentum beyond the engine's; QError::MemoryExceeded when the quoted workspace does not fit the budget; QError::Cancelled, checked on entry and once per batch."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Unscreened: O(N_points x N_shell_pairs) blocks, each costing its primitive pairs times a Hermite Coulomb table. Screened: the pairs that survive, which for an extended system and a local contraction partner approaches O(N_points).",
+    "formal_memory": "The returned rows, points x tables x nbf doubles, one bound per point, and per task one batch of one shell pair's blocks.",
+    "measured": [
+      "Counts, not timings. Through the seminumerical exchange on hydrogen-molecule chains of 4 to 12 molecules in STO-3G at threshold 1e-8 (crates/qemicore-dft/tests/cosx_scaling.rs), the shell-pair x point blocks that exist grow as n^2.93 and the blocks evaluated as n^1.50; at twelve molecules 86.7% are skipped."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-ints/tests/seminumerical_kernel.rs: blocks_match_the_electrostatic_potential_element_by_element compares every element of every shell-pair block with esp::electron_potential for the unit density that selects it, on three centres carrying s, p, Cartesian and pure d, and Cartesian and pure f shells, to 1e-12; the_contraction_is_the_matrix_applied_to_each_table and the_weighted_sum_over_the_nuclei_is_the_nuclear_attraction_matrix hold the two contracted forms to the assembled matrix and to the engine's nuclear-attraction matrix to 1e-12.",
+      "far_away_the_potential_matrix_is_the_overlap_over_the_distance checks the monopole limit A -> S/R with the residual falling as 1/R, a reference that shares no code with the kernel.",
+      "the_shell_pair_bound_majorises_every_element asserts the bound against the largest element of every block at forty points; the_screened_results_are_within_the_reported_neglected_bound asserts the per-point and per-element neglected bounds against unscreened results at three thresholds on a chain of separated centres.",
+      "the_results_do_not_depend_on_the_thread_count compares bits on 1, 2 and 8 threads, screened and not; refusals and the_memory_ceiling_and_cancellation_are_refused cover every refusal named under failure modes."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set applies to an integral kernel; its accuracy is established against the engine's own one-electron integrals."
+    },
+    "deviations": [
+      "Against esp::electron_potential the largest element difference measured is 2.2e-16. The screening bound is between 1.0 and 1.6e4 times the largest element of a block over the forty test points, loosest for high angular momentum far from the pair."
+    ]
+  },
+  "reference_deviations": {
+    "not_yet": "Not compared against the point-potential integrals of ORCA, PySCF or Psi4. The screening bound is this code's own and has no counterpart to compare with."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The blocks come from the engine's existing point-potential kernel, called on the points that survive screening.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/seminumerical_k.rs",
+          "function": "contract_batch",
+          "literal": "let blocks = potential_blocks(si, sj, &kept_points);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/seminumerical_k.rs",
+          "function": "weighted_batch",
+          "literal": "let blocks = potential_blocks(si, sj, &kept_points);"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Batches are the parallel tasks and each owns its rows of the output.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/seminumerical_k.rs",
+          "function": "contract",
+          "literal": ".par_chunks_mut(BATCH * nt * n)"
+        }
+      ]
+    },
+    {
+      "field": "parameters.threshold",
+      "statement": "A pair is skipped when its bound times the partner norm is below the threshold, and what is skipped is added to the bound.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/seminumerical_k.rs",
+          "function": "contract_batch",
+          "literal": "if bound * partner < threshold {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/seminumerical_k.rs",
+          "function": "contract_batch",
+          "literal": "left_out[q * ns + i] += bound * fj;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/seminumerical_k.rs",
+          "function": "weighted_batch",
+          "literal": "if bound * w.abs() < threshold {"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The Boys factor of the bound is the smaller of one and half the square root of pi over T.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/seminumerical_k.rs",
+          "function": "bound",
+          "literal": "0.5 * (std::f64::consts::PI / t).sqrt()"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A non-positive or non-finite threshold and excessive angular momentum are refused when the basis is prepared, and the workspace is checked against the budget before allocation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/seminumerical_k.rs",
+          "function": "new",
+          "literal": "&& !(threshold.is_finite() && threshold > 0.0)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/seminumerical_k.rs",
+          "function": "new",
+          "literal": "check_angular_momentum(basis)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/seminumerical_k.rs",
+          "function": "contract",
+          "literal": "ctx.memory().check(bytes)?;"
+        }
+      ]
+    }
+  ]
+}

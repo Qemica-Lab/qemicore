@@ -1,0 +1,375 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "McMurchie-Davidson integral engine",
+    "aliases": [
+      "MD engine",
+      "native-md",
+      "Hermite Gaussian integral scheme"
+    ],
+    "module_path": "qemicore_ints::backend::native::mcmurchie_davidson",
+    "entry_points": [
+      "MdEngine",
+      "MdKernelEngine"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 0
+  },
+  "theory": {
+    "algorithm": "One- and two-electron Gaussian integrals for general angular momentum, by expansion in Hermite Gaussians. A product of two Cartesian Gaussians is a finite sum of Hermite Gaussians on the product centre, and Hermite Gaussians integrate against the Coulomb operator in closed form, so every integral becomes a contraction of expansion coefficients E with Hermite Coulomb integrals R. Both obey simple recurrences, which is what makes arbitrary l no harder to write than l = 0 - only more expensive. Overlap and kinetic blocks come from the same E tables; nuclear attraction and the ERIs add the R table, whose seed is the Boys function ladder. The full nbf^4 ERI array is produced: shell-pair Schwarz bounds are formed first, surviving canonical quartets are enumerated in a fixed index order, evaluated in parallel chunks, and scattered in that original order so no result depends on which thread finished first.",
+    "equations": [
+      {
+        "latex": "G_i(x;a,A)\\,G_j(x;b,B) = \\sum_{t=0}^{i+j} E_t^{ij}\\,\\Lambda_t(x;p,P),\\qquad p = a+b,\\ \\mu = ab/p",
+        "cites": "mcmurchie1978"
+      },
+      {
+        "latex": "E_0^{00} = e^{-\\mu X_{AB}^2},\\quad E_t^{i+1,j} = \\tfrac{1}{2p}E_{t-1}^{ij} + X_{PA}E_t^{ij} + (t+1)E_{t+1}^{ij}",
+        "cites": "mcmurchie1978"
+      },
+      {
+        "latex": "R^n_{000} = (-2p)^n F_n(p\\,|PC|^2),\\qquad R^n_{t+1,u,v} = t\\,R^{n+1}_{t-1,u,v} + X_{PC}\\,R^{n+1}_{t,u,v}",
+        "cites": "mcmurchie1978"
+      },
+      {
+        "latex": "F_n(x) = \\int_0^1 t^{2n} e^{-x t^2}\\,\\mathrm{d}t = e^{-x}\\sum_{i\\geq 0} \\frac{(2n-1)!!\\,(2x)^i}{(2n+2i+1)!!}",
+        "cites": "boys1950"
+      },
+      {
+        "latex": "\\left| (\\mu\\nu|\\lambda\\sigma) \\right| \\leq \\sqrt{(\\mu\\nu|\\mu\\nu)}\\,\\sqrt{(\\lambda\\sigma|\\lambda\\sigma)}",
+        "cites": "haser1989"
+      }
+    ],
+    "equation_source": "The Hermite expansion and both recurrences are McMurchie and Davidson's, in the standard form. The Boys function is deliberately *not* evaluated by the textbook alternating series: that form loses catastrophic precision by x = 10, which would make integrals accurate for close-together atoms and quietly wrong for separated ones. The all-positive series above is used below x = 30 and the closed form F_0 -> sqrt(pi/x)/2 above it."
+  },
+  "citations": [
+    {
+      "key": "chen2020multipoles",
+      "reference": "H. Chen, M. Liu and T. Yan, Molecular multipoles and (hyper)polarizabilities from the Buckingham expansion: revisited, Commun. Theor. Phys. 72, 075503 (2020), doi:10.1088/1572-9494/ab8a0d; arXiv:2002.03170, Eq. (22c).",
+      "covers": "The companion qemicore_props::hexadecapole uses the Buckingham fourth-rank traceless normalization, equivalent to (35 M - 5 delta W + delta delta U)/8. It does not implement the paper's finite-field polarizabilities."
+    },
+    {
+      "key": "mcmurchie1978",
+      "reference": "L. E. McMurchie and E. R. Davidson, \"One- and two-electron integrals over Cartesian Gaussian functions\", J. Comput. Phys. 26, 218 (1978).",
+      "covers": "The Hermite Gaussian expansion, the E and R recurrences, and the contraction pattern that produces each integral class."
+    },
+    {
+      "key": "boys1950",
+      "reference": "S. F. Boys, \"Electronic wave functions. I. A general method of calculation for the stationary states of any molecular system\" (1950).",
+      "covers": "The Boys function, which every Coulomb-type Gaussian integral reduces to and whose accuracy sets the accuracy floor of the whole engine."
+    },
+    {
+      "key": "haser1989",
+      "reference": "M. Häser and R. Ahlrichs, \"Improvements on the direct SCF method\", J. Comput. Chem. 10, 104 (1989).",
+      "covers": "Schwarz screening of shell quartets by the Cauchy-Schwarz bound, which is how the quartet list is pruned before evaluation."
+    },
+    {
+      "key": "helgaker2000",
+      "reference": "T. Helgaker, P. Jorgensen and J. Olsen, \"Molecular Electronic-Structure Theory\", Wiley, 2000.",
+      "covers": "The kinetic-energy integral written through the same E tables as the overlap, and the general framing of Gaussian integral evaluation used here."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_ANGULAR_MOMENTUM",
+      "summary": "Highest angular momentum the engine accepts. Not a limitation of the algorithm - the recurrences are general - but a bound on the fixed-size scratch, and a guard against a basis file asking for something absurd.",
+      "default": "6",
+      "units": "angular momentum quantum number l",
+      "allowed_range": "0 to 6 as compiled; raising it requires enlarging the scratch buffers alongside",
+      "effect": "A basis containing a shell above this is refused with UNSUPPORTED rather than approximated - the alternative, silently truncating, would produce a plausible energy for a basis nobody requested.",
+      "code": {
+        "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs",
+        "literal": "pub const MAX_ANGULAR_MOMENTUM: u32 = 6;"
+      }
+    },
+    {
+      "name": "QUARTET_SCRATCH_BYTES",
+      "summary": "Scratch a batch of shell-quartet blocks may occupy before it is scattered into the array; the batches are packed by the bytes their blocks actually occupy, heaviest quartets first.",
+      "default": "32 << 20",
+      "units": "bytes (32 MiB)",
+      "allowed_range": "any positive size; a batch always holds at least one quartet",
+      "effect": "A larger target means fewer batches and fewer barriers the thread pool idles at, and a larger transient held before each scatter; a smaller one keeps the transient small at more synchronization. Packing by actual block bytes rather than by the largest possible block is what keeps the batch count low: a cc-pVTZ triatomic forms three batches where sizing from the largest block formed two hundred. It cannot change the result: every slot of the array has exactly one writer whichever order or batching the scatter walks, and the memory budget is asked for the largest batch actually formed.",
+      "code": {
+        "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs",
+        "literal": "const QUARTET_SCRATCH_BYTES: usize = 32 << 20;"
+      }
+    },
+    {
+      "name": "screening.threshold",
+      "summary": "Schwarz bound below which a shell quartet is not evaluated at all. Supplied by the caller through Screening; the default is the one the SCF drivers pass.",
+      "default": "1e-12",
+      "units": "Hartree (bound on |(mn|ls)|)",
+      "allowed_range": "positive; a value at or above the SCF convergence threshold makes screening error indistinguishable from convergence error",
+      "effect": "Raising it drops more quartets, cutting time and perturbing the energy; it is deliberately four orders below the default SCF convergence of 1e-8 so that screening cannot be what stops an SCF converging.",
+      "code": {
+        "file": "crates/qemicore-ints/src/engine.rs",
+        "literal": "Self { threshold: 1e-12 }"
+      }
+    },
+    {
+      "name": "boys.ASYMPTOTIC_X",
+      "summary": "Argument above which the Boys function switches from the all-positive series to its closed asymptotic form.",
+      "default": "30.0",
+      "units": "dimensionless (the Boys argument p|PC|^2)",
+      "allowed_range": "positive; above roughly 30 the asymptotic form is accurate to full double precision because erf(sqrt(30)) - 1 is below 1e-14",
+      "effect": "Lowering it uses the cheaper asymptotic form earlier and introduces error where the series was still exact; raising it spends series terms where the asymptote is already exact to machine precision.",
+      "code": {
+        "file": "crates/qemicore-ints/src/boys.rs",
+        "literal": "const ASYMPTOTIC_X: f64 = 30.0;"
+      }
+    },
+    {
+      "name": "boys.SERIES_TOL",
+      "summary": "Relative accuracy target at which the all-positive Boys series stops adding terms.",
+      "default": "1e-17",
+      "units": "relative",
+      "allowed_range": "positive, and below double-precision epsilon if the series is to run to the machine limit",
+      "effect": "It is set below f64 epsilon on purpose, so the truncation is decided by the arithmetic rather than by the tolerance; the series is accurate to about 5e-16 relative over 0 < x <= 30, which is the accuracy floor of every Coulomb integral the engine produces.",
+      "code": {
+        "file": "crates/qemicore-ints/src/boys.rs",
+        "literal": "const SERIES_TOL: f64 = 1e-17;"
+      }
+    },
+    {
+      "name": "boys.MAX_TERMS",
+      "summary": "Hard cap on Boys series terms, so a pathological argument cannot spin forever.",
+      "default": "400",
+      "units": "terms",
+      "allowed_range": "1 or more; convergence at x = 30 needs well under 200",
+      "effect": "It is a safety bound rather than an accuracy knob: at the largest argument the series is ever asked for, it is not reached.",
+      "code": {
+        "file": "crates/qemicore-ints/src/boys.rs",
+        "literal": "const MAX_TERMS: usize = 400;"
+      }
+    },
+    {
+      "name": "boys.BOYS_CERTIFICATE",
+      "summary": "Derivative orders the tabulated Boys ladder is certified to, one tested tolerance per order starting at the first. The number of tolerances is the ceiling: two.",
+      "default": "&[1e-14, 1e-14]",
+      "units": "relative error of the k-th x-derivative of F_n against (-1)^k F_(n+k), for x up to 30; above the switchover the bound is the absolute boys.ASYMPTOTIC_TAIL of 2e-15, or boys.ASYMPTOTIC_RELATIVE of 2e-11 of the entry where that is smaller, which is what binds for the small entries high on the ladder",
+      "allowed_range": "Fixed. An order may be added only with a test that holds it: the degree-eight Taylor step leaves delta^6/6! of the third derivative, 3.4e-13 at a half step against 1.2e-15 at second order, and the measured third-order error is that remainder.",
+      "effect": "A scalar nested deeper than two is refused instead of receiving a third derivative three digits short: autodiff::stationary::{hf_lagrangian, hybrid_lagrangian} and the finite-nucleus pair energy return UNSUPPORTED naming the ladder, as does every other scalar-generic function of the crate that reaches the ladder and returns a Result (the Lagrangian contraction, the finite-nucleus and p.V.p shell kernels, the local-ECP attraction assembly and the molecular X2C assembly). The ladder itself, which has no error channel, panics for an in-crate caller of the infallible shell kernels that nests deeper. Beyond the table (nmax above 25, which no admitted integral reaches) a separate certificate holds the series path to 3e-13 and 1e-10 through nmax = 34, the height the tests reach. Above the switchover a taller ladder is not covered at any order, the value included: the upward recurrence grows the dropped tail of F_0 by (2n+1)/(2x) a step once n passes x, so just above x = 30 the relative error passes 2e-11 near n = 50 and reaches the entry itself near n = 80, which far_above_the_argument_the_upward_recurrence_loses_the_asymptotic_ladder records. This predates the certificate and is not removed.",
+      "code": {
+        "file": "crates/qemicore-ints/src/boys.rs",
+        "literal": "\"qemicore_ints::boys::boys_ladder_real_into\",\n    &[1e-14, 1e-14],\n);"
+      }
+    },
+    {
+      "name": "INVERSE_SQUARE_CERTIFICATE",
+      "summary": "Derivative orders the inverse-square seed ladder G_n(T) of the 1/r^2 local ECP term is certified to, one tested tolerance per order starting at the first. The ceiling is two.",
+      "default": "&[6e-13, 5e-8]",
+      "units": "relative error of the k-th T-derivative of G_n against (-1)^k G_(n+k)",
+      "allowed_range": "Fixed while the Kummer series stops on its value term. That stop is why the second-order figure is 5e-8: in a window around T = 5e-8 it comes one term early for the second derivative (1.3e-8 measured; the tests hold 3e-11 from T = 1e-3 up, with one smaller step of 4.5e-11 near T = 2e-5 between the two). At T = 0 the cubic term is never added, so the third derivative of G_0 is wrong by a third.",
+      "effect": "A third-order scalar is refused by a panic naming the ladder; it has no error channel and no generic public caller. A Cartesian second derivative of G_n(q|x|^2) is 4 q^2 x_i x_j G_n'' + 2 q delta_ij G_n', so the window enters multiplied by 4 q T: the absolute error it leaves is about 1e-15 q in the ladder's units and grows in proportion to q. That is rounding against a diagonal Hessian element, whose 2 q G_n' term has no window, and a relative error of up to the certified size in an off-diagonal one, which at that geometry is itself only 4 q T across; the_inverse_square_window_reaches_a_hessian_only_through_its_small_term holds both for two s shells against a closed form. A stopping rule that examined every carried channel would close the window and change existing first- and second-order bits, which is why it was not changed here.",
+      "code": {
+        "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs",
+        "literal": "inverse_square_ladder_into\",\n    &[6e-13, 5e-8],\n);"
+      }
+    },
+    {
+      "name": "memory check threshold",
+      "summary": "The nbf^4 allocation is checked against the job's memory budget rather than reserved, because the array is returned to the caller and this function cannot release it.",
+      "default": "MemoryBudget::THRESHOLD",
+      "units": "bytes",
+      "allowed_range": "set by qemicore_common::ctx::MemoryBudget",
+      "effect": "Allocations below the threshold skip the check entirely; above it, exceeding the budget is MEM_EXCEEDED before the allocation is attempted rather than an abort after it. The matching reservation is held by the SCF driver, which owns the array's lifetime.",
+      "code": {
+        "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs",
+        "literal": "if bytes >= qemicore_common::ctx::MemoryBudget::THRESHOLD {"
+      }
+    },
+    {
+      "name": "autodiff.fitted.MIN_METRIC_EIGENVALUE",
+      "summary": "Smallest eigenvalue of the auxiliary Coulomb metric, relative to its largest diagonal element, at which the density-fitted forward-AD contraction autodiff::fitted is formed.",
+      "default": "1e-8",
+      "units": "dimensionless ratio of a metric eigenvalue to the largest metric diagonal element",
+      "allowed_range": "Fixed. Two orders above df::METRIC_THRESHOLD (1e-10), the floor at which the energy fit keeps a direction: a metric between the two is fitted for an energy and refused for a derivative.",
+      "effect": "The fitted energy is second order in the rounding of the fit coefficients and its tangent is first order, and the inverse metric amplifies that rounding. The floor is measured, not derived, and is not a bound on the error. Held by a test: with one hydrogen's auxiliary shells of water repeated at a scaled exponent and the relative lowest eigenvalue between one and three times the floor, the tangent is within 5e-9 of Richardson-extrapolated central differences of the fitted energy. Held by no test, because the contraction refuses there: a one-off development sweep of the same construction with the floor lifted saw that difference grow roughly inversely with the relative lowest eigenvalue, to the order of 1e-8 at a relative eigenvalue of 3e-10. Below the floor metric_floor and Contraction::new return UNSUPPORTED naming the measured ratio. def2-universal-JKFIT measures 5.4e-8 (C2H2) to 1.7e-7 (HF) on N2, CO, HF, C2H2, CH4, NH3, H2O and H2O2 near equilibrium, held inside 4e-8 to 3e-7 by the_default_auxiliary_set_clears_the_floor_on_eight_first_row_molecules; the metric does not depend on the orbital basis. Its margin over a refusal is therefore a factor of five at the low end, not orders; other elements and compressed geometries were not measured.",
+      "code": {
+        "file": "crates/qemicore-ints/src/autodiff/fitted.rs",
+        "literal": "pub const MIN_METRIC_EIGENVALUE: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "autodiff.fitted.MAX_AUXILIARY_FUNCTIONS",
+      "summary": "Largest auxiliary set the density-fitted forward-AD contraction admits. The orbital limits of the dense proof do not apply to a fitting set, which reaches higher in angular momentum and is several times larger, so it has its own.",
+      "default": "512",
+      "units": "auxiliary basis functions",
+      "allowed_range": "Fixed. Beside it an auxiliary shell may hold at most 12 primitives and reach the engine ceiling of l = 6.",
+      "effect": "At the 32-AO orbital ceiling it bounds the retained fit coefficients at 6 MiB and the preparation scratch at 21,004,288 bytes. A larger set is INVALID_INPUT on autodiff.fitted.auxiliary before any integral is formed. def2-universal-JKFIT offers 368 functions for sixteen helium atoms and 576 for 32 hydrogen atoms, so for hydrogen-rich systems this cap binds before the orbital one.",
+      "code": {
+        "file": "crates/qemicore-ints/src/autodiff/fitted.rs",
+        "literal": "pub const MAX_AUXILIARY_FUNCTIONS: usize = 512;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units: exponents in inverse Bohr squared, centres in Bohr, integrals in Hartree (two-electron) or Hartree and dimensionless (kinetic, overlap).",
+    "signs": "Nuclear attraction is negative on the diagonal (an electron is attracted to a nucleus), kinetic energy is positive definite on the diagonal, and diagonal Coulomb integrals (mn|mn) are positive. All three are asserted rather than assumed.",
+    "orbital_phase_and_ordering": "Not applicable to an integral engine directly: the AO ordering is the basis crate's (qemicore_basis::ordering), and this engine writes into shell-offset blocks derived from it. Cartesian component order within a shell is the basis crate's convention, and the ERI array index is ((mu*n + nu)*n + lambda)*n + sigma in chemists' notation (mn|ls).",
+    "normalization": "Contraction coefficients already carry primitive and contracted normalization (qemicore_basis::Shell::new), so nothing is normalized again here except the per-Cartesian-component factor for l > 0, which the shell supplies. Normalizing twice yields integrals wrong by a smooth factor, which reads as a bad basis set rather than as a bug.",
+    "frozen_core": "Not applicable: the engine produces all integrals over all basis functions and knows nothing about occupation."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "Not estimated as a budget term today. The engine emits no ErrorTerm of its own: its numerical error is the Boys function's (about 5e-16 relative) plus the screening error, both far below the SCF convergence residue that the drivers do report, so the term would be swamped. If the screening threshold is ever raised into the range where it matters, this becomes a term the engine must emit rather than a footnote in this card."
+  },
+  "validity": {
+    "domain": [
+      "Contracted Cartesian or real-solid-harmonic Gaussian basis sets with l up to 6.",
+      "Overlap, kinetic energy, nuclear attraction, and two-electron repulsion integrals, at Derivative::Value only.",
+      "The eri_dense entry point is bounded by its nbf^4 array: roughly 100 basis functions at 800 MB. One-electron moment matrices do not require that array."
+    ],
+    "limitations": [
+      "An opt-in second four-centre kernel exists beside the default one: EriKernel::Matrix (mcmurchie_davidson/matrix_form.rs), selected through MdEngine::with_kernel (an engine named native-md-matrix), MdEngine::eri_packed_kernel or Direct::with_kernel. It evaluates the same Coulomb integrals over the same primitive pairs, screened by the same Schwarz bounds, as dense matrix products over per-pair Hermite expansion matrices with a batched Boys ladder, and agrees with the default kernel to rounding, not to the bit (held at 1e-12 absolute or 1e-11 relative per integral). EriKernel::Scalar is the default and is unchanged to the bit. The matrix-form kernel covers Coulomb values only, through l = 6: derivative, range-separated, three- and two-centre, geminal and ECP integrals stay on the default kernel, and an attenuated Direct handle refuses it.",
+      "autodiff::response::model::{assemble_rhf, assemble_uhf, assemble_hybrid} return separately labeled supplied-model overlap/core/Fock values and explicit nuclear tangents at fixed densities. Complete finite symmetric attraction/ion channels replace all-electron terms once in the existing unscreened dual traversal; exchange scales only the same-spin products. The 32-atom/shell/AO s/p/d domain retains one MiB of output until drop and admits 16 MiB temporary scratch, excluding caller inputs. These are explicit moving-metric perturbations, not relaxed density response, full KS Focks/XC derivatives, Hessians or public jobs. Callers certify stationary-reference and model/geometry/seed/mesh identity. No external resource, new data or dependency is introduced.",
+      "autodiff::second::{rhf_model_lagrangian, uhf_model_lagrangian, hybrid_model_lagrangian} connect supplied four-channel effective attraction/ion operators to the unchanged native mixed kinetic/overlap/ERI traversal. Fixed RHF or separate spin densities and total physical Pulay weights are validated independently; all supplied matrix/scalar channels and bounded affine seeds are checked. Complete model terms replace all-electron attraction/ions exactly once. Admission is 32 MiB kernel scratch plus 64 KiB bounded assembly storage, excluding caller inputs. These 32-atom/shell/AO s/p/d contractions are not relaxed SCF Hessians or complete KS derivatives; callers must establish model/geometry/mesh identity and add consistent density/Pulay and XC response. No external resource, dependency or copied method implementation is added.",
+      "relativistic::ecp::mixed and semilocal::analytic::extended::mixed differentiate complete effective local/semilocal attraction and effective-ion repulsion along two affine nuclear directions with existing nested dual kernels. The extended route retains s/p/d, 32-AO and declared envelope bounds; its finest fixed radial mesh independently checks value, both first directions and mixed net/raw-term changes. Shape/scalar-sized admission includes both live radial buffers. Matrices are caller-owned, as in the existing model integral API. These are operator derivatives, not relaxed SCF Hessians, core-response corrections, physical error bounds or new job routes. Existing original Apache-2.0 code and unchanged paired-data notices apply; no external implementation, runtime or new dataset is required.",
+      "autodiff::hybrid_model_lagrangian is a separate bounded supplied-ECP first-derivative contraction with fixed spin densities and total Pulay weights. It streams unscreened native dual kinetic, overlap and ERI kernels with 16 MiB scratch, scales only same-spin exchange by a finite fraction in [0,1], and substitutes complete model attraction/effective-ion terms exactly once. It is not a complete KS gradient: callers must add the same functional's XC energy and explicit basis/grid response and establish stationarity plus model/mesh identity. No core reconstruction or public KS gradient dispatch is supplied.",
+      "autodiff::second::{rhf_lagrangian, uhf_lagrangian} are separate bounded all-electron unscreened mixed-derivative contractions: at most 32 atoms/shells/AOs, s/p/d and 12 primitives per shell. They stream ordered hyper-dual quartets with 32 MiB admitted scratch. UHF takes separate unit-occupation alpha/beta densities and their total energy-weighted density, retaining separate exchange weights. P and W are fixed, so the mixed channel is not by itself an SCF energy Hessian; relaxed density and weighted-density contributions are additionally required in the SCF layer. They do not differentiate screening, basis topology, model ECP terms or arbitrary higher-order physical kernels. All four new UHF mixed-contraction tests and the complete 253-test integral suite pass, as do the eight relaxed-Hessian tests in the SCF layer. Broader-domain and workflow verification remain separate.",
+      "CartesianMoment([a,b,c]) exposes native value moments with total degree 0 through 12, using the existing Hermite recurrence and Cartesian/pure-shell transformation. The public qemicore_props::multipole API and opt-in task.multipoles jobs evaluate ranks 1 through 12 with compact raw and Buckingham-traceless components. Jobs record an explicit bohr origin or the evaluated geometry's centre of nuclear charge, and label the spin-summed SCF reference density. No external resources or ERI tensor are required. Rank 13+, derivatives, ECP core reconstruction and certified high-rank/basis error bounds are not supplied. Invalid ranks are refused before matrix allocation; nonfinite generic moment integrals return NUMERIC. Requested results have typed failure, report, capabilities and request-aware cache support.",
+      "FourthMoment extends the existing Hermite moment recurrence through degree four, sharing the third-moment contraction and pure-shell transform. The companion qemicore_props::hexadecapole contracts a supplied symmetric spin-summed density about the centre of nuclear charge, with geometry/basis translated before integration. It uses all-electron nuclear charges and does not reconstruct ECP core densities, certify density representability, or bound basis error. One AO matrix is held at a time; geometry/basis copies are admitted and large reservations released on return. Derivatives of fourth-moment integrals remain unsupported. Workflow results carry an optional rank-four tensor with its origin and units; old results remain readable with the field absent.",
+      "The full nbf^4 array is stored with no use of permutational symmetry in storage, which caps the practical size near 100 basis functions. The answer to that is direct and density-fitted Fock builds, not further tuning of this path; the trait already has the shape for them.",
+      "Derivative::First is refused with UNSUPPORTED. Analytic derivatives are not provided by this path; numerical gradients are available now.",
+      "The innermost six-fold Hermite contraction recomputes the cd product for every ab component pair. Contracting R with E_cd first would cut it roughly four-fold for p-heavy shells; that is deliberately not done, for the same reason.",
+      "Pure-shell blocks use the basis crate's canonical real-solid-harmonic transformation before assembly. External AO orderings and normalization conventions must be converted at their import boundary.",
+      "The scalar-generic kernels are certified to a stated derivative order and refuse above it. The Boys ladder and the inverse-square ladder are certified through second order, with the tolerances in the two certificate parameters; third order is refused because it is measurably wrong, not merely untested. The refusal is one runtime comparison against a constant of the scalar type, so f64, Dual and HyperDual results are bitwise unchanged. Second derivatives of the inverse-square ladder with respect to its own argument carry the 5e-8 window described under INVERSE_SQUARE_CERTIFICATE, and of the Boys ladder beyond its table a 1e-10 one; neither has been removed.",
+      "autodiff::fitted::{Contraction, rhf_lagrangian} is a separate bounded density-fitted first-derivative contraction over the scalar-generic three- and two-centre kernels three_centre_at and two_centre_at. With fixed density, Pulay weight and fit coefficients it evaluates E_nuc + P:h + sum_Q A^Q:(mn|Q) - sum_RS Y_RS (R|S) - W:S, whose value is the fitted Lagrangian and whose tangent is its nuclear derivative because the fitted energy is stationary in the fit coefficients; no coefficient is differentiated. The orbital domain is the dense proof's (32 atoms/shells/AOs, s/p/d, 12 primitives per shell); the auxiliary set has its own: at most 512 functions, 12 primitives per shell, l up to 6, every shell on its atom. Only naux*nbf^2 + naux^2 doubles are retained, charged until the contraction is dropped; preparation scratch is 2*naux*nbf^2 + 6*naux^2 + 4*nbf^2 doubles, and the dual integrals stream one unscreened shell block at a time, so nothing of size naux*nbf^2 exists at dual width. It refuses a metric that loses a direction to df::METRIC_THRESHOLD and one below its conditioning floor, by one rule that the free function metric_floor(ctx, mol, auxiliary) applies as well, from the geometry and the set alone inside 4*naux^2 doubles, so a caller can ask before converging a reference. pass_bytes quotes the kernel scratch of one pass as an upper estimate from each set's highest angular momentum and longest contraction (1,186,528 bytes at Dual width for d orbital shells against l = 6 auxiliary shells with twelve primitives in both); it counts buffer elements, not their headers, and no allocation is instrumented against it. It is the gradient contraction only: fitted S'/h'/F' for a response solve, fitted second derivatives (where the fit coefficients respond and holding them fixed is no longer exact), and open-shell or model/ECP fitted contractions are not provided, and the caller is responsible for the weights being stationary for the fitted Hamiltonian."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED for a shell above l = 6, or for a derivative order above Value.",
+      "UNSUPPORTED from autodiff::stationary::{hf_lagrangian, hybrid_lagrangian} for a scalar nested deeper than HyperDual, and a panic naming the kernel and its ceiling if a caller inside the crate reaches the Boys or inverse-square ladder at such a scalar without asking first.",
+      "MEM_EXCEEDED when the nbf^4 array exceeds the job's memory budget - and NUMERIC before that if n^4 overflows usize at all.",
+      "Silent accuracy loss if the Boys function were evaluated by the naive alternating series; this is the specific failure the all-positive form exists to prevent, and it would show up as integrals that are correct for compact molecules and wrong for extended ones.",
+      "Double normalization, which would scale integrals by a smooth factor and read as a bad basis set rather than a bug. The overlap-diagonal-is-unity test is what pins it.",
+      "From autodiff::fitted: UNSUPPORTED for an auxiliary shell above l = 6, for a metric that loses a direction to the fit's threshold (naming the kept and offered counts), for a lowest metric eigenvalue below 1e-8 of the largest diagonal element, and for a scalar nested deeper than HyperDual; INVALID_INPUT on autodiff.fitted.auxiliary for an empty set, more than 512 functions, more than 12 primitives in a shell, malformed or detached shells and exponent/coordinate products outside the native range; MEM_EXCEEDED before any integral when the retained and preparation quotes do not fit. metric_floor returns the same two metric refusals in the same words, and MEM_EXCEEDED when its own 4*naux^2 doubles do not fit."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N^4) shell quartets before screening, each costing a contraction over primitives whose cost grows steeply with angular momentum (the E and R tables are O(l^3) and O(l^4) in size). Screening reduces the surviving quartet count towards O(N^2) for large sparse systems, which is not reachable here because the dense array is stored anyway.",
+    "formal_memory": "O(N^4) for the returned array (8 bytes per element; 800 MB at nbf = 100). Scratch is at most QUARTET_SCRATCH_BYTES of quartet blocks per batch plus per-quartet E, R and Boys tables, all caller-owned buffers sized once per shell quartet rather than allocated per primitive quartet.",
+    "measured": {
+      "not_yet": "No scaling exponent has been fitted, and this field must not pretend otherwise. What has been measured is a cost profile and an optimization, on one system: at 56 basis functions, integral generation was 82% of a single-point calculation (not the Fock build, which is what it looked like), and three changes - hoisting the E tables out of the primitive loops, reusing caller-owned scratch instead of allocating per primitive quartet, and evaluating surviving quartets in parallel - took that calculation from 3.1 s to 0.25 s. Those are single-point measurements from the on-demand harness tests/tests/perf.rs, not a fitted scaling law."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-ints/src/backend/native/mcmurchie_davidson/matrix_form/tests.rs: eleven cases for the opt-in matrix-form kernel. The unscreened packed arrays of water, ammonia and LiH in cc-pVDZ, water and ammonia in 6-31G* (Cartesian d) and LiH in cc-pVTZ (through f) agree with the default kernel within 1e-12 absolute or 1e-11 relative per integral (largest difference seen 1.8e-15); hand-built contracted, generally contracted and single-primitive shells through l = 6 on three centres agree block by block with eri_block, Cartesian and pure, over every family quartet up to a total angular momentum of eight or nine, selected heavier classes and (ii|ii) once; the default choice is the default engine's array to the bit; a stretched molecule drops the same screened quartets; the array and the integral-direct J and K have the same bits on one thread and four; the engine carrying the choice has its own name, a dense array equal to its packed one unpacked, and refuses derivatives; an attenuated handle refuses the kernel. boys::tests::batched_ladder_agrees_with_the_scalar_ladder holds the batched Boys ladder to the scalar one within 4e-14 relative up to the switchover and to the bit above it. These tie the second kernel to the first; they are not an independent check of either.",
+      "crates/qemicore-ints/tests/ecp_mixed.rs and ecp_mixed/guards.rs: local supported radial powers and contracted Cartesian/pure s/p/d, two-step differences of native first derivatives, fixed-mesh lower-channel parity, embedded paired NaH, independent closed far-s projection curvature, one-centre/local-only limits, seed interchange/scaling/translation, site ordering, 1/2/8-worker bits, full nested-dual memory admission, malformed controls and live cancellation. Scientific tolerances are explicit and no external chemistry runtime is used.",
+      "crates/qemicore-ints/src/autodiff/spin_model_tests/hybrid.rs: eight cases cover independent ordinary-value J/K and two-step fixed-weight derivatives on Cartesian/pure s/p/d synthetic ECP models (2e-11 Ha and 1e-6 Ha/Bohr), all-electron hyperdual agreement, full-HF bit parity, affine exchange, closed/open/empty-beta and swapped spins, Pulay necessity, seed linearity, translation, 1/2/8-worker identity, zero-exchange overflow omission, one-electron Coulomb and exact ion substitution, malformed inputs, exact/short/occupied/ancestor memory, cancellation and overflow cleanup. These are integral identities, not physical accuracy or converged KS gradient validation.",
+      "crates/qemicore-ints/src/autodiff/second/tests.rs: contracted Cartesian and pure s/p/d fixed-weight mixed Lagrangians match differences of first derivatives at two steps within a predeclared 2e-6 Ha/Bohr^2; first-channel bits, mixed interchange, direction scaling, malformed seeds/weights, memory admission and cancellation are checked. Existing first-order/model contraction regressions share the generic streaming evaluator without changing their arithmetic order.",
+      "crates/qemicore-props/src/hexadecapole.rs: point_charge_fixes_normalization_and_every_pair_trace, isotropic_gaussian_has_the_point_charge_traceless_moment and hexadecapole_refuses_invalid_density_geometry_memory_and_cancellation pin the scale, independent Legendre projection, electronic Gaussian contraction and refusal paths. tests/tests/octupole.rs: fourth_moment_kernels_agree_translate_and_permute, fourth_moment_integrals_match_independent_grid_quadrature, hexadecapole_is_traceless_translation_covariant_and_thread_deterministic and hexadecapole_reaches_workflow_report_and_additive_result_schema cover both native engines, all 15 components on pure s/p/d cc-pVDZ shells, translation, 1/2/4 threads, HF/open-shell/DFT workflow results and legacy JSON.",
+      "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs: agrees_with_the_s_only_engine - the cross-check that earns the s-only engine its maintenance cost. The two implementations share no algebra, so agreement is evidence; one implementation agreeing with itself would be none.",
+      "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs: overlap_diagonal_is_unity_for_every_shell, overlap_is_symmetric_and_bounded, same_centre_shells_are_orthogonal_by_symmetry.",
+      "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs: eri_respects_the_eightfold_symmetry, diagonal_coulomb_integrals_are_positive, kinetic_is_positive_definite_on_the_diagonal, nuclear_attraction_is_negative_on_the_diagonal.",
+      "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs: integrals_are_translation_invariant, which fixes the whole set against a rigid shift of the molecule.",
+      "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs: excessive_angular_momentum_is_refused, the negative control on the l bound.",
+      "tests/tests/golden_polyatomic.rs: published STO-3G energies for systems with p functions, which is what this engine exists to make possible - the s-only engine cannot run them at all.",
+      "crates/qemicore-ints/src/boys.rs: the Boys function's own tests, which set the accuracy floor for every Coulomb integral here.",
+      "crates/qemicore-ints/src/boys.rs: ladder_derivatives_match_independent_quadrature_at_every_certified_order and ladder_derivatives_match_a_finite_difference_of_the_next_lower_order hold the first and second derivatives of the ladder against composite Gauss-Legendre quadrature and against a central difference whose tolerance is derived from the step, on the small-argument branch, the table, half steps, the switchover and the asymptotic branch. the_third_order_error_is_the_dropped_taylor_term measures the third-order error as the first Taylor term the table drops, to five percent, and the_ladder_refuses_a_third_derivative checks the refusal.",
+      "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs: inverse_square_derivatives_match_independent_quadrature_at_every_certified_order and inverse_square_derivatives_match_a_finite_difference_of_the_next_lower_order do the same for the inverse-square ladder; the_inverse_square_third_order_at_the_origin_is_missing_its_cubic_term reproduces the third-order defect exactly, the_inverse_square_second_order_is_limited_in_a_window_near_the_origin records the second-order window and the smaller step after it, the_inverse_square_window_reaches_a_hessian_only_through_its_small_term holds a Cartesian second derivative across the window against a closed form, and the_inverse_square_ladder_refuses_a_third_derivative checks the refusal. crates/qemicore-ints/src/autodiff/stationary/tests.rs: a_third_order_scalar_is_refused_by_name_before_any_input_is_inspected and second_directional_derivative_matches_a_step_derived_difference_of_the_first cover the public generic entry points.",
+      "crates/qemicore-ints/src/autodiff/fitted/tests.rs: fourteen cases for the density-fitted contraction. dual_three_and_two_centre_blocks_match_step_derived_differences_through_l_six ties the f64 instance of three_centre_at/two_centre_at bit for bit to three_centre_block/two_centre_block and compares 47,097 dual block elements (contracted Cartesian and pure s/p/d orbital shells against Cartesian and pure auxiliary shells from l = 0 to 6) with Richardson-extrapolated three-step central differences, inside a step-derived allowance below 2e-8 of each block's largest tangent. the_linear_form_is_the_fitted_energy_and_its_step_derived_derivative compares the value (1e-11 relative) and the tangent (step-derived allowance below 1e-8 Ha/Bohr) with a brute-force contraction of df::fit's own tensor on water in STO-3G, 6-31G* and cc-pVDZ and HeH+ in 6-31G, with weights that are not stationary. a_complete_auxiliary_set_reproduces_the_dense_contraction recovers the unscreened four-centre rhf_lagrangian at 1e-10 Ha and 1e-9 Ha/Bohr where the auxiliary set spans every orbital product, and differs by more than 1e-6 one shell short of that. differentiating_through_the_metric_solve_gives_the_same_tangent agrees at 1e-10 Ha/Bohr with the fitted energy differentiated through a dual Cholesky solve of the dual metric. Rigid translation and, for s-only orbitals against p and d auxiliary functions, rigid rotation give a zero tangent at 1e-10; the conditioning floor is held at 5e-9 between one and three times the floor and refuses below it and below the fit's threshold by name, with the free metric_floor returning the same figure bit for bit and the same refusals word for word; the_default_auxiliary_set_clears_the_floor_on_eight_first_row_molecules holds def2-universal-JKFIT inside 4e-8 to 3e-7 on N2, CO, HF, C2H2, CH4, NH3, H2O and H2O2; auxiliary and orbital domain refusals are checked by code and field, with the budget released; a third-order scalar is refused by name; sixteen helium atoms (32 AOs, 368 auxiliary functions) are admitted at exactly the quoted 4,098,048 retained and 12,562,432 preparation bytes and refused one byte short, as is metric_floor at its 4,333,568, which ties the reservations to the quotes and does not instrument what is allocated; the pass quote is recomputed by hand at the top of the domain and reaches the 1 MiB accounting threshold at first order for no other pairing of angular momenta with twelve primitives, and the_factor_quote_covers_every_component_through_l_six counts the non-zero Hermite factors of every Cartesian component through l = 6 from the expansion written out in the test (at most 1, 1, 2, 2, 4, 4, 8) against the per-component price in that quote; cancellation is reported from preparation and from the pass; bits are identical at 1/2/8 workers. These are integral and contraction identities at fixed weights, not converged-gradient or physical-accuracy validation. The brute-force and metric-solve references share no contraction, fit-coefficient or metric-inverse code with the path under test, but they do share its three- and two-centre value kernels, which the first case shows bitwise equal to three_centre_block/two_centre_block, the four-centre route's blocks. df::fit builds its metric from two_centre_block and, since 2026-11-15, its three-centre integrals from the dedicated kernel of mcmurchie_davidson/three_centre.rs, which that module's tests hold to three_centre_block within 5e-14; only the exact-fit case (s/p orbitals, s/p/d auxiliary) and the existing df tests tie those kernels to the four-centre path."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. There is no integral-accuracy reference set in CI (no libcint or PySCF integral dumps are checked in), so cross-implementation agreement is with the s-only engine for l = 0 only. For l > 0 the evidence is symmetry, invariance, and the polyatomic SCF energies that depend on those integrals - strong, but indirect."
+    },
+    "deviations": {
+      "not_yet": "No live CI feed exists (tools/manual-gen is a scaffold), and no numerical deviation is recorded for l > 0 against any independent implementation, because no such reference is in the tree. This is the largest documentation gap of any card here and should not be papered over."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "Not compared against libcint, PySCF or any other integral library. The libcint backend that would make an in-tree comparison possible (crates/qemicore-libcint-sys, crates/qemicore-ints/src/backend/libcint.rs) is a stub, so the intended cross-check - native as the source of truth, FFI backends checked against it - has nothing on the other side yet."
+  },
+  "claims": [
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {"kind": "within", "file": "crates/qemicore-ints/src/autodiff/fitted.rs", "function": "evaluate", "literal": "crate::boys::BOYS_CERTIFICATE.admit::<R>()?;"},
+        {"kind": "within", "file": "crates/qemicore-ints/src/autodiff/fitted.rs", "function": "admitted_spectrum", "literal": "if kept != naux {"},
+        {"kind": "within", "file": "crates/qemicore-ints/src/autodiff/fitted.rs", "function": "admitted_spectrum", "literal": "lowest < MIN_METRIC_EIGENVALUE * largest"},
+        {"kind": "within", "file": "crates/qemicore-ints/src/autodiff/fitted.rs", "function": "new", "literal": "let spectrum = admitted_spectrum(ctx, auxiliary, &positions)?;"},
+        {"kind": "present", "file": "crates/qemicore-ints/src/autodiff/fitted.rs", "literal": "pub fn metric_floor(ctx: &Ctx, mol: &Molecule, auxiliary: &BasisSet) -> Result<f64> {"},
+        {"kind": "within", "file": "crates/qemicore-ints/src/autodiff/fitted.rs", "function": "evaluate", "literal": "md::three_centre_at([si, sj, sp], [a, b, positions[sp.atom]])"},
+        {"kind": "present", "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs", "literal": "pub(crate) fn two_centre_at<R: Real>("},
+        {"kind": "present", "file": "crates/qemicore-ints/src/autodiff/fitted/tests.rs", "literal": "fn a_complete_auxiliary_set_reproduces_the_dense_contraction()"},
+        {"kind": "present", "file": "crates/qemicore-ints/src/autodiff/fitted/tests.rs", "literal": "fn differentiating_through_the_metric_solve_gives_the_same_tangent()"},
+        {"kind": "present", "file": "crates/qemicore-ints/src/autodiff/fitted/tests.rs", "literal": "fn the_metric_floor_admits_what_was_measured_and_refuses_below_it()"},
+        {"kind": "present", "file": "crates/qemicore-ints/src/autodiff/fitted/tests.rs", "literal": "fn the_default_auxiliary_set_clears_the_floor_on_eight_first_row_molecules()"},
+        {"kind": "present", "file": "crates/qemicore-ints/src/autodiff/fitted/tests.rs", "literal": "assert!((4e-8..3e-7).contains(&floor), \"{name}: {floor:e}\");"},
+        {"kind": "present", "file": "crates/qemicore-ints/src/autodiff/fitted/tests.rs", "literal": "fn the_factor_quote_covers_every_component_through_l_six()"}
+      ],
+      "statement": "The density-fitted AD contraction streams dual three- and two-centre blocks against fit coefficients it holds fixed, refuses a truncated or ill-conditioned auxiliary metric by one rule shared with the free metric_floor, refuses a scalar above the Boys certificate, and is tested against the dense contraction in the exact-fit limit and against a derivative taken through the metric solve; the default auxiliary set's distance from the conditioning floor is held by a test on eight molecules."
+    },
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {"kind": "within", "file": "crates/qemicore-ints/src/boys.rs", "function": "boys_ladder_real_into", "literal": "certificate(nmax).require::<R>();"},
+        {"kind": "within", "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs", "function": "inverse_square_ladder_into", "literal": "INVERSE_SQUARE_CERTIFICATE.require::<R>();"},
+        {"kind": "within", "file": "crates/qemicore-ints/src/autodiff/stationary.rs", "function": "hybrid_lagrangian", "literal": "crate::boys::BOYS_CERTIFICATE.admit::<R>()?;"},
+        {"kind": "within", "file": "crates/qemicore-ints/src/autodiff.rs", "function": "evaluate_contracted", "literal": "crate::boys::BOYS_CERTIFICATE.admit::<R>()?;"},
+        {"kind": "within", "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson/gaussian_nucleus.rs", "function": "gaussian_nuclear_at", "literal": "crate::boys::BOYS_CERTIFICATE.admit::<R>()?;"},
+        {"kind": "within", "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson/momentum_potential.rs", "function": "momentum_potential_at", "literal": "crate::boys::BOYS_CERTIFICATE.admit::<R>()?;"},
+        {"kind": "within", "file": "crates/qemicore-ints/src/relativistic/ecp.rs", "function": "attraction_at", "literal": "md::INVERSE_SQUARE_CERTIFICATE.admit::<R>()?;"},
+        {"kind": "within", "file": "crates/qemicore-ints/src/relativistic/x2c/response/molecular.rs", "function": "assemble", "literal": "crate::boys::BOYS_CERTIFICATE.admit::<R>()?;"},
+        {"kind": "present", "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs", "literal": "fn the_inverse_square_window_reaches_a_hessian_only_through_its_small_term()"},
+        {"kind": "present", "file": "crates/qemicore-ints/src/boys.rs", "literal": "fn the_third_order_error_is_the_dropped_taylor_term()"},
+        {"kind": "present", "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs", "literal": "fn the_inverse_square_third_order_at_the_origin_is_missing_its_cubic_term()"},
+        {"kind": "present", "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs", "literal": "fn the_inverse_square_second_order_is_limited_in_a_window_near_the_origin()"}
+      ],
+      "statement": "The Boys and inverse-square ladders refuse a scalar nested above their certified derivative order, the public generic Lagrangians and the crate's other Result-returning scalar-generic functions above the ladders return that refusal as an error, and the third-order defects and the second-order window are measured by tests rather than asserted."
+    },
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {"kind": "present", "file": "crates/qemicore-ints/src/relativistic/ecp/mixed.rs", "literal": "HyperDual::directions"},
+        {"kind": "present", "file": "crates/qemicore-ints/src/relativistic/semilocal/analytic/extended/mixed.rs", "literal": "mixed: change(|v| v.derivative.derivative)?"},
+        {"kind": "present", "file": "crates/qemicore-ints/src/relativistic/semilocal/analytic/extended/mixed.rs", "literal": "ctx.memory().check(plan.memory_bytes)?"}
+      ],
+      "statement": "Explicit mixed ECP operator derivatives use the existing nested scalar kernels with independently checked mixed radial changes and complete peak admission; no SCF Hessian is implied."
+    },
+    {
+      "field": "validity.limitations",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-ints/src/autodiff.rs",
+          "literal": "pub fn hybrid_model_lagrangian("
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-ints/src/autodiff.rs",
+          "literal": "if exact_exchange == 0.0 {"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-ints/src/autodiff/spin_model_tests/hybrid.rs",
+          "literal": "fn cartesian_and_pure_spd_match_independent_hybrid_jk_and_two_step_derivatives()"
+        }
+      ],
+      "statement": "The native supplied-model first-derivative kernel supports scaled same-spin exchange and skips unused zero-exchange products, without claiming a complete stationary KS gradient."
+    },
+    {
+      "field": "theory.summary",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-ints/src/backend/native/mcmurchie_davidson.rs",
+          "literal": "fn pair_data"
+        }
+      ],
+      "statement": "Hermite expansion coefficients are hoisted into per-pair precomputed data rather than rebuilt inside the quartet loop."
+    },
+    {
+      "field": "conventions.units",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-basis/src/shell.rs",
+          "literal": "pub fn component_norm"
+        }
+      ],
+      "statement": "Cartesian AO components within a shell carry their own normalization factor, so d_xy and d_xx are not scaled alike."
+    }
+  ]
+}

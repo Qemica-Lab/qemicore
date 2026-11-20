@@ -1,0 +1,184 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Foreign deck to native job translation",
+    "aliases": [
+      "deck translation",
+      "Gaussian input to JobSpec",
+      "ORCA input to JobSpec",
+      "PySCF script to JobSpec",
+      "migration layer"
+    ],
+    "module_path": "qemicore_interop::chem::translate",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "One pass over a ForeignJob. Each resource directive is listed as ignored. Each keyword the deck reader could not place is classified by a table for its program: carried into the job, ignored because it changes no reported number, recorded as a difference the job cannot close (a convergence or grid setting), or blocking. The method name is split from its options and looked up in a table keyed by program, which maps a functional to a native one only where the two definitions are the same functional and otherwise returns the difference as the reason for refusal. The spin restriction and the multiplicity choose the native method name. The basis is resolved through the vendored library's own name folding and built for the deck's atoms, and the kind of its d and f functions, pure or Cartesian, is compared with what the deck's program uses for that basis. A correlated method receives the frozen core its program would choose. If nothing blocks, a JobSpec is built from a minimal document and the fields set; otherwise there is no job and the report says why.",
+    "equations": [
+      {
+        "latex": "E_{xc}^{\\mathrm{B3LYP}} = 0.20\\,E_x^{\\mathrm{HF}} + 0.08\\,E_x^{\\mathrm{Slater}} + 0.72\\,E_x^{\\mathrm{B88}} + 0.81\\,E_c^{\\mathrm{LYP}} + 0.19\\,E_c^{\\mathrm{VWN}}",
+        "cites": "stephens1994"
+      },
+      {
+        "latex": "N_{\\mathrm{frozen}} = \\tfrac{1}{2}\\sum_{A} n_{\\mathrm{core}}(Z_A)",
+        "cites": "neese2012"
+      }
+    ],
+    "equation_source": "The first equation is B3LYP as every program writes it; what differs between programs is which VWN parametrisation its last term is, III or V, and the translation table exists because of that. The tables were filled on 2026-10-14 from the programs' own documentation: the Gaussian 16 Users Reference at gaussian.com (pages DFT Methods, HF, Basis Sets, FC/Full, SCF; FC/Full re-read 2026-10-20 for K to Kr and 2026-10-25 for Rb to Rn), the ORCA 6.0 manual at faccts.de (chapter 4, the density-functional and basis-set chapters, section 7.12 with Table 7.15 for the second equation, its K-Kr row re-read 2026-10-20, its Rb-Rn and lanthanide rows and its sentence on ECPs read 2026-10-25, and the MP2 chapter), and for PySCF the alias table of pyscf/dft/libxc.py and the user documentation's dft page. The module documentation quotes the sentence behind each row."
+  },
+  "citations": [
+    {
+      "key": "frisch2016",
+      "reference": "M. J. Frisch et al., Gaussian 16 (Gaussian, Inc., Wallingford CT, 2016): the program whose input and output layouts are read; a program citation, not a paper.",
+      "covers": "The program whose input format is read: Link 0, route, title, charge and multiplicity, molecule specification."
+    },
+    {
+      "key": "neese2012",
+      "reference": "F. Neese, \"The ORCA program system\", WIREs Comput. Mol. Sci. 2, 73 (2012).",
+      "covers": "The program whose input format is read: simple keyword lines, percent blocks and the star geometry."
+    },
+    {
+      "key": "sun2018",
+      "reference": "Q. Sun et al., \"PySCF: the Python-based simulations of chemistry framework\", WIREs Comput. Mol. Sci. 8, e1340 (2018).",
+      "covers": "The package whose scripts are read: the Mole object and its atom, basis, charge, spin and unit settings, and the mean-field classes."
+    },
+    {
+      "key": "vosko1980",
+      "reference": "S. H. Vosko, L. Wilk and M. Nusair, \"Accurate spin-dependent electron liquid correlation energies for local spin density calculations: a critical analysis\", Can. J. Phys. 58, 1200 (1980).",
+      "covers": "The two parametrisations of the local correlation energy, the RPA fit (functional III) and the fit to the Ceperley-Alder data (functional V), whose interchange under one functional name is the first thing the translation table guards against."
+    },
+    {
+      "key": "stephens1994",
+      "reference": "P. J. Stephens, F. J. Devlin, C. F. Chabalowski and M. J. Frisch, \"Ab initio calculation of vibrational absorption and circular dichroism spectra using density functional force fields\", J. Phys. Chem. 98, 11623 (1994).",
+      "covers": "The B3LYP functional and its three coefficients. It does not settle which VWN parametrisation a given program uses; the programs' manuals do."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "CANCEL_STRIDE",
+      "summary": "How many unmapped keywords are classified between two checks for cancellation.",
+      "default": "1024",
+      "units": "keywords",
+      "allowed_range": "a compile-time constant shared by the crate's readers",
+      "effect": "Changes how promptly a cancelled translation of a very long keyword list returns; changes no result.",
+      "code": {
+        "file": "crates/qemicore-interop/src/text.rs",
+        "literal": "pub(crate) const CANCEL_STRIDE: usize = 1024;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "The geometry is written to mol.geom in angstrom, in the xyz format, each coordinate in the shortest decimal form of the bohr value the deck reader stored divided by the CODATA 2018 conversion; a coordinate can differ from the deck's in its last bit. A dielectric constant is dimensionless and copied as written.",
+    "signs": "None of its own. Charge and multiplicity are copied from the deck.",
+    "orbital_phase_and_ordering": "Not applicable in the sense of the schema: this module holds no orbitals. Atoms keep the deck's order.",
+    "normalization": "Names are compared in lower case; a PySCF xc string has its blanks removed; a basis name is folded by qemicore_basis::library::canonical_name, which keeps the asterisks that tell 6-31G from 6-31G*.",
+    "frozen_core": "A correlated method receives the frozen core of the deck's program, stated or defaulted. Gaussian: the largest noble-gas core, written as method.frozen_core = \"conventional\", for molecules of H to Ar; with any K to Rn atom, the count its FC page gives, written as a count: the largest noble-gas core less its outer s and p shells for the alkali and alkaline-earth atoms (ten for K and Ca, 28 for Rb and Sr, 46 for Cs and Ba) in both conventions; outside the 6-31G and 6-311G families the largest noble-gas core (eighteen for Sc to Kr, 36 for Y to Xe, 54 for La to Rn); inside them the G2 convention, 28 for Ga to Kr and 46 for In to Xe, with the transition metals and lanthanides (Sc to Zn, Y to Cd, La to Hg) and Tl to Rn refused as not stated. ORCA: the sum over atoms of the default core electrons of Table 7.15 of its manual (none for H to Be, two for B to Mg, ten for Al to Zn, 18 for Ga to Sr, 28 for Y to Cd, 36 for In to Ba and La to Yb, 46 for Lu to Hg, 68 for Tl to Rn), halved and written as a count. Both tables count a core including the electrons an ECP replaces, while a native count is of the explicit electrons, so per atom the frozen explicit electrons are the table core less the ECP core; an ECP replacing more than ORCA's table core, and any Gaussian frozen core with an ECP, are refused as not stated. The translated route maps all-electron sets only, so every ECP core is zero there. PySCF: none. An explicit Full or NoFrozenCore leaves the native default, all electrons."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A translation computes nothing. What it can add is a job that differs from the deck, and the report's five lists are how that is exposed: nothing in a deck is dropped without an entry, and a difference the job cannot close is named with its cause.",
+    "estimation": "Nothing is estimated. The differences list states causes, not magnitudes; no number in it is a bound."
+  },
+  "validity": {
+    "domain": [
+      "Decks read by this crate's Gaussian, ORCA and PySCF readers whose method is HF, MP2, CCSD, CCSD(T) or one of the functionals of the translation table, whose basis is vendored, and whose task is an energy, a gradient, an optimisation or frequencies.",
+      "An ORCA deck with CPCM and an explicit dielectric constant in a %cpcm block holding nothing else."
+    ],
+    "limitations": [
+      "The translation maps names. Which combinations of method, task, basis and solvent the native engine runs is decided by the native planner, which this crate sits below and cannot ask; a translated job can still be refused there, by name.",
+      "No Gaussian deck was run through Gaussian; those rows are held to the text of the manual. PySCF scripts were run through PySCF 2.13.0 (tests/pyscf_files.rs) and five ORCA decks through ORCA 6.1.1 (tests/orca_files.rs), once each; no Kohn-Sham energy was compared with either program, because the def2-SVP of the ORCA B3LYP deck is not vendored.",
+      "Gaussian's B3LYP, SVWN and LSDA, ORCA's B3LYP/G, LDA and LSD, and PySCF's b3lyp, b3lypg and lda are refused, each with the difference that makes it another functional. The native library has no VWN3 component, so Gaussian's B3LYP cannot be composed either.",
+      "A solvent given by name is refused in every program; Gaussian's SCRF is refused altogether, its default model being IEFPCM.",
+      "Optimisation followed by frequencies is refused as two tasks. Options of Opt and Freq, dispersion corrections, density fitting with named auxiliary sets, constraints, and every ORCA block but %cpcm are blocking.",
+      "Differences that are listed and not closed: the integration grid, SCF convergence, the provenance of the basis-set data, ORCA's COSX default for hybrid functionals, the optimiser, how a gradient or Hessian is differentiated, and pure against Cartesian d functions where the deck's program and the vendored basis disagree (ORCA and PySCF with 6-31G* and 6-31G**). The last is a different basis set and changes energies by far more than rounding.",
+      "ORCA's default frozen core is tabulated here for H to Rn only, the element table's range. Gaussian's G2 frozen core for the transition metals and lanthanides and for Tl to Rn (6-31G and 6-311G families) is not stated by its manual and is refused; so is Gaussian's frozen core on an atom with an ECP, and ORCA's where the ECP replaces more electrons than its table core."
+    ],
+    "failure_modes": [
+      "A deck with anything blocking: a Translation with no job and a report naming each keyword and its reason; into_job turns that into QError::Unsupported listing all of them.",
+      "A basis the library does not vendor or that does not cover an element of the deck: blocking, with the library's own message.",
+      "Cancellation: QError::Cancelled from the context."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(k + a) for k keywords and a atoms, plus the construction of the basis for the deck's atoms.",
+    "formal_memory": "O(k + a) for the report and the geometry text, plus the shells of the basis while it is inspected.",
+    "measured": {
+      "not_yet": "Never timed. A deck is tens of keywords and the cost is dominated by building the basis set once."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-interop/tests/translate.rs: a_gaussian_hartree_fock_deck_is_the_job_written_by_hand, the whole job document against JSON written by hand, key for key, and the document through its own text and content hash.",
+      "crates/qemicore-interop/tests/translate.rs: gaussian_methods_references_and_tasks_map_to_their_native_names, each reference, each mapped functional, the three correlated methods and the four tasks.",
+      "crates/qemicore-interop/tests/translate.rs: the_frozen_core_of_a_correlated_method_is_the_programs, Gaussian's and ORCA's defaults on water, LiH and NaCl, where the two programs' cores differ, against counts worked by hand from the manuals' rules, and the explicit keywords of each.",
+      "crates/qemicore-interop/tests/translate.rs: a_functional_is_translated_only_where_it_is_the_same_functional, B3LYP, the local-density names and the PBE family in all three programs, mapped or refused with the stated difference.",
+      "crates/qemicore-interop/tests/translate.rs: pure_and_cartesian_functions_are_compared_and_never_assumed, 6-31G* and cc-pVDZ in the three programs and Gaussian's 5D, 6D and 7F keywords against the kind the vendored set has.",
+      "crates/qemicore-interop/tests/translate.rs: what_cannot_be_carried_blocks_the_translation_by_name, 32 decks each with the wording its refusal must carry; the_fixture_decks_translate_or_say_why_not for the four hand-written fixture decks.",
+      "crates/qemicore-interop/tests/translate.rs: harmless_keywords_are_listed_with_their_reason_and_dropped_from_nothing, including that every keyword a reader left unmapped appears in one list of the report.",
+      "crates/qemicore-interop/tests/translate.rs: the_context_is_honoured_and_mutated_decks_never_panic, cancellation and 4000 fixed-seed mutations of six decks: a job exists exactly when nothing blocks, and then it serialises and reads back.",
+      "crates/qemicore-interop/src/chem/translate.rs: the_orca_core_table_is_the_manuals, the eighty-six entries typed from Table 7.15, the_gaussian_core_rule_is_the_manuals, the FC page's rule per convention, and an_ecp_core_is_taken_off_the_frozen_core, the ECP rule with ORCA's own NewNCore example; tests/translate.rs: the_frozen_core_past_argon_is_each_programs_count, HBr, KCl, Zn, HI, CsI, AuH and PbO under both programs and both Gaussian conventions.",
+      "crates/qemicore-interop/tests/pyscf_files.rs: pyscf_scripts_translate_to_the_molecule_and_method_pyscf_ran and the_translated_water_job_reproduces_pyscfs_rhf_energy, jobs from six scripts against what PySCF 2.13.0 built from them, and the native RHF on the translated water job equal to PySCF's energy to 1e-7 hartree (the STO-3G data sets differ by 2.4e-8).",
+      "crates/qemicore-interop/tests/pyscf_files.rs: pyscf_decomposes_each_functional_name_as_the_translation_table_assumes, the PySCF rows of the table against the libxc ids and weights PySCF's parse_xc returned: b3lyp and b3lypg the same functional with B3LYP_WITH_VWN5 off, b3lyp5 and lda,vwn with libxc's VWN5, lda Slater exchange alone.",
+      "crates/qemicore-interop/tests/orca_files.rs: native_rhf_and_mp2_on_orcas_water_give_orcas_energies, native_uhf_on_orcas_hydroxyl_gives_orcas_energy and orcas_basis_exponents_are_the_vendored_ones: translated ORCA jobs run natively against ORCA 6.1.1's energies (RHF/STO-3G and RHF/6-31G water, UHF/6-31G hydroxyl, frozen-core MP2 correlation), agreeing within the rounding of ORCA's basis-set exponents, and ORCA's exponents against the vendored ones."
+    ],
+    "benchmark_sets": {
+      "not_yet": "The benchmark this wants is a set of decks with the energies their own programs gave, run through the translation and the native engine. None is checked in, and this crate cannot run a job."
+    },
+    "deviations": {
+      "not_yet": "Translated jobs compared in energy with their own programs: PySCF's RHF/STO-3G water to 1e-7 Eh; ORCA 6.1.1's RHF/STO-3G and RHF/6-31G water, UHF/6-31G hydroxyl and frozen-core MP2/6-31G water within the rounding of ORCA's basis-set exponents, which carry fewer digits than the vendored ones. ORCA printed its B3LYP as the native composition. No Gaussian energy and no Kohn-Sham energy has been compared."
+    }
+  },
+  "reference_deviations": [
+    "Stricter than a user of any one program expects: a deck that ran fine there is refused here whenever a keyword is outside the tables.",
+    "The frozen core of the deck's program is written into the job as a reported default, not left to the native default of all electrons: a Gaussian or ORCA MP2 deck translated without it would differ from its own program's energy by the core correlation energy.",
+    "ORCA's and PySCF's 6-31G* use pure d functions and the vendored set is Cartesian; the translation proceeds and lists the difference, which is a different basis set."
+  ],
+  "claims": [
+    {
+      "field": "validity.limitations",
+      "statement": "Gaussian's B3LYP is refused with the VWN difference, and ORCA's is the native one.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/translate.rs",
+          "function": "functional",
+          "literal": "(Program::Gaussian, \"b3lyp\") => Err(format!(\"Gaussian's B3LYP: its {VWN3}\")),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/translate.rs",
+          "function": "functional",
+          "literal": "(Program::Orca, \"b3lyp\") | (Program::Pyscf, \"b3lyp5\") => Ok(\"B3LYP\"),"
+        }
+      ]
+    },
+    {
+      "field": "conventions.frozen_core",
+      "statement": "ORCA's default core electrons are those of its Table 7.15 for H to Rn.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/translate.rs",
+          "function": "orca_core_electrons",
+          "literal": "81..=86 => 68,"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A job exists only when nothing blocks.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/chem/translate.rs",
+          "function": "run",
+          "literal": "(Some(method), Some(level), Some((native, _))) if report.blocking.is_empty() => {"
+        }
+      ]
+    }
+  ]
+}

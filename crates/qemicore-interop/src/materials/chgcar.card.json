@@ -1,0 +1,244 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "VASP CHGCAR reader",
+    "aliases": [
+      "CHGCAR",
+      "VASP charge density file",
+      "volumetric charge density"
+    ],
+    "module_path": "qemicore_interop::materials::chgcar",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "One pass over the lines, in the order the VASP wiki gives the blocks. The structure block is read by the POSCAR layout: a comment, one scaling number or three, three lattice vectors, an optional line of species names, the ions per species, an optional `Selective dynamics` line, a coordinate-mode line and one position per ion, all kept as written. After any blank lines comes the line of the three grid dimensions; their product is formed with checked arithmetic, held to the ceiling and admitted against the memory budget before anything is allocated. That many numbers are then read across lines, separated by white space, with no reliance on how many a line holds. What follows the density is not interpreted: its lines are counted into `unread_tail`, and they are scanned for one thing only, a line that repeats the grid dimensions, which begins a further data set and is refused. Accessors apply the scaling to the lattice and the positions, divide a value by the cell volume, and map a grid point to its place in the array.",
+    "equations": [
+      {
+        "latex": "n(\\mathbf r) = \\mathrm{data}(\\mathbf r) / V_{\\mathrm{cell}}, \\qquad V_{\\mathrm{cell}} = |\\mathbf a \\cdot (\\mathbf b \\times \\mathbf c)|",
+        "cites": "vaspwiki_chgcar"
+      },
+      {
+        "latex": "\\mathrm{NELECT} = \\int_{V_{\\mathrm{cell}}} n(\\mathbf r)\\, d^3 r = \\sum_{N_X, N_Y, N_Z} \\mathrm{data}(N_X, N_Y, N_Z) / (N_{GXF}\\, N_{GYF}\\, N_{GZF})",
+        "cites": "vaspwiki_chgcar"
+      },
+      {
+        "latex": "\\mathrm{data}(i_x, i_y, i_z) \\ \\text{at}\\ i_x + n_x\\,(i_y + n_y\\, i_z), \\qquad \\mathbf r = \\tfrac{i_x}{n_x}\\mathbf a + \\tfrac{i_y}{n_y}\\mathbf b + \\tfrac{i_z}{n_z}\\mathbf c",
+        "cites": "vaspwiki_chgcar"
+      },
+      {
+        "latex": "s = \\left( V_{\\mathrm{target}} / |\\det A| \\right)^{1/3}",
+        "cites": "vaspwiki_chgcar"
+      }
+    ],
+    "equation_source": "Read on 2026-10-14 in the wiki's own text. The first two equations are displayed on the CHGCAR page, section Format; the third is the zero-based form of the Fortran statement WRITE(IU,FORM) (((C(NX,NY,NZ),NX=1,NGXF),NY=1,NGYF),NZ=1,NGZF) and of the mesh-point formula given there. The prose of that section calls the numbers charge times FFT-grid volume and says they must be divided by the FFT-grid volume and the cell volume; the two displayed equations agree with each other and with the page's sanity check and are what is implemented. The fourth equation is not displayed anywhere: the POSCAR page, Full format specification, says only that a negative scaling number is the desired cell volume and that the factor is computed to obtain it, and the cube root is what that sentence determines."
+  },
+  "citations": [
+    {
+      "key": "vaspwiki_chgcar",
+      "reference": "The VASP Manual (wiki), https://vasp.at/wiki/, pages CHGCAR (sections Format and Magnetic calculations), POSCAR (Full format specification), PARCHG, CHG, TAUCAR, POT and LMAXMIX, as read on 2026-10-14: program documentation, not a paper.",
+      "covers": "Every layout statement the reader relies on: the order of the blocks, the density-times-volume convention and its electron-count check, the x-fastest ordering, the scaling line in its three forms, the coordinate modes, and that a magnetic file carries further data sets each begun by the grid dimensions."
+    },
+    {
+      "key": "kresse1996",
+      "reference": "G. Kresse and J. Furthmueller, \"Efficient iterative schemes for ab initio total-energy calculations using a plane-wave basis set\", Phys. Rev. B 54, 11169 (1996).",
+      "covers": "The program whose file this is; cited for the program, not for the file layout, which the paper does not describe."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_GRID_POINTS",
+      "summary": "Most grid points a file may declare. A value and its separator take at least two bytes, so no source under the crate's ceiling holds more; a header that declares more is refused where it is read.",
+      "default": "text::MAX_SOURCE_BYTES / 2",
+      "units": "grid points",
+      "allowed_range": "a compile-time constant, 33554432 at the present source ceiling",
+      "effect": "It moves only with the source ceiling. At the ceiling the array is 256 MiB of doubles, admitted against the memory budget like any other size.",
+      "code": {
+        "file": "crates/qemicore-interop/src/materials/chgcar.rs",
+        "literal": "pub const MAX_GRID_POINTS: usize = text::MAX_SOURCE_BYTES / 2;"
+      }
+    },
+    {
+      "name": "MAX_SPECIES",
+      "summary": "Most species the structure block may name or count. A real file has a handful; the ceiling stops a megabyte of words on one line from becoming a megabyte of strings.",
+      "default": "256",
+      "units": "species",
+      "allowed_range": "a compile-time constant",
+      "effect": "Raising it admits longer species lines at a proportionally larger footprint for the names; it changes no result for a file under it.",
+      "code": {
+        "file": "crates/qemicore-interop/src/materials/chgcar.rs",
+        "literal": "pub const MAX_SPECIES: usize = 256;"
+      }
+    },
+    {
+      "name": "MAX_SOURCE_BYTES",
+      "summary": "Largest source text the reader accepts. For a density file this is the binding limit: at eighteen bytes a value, a width the wiki does not state, it is a grid of about 3.7 million points.",
+      "default": "64 * 1024 * 1024",
+      "units": "bytes",
+      "allowed_range": "a compile-time constant shared by every reader of the crate",
+      "effect": "Raising it admits larger grids at a proportionally larger admitted memory footprint; it changes no result for an input under it.",
+      "code": {
+        "file": "crates/qemicore-interop/src/text.rs",
+        "literal": "pub const MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "The file's own. Lattice vectors and Cartesian positions are in angstrom once the scaling is applied; direct positions are fractions of the lattice vectors. The density values are kept as written, n(r) times the cell volume, dimensionless; density() returns electrons per cubic angstrom, which the wiki writes as 1/A^3 with e = 1. Nothing is converted to atomic units.",
+    "signs": "Values are kept with the sign written. The wiki states its convention that n(r) is a number density, positive for electrons; the reader does not check that the values are positive. A negative scaling number is the wanted cell volume and is stored as its magnitude in Scaling::TargetVolume.",
+    "normalization": "None is applied on reading. The sum of the values over the number of grid points is the number of valence electrons of the run, which electrons() returns and which the reader does not compare against anything, the file holding no electron count to compare with.",
+    "frozen_core": "The density is that of the valence electrons the run treated, on the plane-wave grid; the one-centre augmentation occupancies that complete it in the PAW method are in the part of the file that is not read. Which electrons are valence is a property of the potentials of the run, which this file does not name.",
+    "orbital_phase_and_ordering": "No orbitals. Grid values are in Fortran order with x the fastest index and z the slowest: the value at (ix, iy, iz), counted from zero, is at ix + nx (iy + ny iz). Ions are in file order, grouped by species as the counts give them; species names are the file's strings and are not checked against any table of elements."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "Reading a file computes nothing. The density is another program's, with that program's error and none added; what a reader could add is a misplaced or misscaled number, which is what the index and electron-count tests and the refusals are for.",
+    "estimation": "Nothing is estimated. Numbers are read with a correctly rounded parser and stored as read. The accessors do one division by the cell volume per value and one sum over the grid, in file order, with ordinary rounding and no compensation."
+  },
+  "validity": {
+    "domain": [
+      "The total charge density of a non-magnetic VASP run on its fine FFT grid, with the structure it belongs to, from a file under the source ceiling.",
+      "Files of the same layout that end with the density, as the wiki describes CHG and PARCHG for one data set."
+    ],
+    "limitations": [
+      "Augmentation occupancies are not read. The wiki names the block and its place and nowhere gives the layout of its lines, so nothing after the density is interpreted: it is counted in unread_tail, and text there that is not an augmentation block at all is counted just the same and not refused.",
+      "Magnetisation is not read. A file in which a line after the density repeats the grid dimensions is refused by name. A further data set whose dimension line is written differently from the first would not be seen, and the file would read as its total density with an unread tail.",
+      "The 64 MiB source ceiling of the crate excludes the density files of large cells.",
+      "Stricter than VASP's own reader in the structure block: trailing comments and species labels after numbers are refused, the coordinate-mode line must begin D, C or K, and velocity and predictor-corrector sections are refused.",
+      "How many numbers a line holds and how wide a number is are not stated on the wiki and are not relied on; fields run together without white space are refused, not split.",
+      "Validated on fixtures written by hand to the documentation. No file written by VASP was read.",
+      "In molecular dynamics the wiki says the file holds the density extrapolated for the next step, not the self-consistent one; nothing in the file says which, and the reader cannot tell."
+    ],
+    "failure_modes": [
+      "Fewer values than the dimensions declare: QError::InvalidInput at the line where the data ended, or at the first line after them that is not a number.",
+      "A value field overflowed to asterisks, a non-finite number, or two fields run together: QError::InvalidInput at its line with the position of the value in the grid.",
+      "Dimensions that are not three positive integers, or whose product overflows: QError::InvalidInput at their line. A product above MAX_GRID_POINTS: QError::Unsupported.",
+      "A grid or an ion count the memory budget cannot hold: QError::MemoryExceeded from the declared counts, before allocation. A declared count the text does not back reserves no more than the text could hold.",
+      "A spin-polarised or noncollinear file: QError::Unsupported at the line that repeats the grid dimensions."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n) in the length of the file.",
+    "formal_memory": "8 bytes per grid point and 24 or 27 per ion, admitted from the counts the file declares before anything is allocated, plus a copy of the comment and species lines; nothing else is held.",
+    "measured": {
+      "not_yet": "Never timed. The cost is one pass over the text, and nothing in a calculation waits on it; a measurement would be made if the source ceiling were raised to admit the density files of large cells."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-interop/tests/vasp_text.rs: the_grid_is_in_fortran_order_with_x_fastest, a hand-written 2 x 3 x 4 grid whose every value is ix + 10 iy + 100 iz, each read back at ix + nx (iy + ny iz) on the bits.",
+      "crates/qemicore-interop/tests/vasp_text.rs: the_values_are_the_density_times_the_cell_volume, a hand-written grid whose values sum over the point count to 8 electrons, against that count and against the integral of density() over a 24 cubic angstrom cell done in the test.",
+      "crates/qemicore-interop/tests/vasp_text.rs: the_scaling_line_is_applied_in_each_of_its_three_forms, a sheared cell of unit volume under a positive factor, a target volume and three factors, against volumes, vectors and positions worked by hand.",
+      "crates/qemicore-interop/tests/vasp_text.rs: the_structure_block_is_kept_as_written_with_the_files_symbols, how_the_numbers_are_laid_out_on_lines_does_not_matter and the_optional_lines_of_the_structure_block_are_read.",
+      "crates/qemicore-interop/tests/vasp_text.rs: what_follows_the_density_is_counted_and_not_read and a_further_data_set_is_refused_by_name.",
+      "crates/qemicore-interop/tests/vasp_text.rs: malformed_density_blocks_are_refused_with_the_line (21 files) and malformed_structure_blocks_are_refused_with_the_line (31 files), each refusal at its line.",
+      "crates/qemicore-interop/tests/vasp_text.rs: a_chgcar_is_admitted_before_anything_is_allocated_for_it, both_readers_honour_cancellation_and_the_source_ceiling and mutated_chgcars_return_and_never_panic (3000 fixed-seed mutations).",
+      "crates/qemicore-interop/src/materials/chgcar.rs: a_target_volume_fixes_the_factor_by_its_cube_root and the_scaling_line_is_one_nonzero_number_or_three_positive_ones."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for a file format. The validation that would take its place is a corpus of files written by VASP, and none is checked in: nothing here was run against a real file."
+    },
+    "deviations": {
+      "not_yet": "No CHGCAR produced by VASP has been read. The fixtures are hand-written to the wiki's description and their numbers are chosen for the closed forms they test; reading real files of non-magnetic and magnetic runs and comparing the electron count with NELECT is the validation this reader lacks."
+    }
+  },
+  "reference_deviations": [
+    "Narrower than pymatgen's reader of this file, which returns the augmentation data and the magnetisation density: here the first is left unread and the second refused, because the wiki does not give the layout between the data sets. The library was not used or consulted.",
+    "Stricter than VASP's own reading of the structure block, which ignores text after the numbers and takes any unrecognised coordinate-mode line as direct."
+  ],
+  "claims": [
+    {
+      "field": "scaling.formal_memory",
+      "statement": "The density is admitted from the declared dimensions, with checked arithmetic, before it is allocated, and the reserve is bounded by the bytes the source has.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/chgcar.rs",
+          "function": "dimensions",
+          "literal": ".and_then(|n| n.checked_mul(8))"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/chgcar.rs",
+          "function": "dimensions",
+          "literal": "budget.check(bytes.saturating_add(held_bytes))?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/chgcar.rs",
+          "function": "values",
+          "literal": "Vec::with_capacity(points.min(source_bytes / 2))"
+        }
+      ]
+    },
+    {
+      "field": "parameters.MAX_GRID_POINTS",
+      "statement": "The grid ceiling is enforced where the dimensions are read.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/chgcar.rs",
+          "function": "dimensions",
+          "literal": "points > MAX_GRID_POINTS"
+        }
+      ]
+    },
+    {
+      "field": "parameters.MAX_SPECIES",
+      "statement": "The species ceiling is enforced on the names as they are read.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/chgcar.rs",
+          "function": "species",
+          "literal": "names.len() == MAX_SPECIES"
+        }
+      ]
+    },
+    {
+      "field": "conventions.orbital_phase_and_ordering",
+      "statement": "A grid point maps to ix + nx (iy + ny iz), x fastest.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/chgcar.rs",
+          "function": "index",
+          "literal": "iz.checked_mul(ny)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/chgcar.rs",
+          "function": "index",
+          "literal": ".checked_add(ix)"
+        }
+      ]
+    },
+    {
+      "field": "conventions.units",
+      "statement": "The density is the written value divided by the cell volume.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/chgcar.rs",
+          "function": "density",
+          "literal": "Some(value / self.cell_volume_angstrom3())"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A line after the density that repeats the grid dimensions is the one thing the tail is examined for.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/materials/chgcar.rs",
+          "function": "tail",
+          "literal": "fields.map(unsigned) == grid.map(Some)"
+        }
+      ]
+    }
+  ]
+}

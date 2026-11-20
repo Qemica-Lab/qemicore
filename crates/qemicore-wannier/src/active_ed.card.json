@@ -1,0 +1,357 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Exact diagonalisation of an active space or of an Anderson impurity model with a discrete bath",
+    "aliases": [
+      "ED impurity solver",
+      "Lanczos impurity solver",
+      "Anderson impurity model",
+      "active-space exact diagonalisation",
+      "classical default solver",
+      "finite-temperature exact diagonalisation"
+    ],
+    "module_path": "qemicore_wannier::active_ed",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "The model is one interacting orbital and n_b bath orbitals with every level measured from the chemical potential, and is also returned as a second-quantised Hamiltonian over 1 + n_b orbitals with the single two-electron integral (00|00) = U. Zero temperature. Every sector (N_up, N_down) with N_up - N_down in {0, 1} is searched (or the one sector the caller fixes): up to DENSE_SECTOR determinants by qemicore_corr::casci, above by a Lanczos iteration with full reorthogonalisation from a fixed pseudo-random start on a sparse sector Hamiltonian built by applying the Hamiltonian's fermion strings to every determinant; the tridiagonal matrix is diagonalised by the implicit QL algorithm and the returned vector's true residual is checked. The lowest sector is the ground state; sectors within degeneracy_tolerance are averaged with equal weight. For each ground state the particle and hole parts of the impurity Green's function on the Matsubara grid are continued fractions whose coefficients come from a three-term Lanczos recurrence started from d+|0> and d|0> in the neighbouring sectors; a fraction ends at breakdown, where it is the exact Lehmann sum, or at continued_fraction_steps. The spin average is returned (one channel for a singlet). The self-energy is Dyson's equation with the discrete bath's hybridisation. The same solver is the classical default of both seams of qemicore_wannier::solver: the ImpuritySolver of qemicore_embed::dmft (which re-exports it from qemicore_embed::impurity beside the hand-off to the quantum stack) and of qemicore_wannier::dmft::run, and the general Solver trait. Through the latter (solve) any real one- and two-body integrals with the chemists' symmetries are accepted at zero temperature: in a fixed sector the Slater-Condon matrix of qemicore_corr::sci is diagonalised densely up to qemicore_corr::casci::MAX_DETERMINANTS determinants and the lowest requested states are returned with <S^2> (above that the ground state alone by the Lanczos iteration); grand-canonically the sector search above. On request it returns the spin-summed one-body density matrix and on-site double occupancies averaged over the ground manifold, and G_pp(z) of any orbital by the same continued fractions on the Matsubara axis or on the real axis at z = omega + i eta. Its error terms are the largest eigen-residual |H psi - E psi| of the ground manifold (a Weinstein bound) and, with a Green's function, whether every fraction was exhausted and the zeroth-moment defect. At a finite temperature (thermal(), and the general solve when the problem carries Temperature::Finite) every sector of the ensemble - every (N_up, N_down) grand-canonically, the one named otherwise - is diagonalised densely from its sparse matrix, up to THERMAL_MAX_ORBITALS orbitals. The partition function, free (grand) energy, internal energy, entropy and mean particle number run over every state, measured from the lowest level; the thermal one-body density matrix, double occupancies and the Green's function run over the states whose Boltzmann probability reaches a cutoff (BOLTZMANN_CUTOFF through the trait), without renormalising. The Green's function is the Lehmann sum: for each kept state n and spin, the particle and hole parts over every eigenstate m of the neighbouring sector, with weight p_n |<m|d+|n>|^2 at the pole E_m - E_n (particle) or E_n - E_m (hole), which is the grand-canonical thermal Green's function. A Green's function of a fixed sector at a finite temperature is refused by name: its Lehmann sum needs the neighbouring sectors' weights, which a canonical ensemble does not hold. The terms are the largest eigen-residual of the kept states (Bound), the probability left out by the cutoff (Bound: an average of an operator of norm |O| moves by at most that times |O|, the Green's function by at most that over |Im z|) and the Lehmann sum's zeroth-moment defect (Measured). The ground manifold's degeneracy counts each spin multiplet with its 2S + 1 members, from <S^2>.",
+    "equations": [
+      {
+        "latex": "H=\\varepsilon_dn_d+Un_{d\\uparrow}n_{d\\downarrow}+\\sum_l\\varepsilon_ln_l+\\sum_{l\\sigma}V_l\\left(d^\\dagger_\\sigma c_{l\\sigma}+c^\\dagger_{l\\sigma}d_\\sigma\\right),\\qquad \\Delta(z)=\\sum_l\\frac{V_l^2}{z-\\varepsilon_l}",
+        "cites": "anderson1961"
+      },
+      {
+        "latex": "G_\\sigma(i\\omega)=\\langle0|d_\\sigma\\frac{1}{i\\omega-(H-E_0)}d^\\dagger_\\sigma|0\\rangle+\\langle0|d^\\dagger_\\sigma\\frac{1}{i\\omega+(H-E_0)}d_\\sigma|0\\rangle",
+        "cites": "caffarel1994"
+      },
+      {
+        "latex": "\\langle\\phi|\\frac{1}{z-H}|\\phi\\rangle=\\cfrac{\\langle\\phi|\\phi\\rangle}{z-a_0-\\cfrac{b_1^2}{z-a_1-\\cfrac{b_2^2}{z-a_2-\\cdots}}}",
+        "cites": "haydock1972"
+      },
+      {
+        "latex": "\\Sigma(i\\omega)=i\\omega-\\varepsilon_d-\\Delta(i\\omega)-G(i\\omega)^{-1}",
+        "cites": "caffarel1994"
+      },
+      {
+        "latex": "G(z)=\\frac{1}{2}\\sum_\\sigma\\sum_{n}p_n\\sum_m\\left[\\frac{|\\langle m|d^\\dagger_\\sigma|n\\rangle|^2}{z-(E_m-E_n)}+\\frac{|\\langle m|d_\\sigma|n\\rangle|^2}{z+(E_m-E_n)}\\right],\\qquad p_n=\\frac{e^{-\\beta(E_n-E_0)}}{\\sum_k e^{-\\beta(E_k-E_0)}}",
+        "cites": "georges1996"
+      }
+    ],
+    "equation_source": "Written from the cited formulations in this repository's determinant convention (spin orbital 2p is p-up, as in qemicore_corr::casci). The tridiagonal eigensolver is the implicit QL algorithm with Wilkinson's shift written from its published description. No external code is transcribed; the Lehmann-sum test establishes the continued fractions. Moved from qemicore_embed::impurity with its arithmetic unchanged; the impurity results of both crates' tests are bitwise those of the code before the move. The finite-temperature Lehmann sum is the textbook spectral representation written in this module's determinant convention and checked against the Hubbard atom's and the non-interacting dimer's closed forms."
+  },
+  "citations": [
+    {
+      "key": "anderson1961",
+      "reference": "P. W. Anderson, Localized Magnetic States in Metals, Physical Review 124, 41-53 (1961).",
+      "covers": "The impurity model: one interacting orbital hybridised with a bath of non-interacting levels."
+    },
+    {
+      "key": "caffarel1994",
+      "reference": "M. Caffarel and W. Krauth, \"Exact diagonalization approach to correlated fermions in infinite dimensions: Mott transition and superconductivity\", Phys. Rev. Lett. 72, 1545 (1994).",
+      "covers": "Solving the impurity model of dynamical mean-field theory with a finite discrete bath by exact diagonalisation, with the Green's function on the Matsubara axis at zero temperature."
+    },
+    {
+      "key": "haydock1972",
+      "reference": "R. Haydock, V. Heine and M. J. Kelly, Electronic structure based on the local atomic environment for tight-binding bands, Journal of Physics C: Solid State Physics 5, 2845-2858 (1972).",
+      "covers": "The recursion method: a diagonal resolvent element as a continued fraction of Lanczos coefficients."
+    },
+    {
+      "key": "lanczos1950",
+      "reference": "C. Lanczos, \"An iteration method for the solution of the eigenvalue problem of linear differential and integral operators\", J. Res. Natl. Bur. Stand. 45, 255 (1950).",
+      "covers": "The tridiagonalising iteration used for ground states and for the continued-fraction coefficients."
+    },
+    {
+      "key": "bowdler1968",
+      "reference": "H. Bowdler, R. S. Martin, C. Reinsch and J. H. Wilkinson, The QR and QL Algorithms for Symmetric Matrices, Numerische Mathematik 11, 293-306 (1968).",
+      "covers": "The implicit QL algorithm with shift for the eigenpairs of the Lanczos tridiagonal matrix."
+    },
+    {
+      "key": "bauer2016",
+      "reference": "B. Bauer, D. Wecker, A. J. Millis, M. B. Hastings and M. Troyer, Hybrid Quantum-Classical Approach to Correlated Materials, Physical Review X 6, 031045 (2016).",
+      "covers": "The impurity problem of a DMFT loop as the step handed to a quantum computer, which is what the solver trait and the hand-off exist for."
+    },
+    {
+      "key": "georges1996",
+      "reference": "A. Georges, G. Kotliar, W. Krauth and M. J. Rozenberg, \"Dynamical mean-field theory of strongly correlated fermion systems and the limit of infinite dimensions\", Rev. Mod. Phys. 68, 13 (1996).",
+      "covers": "The impurity Green's function at a finite temperature as a Lehmann sum over the impurity's eigenstates with Boltzmann weights, the way finite-temperature exact-diagonalisation impurity solvers evaluate it."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "continued_fraction_steps",
+      "summary": "Levels of each continued fraction unless the Lanczos recurrence breaks down first.",
+      "default": "200",
+      "units": "levels",
+      "allowed_range": "at least 1",
+      "effect": "More levels resolve the Green's function at lower Matsubara frequency; a fraction that ended by breakdown is exact and is reported as such.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/active_ed.rs",
+        "literal": "continued_fraction_steps: 200,"
+      }
+    },
+    {
+      "name": "ground_tolerance",
+      "summary": "Largest residual norm of a Lanczos ground state, relative to max(1, |E|); a state that misses it is an error.",
+      "default": "1e-9",
+      "units": "relative energy",
+      "allowed_range": "positive finite",
+      "effect": "Tightening it costs Lanczos steps up to GROUND_STEPS; loosening it lets a less converged state seed the continued fractions.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/active_ed.rs",
+        "literal": "ground_tolerance: 1e-9,"
+      }
+    },
+    {
+      "name": "degeneracy_tolerance",
+      "summary": "Sectors whose lowest energy is within this of the ground energy, relative to max(1, |E|), are averaged with it.",
+      "default": "1e-8",
+      "units": "relative energy",
+      "allowed_range": "non-negative finite",
+      "effect": "Larger values average sectors that are only nearly degenerate; zero keeps one sector.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/active_ed.rs",
+        "literal": "degeneracy_tolerance: 1e-8,"
+      }
+    },
+    {
+      "name": "MAX_SECTOR_DETERMINANTS",
+      "summary": "Most determinants in one sector.",
+      "default": "16_384",
+      "units": "determinants",
+      "allowed_range": "fixed implementation constant",
+      "effect": "A larger sector is refused by name; nine orbitals at half filling fit, ten do not.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/active_ed.rs",
+        "literal": "pub const MAX_SECTOR_DETERMINANTS: usize = 16_384;"
+      }
+    },
+    {
+      "name": "MAX_ORBITALS",
+      "summary": "Most orbitals, impurity and bath together.",
+      "default": "16",
+      "units": "orbitals",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Bounds the model; the sector ceiling is the binding one near half filling.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/active_ed.rs",
+        "literal": "pub const MAX_ORBITALS: usize = 16;"
+      }
+    },
+    {
+      "name": "DENSE_SECTOR",
+      "summary": "Sectors up to this many determinants are solved by the dense solver of qemicore_corr::casci, larger ones by the Lanczos iteration.",
+      "default": "64",
+      "units": "determinants",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Moves the hand-over between the two ground-state routes; both are compared in the tests.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/active_ed.rs",
+        "literal": "pub const DENSE_SECTOR: usize = 64;"
+      }
+    },
+    {
+      "name": "GROUND_STEPS",
+      "summary": "Lanczos vectors a ground-state search may build before it is declared unconverged.",
+      "default": "300",
+      "units": "vectors",
+      "allowed_range": "fixed implementation constant",
+      "effect": "Bounds the memory of the reorthogonalised basis, which is admitted in advance.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/active_ed.rs",
+        "literal": "pub const GROUND_STEPS: usize = 300;"
+      }
+    },
+    {
+      "name": "BOLTZMANN_CUTOFF",
+      "summary": "Boltzmann probability below which the general solve at a finite temperature leaves a state out of the thermal averages and the Lehmann sum; thermal() takes the cutoff as an argument.",
+      "default": "1e-14",
+      "units": "probability",
+      "allowed_range": "fixed implementation constant; thermal() accepts [0, 1)",
+      "effect": "The probability left out is reported as a bound term; Z and the thermodynamics always run over every state.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/active_ed.rs",
+        "literal": "pub const BOLTZMANN_CUTOFF: f64 = 1e-14;"
+      }
+    },
+    {
+      "name": "THERMAL_MAX_ORBITALS",
+      "summary": "Most orbitals of a finite-temperature solve: every sector of the 4^n-state Fock space is diagonalised densely.",
+      "default": "6",
+      "units": "orbitals",
+      "allowed_range": "fixed implementation constant",
+      "effect": "An impurity with five bath levels fits (4096 states, sectors of at most 400); more is refused by name.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/active_ed.rs",
+        "literal": "pub const THERMAL_MAX_ORBITALS: usize = 6;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "The model's energy unit; the Matsubara grid's beta in its inverse. Levels are measured from the chemical potential. Energies a general solve returns exclude the Hamiltonian's constant core_energy. At a finite temperature beta is in the inverse of the model's energy unit and the Matsubara grid must be at that beta.",
+    "signs": "G(i omega) = -<T d d+> transformed, so Im G < 0 and Im Sigma <= 0 for positive frequencies. The hybridisation term is +V_l (d+ c_l + h.c.); only V_l^2 enters any reported quantity.",
+    "orbital_phase_and_ordering": "Orbital 0 is the impurity, orbital 1 + l bath level l in the order given. Determinants are bit strings with spin orbital 2p for p-up and 2p + 1 for p-down, ascending, exactly as qemicore_corr::casci orders them, which is checked at run time.",
+    "normalization": "The particle and hole weights of each spin add up to one, the zeroth moment of the spectral function; the largest deviation is reported as norm_defect.",
+    "frozen_core": "Not applicable: every orbital of the impurity model is active."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric"
+    ],
+    "estimation": "The solver is exact for the model it is given, up to the reported quantities: whether every continued fraction ended by breakdown (exact) or was cut at the step limit (reported, truncation not measured), the zeroth-moment defect, and the ground-state tolerance; a general solve states the largest eigen-residual of its ground manifold as a Bound term (solver.residual) and the continued-fraction term as a Measured one (green.continued_fraction). The error of the model as a model — the bath discretisation — belongs to the DMFT loop, which measures the fit residual. At a finite temperature: solver.residual over the states kept (Bound), thermal.boltzmann_cutoff, the probability left out (Bound, with its effect on averages and on G stated), and green.lehmann, the zeroth-moment defect (Measured)."
+  },
+  "validity": {
+    "domain": [
+      "Single-orbital Anderson impurity models with up to 15 bath levels and sectors of up to 16 384 determinants (nine orbitals at half filling), at zero temperature, with a non-degenerate ground state inside each sector; and active spaces of up to 16 orbitals with real symmetric integrals in a fixed sector (dense up to 4096 determinants, ground state by Lanczos up to 16 384) or grand-canonically. At a finite temperature, up to six orbitals in every sector (grand-canonically, with the Green's function) or in one fixed sector (energies, density matrix, double occupancies)."
+    ],
+    "limitations": [
+      "One impurity orbital with a density-density U; multi-orbital and cluster impurities are not implemented.",
+      "A degeneracy inside one (N_up, N_down) sector is not detected: one state of the degenerate space is returned and used. The spin average makes the result independent of which member of a spin multiplet that is, but not of an accidental orbital degeneracy.",
+      "Degenerate sectors are averaged with equal weight per sector, not per state of their multiplets.",
+      "The impurity route (run, used by both DMFT loops through ImpuritySolver) is zero temperature, on a grid at a fictitious beta; a finite temperature goes through the general solve (thermal(), or AsImpurity with a finite-temperature problem, as qemicore_embed::dmft::run_thermal does). The real-axis Green's function is a broadened Lehmann sum, not an analytic continuation.",
+      "A continued fraction cut at the step limit is used as it is; its truncation error is not estimated.",
+      "Excited states only in a fixed sector within the dense ceiling; a grand-canonical problem returns its ground state only. The general one-body density matrix is spin-summed and the only two-body quantity is the on-site double occupancy.",
+      "A finite-temperature solve diagonalises every sector densely: six orbitals at most, and a Green's function only grand-canonically. The thermal averages leave out states below the Boltzmann cutoff without renormalising; the probability left out is reported."
+    ],
+    "failure_modes": [
+      "UNSUPPORTED above 16 orbitals or 16 384 determinants in a sector, named with the count; above THERMAL_MAX_ORBITALS at a finite temperature and for a Green's function of a fixed sector there; for excited states of a grand-canonical problem or above the dense ceiling. INVALID_INPUT for bath lists that disagree, non-finite parameters, a grid without points or with a non-positive beta, settings out of range, a fixed sector that does not fit, integrals without the chemists' symmetries, an orbital that does not exist, and a Matsubara grid at a beta other than a finite temperature's. NUMERIC for a Lanczos ground state that misses its tolerance, a tridiagonal eigensolver that does not converge, and a Green's function that is zero or not finite. MEM_EXCEEDED on admission; CANCELLED propagates. INVALID_INPUT for a Boltzmann cutoff outside [0, 1) and for thermal() at zero temperature."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(d (1 + 4 n_b)) per sparse matrix-vector product for a sector of d determinants; a ground state takes m products and O(m^2 d) for the reorthogonalisation with m up to 300; each continued fraction takes one product per level; the search visits 2(1 + n_b) + 1 sectors unless one is fixed.",
+    "formal_memory": "Three sparse sector matrices of at most (1 + 4(1 + n_b)) entries per row and 308 vectors of the largest sector, admitted before any work.",
+    "measured": {
+      "not_yet": "No performance benchmark is claimed. In an unoptimised build one solve with five bath levels (sectors of up to 400 determinants) takes 0.3 s with the sector search and 0.12 s with the sector fixed, and one with seven bath levels (4900 determinants, sector fixed) 1.6 s."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-embed/tests/impurity.rs (through the qemicore_embed::impurity re-export): Green's function, ground energy and sector against a Lehmann sum over every eigenstate from dense diagonalisations of every sector written in the test, for unsymmetric baths of one, two and three levels, to 1e-10, with causality and Dyson's equation; zero self-energy without interaction; the atomic-limit closed form U/2 + U^2/(4 i omega) for the bare impurity and with decoupled bath levels; the Lanczos ground state of a 400-determinant sector against the dense determinant solver, the sector search, and particle-hole symmetry; the hand-off's region re-solved by the dense solver; refusals, the ceilings, memory admission and cancellation; bitwise identity on 1, 2 and 8 threads with sectors of 1225 determinants.",
+      "crates/qemicore-wannier/tests/solver.rs: the impurity route reproduced to the bit through the ImpuritySolver trait, AsImpurity and the general solve, and to 1e-12 through a solver without its own impurity route; the wannier DMFT loop at this solver, directly and through a solver without its own impurity route, at the same fixed point to 1e-8; the Hubbard dimer's four (1, 1) states, <S^2>, double occupancy, bond density and residual against the closed form to 1e-12, and grand-canonically at mu = U/2; a single level's G(z) = 1/(z - eps) on the Matsubara and the real axis; every refusal by name; the registry's selection and fallback.",
+      "crates/qemicore-embed/tests/solver_seam.rs: quantum defect embedding through the trait equal to the default to the bit, with the residual term; the embed DMFT loop through AsImpurity equal to the direct loop to the bit.",
+      "crates/qemicore-wannier/src/active_ed.rs (unit tests): the sparse sector matrix against the dense Slater-Condon matrix of qemicore_corr::sci for a Hamiltonian with every kind of integral; the tridiagonal eigensolver against the uniform chain's closed form; multiplet counting from <S^2>.",
+      "crates/qemicore-wannier/tests/thermal.rs: the Hubbard atom's Green's function, occupation, double occupancy, partition function, free and internal energy at three (level, U, beta) away from half filling against the closed form to 1e-13; the non-interacting dimer's Green's function equal to the one-body resolvent on both axes and its density matrix to 2 f(h) at three temperatures; the Hubbard dimer's canonical (1, 1) partition function, free and internal energy from its four closed-form levels, and <H> reassembled from the thermal density matrix and double occupancies; the infinite-temperature limit (entropy ln 16, half filling, double occupancy 1/4); the zero-temperature solve recovered at beta = 300 to 1e-9; the Green's function within the cutoff's stated bound; the refusals.",
+      "crates/qemicore-embed/tests/dmft_thermal.rs: the embed DMFT loop at a physical temperature with this solver's thermal Lehmann sum: the lattice Green's function without interaction, the atomic limit's self-energy and thermal double occupancy 1/(2 + 2 e^(beta U/2)), and the metal-insulator trend across U at beta = 20."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published benchmark set applies to an exact solver; the references are dense diagonalisations and closed forms of the same model."
+    },
+    "deviations": {
+      "not_yet": "No deviation is recorded: the solver agrees with every independent evaluation in the tests to the stated tolerances. Against the Hubbard-only Fock-space solver that was the default of qemicore_wannier::dmft until 2026-10-18 (removed 2026-11-18), the energy per site, Z and the double occupancy of four Bethe-lattice loops and the crossover's DMFT row of a four-site chain differed by at most 4e-9 relative, with the same iteration counts."
+    }
+  },
+  "reference_deviations": [
+    "Exact-diagonalisation impurity solvers elsewhere usually take the ground sector from symmetry and work at a small finite temperature with several low-lying states; this one searches the sectors at zero temperature and averages only exactly degenerate ones."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Small sectors are solved by the dense determinant solver and larger ones by the Lanczos iteration.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/active_ed.rs",
+          "function": "grounds",
+          "literal": "casci::run(ctx, self.hamiltonian, sector)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/active_ed.rs",
+          "function": "grounds",
+          "literal": "lowest(ctx, matrix, tolerance, &mut work)?"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A continued fraction ends where the recurrence breaks down.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/active_ed.rs",
+          "function": "chain",
+          "literal": "if b <= 1e-10 * scale {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A sector above the ceiling is refused by name; at a finite temperature too many orbitals and a Green's function of a fixed sector are refused by name.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/active_ed.rs",
+          "function": "dimension",
+          "literal": "determinants against a ceiling of {MAX_SECTOR_DETERMINANTS}"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/active_ed.rs",
+          "function": "thermal_admit",
+          "literal": "a Green's function of a fixed sector at a finite temperature"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Exact diagonalisation implements both solver traits, and its impurity route is the one the seam hands over.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-wannier/src/active_ed.rs",
+          "literal": "impl ImpuritySolver for ExactDiagonalisation {"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-wannier/src/active_ed.rs",
+          "literal": "impl Solver for ExactDiagonalisation {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/active_ed.rs",
+          "function": "as_impurity",
+          "literal": "Some(self)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A fixed sector of a general problem is diagonalised densely by the correlation crate's Slater-Condon matrix, with spin labels from its spin operator.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/active_ed.rs",
+          "function": "solve",
+          "literal": "sci::hamiltonian_matrix(&ctx, h, sector, &determinants)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/active_ed.rs",
+          "function": "solve",
+          "literal": "sci::spin_squared(&ctx, n, &determinants, &amplitudes)?"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "At a finite temperature every sector is diagonalised densely and the Green's function weighs each pole by the Boltzmann probability of the state it starts from.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/active_ed.rs",
+          "function": "thermal",
+          "literal": "linalg::eigh(&ctx, &densify(&matrix))?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/active_ed.rs",
+          "function": "thermal",
+          "literal": "let residue = 0.5 * probability * weight;"
+        }
+      ]
+    }
+  ]
+}

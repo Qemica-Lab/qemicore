@@ -1,0 +1,236 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "LCU block encoding of a Pauli sum (constructive)",
+    "aliases": [
+      "linear combination of unitaries",
+      "LCU",
+      "PREPARE-SELECT block encoding",
+      "block encoding circuit"
+    ],
+    "module_path": "qemicore_qir::block_encoding",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Builds, as an object and then as a logical circuit, a unitary whose top-left block is a Hermitian Pauli sum divided by its coefficient one-norm. The terms are taken in the canonical order of the sum. PREPARE writes the square roots of the normalised coefficient magnitudes onto a selection register of ceil(log2 L) qubits by a rotation tree of uniformly controlled Ry gates; SELECT applies the l-th Pauli string, with the sign of its coefficient, when the selection register reads l, by a walk over the binary tree of indices (unary iteration in its unitary form: one scratch qubit per tree level carries the flag of the subtree being visited, and crossing from a left child to a right child is one CX); PREPARE-dagger undoes the first step. The construction is exact: no term is dropped, no angle approximated, and the scratch qubits return to zero. The object reports its registers, its normalisation, the operator it encodes and its structural counts without being lowered. This is the constructive counterpart of the published cost models in qemicore_resource::encoding, which count Toffolis from formulas and build no circuit.",
+    "equations": [
+      {
+        "latex": "U = (\\mathrm{PREPARE}^{\\dagger} \\otimes 1)\\,\\mathrm{SELECT}\\,(\\mathrm{PREPARE} \\otimes 1), \\qquad (\\langle 0| \\otimes 1)\\,U\\,(|0\\rangle \\otimes 1) = H/\\lambda",
+        "cites": "childs2012"
+      },
+      {
+        "latex": "\\mathrm{PREPARE}|0\\rangle = \\sum_l \\sqrt{|\\alpha_l|/\\lambda}\\,|l\\rangle, \\qquad \\mathrm{SELECT} = \\sum_l |l\\rangle\\langle l| \\otimes \\mathrm{sign}(\\alpha_l) P_l, \\qquad \\lambda = \\sum_l |\\alpha_l|",
+        "cites": "babbush2018"
+      }
+    ],
+    "equation_source": "The linear-combination-of-unitaries identity is that of Childs and Wiebe (2012); the PREPARE and SELECT names, the one-norm normalisation and the unary-iteration structure of SELECT follow Babbush et al. (2018). No equation number is quoted from either: the expressions were written from the construction and are checked here as operator identities on small registers, not transcribed. The uniformly controlled rotations of PREPARE are those of Mottonen et al. (2004)."
+  },
+  "citations": [
+    {
+      "key": "childs2012",
+      "reference": "A. M. Childs and N. Wiebe, \"Hamiltonian simulation using linear combinations of unitary operations\", Quantum Inf. Comput. 12, 901 (2012).",
+      "covers": "The linear combination of unitaries: that PREPARE-dagger, SELECT, PREPARE has the weighted sum of the unitaries as its top-left block. It does not cover the specific circuits used here."
+    },
+    {
+      "key": "low2019",
+      "reference": "G. H. Low and I. L. Chuang, \"Hamiltonian Simulation by Qubitization\", Quantum 3, 163 (2019).",
+      "covers": "The notion of a block encoding as an object a quantum algorithm consumes, and what a walk built on one means. It does not cover the Pauli LCU circuit itself."
+    },
+    {
+      "key": "babbush2018",
+      "reference": "R. Babbush, C. Gidney, D. W. Berry, N. Wiebe, J. McClean, A. Paler, A. Fowler and H. Neven, \"Encoding Electronic Spectra in Quantum Circuits with Linear T Complexity\", Phys. Rev. X 8, 041015 (2018).",
+      "covers": "The PREPARE and SELECT decomposition with the one-norm as normalisation, and unary iteration over the selection index. The lowering here is the unitary form, with Toffoli uncomputation; the measurement-based uncomputation of that paper, which halves the Toffoli count, is not implemented, and neither is its coherent-alias-sampling PREPARE."
+    },
+    {
+      "key": "mottonen2004",
+      "reference": "M. Mottonen, J. J. Vartiainen, V. Bergholm and M. M. Salomaa, \"Quantum Circuits for General Multiqubit Gates\", Phys. Rev. Lett. 93, 130502 (2004).",
+      "covers": "Uniformly controlled rotations lowered to plain rotations and CX gates in Gray-code order, used for PREPARE."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "IMAGINARY_TOLERANCE",
+      "summary": "Largest imaginary part a Pauli coefficient may carry and still be read as real; it is the threshold qemicore_ops itself treats as arithmetic noise.",
+      "default": "PRUNE_THRESHOLD",
+      "units": "same units as the coefficients",
+      "allowed_range": "fixed; 1e-12 through qemicore_ops::pauli::PRUNE_THRESHOLD",
+      "effect": "A coefficient above it marks a non-Hermitian operator and the operator is refused. Below it the imaginary part is not used, which changes the encoded operator by at most that much per term.",
+      "code": {
+        "file": "crates/qemicore-qir/src/pauli_rotation.rs",
+        "literal": "pub const IMAGINARY_TOLERANCE: f64 = PRUNE_THRESHOLD;"
+      }
+    },
+    {
+      "name": "NORM_TOLERANCE",
+      "summary": "How far the squared amplitudes of a state may sum from one before the state is refused.",
+      "default": "1e-12",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "A vector outside it is refused and never rescaled. Inside it the rotation tree prepares the exactly normalised state along the given direction, so the prepared amplitudes differ from the given ones by at most the same relative amount.",
+      "code": {
+        "file": "crates/qemicore-qir/src/state_prep.rs",
+        "literal": "pub const NORM_TOLERANCE: f64 = 1e-12;"
+      }
+    },
+    {
+      "name": "MAX_GATES",
+      "summary": "Ceiling on the instructions a lowering emits, shared by every lowering in the crate.",
+      "default": "1 << 24",
+      "units": "instructions",
+      "allowed_range": "fixed implementation ceiling",
+      "effect": "A circuit that would pass it is refused with the count named; nothing is truncated. The structural counts of the node remain available without lowering.",
+      "code": {
+        "file": "crates/qemicore-qir/src/program.rs",
+        "literal": "pub const MAX_GATES: usize = 1 << 24;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "The normalisation lambda is in the units of the Hamiltonian's coefficients (Hartree for a chemistry Hamiltonian); the encoded block is the dimensionless H/lambda. Angles are radians.",
+    "signs": "The sign of each coefficient is carried by SELECT, as a Z on the flag qubit of that term, so PREPARE has non-negative amplitudes and SELECT is Hermitian and squares to one. An identity term is an ordinary term whose string touches nothing: the scalar offset of H is encoded with it and lambda includes its magnitude.",
+    "orbital_phase_and_ordering": "Qubit j is bit j of a basis-state index, least significant first, the convention of qemicore_ops, so a Pauli sum and the circuit that encodes it agree about the system qubits 0..n with no relabelling. Registers follow in the fixed order system, selection, control, phase, scratch. No orbitals enter: the input is a qubit operator, and whatever fermion-to-qubit mapping produced it fixed the orbital order upstream.",
+    "normalization": "lambda is the sum of the magnitudes of the real coefficients over the terms of the sum as given, in the canonical term order; equal strings were already combined by the PauliSum. The selection register is padded to a power of two with zero amplitudes, and SELECT is the identity on the padded indices. The block is defined on the subspace where the selection and scratch registers are zero.",
+    "frozen_core": "Not applicable. The method acts on a qubit operator or a circuit and never sees orbitals; any frozen-core choice was made when the Hamiltonian was built."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The construction is exact: the circuit's block equals H/lambda to rounding, so it contributes no approximation of its own. What an algorithm built on it costs in precision is that algorithm's term.",
+    "estimation": "Nothing is estimated. The exactness is tested: the block times lambda equals the operator matrix from qemicore_ops to 1e-10 on random Pauli sums of up to three qubits and eleven terms, with observed agreement at rounding level."
+  },
+  "validity": {
+    "domain": [
+      "Hermitian Pauli sums with real coefficients on up to 64 qubits, with at least one term of non-zero magnitude.",
+      "Operators with few enough terms that a circuit linear in the number of terms is wanted as a circuit: SELECT emits about two Toffolis and one controlled Pauli string per term, PREPARE one rotation per selection basis state."
+    ],
+    "limitations": [
+      "PREPARE is a rotation tree with 2^m - 1 arbitrary-angle rotations for a selection register of m qubits; it is exact but not the coherent alias sampling a fault-tolerant estimate assumes, so its rotation count is not a Toffoli count.",
+      "SELECT uncomputes its flags with Toffolis. The measurement-based uncomputation of the cited construction, which needs mid-circuit measurement and feed-forward, is not used, so the Toffoli count is about twice that paper's.",
+      "Only the Pauli LCU is built. Sparse, double-factorised and tensor-hypercontracted encodings have cost models in qemicore_resource and no circuit here.",
+      "Complex coefficients, and so non-Hermitian operators, are refused; a Hermitian operator has none.",
+      "One level of control is lowered natively (SELECT takes the control as the root flag of its tree walk). A doubly controlled encoding is refused."
+    ],
+    "failure_modes": [
+      "The zero operator, or one whose coefficients all have zero magnitude, has no normalisation and is refused with InvalidInput.",
+      "A coefficient with an imaginary part above IMAGINARY_TOLERANCE is refused with Unsupported; a non-finite coefficient or a string outside the register with InvalidInput.",
+      "A caller who reads the block on a state where the scratch register is not zero reads something else: the encoding is defined on the clean-scratch subspace.",
+      "A circuit that would pass MAX_GATES, or the memory budget of the context, is refused before it is built."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(L n + 2^m) to lower, for L terms on n qubits and m = ceil(log2 L) selection qubits.",
+    "formal_memory": "O(L n + 2^m) instructions, admitted against the memory budget.",
+    "measured": {
+      "not_yet": "Never timed. The lowering is linear in the size of the circuit it emits and the circuits tested are small; no performance figure is claimed."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-qir/tests/lowering.rs: the_block_encoding_holds_the_operator_over_lambda_in_its_corner, the mandatory check. For eight random Pauli sums (one to three qubits, one to eleven terms, both signs) the circuit's top-left block times lambda equals the operator's matrix, built column by column through PauliSum::apply, to 1e-10; lambda equals PauliSum::one_norm; and the scratch register returns clean for every value of the selection register.",
+      "crates/qemicore-qir/tests/lowering.rs: the_controlled_block_encoding_is_the_encoding_under_its_control, the controlled circuit against the block matrix of its definition, and the adjoint node against the conjugate transpose.",
+      "crates/qemicore-qir/tests/lowering.rs: select_applies_the_indexed_signed_string_and_nothing_else, SELECT on every basis state of system and selection registers for one to nine terms, plain and controlled, against PauliString::apply_basis.",
+      "crates/qemicore-qir/tests/lowering.rs: a_prepared_state_has_the_amplitudes_asked_for_signs_included, PREPARE against the amplitudes.",
+      "crates/qemicore-qir/tests/lowering.rs: reported_structure_agrees_with_the_lowered_circuit, the Toffoli count and register sizes reported without lowering against the lowered circuit.",
+      "crates/qemicore-qir/src/block_encoding.rs: the_normalisation_is_the_one_norm_and_signs_go_to_select, structure_is_reported_without_lowering, operators_that_cannot_be_encoded_are_refused (zero operator, complex coefficients, memory budget, cancellation)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set exists for circuit constructions in the sense one exists for thermochemistry. The checks are exact identities on registers small enough to hold a dense unitary, listed under tests."
+    },
+    "deviations": {
+      "not_yet": "No comparison against a circuit from another framework has been made, by policy and by construction: the reference is the operator algebra of qemicore_ops."
+    }
+  },
+  "reference_deviations": [
+    "Every check is against a dense matrix on at most ten qubits. Nothing establishes behaviour at sizes where the circuit cannot be multiplied out, beyond the fact that the construction has no size-dependent branch other than the tree depth.",
+    "The Toffoli count of SELECT is that of the unitary tree walk implemented here and is not the count of the cited paper, which uses measurement-based uncomputation."
+  ],
+  "claims": [
+    {
+      "field": "conventions.signs",
+      "statement": "The sign of a coefficient goes to SELECT and its magnitude to PREPARE.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/block_encoding.rs",
+          "function": "new",
+          "literal": "terms.iter().map(|&(s, c)| (s, c < 0.0)).collect(),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/block_encoding.rs",
+          "function": "new",
+          "literal": "let weights: Vec<f64> = terms.iter().map(|t| t.1.abs()).collect();"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "The normalisation is the sum of the coefficient magnitudes, returned by the routine that divides by it.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/block_encoding.rs",
+          "function": "new",
+          "literal": "let (prepare, normalisation) = Prepare::from_weights(&weights)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/state_prep.rs",
+          "function": "from_weights",
+          "literal": "let total: f64 = weights.iter().sum();"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The circuit is PREPARE, then SELECT, then the inverse of PREPARE, and only SELECT receives the control.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/block_encoding.rs",
+          "function": "lower",
+          "literal": "self.prepare.emit(ctx, &mut circuit, &selection, false)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/block_encoding.rs",
+          "function": "lower",
+          "literal": "layout.control(),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/block_encoding.rs",
+          "function": "lower",
+          "literal": "self.prepare.emit(ctx, &mut circuit, &selection, true)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Crossing from the left child to the right child of an index-tree node is one CX on the flag, not an uncompute and a compute.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/select.rs",
+          "function": "descend",
+          "literal": "circuit.gate(Gate::Cx, &[f, a])?;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "The zero operator is refused, not encoded under an invented normalisation.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-qir/src/block_encoding.rs",
+          "function": "new",
+          "literal": "the zero operator has no normalisation to encode it under"
+        }
+      ]
+    }
+  ]
+}

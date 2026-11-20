@@ -1,0 +1,127 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Supplied-operator moving-metric Kohn-Sham response",
+    "aliases": [
+      "representation-independent directional RKS/UKS response"
+    ],
+    "module_path": "qemicore_scf::cpks::directional::operators",
+    "entry_points": [
+      "solve_rks()",
+      "solve_uks()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Apply the existing native symmetric metric transport, coupled-spin GMRES and derivative reconstruction to actual supplied linear TwoElectron/FockResponse operators. Check full metric-orthonormal stationary frames, capture exchange and callback workspace once, separately parent-fund solver/provider/callback regions and retain output storage until drop. No molecular integral conversion or explicit derivative generation occurs.",
+    "equations": [
+      {
+        "latex": "C'_\\sigma=C_\\sigma\\left(-\\tfrac12 C_\\sigma^T S' C_\\sigma+K_\\sigma\\right),\\qquad P'_\\sigma=C'_{\\sigma,o}C_{\\sigma,o}^T+C_{\\sigma,o}C'^T_{\\sigma,o}",
+        "cites": "qemicore_supplied_response_contract"
+      }
+    ],
+    "equation_source": "Original in-tree extraction/composition of existing directional CPKS equations and funded static provider boundaries. No imported code/data, new solver methodology, dependency or script."
+  },
+  "citations": [
+    {
+      "key": "qemicore_supplied_response_contract",
+      "reference": "Qemicore contributors, native CPKS implementation and supplied-operator static KS response design note (2026-10-06).",
+      "covers": "Original shared-solver composition, one-spin conventions, raw response ordering, provider linearization responsibility and funded context ownership."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "TOLERANCE",
+      "summary": "True relative orbital-equation residual required for success.",
+      "default": "1e-9",
+      "units": "dimensionless",
+      "allowed_range": "fixed positive native control",
+      "effect": "Numerical linear-solve stopping criterion, not an energy-error or stability certificate.",
+      "code": {
+        "file": "crates/qemicore-scf/src/cpks.rs",
+        "literal": "pub const TOLERANCE: f64 = 1e-9;"
+      }
+    },
+    {
+      "name": "RESTART",
+      "summary": "Maximum retained Arnoldi vectors per restart.",
+      "default": "32",
+      "units": "vectors",
+      "allowed_range": "fixed positive native control",
+      "effect": "Bounds Krylov storage independently of thread count without constructing a dense excitation Hessian.",
+      "code": {
+        "file": "crates/qemicore-scf/src/cpks.rs",
+        "literal": "pub const RESTART: usize = 32;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Covariant real common-basis Fock matrices and perturbations in atomic units; response units follow the supplied perturbation parameters.",
+    "signs": "The caller supplies explicit derivatives in one parameter direction. Density response is added by the solver; do not include it in the explicit Fock derivative.",
+    "orbital_phase_and_ordering": "Complete square metric-orthonormal occupied-first real spin frames; symmetric metric transport plus occupied-virtual rotation fixes the derivative gauge without internal-block energy denominators.",
+    "normalization": "Each output spin density is one electron per occupied orbital. Sum alpha and beta for the total density derivative; restricted channels share the same spatial rotation.",
+    "frozen_core": "No hidden frozen core. Complete square frames and the supplied fixed occupations define the response space."
+  },
+  "error_term": {
+    "budget_terms": [
+      "numeric",
+      "method"
+    ],
+    "estimation": "Returns true relative orbital-equation residual and iteration count alongside relaxed numerical derivatives. Supplied explicit derivative consistency, grid/basis error, smooth root, provider and physical accuracy remain uncertified."
+  },
+  "validity": {
+    "domain": [
+      "Full-rank square real spin coefficient frames satisfying the supplied overlap metric, stationary physical Fock matrices and fixed valid occupations.",
+      "Finite symmetric overlap and explicit alpha/beta Fock derivatives, an actual fixed linear signed-density TwoElectron provider and analytic FockResponse callback with finite exact exchange in [0,1]."
+    ],
+    "limitations": [
+      "The caller supplies explicit core, hybrid interaction and XC basis/grid derivatives; this solver alone is not a molecular Hessian or a geometry-derivative generator.",
+      "Projected spaces, rank changes, screening threshold crossings, root changes and changing hybrid fractions are outside the smooth fixed-occupation contract.",
+      "No finite frequency, complex/spin-flip response, SCF stability or physical-accuracy certificate is implied.",
+      "Persistent reference/provider storage remains caller-accounted. Output storage stays reserved through response lifetime. Retained provider/callback context clones retain their parent's funded transient region; accounting is cooperative, not an allocation sandbox.",
+      "The provider must already be linearized; this route does not freeze arbitrary state-dependent screening. Provider/kernel/Hamiltonian identity and explicit derivative consistency remain caller assertions."
+    ],
+    "failure_modes": [
+      "Malformed/nonfinite/asymmetric inputs, nonsquare/nonorthonormal frames, nonstationarity and invalid exchange are refused.",
+      "Invalid/affine callback outputs, nonfinite finished derivatives, failed GMRES, exhausted memory and cancellation return no partial derivative."
+    ]
+  },
+  "scaling": {
+    "formal_time": "One native coupled-spin GMRES solve in the supplied parameter direction, plus matrix transport and derivative reconstruction; at most 200 Arnoldi iterations.",
+    "formal_memory": "Lifetime-reserved output plus separate MiB-rounded solver, provider and callback regions. Solver includes native response storage and sixteen-matrix constructor headroom; provider includes eight matrices plus 4096 bytes and explicit extra allowance; callback receives its captured estimate. No four-index array is constructed.",
+    "measured": {
+      "not_yet": "No new timing benchmark; worker identity and numerical correctness are independently tested."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-scf/src/cpks/directional/operators/tests.rs: independent coupled/shared inverses, non-Repulsion contractions, same-provider bit parity, metric covariance, empty/full channels, worker identity, metadata capture, exact/short/occupied quotas, output/context lifetime, malformed callbacks and live cancellation.",
+      "crates/qemicore-dft/tests/sampled_xc/response/moving_metric.rs: resampled polynomial LDA/GGA basis and perturbed Hamiltonian, independently reconverged RKS/UKS finite displacements at two steps, density/Fock derivative and particle-number identities.",
+      "Existing directional CPKS and tests/tests/ks_response/moving_metric.rs regressions cover preservation of the shared molecular response kernel."
+    ],
+    "benchmark_sets": {
+      "not_yet": "These are finite-input numerical identities, not new independent physical chemistry benchmarks."
+    },
+    "deviations": {
+      "not_yet": "No external-engine comparison is introduced."
+    }
+  },
+  "reference_deviations": {
+    "not_yet": "No external runtime reference. Independent finite-dimensional formulas, native parity and relaxed finite fields are the numerical checks."
+  },
+  "claims": [
+    {
+      "field": "validity.domain",
+      "statement": "The supplied overlap metric is checked before directional orbital response.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/cpks/directional/operators.rs",
+          "function": "solve",
+          "literal": "validate_metric(stage.ctx(), reference)?"
+        }
+      ]
+    }
+  ]
+}

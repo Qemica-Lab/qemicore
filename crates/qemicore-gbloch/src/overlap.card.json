@@ -1,0 +1,176 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Bloch-summed overlap and kinetic matrices with linear-dependency control",
+    "aliases": [
+      "periodic overlap",
+      "S(k)",
+      "T(k)",
+      "Bloch basis"
+    ],
+    "module_path": "qemicore_gbloch::overlap",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "For every ordered pair of orbital shells the overlap and kinetic blocks between the shell in the reference cell and the other shell displaced by a lattice vector are evaluated by the McMurchie-Davidson scheme and accumulated with the Bloch phase of each k-point. A displaced pair is kept while a rigorous bound on the magnitude of its overlap or of its kinetic integral is at least the pair threshold. The bound is the overlap of two s-type Gaussian envelopes that lie above the magnitude of every function of each shell (and of half its Laplacian); the bounds of the pairs left out are summed term by term to where they are a millionth of the threshold and bounded in closed form beyond, and the total is returned as the element-wise truncation bound of each matrix. Each S(k) is then diagonalised: eigenvalues below the linear-dependency threshold are projected out and counted, and an eigenvalue below the refusal threshold stops the calculation.",
+    "equations": [
+      {
+        "latex": "S_{\\mu\\nu}(\\mathbf k)=\\sum_{\\mathbf T}e^{i\\mathbf k\\cdot\\mathbf T}\\langle\\mu_{\\mathbf 0}|\\nu_{\\mathbf T}\\rangle,\\qquad T_{\\mu\\nu}(\\mathbf k)=\\sum_{\\mathbf T}e^{i\\mathbf k\\cdot\\mathbf T}\\langle\\mu_{\\mathbf 0}|-\\tfrac12\\nabla^2|\\nu_{\\mathbf T}\\rangle",
+        "cites": "pisani1988"
+      },
+      {
+        "latex": "x_A^i x_B^j e^{-a x_A^2}e^{-b x_B^2}=\\sum_t E_t^{ij}\\Lambda_t(x),\\qquad S_{ij}=E_0^{ij}\\sqrt{\\pi/p}",
+        "cites": "helgaker2000"
+      },
+      {
+        "latex": "r^n e^{-\\alpha r^2}\\le\\left(\\frac{n}{2e\\alpha\\delta}\\right)^{n/2}e^{-\\alpha(1-\\delta)r^2},\\qquad |\\langle\\mu|\\nu\\rangle|\\le\\sum_{ab}C_aC_b\\left(\\frac{\\pi}{a'+b'}\\right)^{3/2}e^{-\\frac{a'b'}{a'+b'}R^2}",
+        "cites": "mcmurchie1978"
+      },
+      {
+        "latex": "X(\\mathbf k)=U_{\\lambda>\\tau}\\,\\lambda^{-1/2},\\qquad X^\\dagger S X=1",
+        "cites": "lowdin1970"
+      }
+    ],
+    "equation_source": "The Bloch sums are the standard ones of crystalline Hartree-Fock. The integrals are the McMurchie-Davidson expressions in the form of Helgaker, Jorgensen and Olsen. The envelope bound was derived here: the polynomial factor of a Cartesian Gaussian is bounded by spending a fraction delta = 0.2 of the exponent on it, which leaves an s-type Gaussian above the function, and the product of two such envelopes integrates in closed form; the citation attached to that equation covers only the Gaussian product rule it uses. The closed-form remainder beyond the enumerated sphere is the cell-comparison inequality that qemicore_pbc::ewald documents for its own truncation bound, applied to a Gaussian."
+  },
+  "citations": [
+    {
+      "key": "pisani1988",
+      "reference": "C. Pisani, R. Dovesi and C. Roetti, Hartree-Fock Ab Initio Treatment of Crystalline Systems, Lecture Notes in Chemistry 48, Springer (1988).",
+      "covers": "Bloch sums of atom-centred Gaussians, the lattice-summed overlap and Fock matrices at a k-point and the Hartree-Fock equations of a crystal in that basis."
+    },
+    {
+      "key": "helgaker2000",
+      "reference": "T. Helgaker, P. Jorgensen and J. Olsen, \"Molecular Electronic-Structure Theory\", Wiley, 2000.",
+      "covers": "The recurrences for the Hermite expansion coefficients and for the Hermite Coulomb integrals in the form implemented, and the overlap and kinetic integrals in terms of them (chapter 9)."
+    },
+    {
+      "key": "mcmurchie1978",
+      "reference": "L. E. McMurchie and E. R. Davidson, \"One- and two-electron integrals over Cartesian Gaussian functions\", J. Comput. Phys. 26, 218 (1978).",
+      "covers": "The Hermite Gaussian expansion of Cartesian Gaussian products and the Hermite Coulomb integrals every kernel of this crate is built from."
+    },
+    {
+      "key": "lowdin1970",
+      "reference": "P.-O. Lowdin, \"On the nonorthogonality problem\", Adv. Quantum Chem. 5, 185 (1970).",
+      "covers": "Canonical orthogonalisation: discarding the eigenvectors of the overlap matrix with small eigenvalues."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "pair_threshold",
+      "summary": "Smallest rigorous bound on the overlap or kinetic integral of a displaced shell pair for which the pair is kept.",
+      "default": "1e-9",
+      "units": "dimensionless for the overlap bound, Hartree for the kinetic bound",
+      "allowed_range": "1e-14 to 1e-3",
+      "effect": "Lowering it lengthens every lattice sum over orbital pairs, here and in the density fit, and lowers the reported tails.",
+      "code": {
+        "file": "crates/qemicore-gbloch/src/settings.rs",
+        "literal": "pair_threshold: 1e-9,"
+      }
+    },
+    {
+      "name": "linear_dependency_threshold",
+      "summary": "Eigenvalues of S(k) below this are projected out of the Bloch basis at that k-point.",
+      "default": "1e-6",
+      "units": "dimensionless",
+      "allowed_range": "1e-10 to 1e-2",
+      "effect": "Raising it removes more near-dependent directions; the number removed is returned for each k-point.",
+      "code": {
+        "file": "crates/qemicore-gbloch/src/settings.rs",
+        "literal": "linear_dependency_threshold: 1e-6,"
+      }
+    },
+    {
+      "name": "condition_refusal",
+      "summary": "An eigenvalue of S(k) below this refuses the calculation.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "1e-14 to the linear-dependency threshold",
+      "effect": "Below it the truncation error of the lattice sum is no longer small against the eigenvalue it is divided by, so the run stops and names the k-point.",
+      "code": {
+        "file": "crates/qemicore-gbloch/src/settings.rs",
+        "literal": "condition_refusal: 1e-10,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units: Bohr, Hartree. k-points are Cartesian in inverse Bohr and include the factor two pi.",
+    "signs": "The Bloch function is the sum over lattice vectors T of exp(i k.T) times the function displaced by T, and the matrices carry the phase of the ket.",
+    "orbital_phase_and_ordering": "Functions are ordered as the orbital BasisSet of the cell orders them; matrices are row-major and Hermitian. The eigenvectors of S(k) carry the phase convention of the workspace Hermitian eigensolver.",
+    "normalization": "Shells are normalised as the molecular code normalises them, each Cartesian component individually, with spherical shells transformed by the same matrix. S(k) is per unit cell and its diagonal is not one once images overlap.",
+    "frozen_core": "Not applicable: no correlation treatment and no frozen orbitals; every electron of every atom is in the Hartree-Fock problem."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "No job reaches this crate yet: it is not a workspace member, no JobSpec dispatches to it and no result document carries its numbers, so there is no budget to emit a term into. The diagnostics it returns are listed under estimation.",
+    "estimation": "overlap_tail and kinetic_tail are rigorous bounds on the largest element-wise truncation error of S(k) and T(k), the largest over shell pairs of the summed bounds of the displaced pairs left out. asymmetry is the measured antihermitian part of the matrices as summed; the cut is symmetric in the two shells, so it is rounding. Rounding itself is not bounded."
+  },
+  "validity": {
+    "domain": [
+      "Fully periodic cells of any shape with atom-centred contracted Gaussian shells of angular momentum up to 3 (f), Cartesian or spherical; a g shell is refused when the cell is built.",
+      "Any uniform k-mesh of at most 512 points and at most 256 functions per cell."
+    ],
+    "limitations": [
+      "Slabs, wires and isolated cells are refused when the cell is built.",
+      "No symmetry is used: every ordered shell pair and every k-point is computed.",
+      "The envelope bound is loose for shells with l > 0, by the factor that bounding the polynomial costs, so their sums run somewhat further than necessary."
+    ],
+    "failure_modes": [
+      "Diffuse functions make S(k) nearly singular. Directions are projected out down to the refusal threshold and the run is refused below it, with the k-point and the eigenvalue in the message. Admitting f shells does not change that: measured on rock-salt LiH (a = 7.72 Bohr, unmodified vendored sets, default thresholds), cc-pVTZ is admitted at the zone centre with 9 of 44 directions projected out and refused on a 2x2x2 mesh (smallest eigenvalue -1.6e-8), as are cc-pVDZ, def2-TZVP and def2-TZVPP; def2-SVP is admitted on both.",
+      "A million lattice images along one axis is refused as a numerical failure."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N_shell^2 N_images N_k) block evaluations, then O(N_k N^3) for the diagonalisations.",
+    "formal_memory": "O(N_k N^2) complex numbers.",
+    "measured": {
+      "not_yet": "Not timed on its own; it is a few milliseconds of every calculation in the test suite."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-gbloch/src/hermite/tests.rs: overlap and kinetic blocks for s, p and both Cartesian and spherical d shells equal the matrices of the molecular engine to 1e-12.",
+      "crates/qemicore-gbloch/src/hermite/tests.rs and tests/f_shells.rs: with f shells (water in cc-pVTZ, spherical and with every shell made Cartesian) the overlap and kinetic blocks equal the matrices of the molecular engine to 1e-13 and 1e-12 (measured 4e-16 and 4e-15); in a 40 Bohr cell S and T at the zone centre of H2 in cc-pVQZ, spherical f on one atom and Cartesian f on the other, equal the molecular matrices to 1e-12 on every element with an f function (measured 4e-15 and 2e-14) and every function has unit self-overlap.",
+      "crates/qemicore-gbloch/tests/invariants.rs: in a 40 Bohr cell S and T at the zone centre equal the molecular matrices to 1e-12; tightening the threshold from 1e-5 to 1e-12 moves S and T by no more than the reported bounds while moving them by more than 1e-9; the matrices as summed are Hermitian to 1e-12; a duplicated shell is refused as linearly dependent; one, two and eight threads give the same bits.",
+      "crates/qemicore-gbloch/tests/supercell.rs: energies built on these matrices agree between a k-mesh and the supercell it folds to."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for lattice-summed one-electron matrices."
+    },
+    "deviations": {
+      "not_yet": "No comparison with another periodic Gaussian code has been made."
+    }
+  },
+  "reference_deviations": [
+    "The truncation is by a per-pair bound and not by one real-space cutoff radius for the whole calculation, as production codes commonly use.",
+    "The integral kernels are written out in this crate on the public Boys function because the block kernels of qemicore-ints are private to it."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "A displaced pair is kept while the larger of its overlap and kinetic bounds is at least the threshold.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-gbloch/src/overlap.rs",
+          "literal": "if both(r2) >= threshold {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "An eigenvalue of S(k) below the refusal threshold stops the calculation.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-gbloch/src/overlap.rs",
+          "literal": "if smallest < settings.condition_refusal {"
+        }
+      ]
+    }
+  ]
+}

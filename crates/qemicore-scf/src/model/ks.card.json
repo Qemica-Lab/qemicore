@@ -1,0 +1,74 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Native contributed valence ECP SCF",
+    "aliases": ["model restricted KS", "model unrestricted KS"],
+    "module_path": "qemicore_scf::model::ks",
+    "entry_points": ["run()"],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "Assemble the complete native extended-envelope valence Hamiltonian, preserve physical atom identities and effective-ion bookkeeping, and reuse restricted or coupled-spin unrestricted SCF with a checked supplied contribution. The unrestricted solve keeps the driver's on-stall trust-region Newton rescue when the contribution has a density kernel, with that kernel in the Hessian and up to 100 conjugate-gradient iterations per step, so a soft Kohn-Sham mode is converged rather than left on a DIIS plateau. Capture callback metadata once, isolate its declared transient quota, and retain an immutable independently funded result with radial reports. Optionally (settings.stability), analyse an unrestricted solution on the real Kohn-Sham orbital Hessian, the hybrid-scaled UHF part plus the contribution's own density kernel, and in follow mode rotate along a descent direction and re-converge; a follow that returns to the saddle keeps it and doubles the step, at most one radian.",
+    "equations": [
+      {"latex": "F_\\sigma=T+V_{\\mathrm{ECP}}+J(P_\\alpha+P_\\beta)-aK(P_\\sigma)+V_{c,\\sigma}", "cites": "qemicore_contribution_contract"},
+      {"latex": "E=E_{\\mathrm{ion}}+\\sum_\\sigma\\operatorname{Tr}[P_\\sigma(h+\\tfrac12J-\\tfrac{a}{2}K_\\sigma)]+E_c", "cites": "qemicore_contribution_contract"},
+      {"latex": "(H\\kappa)_\\sigma=2\\left[F^\\sigma_{vv}\\kappa_\\sigma-\\kappa_\\sigma F^\\sigma_{oo}+C_{v\\sigma}^{\\mathsf T}\\left(J(\\delta P)-aK(\\delta P_\\sigma)+\\delta V_{c,\\sigma}[\\delta P]\\right)C_{o\\sigma}\\right],\\ \\delta P_\\sigma=C_{v\\sigma}\\kappa_\\sigma C_{o\\sigma}^{\\mathsf T}+\\mathrm{h.c.}", "cites": "qemicore_contribution_contract"}
+    ],
+    "equation_source": "Original composition of the existing native ECP Hamiltonian, checked FockContribution contract and SCF loops. No new functional or external implementation is adopted. The contribution energy is added once, not replaced by a half-potential trace."
+  },
+  "citations": [
+    {"key": "qemicore_contribution_contract", "reference": "Qemicore contributors, native supplied finite-basis contribution contract and pre-implementation decisions (2026-10-06).", "covers": "Original in-tree interface composition, spin and energy conventions, callback checks and resource admission; not a new density functional or an external implementation."}
+  ],
+  "parameters": [
+    {"name": "level_shift", "summary": "Explicit virtual-orbital shift during iteration, never an automatic fallback.", "default": "0.0", "units": "Hartree", "allowed_range": "finite zero through one inclusive", "effect": "Can stabilize occupation changes; final energies, residuals and spectra remain unshifted and no stability certificate is supplied.", "code": {"file": "crates/qemicore-scf/src/model/ks.rs", "literal": "level_shift: 0.0,"}},
+    {"name": "model.scf.convergence", "summary": "Inherited native stationarity threshold, not an energy-error bound.", "default": "1e-8", "units": "atomic-unit matrix residual", "allowed_range": "1e-12 through 1e-6 inclusive", "effect": "Tightens stationarity without certifying the root or physical accuracy.", "code": {"file": "crates/qemicore-scf/src/driver.rs", "literal": "convergence: 1e-8,"}},
+    {"name": "model.envelope.exponent_ratio", "summary": "Explicit native radial numerical coverage.", "default": "1 << 20", "units": "dimensionless", "allowed_range": "1 through 1048576 inclusive", "effect": "Bounds exponent spread and sets native radial panels without extending physical validation.", "code": {"file": "crates/qemicore-ints/src/relativistic/semilocal/analytic/extended.rs", "literal": "exponent_ratio: 1 << 20,"}},
+    {"name": "stability", "summary": "Opt-in Kohn-Sham internal stability analysis of an unrestricted solution, and following in Follow mode.", "default": "None", "units": "StabilitySettings: threshold in Ha per squared radian, follow step in radians", "allowed_range": "None, or Check or Follow mode; a follow step that returns to the saddle doubles, to at most one radian", "effect": "None changes nothing; Check adds a report; Follow can replace a saddle by a lower solution of the same model.", "code": {"file": "crates/qemicore-scf/src/model/ks.rs", "literal": "stability: None,"}},
+    {"name": "MAX_MICRO", "summary": "Conjugate-gradient iterations per Newton step of the unrestricted solve's second-order rescue, which runs only when DIIS stalls and the contribution has a density kernel.", "default": "100", "units": "Hessian-vector products per Newton step", "allowed_range": "fixed; the driver's own default is 20", "effect": "A soft Kohn-Sham mode makes the Newton equations ill conditioned: on the FeCl2+ PBE sextet (lowest real Kohn-Sham Hessian eigenvalue 2.5e-6) every step near convergence used all 20, the truncated steps converged linearly and the solve failed at 256 iterations; with 100 it converges in 44. CG stops at its own tolerance, so a step that needs fewer spends fewer. Soft-mode deflation of the rescue (soft_modes, measured 2026-11-08) converges the same case at 20 in 47 iterations where the plain step fails, but not in 44 or fewer (45 to 57 over the variants tried), so the cap stays; with it no step is truncated and deflation never engages.", "code": {"file": "crates/qemicore-scf/src/model/ks.rs", "literal": "const MAX_MICRO: usize = 100;"}}
+  ],
+  "conventions": {
+    "units": "Native normalized Gaussian AO matrices and valence-model energies are in atomic units.",
+    "signs": "Coulomb uses both valence spin channels; exact exchange uses the captured fraction and same-spin density. The supplied energy is added exactly once.",
+    "orbital_phase_and_ordering": "Native canonical orthogonalization and deterministic orbital ordering; core guesses and coupled-spin DIIS for unrestricted states. Generalized KS eigenvalues are not ionization energies.",
+    "normalization": "Restricted callbacks receive the spin-summed density; unrestricted callbacks receive separate one-electron-per-orbital spin densities. Returned reference channels are always per spin.",
+    "frozen_core": "Physical atoms and total molecular charge are unchanged. Explicit ECP cores are removed before occupation and effective-ion repulsion are formed; no reconstructed core density or nonlinear core correction is supplied."
+  },
+  "error_term": {
+    "budget_terms": ["numeric"],
+    "estimation": "Stationarity is heuristic only. Model quadrature/screening, contribution consistency and grid/functional error, core-density corrections, basis/ECP transferability, spin-orbit and SCF root/stability errors are explicitly omitted."
+  },
+  "validity": {
+    "domain": ["Native extended-envelope at-most-32 atom/shell/AO Cartesian/pure s/p/d domain, with all primitive, coefficient, exponent and refinement guards unchanged.", "Positive valence occupation alpha>=beta fitting retained overlap rank. Restricted states require equal populations; unrestricted states permit empty beta. Exact exchange is finite in [0,1]."],
+    "limitations": ["Supplied energy callback only in this entry point: no functional/grid construction, public ECP DFT job, external field or Newton rescue; stability analysis only on request (settings.stability), unrestricted only, real rotations only, and only with a contribution that implements a density kernel. The separate model::ks::gradient API constructs a common-mesh stationary reference and requires explicit nuclear response from the same contribution object. Ordinary HF/gradient APIs cannot consume the distinct result.", "The caller must provide the same ordered basis and a consistent variational energy/potential pair, converge internal variables within evaluate, and fund persistent callback inputs. Matrix validation does not certify those assertions or physical transferability.", "Quota accounting is a callback contract, not a sandbox against unaccounted allocations. Output and escaped callback context clones retain separate parent charges."],
+    "failure_modes": ["Invalid settings, domain, valence population, callback name/fraction and byte overflow are refused. Nonfinite, asymmetric, wrong-sized or unequal restricted spin potentials are NUMERIC failures.", "Native radial and SCF nonconvergence, retained-rank failures, MEM_EXCEEDED and CANCELLED propagate without returning a partial reference; all nonescaped owners refund."]
+  },
+  "scaling": {
+    "formal_time": "Native dense ERI setup and spin contractions scale as O(n^4), diagonalization as O(n^3), plus independently bounded native radial assembly and callback cost.",
+    "formal_memory": "Eight MiB retained reference plus sixteen MiB solver scratch plus actual native value radial peak, and an isolated MiB-rounded callback quota of eight AO matrices plus 4096 bytes plus declared extra. Input ownership is additional; the quote is not an RSS prediction.",
+    "measured": {"not_yet": "No production throughput or broad chemical scaling benchmark has been performed for this adapter."}
+  },
+  "validation": {
+    "tests": ["crates/qemicore-scf/tests/model_ks.rs: independent nonlinear energy/Fock reconstruction, closed/open/empty-beta states, HF bit parity, paired Na/Cl and mixed NaH bookkeeping, callback guards, exact/short/occupied and escaped-context quotas, stage/callback cancellation and worker identities.", "crates/qemicore-scf/src/soscf.rs (the_kernel_hessian_matches_a_finite_difference): the kernel-augmented UHF Hessian against a second difference of a spin-coupled toy functional's energy. tests/tests/ecp_fe_ks_jobs.rs: the LANL2DZ FeCl2+ B3LYP saddle (lowest real eigenvalue -0.085) followed to PySCF's state within 9.7e-9 Eh on the same grid, <S^2> within 1.1e-10."],
+    "benchmark_sets": {"not_yet": "Original finite-dimensional identities and embedded licensed pair parity are not a physical DFT accuracy or transferability benchmark."},
+    "deviations": {"not_yet": "No external-engine DFT deviation benchmark is supplied."}
+  },
+  "reference_deviations": ["Original integration of existing Apache-2.0 native kernels. Embedded test pairs retain BSD-3-Clause attribution. No external runtime, new parameter dataset, dependency or imported algorithm code is introduced."],
+  "claims": [
+    {"field": "theory.algorithm", "statement": "Both spin families reuse the existing loops with checked callback output.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/ks.rs", "function": "iterate", "literal": "adapter::Checked::new("},
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/ks.rs", "function": "iterate", "literal": "crate::rhf::iterate("},
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/ks/stability.rs", "function": "solve", "literal": "DiisMode::Coupled,"},
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/ks.rs", "function": "iterate", "literal": "scf.level_shift = settings.level_shift;"}
+    ]},
+    {"field": "error_term.estimation", "statement": "Stationarity is heuristic and physical/contribution omissions remain explicit.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/ks.rs", "function": "iterate", "literal": "ConfidenceBasis::Heuristic"},
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/ks.rs", "function": "iterate", "literal": "UNCERTAINTY_OMISSION.into()"}
+    ]},
+    {"field": "theory.algorithm", "statement": "The Kohn-Sham Hessian adds the contribution's density kernel to the hybrid-scaled UHF response, and an analysed solve can follow its instability with a doubling step.", "evidence": [
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/ks/stability.rs", "function": "lowest", "literal": ".with_kernel(kernel, [alpha.clone(), beta.clone()]);"},
+      {"kind": "within", "file": "crates/qemicore-scf/src/model/ks/stability.rs", "function": "unrestricted", "literal": "step = (2.0 * step).min(MAX_STEP);"},
+      {"kind": "within", "file": "crates/qemicore-scf/src/soscf.rs", "function": "hessian_vector", "literal": "let change = kernel.response.response("}
+    ]}
+  ]
+}

@@ -1,0 +1,179 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Plain-text qubit and fermion operators",
+    "aliases": [
+      "OpenFermion QubitOperator text",
+      "OpenFermion FermionOperator text",
+      "Qiskit Pauli labels",
+      "Pauli string list"
+    ],
+    "module_path": "qemicore_interop::operator_text",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Three dialects chosen by the caller. The bracket dialects are split into `coefficient [factors]` terms joined by `+`; a qubit factor is a Pauli letter and a qubit index, a fermion factor a mode index with `^` for creation. The label dialect is one `coefficient * LABEL` per line, the label little-endian so its rightmost letter is qubit 0. A coefficient is a real decimal or a Python complex literal. Qubit operators become a PauliSum directly, repeated strings adding in file order. A fermion operator is kept as written and mapped by multiplying the Jordan-Wigner images of its ladder operators in the order written, with the sum's size checked against the memory budget as it grows. The writers emit the sum's canonical term order with coefficients in the shortest form that reads back to the same bits.",
+    "equations": [
+      {
+        "latex": "a_j^\\dagger = \\tfrac12 (X_j - iY_j)\\, Z_{j-1}\\cdots Z_0, \\qquad a_j = \\tfrac12 (X_j + iY_j)\\, Z_{j-1}\\cdots Z_0",
+        "cites": "jordan1928"
+      },
+      {
+        "latex": "a_1^\\dagger a_0 + a_0^\\dagger a_1 = \\tfrac12 (X_0X_1 + Y_0Y_1)",
+        "cites": "jordan1928"
+      }
+    ],
+    "equation_source": "The mapping is qemicore_ops::jordan_wigner::ladder, whose form the first equation states; the second is one of the closed forms the fermion reader is tested against. The text forms were compared on 2026-10-14 with the two libraries' own sources: OpenFermion's SymbolicOperator.__str__ and the class documentation of QubitOperator and FermionOperator for the bracket dialects, its jordan_wigner transform for the mapping (Z below the mode, (X -/+ iY)/2 on it), and the class documentation of Qiskit's quantum_info.Pauli for the label order ('qubit-0 corresponds to the right-most Pauli character'). All agree with the implementation."
+  },
+  "citations": [
+    {
+      "key": "jordan1928",
+      "reference": "P. Jordan and E. Wigner, \"Ueber das Paulische Aequivalenzverbot\", Z. Phys. 47, 631 (1928).",
+      "covers": "The transformation from ladder operators to Pauli strings used to read a fermion operator."
+    },
+    {
+      "key": "mcclean2020",
+      "reference": "J. R. McClean et al., \"OpenFermion: the electronic structure package for quantum computers\", Quantum Sci. Technol. 5, 034014 (2020).",
+      "covers": "The package whose printed operator forms the two bracket dialects follow: `coeff [X0 Y1] +` and `coeff [0^ 1] +`. The text forms were written from the author's knowledge of that output, not from the paper."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "MAX_LADDER_PRODUCT",
+      "summary": "Most ladder operators one fermion term may multiply; a product of k is up to 2^k Pauli strings before any cancel.",
+      "default": "8",
+      "units": "operators per term",
+      "allowed_range": "a compile-time constant",
+      "effect": "Each increment doubles the worst-case strings one term produces. Eight covers a four-body operator; the electronic Hamiltonian needs four.",
+      "code": {
+        "file": "crates/qemicore-interop/src/operator_text.rs",
+        "literal": "pub const MAX_LADDER_PRODUCT: usize = 8;"
+      }
+    },
+    {
+      "name": "MAX_SOURCE_BYTES",
+      "summary": "Largest source text the reader accepts. A file handed to the wrong reader is refused by size before it is refused line by line.",
+      "default": "64 * 1024 * 1024",
+      "units": "bytes",
+      "allowed_range": "a compile-time constant shared by every reader of the crate",
+      "effect": "Raising it admits larger inputs at a proportionally larger admitted memory footprint; it changes no result for an input under it.",
+      "code": {
+        "file": "crates/qemicore-interop/src/text.rs",
+        "literal": "pub const MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Coefficients are dimensionless complex numbers as far as this module knows; a Hamiltonian's are in whatever unit its producer used, by convention hartree.",
+    "signs": "A coefficient is read with its sign; in the label dialect a sign standing apart from the number (`- 0.5 * ZZ`) negates it. The Jordan-Wigner sign is the Z string on the qubits below the mode, as in qemicore_ops.",
+    "orbital_phase_and_ordering": "Qubit j is bit j of a basis-state index. `X0` names qubit 0. A label is little-endian: its rightmost letter is qubit 0. Fermion mode p maps to qubit p; for an interleaved molecular Hamiltonian that is 2p for alpha and 2p+1 for beta, the order of qemicore_ops::jordan_wigner::hamiltonian. Ladder operators are multiplied in the order written and are not normal ordered.",
+    "normalization": "None. Nothing is pruned, merged beyond the addition of repeated strings, or normal ordered; a fermion sum keeps the residue cancelling terms leave. The register width is the caller's and is never inferred from the largest index.",
+    "frozen_core": "Not applicable. Nothing is frozen or correlated here; the module moves text into structures and back."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A format conversion computes no energy. It is exact or it is refused, so it adds no interval to the error budget; what it could add is a wrong input, which is what the refusals and the bitwise round-trip tests are for.",
+    "estimation": "Nothing is estimated. Numbers are written in a decimal form that reads back to the same bits and read with a correctly rounded parser, so the conversion itself contributes no rounding; the tests hold that on the bits and not to a tolerance. The Jordan-Wigner products are exact in the Pauli algebra and accumulate only the floating-point error of multiplying and adding their coefficients."
+  },
+  "validity": {
+    "domain": [
+      "Qubit operators on at most 64 qubits and fermion operators on at most 64 modes, in the text forms OpenFermion prints and in coefficient-times-label lists.",
+      "Hamiltonians exchanged with tools that read or write those forms."
+    ],
+    "limitations": [
+      "The line layout of the label dialect, `coefficient * LABEL`, is not a format the current Qiskit prints or reads: SparsePauliOp prints as a Python expression and exchanges (label, coefficient) pairs. Only the order of a label is Qiskit's; a file in this dialect needs a line of script on the other side. Qiskit's own serialisations (the SparsePauliOp repr, QPY) are not read.",
+      "A Pauli sum is not written as a fermion operator: no inverse mapping is provided.",
+      "Only Jordan-Wigner is offered for reading fermion text; Bravyi-Kitaev and parity mappings are not.",
+      "Not tested against text actually printed by OpenFermion or Qiskit: the forms were compared with the libraries' sources and documentation, not with their output.",
+      "64 qubits is the ceiling, from the two-mask Pauli representation."
+    ],
+    "failure_modes": [
+      "Text outside the dialect: QError::InvalidInput with the line the term starts on.",
+      "An index outside the caller's register: refused, never used to widen it.",
+      "A fermion term longer than MAX_LADDER_PRODUCT: QError::Unsupported.",
+      "Choosing the wrong dialect for a label list reverses the qubit order silently only if the caller picks a reader for a different convention; the dialect is named for the convention so that the choice is explicit."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n) in the text for qubit operators; for a fermion operator, the sum over terms of 4^k Pauli products for k ladder operators.",
+    "formal_memory": "O(number of distinct Pauli strings). A fermion sum is checked against the context's budget every 64 terms as it grows.",
+    "measured": {
+      "not_yet": "Never timed. The cost is one pass over the text, and nothing in a calculation waits on it; a measurement would be made if a multi-gigabyte input ever made it matter, which the source-size ceiling currently rules out."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-interop/tests/operator_text.rs: a_qiskit_label_is_the_kronecker_product_it_spells, the matrix of the imported operator against a Kronecker product built in the test from 2x2 matrices in the label's left-to-right order.",
+      "crates/qemicore-interop/tests/operator_text.rs: an_openfermion_term_acts_on_the_qubits_it_names, the same check for indexed terms.",
+      "crates/qemicore-interop/tests/operator_text.rs: ladder_text_maps_to_the_closed_forms_of_jordan_wigner: the anticommutator, the number operator, adjacent and gapped hopping, and operator order, each against its closed form.",
+      "crates/qemicore-interop/tests/operator_text.rs: a_hamiltonian_written_as_ladder_text_is_the_jordan_wigner_hamiltonian, random symmetric integrals on one to three orbitals written term by term as text and compared with qemicore_ops::jordan_wigner::hamiltonian to 1e-12.",
+      "crates/qemicore-interop/tests/operator_text.rs: the_h2_hamiltonian_as_ladder_text_has_the_full_ci_energy, against the closed-form 2x2 CI of minimal-basis H2.",
+      "crates/qemicore-interop/tests/operator_text.rs: export_then_import_is_the_identity_in_both_qubit_dialects (bitwise, widths 1 to 64) and fermion_operators_round_trip_as_written.",
+      "crates/qemicore-interop/tests/operator_text.rs: malformed_text_is_refused_with_the_line (29 texts), the_writers_refuse_what_the_text_cannot_state, the_context_is_honoured (including a sum refused as it grows) and mutated_text_returns_and_never_panics (3000 mutations)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for a file format. The validation that would take its place is a corpus of files written by the other programs, and none is checked in: nothing here was run against a real third-party file."
+    },
+    "deviations": {
+      "not_yet": "No operator text produced by OpenFermion or Qiskit has been read and none written here has been parsed by either."
+    }
+  },
+  "reference_deviations": [
+    "The Hamiltonian cross-check shares qemicore_ops::jordan_wigner::ladder with the function it is compared against, so it tests the text layer and the term order, not the mapping; the closed-form and H2 tests are the ones independent of it.",
+    "OpenFermion normal-orders and simplifies on construction; this reader keeps a fermion operator exactly as written."
+  ],
+  "claims": [
+    {
+      "field": "conventions.orbital_phase_and_ordering",
+      "statement": "A label is read from its rightmost letter, which is qubit 0.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/operator_text.rs",
+          "function": "label_string",
+          "literal": "label.chars().rev().enumerate()"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A fermion term is mapped through the workspace's own Jordan-Wigner ladder operators.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/operator_text.rs",
+          "function": "jordan_wigner_map",
+          "literal": "jordan_wigner::ladder(operator.modes, ladder.mode, ladder.creation)?;"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "A coefficient is written as a real number exactly when its imaginary part is +0.0.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/operator_text.rs",
+          "function": "coefficient_text",
+          "literal": "c.im.to_bits() == 0"
+        }
+      ]
+    },
+    {
+      "field": "scaling.formal_memory",
+      "statement": "A growing fermion sum is checked against the budget.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/operator_text.rs",
+          "function": "jordan_wigner_map",
+          "literal": "held.saturating_mul(BYTES_PER_PAULI_TERM)"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,441 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "COSMO-SAC activity coefficients (2002 and 2010) on qemicore conductor surfaces",
+    "aliases": [
+      "COSMO-SAC",
+      "COSMO-SAC 2010",
+      "COSMO-SAC 2002",
+      "segment activity coefficient",
+      "COSMO-RS-type activity coefficients",
+      "log P octanol-water",
+      "infinite-dilution activity coefficient"
+    ],
+    "module_path": "qemicore_solv::cosmosac",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "component() turns a neutral molecule's ideal-conductor surface (qemicore_solv::conductor) into COSMO-SAC sigma-profiles. Raw charge densities q/a are averaged over neighbouring segments: Klamt's weights with r_av = 0.81764 A for 2002, and the corrected Lin-Sandler weights with radius sqrt(a_eff/pi) and f_decay = 3.57 on d^2 for 2010. Each segment's atom gets a hydrogen-bonding class from bonds to hydrogen: Cordero covalent radii, bonded below 1.2 times the radius sum. A hydroxyl O (sigma > 0) or its H (sigma < 0) is OH; N, F or a non-hydroxyl O (sigma > 0), and H on N or F (sigma < 0), are OT; everything else is NHB. Areas are split linearly onto the 51-point grid from -0.025 to 0.025 e/A^2. For 2010, hydrogen-bonding area keeps the probability P_hb(sigma) = 1 - exp(-sigma^2/2 sigma0^2) and the rest joins NHB. activity() forms the mixture profile as the mole-fraction-weighted area profile. It solves the segment equations for the mixture and for each pure component by successive substitution from Gamma = 1, averaging each new iterate with the previous one, with A+ = exp(-Delta W/RT) p built once. It then adds the residual term n_i sum p_i (ln Gamma_S - ln Gamma_i) to the Staverman-Guggenheim combinatorial term in its division-free form, so x_i = 0 gives gamma-infinity exactly. partition uses gamma-infinity in two phases and their molar volumes to give log K, the transfer free energy -RT ln K, and the 1-octanol/water log P. That uses water-saturated octanol at Lang's measured 25 C composition and density. The vapour-pressure route gives a gas-to-solution free energy only from an experimental vapour pressure. run() and octanol_water() attach a level-transfer uncertainty: half the spread of the result when every averaged sigma is scaled by 1 -/+ delta.",
+    "equations": [
+      {
+        "latex": "\\sigma_m = \\frac{\\sum_n \\sigma^*_n \\frac{r_n^2 r_{\\mathrm{eff}}^2}{r_n^2+r_{\\mathrm{eff}}^2}\\exp\\!\\big(-f_{\\mathrm{decay}}\\frac{d_{mn}^2}{r_n^2+r_{\\mathrm{eff}}^2}\\big)}{\\sum_n \\frac{r_n^2 r_{\\mathrm{eff}}^2}{r_n^2+r_{\\mathrm{eff}}^2}\\exp\\!\\big(-f_{\\mathrm{decay}}\\frac{d_{mn}^2}{r_n^2+r_{\\mathrm{eff}}^2}\\big)},\\quad r_{\\mathrm{eff}}=\\sqrt{a_{\\mathrm{eff}}/\\pi}",
+        "cites": "bell2020"
+      },
+      {
+        "latex": "p_{\\mathrm{nhb}} = \\frac{A_{\\mathrm{nhb}} + A_{\\mathrm{hb}}(1-P_{\\mathrm{hb}})}{A},\\ p_{\\mathrm{OH}} = \\frac{A_{\\mathrm{OH}}P_{\\mathrm{hb}}}{A},\\ p_{\\mathrm{OT}} = \\frac{A_{\\mathrm{OT}}P_{\\mathrm{hb}}}{A},\\ P_{\\mathrm{hb}}(\\sigma)=1-e^{-\\sigma^2/2\\sigma_0^2}",
+        "cites": "bell2020"
+      },
+      {
+        "latex": "\\Delta W = c_{ES}(T)(\\sigma_m^t+\\sigma_n^s)^2 - c_{hb}(\\sigma_m^t,\\sigma_n^s)(\\sigma_m^t-\\sigma_n^s)^2,\\quad c_{ES}=A_{ES}+B_{ES}/T^2",
+        "cites": "hsieh2010"
+      },
+      {
+        "latex": "\\Delta W_{2002} = \\tfrac{\\alpha'}{2}(\\sigma_m+\\sigma_n)^2 + c_{hb}\\max(0,\\sigma_{acc}-\\sigma_{hb})\\min(0,\\sigma_{don}+\\sigma_{hb})",
+        "cites": "lin2002"
+      },
+      {
+        "latex": "\\ln\\Gamma_S(\\sigma_m^t) = -\\ln\\sum_{s,n} p_S(\\sigma_n^s)\\Gamma_S(\\sigma_n^s)\\exp\\!\\big(-\\Delta W(\\sigma_m^t,\\sigma_n^s)/RT\\big)",
+        "cites": "bell2020"
+      },
+      {
+        "latex": "\\ln\\gamma_i^{r} = n_i\\sum_{t}\\sum_m p_i^t(\\sigma_m^t)\\big[\\ln\\Gamma_S^t(\\sigma_m^t)-\\ln\\Gamma_i^t(\\sigma_m^t)\\big],\\quad n_i = A_i/a_{\\mathrm{eff}}",
+        "cites": "bell2020"
+      },
+      {
+        "latex": "\\ln\\gamma_i^{c} = \\ln\\frac{\\phi_i}{x_i} + \\frac z2 q_i\\ln\\frac{\\theta_i}{\\phi_i} + l_i - \\frac{\\phi_i}{x_i}\\sum_j x_j l_j,\\quad l_i = \\frac z2(r_i-q_i)-(r_i-1)",
+        "cites": "bell2020"
+      },
+      {
+        "latex": "K_{A/B} = \\frac{\\gamma^\\infty_B V_B}{\\gamma^\\infty_A V_A},\\qquad \\Delta G^*_{\\mathrm{solv}} = RT\\ln\\frac{\\gamma^\\infty p^{\\mathrm{vap}} V_S}{RT}",
+        "cites": "ben_naim_1978"
+      }
+    ],
+    "equation_source": "All COSMO-SAC equations and constants are from Bell et al. (2020), read from the PMC full text: eqs 3-4 (averaging), 5-13 (binning and the hydrogen-bond split), 15-23 (Staverman-Guggenheim, division-free form), 24-35 (residual, segment equations, Delta W), 42-43 (iteration), Tables 1-2 (constants), and section 2.3 (bonding classes). Lin and Sandler (2002) and Hsieh, Sandler and Lin (2010) are the models' origins as Bell et al. restate them; only their abstracts were read here. The partition and vapour-pressure relations are the standard thermodynamics of Henry's law in the Ben-Naim fixed-concentration standard state, written out here. No COSMO-SAC code was read: the NIST repository's licence is MIT-style rather than public domain, so only its data files were used."
+  },
+  "citations": [
+    {
+      "key": "bell2020",
+      "reference": "I. H. Bell, E. Mickoleit, C.-M. Hsieh, S.-T. Lin, J. Vrabec, C. Breitkopf and A. Jager, \"A Benchmark Open-Source Implementation of COSMO-SAC\", J. Chem. Theory Comput. 16, 2635 (2020).",
+      "covers": "Every COSMO-SAC equation and constant implemented here (eqs 3-43, Tables 1-2), the bonding rules for the hydrogen-bond classes, the iteration scheme, and the published DMol3 ethanol surface and 2010 profile the tests reproduce."
+    },
+    {
+      "key": "lin2002",
+      "reference": "S.-T. Lin and S. I. Sandler, \"A Priori Phase Equilibrium Prediction from a Segment Contribution Solvation Model\", Ind. Eng. Chem. Res. 41, 899 (2002).",
+      "covers": "The original COSMO-SAC model (the 2002 variant): one radius per atom, one hydrogen-bond parameter and two segment-interaction parameters (abstract)."
+    },
+    {
+      "key": "hsieh2010",
+      "reference": "C.-M. Hsieh, S. I. Sandler and S.-T. Lin, \"Improvements of COSMO-SAC for vapor-liquid and liquid-liquid equilibrium predictions\", Fluid Phase Equilib. 297, 90 (2010).",
+      "covers": "The 2010 variant: a temperature-dependent electrostatic interaction and separate sigma-profiles for hydrogen-bonding groups of different strength; 6.54% average total-pressure deviation over 1338 binary VLE systems (abstract)."
+    },
+    {
+      "key": "cordero2008",
+      "reference": "B. Cordero, V. Gomez, A. E. Platero-Prats, M. Reves, J. Echeverria, E. Cremades, F. Barragan and S. Alvarez, \"Covalent radii revisited\", Dalton Trans. 2008, 2832.",
+      "covers": "The covalent radii of the bonding classes, as vendored in qemicore_mol::radii."
+    },
+    {
+      "key": "lang2012",
+      "reference": "B. E. Lang, \"Solubility of Water in 1-Octanol from 2 C to 96 C\", J. Chem. Eng. Data 57 (2012).",
+      "covers": "The 25 C mass-fraction solubility of water in 1-octanol, (48.91 +/- 0.13) mg/g, and the density of water-saturated octanol, (831.7 +/- 1.7) kg/m^3, that fix the octanol phase of log P."
+    },
+    {
+      "key": "ben_naim_1978",
+      "reference": "A. Ben-Naim, Standard thermodynamics of transfer. Uses and misuses, J. Phys. Chem. 82, 792 (1978).",
+      "covers": "The fixed-concentration standard state for transfer (solvation) free energies and its relation to the gas-pressure standard state."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "variant",
+      "summary": "Which COSMO-SAC: 2002 (one profile, threshold hydrogen bond) or 2010 (three profiles, temperature-dependent electrostatics).",
+      "default": "Sac2010",
+      "units": "enumeration",
+      "allowed_range": "Sac2002 or Sac2010",
+      "effect": "Selects the constants, the averaging and whether the profile is split.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/parameters.rs",
+        "literal": "#[default]\n    Sac2010,"
+      }
+    },
+    {
+      "name": "a_eff (2010)",
+      "summary": "Effective segment area: a molecule's segment count is its area over this. It also sets the 2010 averaging radius sqrt(a_eff/pi).",
+      "default": "7.25",
+      "units": "A^2",
+      "allowed_range": "positive",
+      "effect": "Scales the residual term inversely.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/parameters.rs",
+        "literal": "a_eff: 7.25,"
+      }
+    },
+    {
+      "name": "A_ES (2010)",
+      "summary": "Constant part of the electrostatic (misfit) coefficient c_ES = A_ES + B_ES/T^2.",
+      "default": "6525.69",
+      "units": "kcal A^4 mol^-1 e^-2",
+      "allowed_range": "fixed (published)",
+      "effect": "Misfit penalty between unlike charge densities.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/parameters.rs",
+        "literal": "a_es: 6525.69,"
+      }
+    },
+    {
+      "name": "B_ES (2010)",
+      "summary": "The 1/T^2 part of the electrostatic coefficient.",
+      "default": "1.4859e8",
+      "units": "kcal A^4 K^2 mol^-1 e^-2",
+      "allowed_range": "fixed (published)",
+      "effect": "Temperature dependence of the misfit penalty.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/parameters.rs",
+        "literal": "b_es: 1.4859e8,"
+      }
+    },
+    {
+      "name": "c_OH-OH (2010)",
+      "summary": "Hydrogen-bond constant between oppositely charged hydroxyl segments.",
+      "default": "4013.78",
+      "units": "kcal A^4 mol^-1 e^-2",
+      "allowed_range": "fixed (published)",
+      "effect": "Hydroxyl-hydroxyl hydrogen-bond stabilisation.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/parameters.rs",
+        "literal": "c_oh_oh: 4013.78,"
+      }
+    },
+    {
+      "name": "c_OT-OT (2010)",
+      "summary": "Hydrogen-bond constant between oppositely charged other donor/acceptor segments.",
+      "default": "932.31",
+      "units": "kcal A^4 mol^-1 e^-2",
+      "allowed_range": "fixed (published)",
+      "effect": "Other-other hydrogen-bond stabilisation.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/parameters.rs",
+        "literal": "c_ot_ot: 932.31,"
+      }
+    },
+    {
+      "name": "c_OH-OT (2010)",
+      "summary": "Hydrogen-bond constant between a hydroxyl and an other segment of opposite sign, taken symmetric in the two classes.",
+      "default": "3016.43",
+      "units": "kcal A^4 mol^-1 e^-2",
+      "allowed_range": "fixed (published)",
+      "effect": "Mixed hydrogen-bond stabilisation.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/parameters.rs",
+        "literal": "c_oh_ot: 3016.43,"
+      }
+    },
+    {
+      "name": "sigma0 (2010)",
+      "summary": "Width of the hydrogen-bonding probability P_hb.",
+      "default": "0.007",
+      "units": "e/A^2",
+      "allowed_range": "positive",
+      "effect": "How much weakly charged hydrogen-bonding area counts as non-hydrogen-bonding.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/parameters.rs",
+        "literal": "sigma0: 0.007,"
+      }
+    },
+    {
+      "name": "f_decay (2010)",
+      "summary": "Dimensionless factor on d^2 in the 2010 averaging exponent.",
+      "default": "3.57",
+      "units": "dimensionless",
+      "allowed_range": "positive",
+      "effect": "Narrows the averaging kernel.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/parameters.rs",
+        "literal": "pub const SAC2010_F_DECAY: f64 = 3.57;"
+      }
+    },
+    {
+      "name": "alpha' (2002)",
+      "summary": "The 2002 misfit constant (Lin and Sandler's value, as Bell et al. use).",
+      "default": "16_466.72",
+      "units": "kcal A^4 mol^-1 e^-2",
+      "allowed_range": "fixed (published)",
+      "effect": "Misfit penalty of the 2002 model.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/parameters.rs",
+        "literal": "alpha_prime: 16_466.72,"
+      }
+    },
+    {
+      "name": "c_hb (2002)",
+      "summary": "The 2002 hydrogen-bond constant.",
+      "default": "85_580.0",
+      "units": "kcal A^4 mol^-1 e^-2",
+      "allowed_range": "fixed (published)",
+      "effect": "Hydrogen-bond stabilisation beyond the threshold.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/parameters.rs",
+        "literal": "c_hb: 85_580.0,"
+      }
+    },
+    {
+      "name": "sigma_hb (2002)",
+      "summary": "The 2002 hydrogen-bond threshold charge density.",
+      "default": "0.0084",
+      "units": "e/A^2",
+      "allowed_range": "fixed (published)",
+      "effect": "Only segments beyond it hydrogen-bond.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/parameters.rs",
+        "literal": "sigma_hb: 0.0084,"
+      }
+    },
+    {
+      "name": "r_av (2002)",
+      "summary": "Klamt averaging radius of COSMO-SAC 2002 codes (Mullins et al.).",
+      "default": "0.817_64",
+      "units": "A",
+      "allowed_range": "fixed (published)",
+      "effect": "Smoothing of the 2002 profile.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/parameters.rs",
+        "literal": "pub const SAC2002_AVERAGING_RADIUS: f64 = 0.817_64;"
+      }
+    },
+    {
+      "name": "q0",
+      "summary": "Standard area of the Staverman-Guggenheim term.",
+      "default": "79.53",
+      "units": "A^2",
+      "allowed_range": "fixed (published)",
+      "effect": "Sets the shape-mismatch entropy.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/parameters.rs",
+        "literal": "q0: 79.53,"
+      }
+    },
+    {
+      "name": "r0",
+      "summary": "Standard volume of the Staverman-Guggenheim term (cancels).",
+      "default": "66.69",
+      "units": "A^3",
+      "allowed_range": "fixed (published)",
+      "effect": "None on the result: r0 cancels in eq 15.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/parameters.rs",
+        "literal": "r0: 66.69,"
+      }
+    },
+    {
+      "name": "z",
+      "summary": "Coordination number of the Staverman-Guggenheim term.",
+      "default": "10.0",
+      "units": "dimensionless",
+      "allowed_range": "fixed (published)",
+      "effect": "Weight of the shape term.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/parameters.rs",
+        "literal": "z: 10.0,"
+      }
+    },
+    {
+      "name": "sigma_scale",
+      "summary": "Factor on every averaged segment charge density before binning: the one-parameter level-transfer calibration.",
+      "default": "1.0",
+      "units": "dimensionless",
+      "allowed_range": "positive",
+      "effect": "1.0 is the published model. Other values rescale qemicore's sigma toward the DMol3 surfaces the constants were fitted on.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/parameters.rs",
+        "literal": "sigma_scale: 1.0,"
+      }
+    },
+    {
+      "name": "refit_rhf_631g sigma-scale (opt-in preset)",
+      "summary": "COSMO-SAC 2010 with sigma-scale 0.93 and residual a_eff 6.75 A^2, refitted to the log P of nine training molecules on qemicore RHF/6-31G default-cavity surfaces; everything else published. Not the default: the published set is.",
+      "default": "0.93",
+      "units": "sigma-scale dimensionless; a_eff A^2",
+      "allowed_range": "fixed",
+      "effect": "Held-out log P RMSE 0.53 -> 0.46 log units on eight molecules; for RHF/6-31G default-cavity surfaces only.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/parameters.rs",
+        "literal": "pub const REFIT_RHF_631G_SIGMA_SCALE: f64 = 0.93;"
+      }
+    },
+    {
+      "name": "refit_rhf_631g residual a_eff (opt-in preset)",
+      "summary": "The residual effective segment area of the refit preset; the averaging keeps 7.25 A^2.",
+      "default": "6.75",
+      "units": "A^2",
+      "allowed_range": "fixed (published)",
+      "effect": "Raises the residual term by 7.25/6.75.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/parameters.rs",
+        "literal": "pub const REFIT_RHF_631G_A_EFF: f64 = 6.75;"
+      }
+    },
+    {
+      "name": "bond_tolerance",
+      "summary": "Factor on the Cordero radius sum below which two atoms count as bonded, for the hydrogen-bond classes.",
+      "default": "1.2",
+      "units": "dimensionless",
+      "allowed_range": "positive",
+      "effect": "The strict sum (1.0) misses the 0.98 A O-H bond of the published ethanol geometry.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/profile.rs",
+        "literal": "bond_tolerance: 1.2,"
+      }
+    },
+    {
+      "name": "sigma_scale_relative (uncertainty)",
+      "summary": "Relative level-transfer uncertainty delta of sigma; results report half their spread between sigma-scales 1 -/+ delta. 0.1 is the middle of the 3-18% spread of the ethanol sigma-moment ratio across small-basis RHF levels and two cavities.",
+      "default": "0.1",
+      "units": "dimensionless",
+      "allowed_range": "[0, 1)",
+      "effect": "Sets the reported uncertainty; 0 switches it off.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac.rs",
+        "literal": "pub const LEVEL_TRANSFER_SIGMA: f64 = 0.1;"
+      }
+    },
+    {
+      "name": "segment-equation tolerance",
+      "summary": "Relative change in every Gamma below which the segment equations are solved.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "fixed",
+      "effect": "Convergence of ln gamma to about 1e-10.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac/activity.rs",
+        "literal": "pub const TOLERANCE: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "LOGP_BENCHMARK_RMSE",
+      "summary": "Held-out log P RMSE of the published 2010 set on qemicore RHF/6-31G default-cavity surfaces, reported with octanol_water() when the parameters are that set (0.46 for the refit preset).",
+      "default": "0.53",
+      "units": "log10 units",
+      "allowed_range": "fixed (measured)",
+      "effect": "Reported only; enters no number.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cosmosac.rs",
+        "literal": "pub const LOGP_BENCHMARK_RMSE: f64 = 0.53;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Profiles, areas and volumes in COSMO units (A^2, e/A^2, A^3); temperatures in K; molar volumes in cm^3/mol; vapour pressures in Pa; free energies returned in Hartree.",
+    "signs": "sigma is the screening charge density: negative on hydrogen-bond donors (positive solute regions), positive on acceptors. log10_k is log(c_A/c_B), so log P_ow > 0 means the solute prefers octanol. The transfer free energy is from B to A.",
+    "orbital_phase_and_ordering": "Not applicable; profiles are in class order NHB, OH, OT.",
+    "normalization": "p_S sums to one over the binned area; area outside the grid or below a minimum segment area is reported and excluded, never folded in.",
+    "frozen_core": "Not applicable: the model reads only conductor-surface charges."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "ln gamma and log P are not energies in a budget. Each result carries a heuristic level-transfer sigma as a plain number (Report::ln_gamma_sigma, OctanolWater::log10_k_sigma): half the spread between sigma-scales 1 -/+ delta, with delta = 0.1 by default. octanol_water() also reports the held-out benchmark RMSE (0.53 log units published, 0.46 refit) when the parameters are a benchmarked set. That RMSE comes from eight H/C/O molecules on one level and is heuristic. The level-transfer sigma (about 0.1 log units for the alcohols) is much smaller than the benchmark RMSE, so the model-form error dominates.",
+    "estimation": "Two extra activity evaluations with every component's profile rebuilt at sigma-scale (1 -/+ delta) times the requested scale."
+  },
+  "validity": {
+    "domain": [
+      "Neutral molecules whose conductor surface comes from qemicore_solv::conductor, or tabulated 51-point profiles.",
+      "Liquid mixtures at any temperature, any composition including infinite dilution."
+    ],
+    "limitations": [
+      "Level mismatch: the published constants were fitted to DMol3 VWN-BP/DNP surfaces on DMol3's cavity. qemicore's surfaces differ in level, cavity and discretisation, so results are a transfer and carry the level-transfer uncertainty.",
+      "No vapour-pressure prediction: a gas-to-solution free energy needs an experimental vapour pressure (partition::solvation_free_energy).",
+      "No ions (refused), no COSMO-SAC-dsp dispersion term, one conformer per component, no liquid density (molar volumes are inputs).",
+      "The 2010 hydrogen-bond constant is taken symmetric in the two classes; Bell et al.'s eq 33 as printed lists only one order of the OH-OT pair.",
+      "The octanol phase of log P uses Lang's measured 25 C mutual solubility at any temperature, not COSMO-SAC's own liquid-liquid equilibrium."
+    ],
+    "failure_modes": [
+      "A charged solute, mole fractions that do not sum to one, a non-positive temperature or molar volume, or an empty profile: INVALID_INPUT.",
+      "Segment equations that do not converge in 100000 iterations: NUMERIC."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Averaging O(K^2) in the segments. Each segment-equation iteration is O(S^2) in the occupied grid states (S <= 153); a mixture of N components needs N + 1 solves.",
+    "formal_memory": "O(S^2) for A+, at most 153^2 doubles.",
+    "measured": {
+      "not_yet": "Not timed separately; the activity step is negligible next to the conductor SCF."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-solv/tests/cosmosac.rs: the_published_dmol3_ethanol_profiles_are_reproduced. From the published DMol3 ethanol surface, the three COSMO-SAC 2010 profiles match the published .sigma file to 1.3e-13 A^2 at every grid point.",
+      "crates/qemicore-solv/tests/cosmosac.rs: the_strict_bond_criterion_misses_the_published_hydroxyl. At bond tolerance 1.0 the ethanol O-H (0.982 A against a 0.97 A radius sum) is not bonded and the OH profile is lost; this is why the default is 1.2.",
+      "crates/qemicore-solv/tests/cosmosac.rs: a_qemicore_ethanol_surface_is_within_the_level_transfer_band_of_dmol3. Ethanol RHF/6-31G, default cavity, frequency 3: the sigma-moment ratio is 1.0327 against DMol3, with no area off the grid.",
+      "crates/qemicore-solv/tests/cosmosac.rs: qemicore_surfaces_give_alcohol_infinite_dilution_in_water_of_the_right_size. RHF/6-31G: ln gamma-infinity in water is 0.399 +/- 0.242 for methanol and 1.222 +/- 0.227 for ethanol, against measured values of about 0.47-0.79 and 1.25-1.50.",
+      "crates/qemicore-solv/tests/cosmosac.rs (ignored, release): qemicore_surfaces_give_alcohol_and_water_log_p_of_the_right_sign_and_size. log P_ow is -0.640 +/- 0.109 for methanol (HSDB -0.77), -0.216 +/- 0.084 for ethanol (-0.31) and -1.325 for water (-1.39 from Lang's solubility).",
+      "crates/qemicore-solv/tests/cosmosac.rs (ignored, release): refit_sigma_scale_on_the_logp_set. The two-constant refit, asserting that the shipped preset is the grid optimum and that the recorded held-out RMSEs hold.",
+      "crates/qemicore-solv/src/cosmosac/activity.rs: identical_components_are_ideal_at_every_composition, a_pure_component_has_unit_activity_coefficient, symmetric_mixtures_are_symmetric_and_obey_gibbs_duhem (Gibbs-Duhem residual below 1e-6 for both variants), a_neutral_profile_has_unit_segment_gammas.",
+      "crates/qemicore-solv/src/cosmosac/parameters.rs: exchange_energies_are_symmetric_and_vanish_for_a_neutral_pair.",
+      "crates/qemicore-solv/src/cosmosac/partition.rs: lang_octanol_constants_reproduce_his_numbers, the_vapour_pressure_route_gives_methanol_hydration_from_its_gamma."
+    ],
+    "benchmark_sets": [
+      "data/solvation/cosmosac/logp-set.xyz: 17 H/C/O neutrals with HSDB log K_ow (Hansch et al. 1995, one Sangster 1994) on PubChem 3D conformers; 9 training, 8 held out. RHF/6-31G conductor surfaces, frequency 3, published 2010 constants. Default cavity: train RMSE 0.382, held-out 0.532. DMol3 radii: 0.604 and 0.574. Refit of the sigma-scale alone: default cavity 0.360 and 0.580 (held-out worse, rejected); DMol3 radii (0.804) 0.340 and 0.491. Refit of the sigma-scale and residual a_eff: default cavity (0.93, 6.75) 0.347 and 0.457, shipped as the opt-in preset; DMol3 radii (0.79, 7.00) 0.336 and 0.445. 1-octanol is predicted at 2.43 (exp 3.00), benzene 1.52 (2.13), toluene 1.99 (2.73) and phenol 0.54 (1.46): hydrophobic and aromatic solutes come out too hydrophilic."
+    ],
+    "deviations": [
+      "Ethanol sigma-moment ratio (sqrt M2 qemicore/DMol3, same geometry): RHF/STO-3G default cavity 0.633; RHF/6-31G default cavity 1.033; RHF/6-31G DMol3 radii 1.180 (frequency 3) and 1.191 (frequency 4); RHF/6-31G* DMol3 radii 1.048."
+    ]
+  },
+  "reference_deviations": {
+    "not_yet": "No comparison with another COSMO-SAC program's activity coefficients: Bell et al. publish profiles, not activity coefficients, for the files usable here."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "Each new iterate of the segment equations is averaged with the previous one.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/cosmosac/activity.rs",
+          "function": "segment_gammas",
+          "literal": "next[k] = 0.5 * (1.0 / s + gamma[k]);"
+        }
+      ]
+    }
+  ]
+}

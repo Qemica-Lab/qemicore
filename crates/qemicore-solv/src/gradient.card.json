@@ -1,0 +1,215 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Analytic Hartree-Fock and Kohn-Sham gradients in a continuum, in SMD or in external charges",
+    "aliases": [
+      "C-PCM gradient",
+      "COSMO gradient",
+      "solvation gradient",
+      "QM/MM electrostatic-embedding gradient",
+      "Kohn-Sham gradient in solvent",
+      "DFT gradient in C-PCM",
+      "SMD gradient"
+    ],
+    "module_path": "qemicore_solv::gradient",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The environment enters the SCF as a variational Fock contribution, so the gradient of the converged energy is the ordinary Hartree-Fock gradient expression (qemicore_scf::grad::analytic, restricted or unrestricted) evaluated on the density and energy-weighted density converged in the environment, plus the environment term's explicit derivative at that fixed density. For a continuum that derivative is Cpcm::gradient: the surface charges times the derivative of the solute potential at the elements (nuclei, basis centres, and the elements moving with their spheres) plus (1/2f) q.dS.q, the surface matrix differentiated through the elements' separations and, on its diagonal, the switching functions. For external charges it is Embedding::forces_on_atoms, and the gradient on each charge is returned as well. The orbital response does not appear, as in vacuum; the environment reaches the Pulay term through the orbital energies, eigenvalues of the full Fock matrix. Kohn-Sham references (run_kohn_sham): the exchange-correlation term and the reaction field are both Fock contributions of one variational SCF, so the gradient is the gas-phase Kohn-Sham expression on the density and energy-weighted density converged in the environment - one-electron and overlap terms, the two-electron derivative with the functional's fraction of exact exchange (qemicore_ints::gradient::two_electron_scaled), the exchange-correlation term's explicit derivative with grid response, the nuclear repulsion - plus the same environment term. The exchange-correlation derivative is a caller-supplied closure (qemicore_dft::contribution::XcContribution::gradient in practice) so that this crate never names qemicore-dft; it is handed the spin densities, half the total each for a restricted reference. Global fractions of exact exchange in [0, 1] only. SMD (Environment::Smd): the environment term is Smd::gradient, the reaction field's explicit derivative (IEF-PCM or C-PCM) plus dG_CDS/dR, so the total is the gradient of E_SCF(solvated) + G_CDS.",
+    "equations": [
+      {
+        "latex": "\\frac{dE}{d\\mathbf R} = \\sum_{\\mu\\nu} P_{\\mu\\nu}\\frac{\\partial h_{\\mu\\nu}}{\\partial\\mathbf R} + \\sum \\Gamma_{\\mu\\nu\\lambda\\sigma}\\frac{\\partial(\\mu\\nu|\\lambda\\sigma)}{\\partial\\mathbf R} - \\sum_{\\mu\\nu} W_{\\mu\\nu}\\frac{\\partial S_{\\mu\\nu}}{\\partial\\mathbf R} + \\frac{\\partial E_{\\mathrm{nuc}}}{\\partial\\mathbf R} + \\left.\\frac{\\partial E_{\\mathrm{env}}}{\\partial\\mathbf R}\\right|_{P}",
+        "cites": "barone1998"
+      },
+      {
+        "latex": "\\left.\\frac{\\partial E_{\\mathrm{rf}}}{\\partial \\mathbf R}\\right|_P = \\sum_k q_k \\frac{\\partial V_k}{\\partial \\mathbf R} + \\frac{1}{2f(\\varepsilon)} \\sum_{kl} q_k q_l \\frac{\\partial S_{kl}}{\\partial \\mathbf R}",
+        "cites": "lange2010"
+      },
+      {
+        "latex": "\\left.\\frac{\\partial E_{\\mathrm{emb}}}{\\partial \\mathbf R_A}\\right|_P = -\\sum_k q_k \\sum_{\\mu\\nu}P_{\\mu\\nu}\\frac{\\partial A^{k}_{\\mu\\nu}}{\\partial \\mathbf R_A} + \\sum_k Z_A q_k \\frac{\\partial}{\\partial\\mathbf R_A}\\phi_k(|\\mathbf R_A-\\mathbf r_k|)",
+        "cites": "field1990"
+      },
+      {
+        "latex": "\\frac{dE^{\\mathrm{KS}}}{d\\mathbf R} = \\sum P\\frac{\\partial h}{\\partial\\mathbf R} + \\sum\\Gamma(a_x)\\frac{\\partial(\\mu\\nu|\\lambda\\sigma)}{\\partial\\mathbf R} - \\sum W\\frac{\\partial S}{\\partial\\mathbf R} + \\frac{\\partial E_{\\mathrm{nuc}}}{\\partial\\mathbf R} + \\left.\\frac{\\partial E_{\\mathrm{xc}}}{\\partial\\mathbf R}\\right|_P + \\left.\\frac{\\partial E_{\\mathrm{env}}}{\\partial\\mathbf R}\\right|_P",
+        "cites": "barone1998"
+      }
+    ],
+    "equation_source": "The gradient of a variational SCF energy with an added Fock contribution is the vacuum expression on the perturbed density plus the explicit term; the continuum version is the one Barone and Cossi (1998) give for C-PCM, with the surface matrix of the switching/Gaussian discretisation of Lange and Herbert (2010) differentiated here, cavity included. The expressions are written out in the module documentation of qemicore_solv::gradient and qemicore_solv::cpcm and are checked against finite differences of this code's own solvated and embedded energies, not against a published table."
+  },
+  "citations": [
+    {
+      "key": "barone1998",
+      "reference": "V. Barone and M. Cossi, \"Quantum Calculation of Molecular Energies and Energy Gradients in Solution by a Conductor Solvent Model\", J. Phys. Chem. A 102, 1995 (1998).",
+      "covers": "C-PCM energies and analytic gradients: the form of the gradient of a conductor-like reaction field added to an SCF gradient."
+    },
+    {
+      "key": "lange2010",
+      "reference": "A. W. Lange and J. M. Herbert, \"A smooth, nonsingular, and faithful discretization scheme for polarizable continuum models: The switching/Gaussian approach\", J. Chem. Phys. 133, 244111 (2010).",
+      "covers": "The switching/Gaussian surface whose matrix, diagonal switching function included, is differentiated. The derivative formulas used are derived in this crate's documentation, not transcribed from the paper."
+    },
+    {
+      "key": "field1990",
+      "reference": "M. J. Field, P. A. Bash and M. Karplus, \"A combined quantum mechanical and molecular mechanical potential for molecular dynamics simulations\", J. Comput. Chem. 11, 700 (1990).",
+      "covers": "The electrostatic-embedding Hamiltonian whose explicit derivative is added for external charges."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "switch_threshold",
+      "summary": "A surface element whose switching function falls below this is absent from the cavity. The gradient differentiates the surface that exists; it does not see the step in the energy where an element crosses the threshold.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "a public constant of qemicore_solv::cavity",
+      "effect": "Lowering it keeps more nearly buried elements and shrinks the unseen step; the step is already of relative size 1e-8 in the area and smaller in the energy, because the element's charge is driven to zero first.",
+      "code": {
+        "file": "crates/qemicore-solv/src/cavity.rs",
+        "literal": "pub const SWITCH_THRESHOLD: f64 = 1e-8;"
+      }
+    },
+    {
+      "name": "site_chunk",
+      "summary": "Surface elements or external charges evaluated per pass over the shell pairs by the batched derivative integrals. A performance constant that also fixes the order of the per-atom fold, so the gradient is the same bits at any thread count.",
+      "default": "64",
+      "units": "sites per pass",
+      "allowed_range": "a public constant of qemicore_ints::site_potential",
+      "effect": "Changes scratch memory and the last bits of the per-atom sums; not the gradient beyond rounding.",
+      "code": {
+        "file": "crates/qemicore-ints/src/site_potential.rs",
+        "literal": "pub const CHUNK: usize = 64;"
+      }
+    },
+    {
+      "name": "max_sites",
+      "summary": "The most sites the batched derivative integrals accept in one call. The continuum's own ceiling, 4096 surface elements, is far below it; for external charges it equals the embedding's charge limit.",
+      "default": "1_000_000",
+      "units": "sites",
+      "allowed_range": "a constant ceiling",
+      "effect": "Bounds the input; refused above it with UNSUPPORTED before any integral is evaluated.",
+      "code": {
+        "file": "crates/qemicore-ints/src/site_potential.rs",
+        "literal": "pub const MAX_SITES: usize = 1_000_000;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree per Bohr for every gradient, atoms in the molecule's order and charges in the order given.",
+    "signs": "Every vector returned is dE/dR, a gradient and not a force; the embedding's force-valued methods are negated before they are returned here.",
+    "orbital_phase_and_ordering": "Only densities and the energy-weighted density enter, so orbital phase and ordering do not.",
+    "normalization": "The restricted density is spin-summed with W = 2 sum_occ eps C C^T; the unrestricted channels are summed for the one-electron and environment terms, as in qemicore_scf::grad::analytic.",
+    "frozen_core": "Not applicable: SCF references only."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "No ErrorTerm is emitted. The gradient is analytic for the discretised model the energy uses; the model's own error (cavity, discretisation, fixed charges) is the energy's, stated on the cpcm and embedding cards.",
+    "estimation": "Agreement with central differences (h = 1e-3 Bohr) of the converged energy is 1.8e-7 to 2.4e-7 Hartree/Bohr in the tests, the size of the difference formula's h^2 error; the environment's own term is 5e-4 to 4e-2 Hartree/Bohr in the same cases. Kohn-Sham in C-PCM: 1.6e-7 (SVWN water), 2.6e-7 (PBE ammonia), 1.7e-7 (UKS PBE water cation) Eh/bohr against central differences on the coarse grid."
+  },
+  "validity": {
+    "domain": [
+      "RHF and UHF references converged in a C-PCM or COSMO continuum, or in external point or Gaussian charges, for molecules of H through Kr (the vendored van der Waals radii reach Rn except Pm; the all-electron SCF references these continua need stop at Kr).",
+      "RKS and UKS references with LDA, GGA or global-hybrid functionals converged in a C-PCM or COSMO continuum (or in SMD, or in external charges), through run_kohn_sham with the functional's exchange-correlation derivative supplied by the caller; SMD (IEF-PCM or C-PCM electrostatics) through Environment::Smd for HF references, and for KS references through run_kohn_sham."
+    ],
+    "limitations": [
+      "Kohn-Sham gradients need the caller to supply the exchange-correlation derivative of the same functional on the same grid the SCF used (a closure); this crate cannot check that pairing. Range-separated hybrids (no single exact-exchange fraction) are refused; meta-GGA and nonlocal terms are covered only as far as the supplied closure covers them. Only SVWN and PBE (RKS, UKS) are tested here.",
+      "One environment at a time; continuum and charges together are not a model this crate offers.",
+      "The reference must have been converged with the same environment object; that pairing cannot be checked from the values and is the caller's.",
+      "No second derivatives, and no job-level gradient or geometry optimisation in an environment yet.",
+      "The SMD gradient is the exact derivative of the exact solvent-accessible areas; the energy integrates those areas by slices, so energy and gradient agree to the slicing error's derivative (measured at the default 2000 slices: 1.5e-7 Eh/bohr for water and ammonia, 7.5e-6 for CH3Cl; below 1e-7 at 2e5 slices)."
+    ],
+    "failure_modes": [
+      "A continuum built at another geometry, or for a molecule with another atom count: INVALID_INPUT before any integral is evaluated.",
+      "Cancellation: CANCELLED.",
+      "Whatever the SCF gradient and the batched integrals refuse (angular momentum beyond the engine, memory, malformed densities)."
+    ]
+  },
+  "scaling": {
+    "formal_time": "The SCF gradient's cost, plus one batched derivative sweep over the K sites, O(K n_shell^2), plus O(K^2 + K N) for the surface matrix and switching derivatives of a continuum.",
+    "formal_memory": "O(K + N) for the outputs plus one chunk of derivative blocks per thread, quoted against the memory budget by qemicore_ints::site_potential::workspace_bytes.",
+    "measured": {
+      "not_yet": "No release-profile timing has been recorded. In the debug test profile a water/STO-3G C-PCM gradient at 42 points per sphere takes well under a second."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-solv/tests/gradient.rs: rhf_water_in_cpcm_matches_finite_differences, uhf_water_cation_in_cosmo_matches_finite_differences, rhf_hydrogen_and_uhf_hydrogen_cation_match_finite_differences: run() against central differences of the converged solvated energy, cavity rebuilt at every displacement, to 1e-6 Hartree/Bohr.",
+      "crates/qemicore-solv/tests/gradient.rs: unit_dielectric_constant_gives_the_gas_phase_gradient_bitwise; the_environment_gradient_is_translationally_invariant; the_continuum_gradient_is_bitwise_identical_at_one_two_and_eight_threads; a_cancelled_gradient_stops.",
+      "crates/qemicore-solv/tests/gradient.rs: gaussian_charges_give_forces_that_match_finite_differences and narrow_gaussian_charges_are_point_charges for external charges.",
+      "crates/qemicore-solv/tests/solv_grad.rs: svwn_water_in_cpcm_matches_finite_differences, pbe_ammonia_in_cpcm_matches_finite_differences, unrestricted_pbe_water_cation_in_cpcm_matches_finite_differences: run_kohn_sham against central differences (h = 1e-3 bohr) of the solvated KS energy with basis, grid (coarse preset, 35 radial shells, angular degree 17, pruned) and cavity rebuilt, to 1e-5 Eh/bohr; measured 1.6e-7 to 2.6e-7.",
+      "crates/qemicore-solv/tests/solv_grad.rs: kohn_sham_with_no_functional_is_the_hartree_fock_gradient; the_full_smd_gradient_of_water_is_the_derivative_of_the_free_energy_surface (Environment::Smd, 1.7e-7)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. No other program's solvated or embedded gradients are in the suite."
+    },
+    "deviations": [
+      "None known against this code's own finite differences; no cross-code comparison has been made."
+    ]
+  },
+  "reference_deviations": [
+    "No comparison against another program's C-PCM or COSMO gradients has been made; they will differ wherever the energies do (quadrature, Gaussian width, radii, no outlying-charge correction)."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The total is the Hartree-Fock gradient on the environment's density plus the environment's explicit term.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/gradient.rs",
+          "function": "run",
+          "literal": "analytic::gradient(&ctx, mol, basis, result)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/gradient.rs",
+          "function": "assemble",
+          "literal": "Environment::Continuum(field) => (field.gradient(ctx, mol, basis, density)?, None),"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "Force-valued embedding results are negated into gradients.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/gradient.rs",
+          "function": "assemble",
+          "literal": "forces.iter().map(|f| [-f[0], -f[1], -f[2]]).collect(),"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A continuum built at another geometry is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/cpcm.rs",
+          "function": "check_geometry",
+          "literal": "rebuild the field at this geometry"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The Kohn-Sham assembly scales exact exchange by the functional's fraction and adds the supplied exchange-correlation derivative.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/gradient.rs",
+          "function": "run_kohn_sham",
+          "literal": "two_electron_scaled(&ctx, basis, &alpha, &beta, fraction)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/gradient.rs",
+          "function": "run_kohn_sham",
+          "literal": "(functional.exchange_correlation)(&ctx, &alpha, &beta)?"
+        }
+      ]
+    }
+  ]
+}

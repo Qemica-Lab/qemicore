@@ -1,0 +1,220 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Cavity-radius and dielectric sensitivities of continuum solvation, with a first-order certificate",
+    "aliases": [
+      "solvation certificate",
+      "radius sensitivity",
+      "dG_solv/dR",
+      "cavity uncertainty"
+    ],
+    "module_path": "qemicore_solv::sensitivity",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "After an SCF converged in C-PCM, COSMO or SMD, run() rebuilds the model's cavity and evaluates the solute's potential and field at every surface element (qemicore_solv::surface). It then differentiates the reaction-field energy with respect to every sphere radius and the dielectric constant at that fixed density. Each element moves outward with its sphere's radius. Its Gaussian exponent scales as 1/rho, its area as rho^2 F, and its switching function depends on its own position and exponent and on every other sphere's radius. All four effects enter the surface matrix S and, for IEF-PCM, the double-layer matrix DA. The IEF-PCM derivative uses the adjoint vector t = Y^-T S^-1 V, and the DA diagonal (defined by the row-sum identity) is differentiated through that identity. The SCF is variational in the density for this energy functional, so the fixed-density derivative is the total derivative of the solvation energy (Hellmann-Feynman). The tests verify this against reconverged SCF energies. For SMD, the CDS term's derivatives with respect to its own radii come from the closed-form derivative of hard-sphere exposed areas: the intersection circles' exposed arcs move as either radius grows. The sensitivities become a first-order standard uncertainty under a stated model. By default each element of each radius table is one parameter with a 5 percent relative standard uncertainty, and parameter effects add in quadrature. Atoms on the opt-in fallback radii of qemicore_solv::radii carry a 16 percent radius uncertainty and a surface-tension term. The effects are also returned as signed sources whose fields map one-to-one onto qemicore_uq::propagate::Source, so a pKa or redox potential computed in qemicore_opt::answers can carry them with cancellation between species. An opt-in secant check re-solves at p +/- sigma at fixed density to test linearity.",
+    "equations": [
+      {
+        "latex": "\\frac{dE}{d\\rho_I}\\Big|_{\\text{C-PCM}} = \\sum_{k\\in I} q_k\\,\\nabla V(\\mathbf r_k)\\cdot\\mathbf n_k + \\frac{f}{2}\\,\\mathbf s^{\\mathsf T}\\frac{\\partial\\mathbf S}{\\partial\\rho_I}\\mathbf s,\\quad \\mathbf s=\\mathbf S^{-1}\\mathbf V",
+        "cites": "barone1998"
+      },
+      {
+        "latex": "\\frac{dE}{d\\rho_I}\\Big|_{\\text{IEF}} = \\sum_{k\\in I} q_k\\,\\partial_n V_k + \\tfrac12\\Big[-\\mathbf s^{\\mathsf T}\\frac{\\partial\\mathbf S}{\\partial\\rho_I}\\mathbf q_{ns} + \\mathbf t^{\\mathsf T}\\frac{\\partial(\\mathbf{DA})}{\\partial\\rho_I}(\\mathbf V-\\mathbf g)\\Big]",
+        "cites": "cances1997"
+      },
+      {
+        "latex": "\\zeta_k=\\frac{\\zeta}{\\rho_I\\sqrt{w_k}},\\quad a_k = w_k\\rho_I^2F_k,\\quad F_k=\\prod_{J\\ne I}\\tfrac12\\big[\\operatorname{erfc}(\\zeta_k(\\rho_J-d_{kJ}))+\\operatorname{erfc}(\\zeta_k(\\rho_J+d_{kJ}))\\big]",
+        "cites": "lange2010"
+      },
+      {
+        "latex": "\\frac{\\partial A_k}{\\partial b_j} = -\\frac{a_k b_j}{d_{kj}}\\Theta_{kj},\\qquad \\frac{\\partial A_k}{\\partial a_k} = \\frac{2A_k}{a_k}+\\sum_j\\Theta_{kj}\\frac{a_k^2+b_j^2-d_{kj}^2}{2d_{kj}}",
+        "cites": "marenich2009"
+      },
+      {
+        "latex": "\\frac{\\partial E}{\\partial R}\\Big|_{\\text{Born}} = \\Big(1-\\frac1\\varepsilon\\Big)\\frac{q^2}{2R^2}",
+        "cites": "born1920"
+      },
+      {
+        "latex": "\\sigma^2(\\Delta G_{\\text{solv}}) = \\sum_p \\Big(\\frac{\\partial\\Delta G}{\\partial p}\\,\\sigma_p\\Big)^2,\\qquad \\sigma_p = 0.05\\,p",
+        "cites": "herbert2022"
+      }
+    ],
+    "equation_source": "The C-PCM and IEF-PCM energies and their solvers are those of qemicore_solv::cpcm and qemicore_solv::ief (Barone and Cossi 1998; Cances, Mennucci and Tomasi 1997). Their radius derivatives were derived for this module by differentiating S^-1 and Y^-1. They are written out in the module documentation and checked against central differences, not against a published table. The cavity's dependence on the radii is the switching/Gaussian form of Lange and Herbert (2010) and York and Karplus (1999) as implemented in qemicore_solv::cavity. The hard-sphere area derivatives are elementary geometry, derived here and checked against the two-sphere closed form and against differences of the slicing quadrature. The motivation for the 5 percent default relative uncertainty is the 1.1-1.2 range of van der Waals scale factors in common use, and the 3-9 kcal/mol change in glycine's electrostatic energy when alpha moves from 1.2 to 1.1 or 1.3, both reported by Herbert. The default is a heuristic, not a fit."
+  },
+  "citations": [
+    {
+      "key": "barone1998",
+      "reference": "V. Barone and M. Cossi, \"Quantum Calculation of Molecular Energies and Energy Gradients in Solution by a Conductor Solvent Model\", J. Phys. Chem. A 102, 1995 (1998).",
+      "covers": "The C-PCM energy and charges whose radius derivative is computed."
+    },
+    {
+      "key": "cances1997",
+      "reference": "E. Cances, B. Mennucci and J. Tomasi, \"A new integral equation formalism for the polarizable continuum model: Theoretical background and applications to isotropic and anisotropic dielectrics\", J. Chem. Phys. 107, 3032 (1997).",
+      "covers": "The IEF-PCM equation whose discretised response is differentiated here."
+    },
+    {
+      "key": "lange2010",
+      "reference": "A. W. Lange and J. M. Herbert, \"A smooth, nonsingular, and faithful discretization scheme for polarizable continuum models: The switching/Gaussian approach\", J. Chem. Phys. 133, 244111 (2010).",
+      "covers": "The switching/Gaussian surface (element exponents, areas and switching functions) whose radius dependence is differentiated."
+    },
+    {
+      "key": "york1999",
+      "reference": "D. M. York and M. Karplus, \"A Smooth Solvation Potential Based on the Conductor-Like Screening Model\", J. Phys. Chem. A 103, 11060 (1999).",
+      "covers": "Gaussian surface charges whose width scales with the element's area, the reason element exponents depend on the radius."
+    },
+    {
+      "key": "marenich2009",
+      "reference": "A. V. Marenich, C. J. Cramer and D. G. Truhlar, \"Universal Solvation Model Based on Solute Electron Density and on a Continuum Model of the Solvent Defined by the Bulk Dielectric Constant and Atomic Surface Tensions\", J. Phys. Chem. B 113, 6378 (2009).",
+      "covers": "SMD's CDS term, G_CDS = sum (sigma_k + sigma_M) A_k over solvent-accessible areas of Bondi + 0.4 A spheres, whose radius derivative is computed; and its intrinsic Coulomb radii, the electrostatic radii differentiated for SMD."
+    },
+    {
+      "key": "born1920",
+      "reference": "M. Born, \"Volumen und Hydratationswarme der Ionen\", Z. Phys. 1, 45 (1920).",
+      "covers": "The closed-form Born energy whose radius derivative is the exact single-sphere test."
+    },
+    {
+      "key": "herbert2022",
+      "reference": "J. M. Herbert, \"Dielectric continuum methods for quantum chemistry\", arXiv:2203.06846 (2022).",
+      "covers": "The review behind the motivation: van der Waals scalings of 1.1-1.2 are common choices with little theoretical justification, and moving alpha from 1.2 to 1.1 or 1.3 changes glycine's electrostatic solvation energy by 3-9 kcal/mol. This motivates both the radius term and its default size."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "relative_sigma",
+      "summary": "Relative standard uncertainty applied to every tabulated radius, electrostatic and CDS alike.",
+      "default": "0.05",
+      "units": "dimensionless (fraction of the radius)",
+      "allowed_range": "finite and non-negative",
+      "effect": "Every parameter's effect, and so sigma, scales linearly with it.",
+      "code": {
+        "file": "crates/qemicore-solv/src/sensitivity.rs",
+        "literal": "pub const DEFAULT_RELATIVE_SIGMA: f64 = 0.05;"
+      }
+    },
+    {
+      "name": "fallback_relative_sigma",
+      "summary": "Relative standard uncertainty of a fallback Coulomb radius (qemicore_solv::radii, opt-in). It is the measured RMS deviation of the fallback rule from SMD's own radii over its ten elements, rounded.",
+      "default": "0.16",
+      "units": "dimensionless",
+      "allowed_range": "finite and non-negative",
+      "effect": "Widens the term of any atom on a fallback radius.",
+      "code": {
+        "file": "crates/qemicore-solv/src/radii.rs",
+        "literal": "pub const FALLBACK_RELATIVE_SIGMA: f64 = 0.16;"
+      }
+    },
+    {
+      "name": "grouping",
+      "summary": "How atoms are grouped into parameters: per element of each radius table (atoms of one element move together, and ids are shared across species) or per atom (independent).",
+      "default": "Grouping::PerElement",
+      "units": "enumeration",
+      "allowed_range": "PerElement or PerAtom",
+      "effect": "Per-element grouping adds same-sign sensitivities coherently and is usually larger; per-atom grouping is the optimistic, uncorrelated model.",
+      "code": {
+        "file": "crates/qemicore-solv/src/sensitivity.rs",
+        "literal": "grouping: Grouping::PerElement,"
+      }
+    },
+    {
+      "name": "secant_check",
+      "summary": "Also evaluate each radius parameter's secant over +/- one standard uncertainty at fixed density, and the resulting sigma.",
+      "default": "false",
+      "units": "boolean",
+      "allowed_range": "true or false",
+      "effect": "Costs two surface solves with the potential integrals per electrostatic parameter. It reveals where the energy is not linear over sigma.",
+      "code": {
+        "file": "crates/qemicore-solv/src/sensitivity.rs",
+        "literal": "secant_check: false,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree and Bohr: radius derivatives in Hartree per Bohr, dielectric derivative in Hartree, sigma in Hartree. CDS tension derivatives are in Hartree per cal mol^-1 A^-2, the unit SMD's tensions are defined in.",
+    "signs": "A positive radius derivative means the solvation energy rises (less stabilisation) as the radius grows, the usual case. A source's at_upper is the change of Delta G when the parameter sits one standard uncertainty high, and at_lower is its negative.",
+    "orbital_phase_and_ordering": "Only the total density matrix is read, in the basis order of the BasisSet, so results are independent of orbital phase and order. Radii and sensitivities are in atom order.",
+    "normalization": "An unrestricted density is summed to the total before use. The density must be the one the model's SCF converged; at any other density the numbers are derivatives of a reaction-field energy, not of a solvation free energy.",
+    "frozen_core": "Not applicable: the reaction field acts on the total SCF density."
+  },
+  "error_term": {
+    "budget_terms": [
+      "Method"
+    ],
+    "estimation": "Certificate::error_term returns a symmetric Method term of size sigma with basis Heuristic. Certificate::sources returns the signed per-parameter effects for linear propagation. Distinct parameter ids are independent by construction and combine in quadrature. The term covers cavity-radius uncertainty only. It does not cover model-form error (no specific solvation), which dominates for ions and which radius rescaling does not fix, and it is not calibrated against solvation data."
+  },
+  "validity": {
+    "domain": [
+      "RHF/UHF (or any SCF whose density is supplied) single points converged in C-PCM, COSMO or SMD (IEF-PCM or C-PCM electrostatics) on this crate's smooth cavity.",
+      "Classical point-charge solutes on any union of spheres, through electrostatic() with SurfacePotential::classical."
+    ],
+    "limitations": [
+      "First order. Where the energy is not linear in a radius over one standard uncertainty, the first-order sigma is not representative. The opt-in secant check measures this. On acetate SMD/IEF-PCM the carboxyl C parameter's secant is 4.5e-3 Eh/Bohr against a derivative of 2.1e-2, because IEF-PCM rows of buried elements make the IEF matrix nearly singular (an existing property of qemicore_solv::ief).",
+      "The relative uncertainties are heuristics, not fits to benchmark residuals, and the result says so (ConfidenceBasis::Heuristic). Per-element radius variances fitted to data would replace them.",
+      "The dielectric derivative is reported but not entered into sigma: a named solvent's dielectric constant is known far better than any radius.",
+      "The SMD oxygen radius depends on the solvent's acidity (eq 16); that dependence is not differentiated.",
+      "IEF-PCM needs epsilon > 1 here; the vacuum has nothing to certify.",
+      "The schema has no solvation term kind, so the term is reported as TermKind::Method."
+    ],
+    "failure_modes": [
+      "An element outside SMD's tables under the default policy: UNSUPPORTED, naming the atom.",
+      "A negative or non-finite relative uncertainty: INVALID_INPUT.",
+      "An IEF-PCM surface above 2048 elements: UNSUPPORTED before any matrix is formed."
+    ]
+  },
+  "scaling": {
+    "formal_time": "One potential-integral sweep and one batched derivative sweep over the K surface elements, plus O(K^3) factorisations: one Cholesky of S for C-PCM, and for IEF-PCM additionally two LU factorisations (Y and its transpose). The radius contractions are O(K^2 + K N) over element pairs and switching functions. The secant check adds two full solves per electrostatic parameter.",
+    "formal_memory": "8 K^2 bytes for C-PCM, 32 K^2 bytes for IEF-PCM (S, DA, Y and Y^T), reserved against the memory budget.",
+    "measured": {
+      "not_yet": "No release timing. In the debug test profile, the whole sensitivity test file (water, ammonia, acetate and BH3 in STO-3G, with about 25 SCF runs) takes about 11 s."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-solv/src/sensitivity.rs: the_born_ion_has_its_exact_radius_derivative. For one sphere the discretised energy is exactly c/R, and the derivative equals -E/R to 1e-11 for C-PCM and IEF-PCM. It equals Born's closed form to 5e-4.",
+      "crates/qemicore-solv/src/sensitivity.rs: radius_and_dielectric_derivatives_match_central_differences, three overlapping spheres with point charges, C-PCM (eps 36.6), COSMO and IEF-PCM (eps 4.7). Every radius matches to 2e-7 relative and epsilon to 1e-6.",
+      "crates/qemicore-solv/src/sensitivity.rs: area_derivatives_match_differences_of_the_slicing_quadrature checks three spheres to 1e-4, and the two-sphere zone closed form to 1e-12.",
+      "crates/qemicore-solv/tests/sensitivity.rs: cpcm_and_cosmo_radius_sensitivities_are_total_derivatives_of_the_scf_energy, water RHF/STO-3G. Fixed-density differences agree to 1e-9 relative. Reconverged-SCF differences in the O radius give 2.807179825e-3 against the analytic 2.807179952e-3 Eh/Bohr. The dielectric derivative agrees with reconverged differences to 4e-5.",
+      "crates/qemicore-solv/tests/sensitivity.rs: smd_electrostatic_and_cds_sensitivities_are_total_derivatives, water SMD/IEF-PCM. The reconverged O-radius difference is 5.136734e-3 against the analytic 5.136732e-3. CDS radius derivatives agree with differences of the CDS term to 1e-6 relative.",
+      "crates/qemicore-solv/tests/sensitivity.rs: ammonia_and_acetate_match_fixed_density_differences_in_both_models (C-PCM and SMD).",
+      "crates/qemicore-solv/tests/sensitivity.rs: the_certificate_pools_parameters_and_its_sources_cancel_between_species; an_element_outside_smd_is_refused_by_default_and_charged_a_wider_budget_under_fallback; the_secant_check_confirms_linearity_for_a_smooth_cavity (water: the secant sigma is within 5 percent of the first-order sigma)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "None. The relative uncertainties are not fitted to benchmark residuals; FreeSolv/MNSol residual fits would make them calibrated."
+    },
+    "deviations": [
+      "Measured, HF/STO-3G, frequency 3, 5 percent radii, per element: water C-PCM sigma 0.374 kcal/mol (per atom 0.341); ammonia C-PCM 0.42, SMD 0.68; acetate C-PCM 2.34 (E_rf -66.6), SMD 2.68 (E_rf -77.3, G_CDS 4.08); BH3 SMD with fallback boron 2.09 kcal/mol, dominated by the boron surface-tension term."
+    ]
+  },
+  "reference_deviations": {
+    "not_yet": "No other program reports cavity-radius sensitivities to compare with; the derivatives are validated against finite differences only."
+  },
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The certificate's sigma combines the parameter effects in quadrature.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/sensitivity.rs",
+          "function": "finish",
+          "literal": ".map(|p| p.effect * p.effect)"
+        }
+      ]
+    },
+    {
+      "field": "error_term.estimation",
+      "statement": "The term is reported as heuristic.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/sensitivity.rs",
+          "function": "error_term",
+          "literal": "basis: ConfidenceBasis::Heuristic,"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,291 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Exact exchange in plane waves with adaptively compressed exchange",
+    "aliases": [
+      "Fock exchange in plane waves",
+      "ACE",
+      "adaptively compressed exchange operator",
+      "plane-wave hybrid functionals"
+    ],
+    "module_path": "qemicore_pw::exchange",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "The Fock exchange operator of the occupied Bloch states of a uniform k mesh is applied to a band by one Poisson problem per occupied state: the pair density of the target and the source periodic parts is formed on the dense grid, transformed, multiplied by the interaction kernel at the wavevector k - q + G (taken at its minimum image on the grid), transformed back, multiplied by the source state and accumulated; the sum is transformed once more and kept on the sphere. The full mesh is rebuilt from the time-reversal-reduced mesh by conjugating the periodic parts, a point that is not its own partner standing for two sources of half its weight. The Coulomb singularity is removed by the spherical truncation of Spencer and Alavi at the radius of the sphere whose volume is that of the Born-von Karman supercell of the mesh; a screened hybrid uses the finite short-range kernel erfc(omega r)/r untruncated. The adaptively compressed exchange (ACE) operator of Lin is built from W = V_x Phi over every band the eigensolver computes, empty ones included: M = Phi^dagger W, the Cholesky factor -M = L L^dagger, xi = W L^{-dagger} and V_ACE = -xi xi^dagger, exact on Phi and of rank equal to the band count. The self-consistent cycle (`qemicore_pw::scf`) runs Lin's Algorithm 2: an outer cycle rebuilds the operator from the current bands and an inner density cycle with Pulay-Kerker mixing converges the density with the operator fixed; after each inner cycle the full operator of the new bands is applied once, which gives the exact-exchange energy of those bands and the next operator. The entry point `run` evaluates the Hartree-Fock exchange energy of the occupied bands of any ground state once, without self-consistency. The operator is applied at k points off the self-consistent mesh with the same sources (`qemicore_pw::bands` compresses it per target k on the bands it solves for). Its kernel depends on the cell and the mesh only, so a hybrid's forces have no exact-exchange term (`qemicore_pw::forces`). `Exchange::stress` is the strain derivative of the exchange energy at fixed coefficients and plane waves: the volume term, the stretch of every pair wavevector through the kernel's derivative in K^2, and the change of the truncation radius with the supercell volume (delta_ab R_c/3 times the derivative in R_c); both derivatives are closed forms on `Kernel`, with short series near K = 0.",
+    "equations": [
+      {
+        "latex": "(V_x\\psi_{nk})(r)=-\\sum_q w_q\\sum_m f_{mq}\\,\\psi_{mq}(r)\\int\\psi^*_{mq}(r')\\psi_{nk}(r')\\,v(r-r')\\,dr'",
+        "cites": "lin2016"
+      },
+      {
+        "latex": "v(K)=\\frac{4\\pi}{K^2}\\bigl(1-\\cos KR_c\\bigr),\\quad v(0)=2\\pi R_c^2,\\quad \\tfrac{4\\pi}{3}R_c^3=N_k\\Omega",
+        "cites": "spencer2008"
+      },
+      {
+        "latex": "v_{SR}(K)=\\frac{4\\pi}{K^2}\\Bigl(1-e^{-K^2/4\\omega^2}\\Bigr),\\quad v_{SR}(0)=\\frac{\\pi}{\\omega^2}",
+        "cites": "heyd2003"
+      },
+      {
+        "latex": "W=V_x\\Phi,\\quad M=\\Phi^\\dagger W=-LL^\\dagger,\\quad \\xi=WL^{-\\dagger},\\quad V_{ACE}=-\\xi\\xi^\\dagger,\\quad V_{ACE}\\Phi=W",
+        "cites": "lin2016"
+      },
+      {
+        "latex": "E=E_{sl}[\\rho]+\\tfrac{\\alpha}{2}\\sum_{nk}w_kf_{nk}\\langle\\psi_{nk}|V_x[\\Psi]|\\psi_{nk}\\rangle,\\qquad E_{inner}=E_{sl}[\\rho]+\\alpha\\sum_{nk}w_kf_{nk}\\langle\\psi_{nk}|V[\\Phi]|\\psi_{nk}\\rangle-E_x[\\Phi]",
+        "cites": "lin2016"
+      },
+      {
+        "latex": "\\frac{\\partial E_x}{\\partial\\varepsilon_{\\alpha\\beta}}=-\\delta_{\\alpha\\beta}E_x-\\frac{1}{2\\Omega N^2}\\sum W\\,w\\sum_K|P(K)|^2\\Bigl[-2\\frac{\\partial v}{\\partial K^2}K_\\alpha K_\\beta+\\delta_{\\alpha\\beta}\\frac{R_c}{3}\\frac{\\partial v}{\\partial R_c}\\Bigr],\\quad \\frac{\\partial v}{\\partial R_c}=\\frac{4\\pi\\sin KR_c}{K}",
+        "cites": "spencer2008"
+      }
+    ],
+    "equation_source": "The exchange operator applied by Poisson solves, the ACE construction (W, M, the Cholesky factor, xi and V_ACE), the oversampled band set N_phi > N_e for empty-band eigenvalues and the inner/outer structure with convergence monitored by the change of the Fock exchange energy are Lin (2016), read as arXiv:1601.07159v2, Eqs. (3)-(6) and (10)-(16) and Algorithm 2. The truncated kernel, its G = 0 value and the radius of the sphere of the supercell volume are Spencer and Alavi (2008) as stated by Sundararaman and Arias (arXiv:1302.6204, Sec. II and Eq. 18); the original was not read. The short-range kernel is the erfc-screened interaction of Heyd, Scuseria and Ernzerhof (2003), whose transform is derived here and checked in the tests against the closed-form self-energy of a Gaussian charge. The PBE0 fraction is Adamo and Barone (1999), supplied by the functional layer. The inner energy as a functional of the bands at fixed Phi, its Harris-Foulkes counterpart and the inner-minus-hybrid error estimate are derived here: the error is second order in Psi - Phi and is what the outer cycle drives below its tolerance with the change of the exchange energy. The strain derivative, the kernel slopes and the vanishing explicit force were derived here from the energy expression above and are checked against finite differences of it."
+  },
+  "citations": [
+    {
+      "key": "lin2016",
+      "reference": "L. Lin, \"Adaptively Compressed Exchange Operator\", J. Chem. Theory Comput. 12, 2242 (2016).",
+      "covers": "Read as arXiv:1601.07159v2: the ACE operator, its exactness on the orbitals it is built from, the oversampling with empty bands, the inner/outer iteration (Algorithm 2) and the exchange energy from the compressed operator. The journal reference was supplied with the task and is not read from the preprint."
+    },
+    {
+      "key": "spencer2008",
+      "reference": "J. Spencer and A. Alavi, \"Efficient calculation of the exact exchange energy in periodic systems using a truncated Coulomb potential\", Phys. Rev. B 77, 193110 (2008).",
+      "covers": "The spherical truncation of the exchange interaction at the radius of the sphere of the supercell volume. Not read; the formula and the radius are taken from Sundararaman and Arias, arXiv:1302.6204, Eq. (18), and the reference from the citations of that paper and of a 2013 APS abstract."
+    },
+    {
+      "key": "heyd2003",
+      "reference": "J. Heyd, G. E. Scuseria and M. Ernzerhof, \"Hybrid functionals based on a screened Coulomb potential\", J. Chem. Phys. 118, 8207 (2003).",
+      "covers": "Exact exchange over the short-range kernel erfc(omega r)/r only. Cited for the kernel; no HSE functional is in the functional layer. Reference checked against secondary listings (a later review's citation of HSE03), not read."
+    },
+    {
+      "key": "adamo1999",
+      "reference": "C. Adamo and V. Barone, \"Toward reliable density functional methods without adjustable parameters: The PBE0 model\", J. Chem. Phys. 110, 6158 (1999).",
+      "covers": "The PBE0 hybrid and its one-quarter exact-exchange fraction, the functional the tests run."
+    },
+    {
+      "key": "payne1992",
+      "reference": "M. C. Payne, M. P. Teter, D. C. Allan, T. A. Arias and J. D. Joannopoulos, \"Iterative minimization techniques for ab initio total-energy calculations: molecular dynamics and conjugate gradients\", Rev. Mod. Phys. 64, 1045 (1992).",
+      "covers": "Plane-wave total-energy formalism, FFT application of the local potential and the kinetic preconditioner."
+    },
+    {
+      "key": "gygi1986",
+      "reference": "F. Gygi and A. Baldereschi, \"Self-consistent Hartree-Fock and screened-exchange calculations in solids: Application to silicon\", Phys. Rev. B 34, 4405 (1986).",
+      "covers": "The auxiliary-function treatment of the exchange singularity, which is the alternative not taken here (the Gaussian-Bloch engine uses its probe-charge form)."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "exchange_tolerance",
+      "summary": "Outer-cycle threshold on both the change of the exact-exchange energy between outer cycles and the difference of the inner energy from the hybrid energy of the same state.",
+      "default": "1e-7",
+      "units": "Hartree",
+      "allowed_range": "Positive and finite.",
+      "effect": "Smaller values add outer cycles; the change of the exchange energy falls by about a factor of six to eight per cycle in the tests, the energy error by about forty.",
+      "code": {
+        "file": "crates/qemicore-pw/src/exchange.rs",
+        "literal": "tolerance: 1e-7,"
+      }
+    },
+    {
+      "name": "max_cycles",
+      "summary": "Largest number of outer cycles (rebuilds of the exchange operator).",
+      "default": "25",
+      "units": "cycles",
+      "allowed_range": "At least 1.",
+      "effect": "Reaching it returns the state with converged = false, its outer history and a warning.",
+      "code": {
+        "file": "crates/qemicore-pw/src/exchange.rs",
+        "literal": "max_cycles: 25,"
+      }
+    },
+    {
+      "name": "application",
+      "summary": "Whether the inner density cycle applies ACE or the full operator.",
+      "default": "Ace",
+      "units": "choice",
+      "allowed_range": "Ace or Full.",
+      "effect": "Full applies the Poisson solves in every Hamiltonian application, at many times the cost, and reaches the same state; it is the reference ACE is tested against.",
+      "code": {
+        "file": "crates/qemicore-pw/src/exchange.rs",
+        "literal": "application: Application::Ace,"
+      }
+    },
+    {
+      "name": "occupation_floor",
+      "summary": "Occupations at or below this magnitude do not enter the exchange operator.",
+      "default": "1e-12",
+      "units": "electrons per state",
+      "allowed_range": "Fixed.",
+      "effect": "Under Fermi-Dirac smearing every band has a nonzero occupation; states this empty are skipped as sources.",
+      "code": {
+        "file": "crates/qemicore-pw/src/exchange.rs",
+        "literal": "pub const OCCUPATION_FLOOR: f64 = 1e-12;"
+      }
+    },
+    {
+      "name": "start_energy_tolerance",
+      "summary": "Energy tolerance of the first density cycle of a hybrid, which runs the semilocal part alone and only supplies the starting bands; the caller's tolerance when that is looser.",
+      "default": "1e-5",
+      "units": "Hartree",
+      "allowed_range": "Fixed.",
+      "effect": "A loose start saves density cycles; every later density cycle runs at the caller's tolerances. Loosening those with the outer cycle was measured to cost cycles (71 density cycles against 52 for silicon at Gamma) and is not done.",
+      "code": {
+        "file": "crates/qemicore-pw/src/scf.rs",
+        "literal": "pub const START_ENERGY_TOLERANCE: f64 = 1e-5;"
+      }
+    },
+    {
+      "name": "start_density_tolerance",
+      "summary": "Density tolerance of the first density cycle of a hybrid.",
+      "default": "1e-4",
+      "units": "electrons",
+      "allowed_range": "Fixed.",
+      "effect": "As for the energy tolerance of the start.",
+      "code": {
+        "file": "crates/qemicore-pw/src/scf.rs",
+        "literal": "pub const START_DENSITY_TOLERANCE: f64 = 1e-4;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: energies in Hartree, lengths in Bohr, kernels v(K) in Hartree Bohr^3, the screening parameter omega in inverse Bohr, k points in reciprocal fractional coordinates.",
+    "signs": "V_x and V_ACE are negative semidefinite; the exact-exchange energy is negative. The inner-minus-hybrid error of an outer cycle is positive for a variational inner cycle but is reported with its sign.",
+    "orbital_phase_and_ordering": "Bands as the eigensolver returns them; the operator is invariant to their phases and to unitary rotations among equally occupied bands. Sources are ordered by reduced k point, the time-reversal partner directly after its point, then by band.",
+    "normalization": "Occupations per state in [0, 1] (above one for cold smearing) without the spin degeneracy; mesh weights sum to one over the full mesh. The exchange energy carries the spin degeneracy of an unpolarised state through the band weights. The exact-exchange energy of a hybrid is its fraction times the Hartree-Fock exchange energy of its bands.",
+    "frozen_core": "Not applicable in the molecular sense: core electrons are not frozen orbitals but are replaced by the norm-conserving pseudopotential, and only the valence electrons its header declares are treated. Their exact exchange with the core is absent from the pseudopotential, which was generated with PBE; the run lists that as an omitted error term."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The engine returns energies, not intervals. The k-mesh error of exact exchange (the truncation of the supercell) is part of the k-point error the ladder measures; the outer cycle's inner-minus-hybrid error and the change of the exchange energy are returned per cycle and measure self-consistency only. The missing valence-core exchange of the semilocal pseudopotentials is listed in Ground::omitted as `exchange::PSEUDOPOTENTIAL_OMISSION`; an error budget built on the result must carry it as an omitted term and claim no total.",
+    "estimation": "Per outer cycle: the change of the exact-exchange energy and the difference between the inner energy (operator of the previous bands) and the hybrid energy of the same state, which is second order in the change of the bands. Basis, k-mesh and pseudopotential errors are not estimated inside a run."
+  },
+  "validity": {
+    "domain": [
+      "Global hybrids of the functional layer (PBE0, B3LYP and composed global mixtures) and short-range screened hybrids (long-range fraction zero) on fully periodic cells with the bundled norm-conserving PBE pseudopotentials, once the caller accepts the functional mismatch; unpolarised and collinear spin; fixed, Fermi-Dirac, Gaussian and cold occupations; regular meshes reduced by time reversal."
+    ],
+    "limitations": [
+      "No screened hybrid is in the functional layer (HSE needs the short-range PBE exchange hole); the screened kernel is tested at the operator level and through a test functional with PBE0's semilocal part.",
+      "The screened kernel is untruncated, so its k-mesh error is the image tail erfc(omega L_s)/L_s of the supercell: at HSE's omega (about 0.11 inverse Bohr) a 6 Bohr box at Gamma gives H2 a screened exchange energy of -0.34 Hartree against -0.15 with the truncated Coulomb kernel; omega L_s of about 4 or more is needed.",
+      "Space-group reduction, slabs, a Hubbard U and Methfessel-Paxton smearing are refused with a hybrid, as are long-range exact exchange, nonlocal correlation and hybrid meta-GGAs.",
+      "The linear response of a hybrid (DFPT) is refused: the response of the exchange operator is not implemented. Forces, stress and band structures at any k point of a hybrid ground state are available (`qemicore_pw::forces`, `stress`, `bands`); bands off the mesh use the occupied states of the self-consistent mesh.",
+      "The spherical truncation is accurate when the exchange hole fits inside R_c and degrades for cells far from cubic (Sundararaman and Arias); no Wigner-Seitz truncation is implemented.",
+      "Exchange-energy cost: two transforms per occupied source state per band per outer cycle, over the full mesh; the debug-build tests stay at Gamma, a shifted 1x1x2 mesh, or ignore a 2x2x2 mesh."
+    ],
+    "failure_modes": [
+      "Hybrids on mismatched pseudopotentials without allow_functional_mismatch, with space-group reduction, a slab, a Hubbard U, Methfessel-Paxton smearing, long-range exact exchange, nonlocal correlation or the kinetic-energy density return UNSUPPORTED naming the case.",
+      "A k-point set that does not unfold to a uniform mesh returns UNSUPPORTED; zero outer cycles or a nonpositive exchange tolerance return INVALID_INPUT.",
+      "Linearly dependent bands or an indefinite exchange matrix make the ACE Cholesky factorisation fail with NUMERIC.",
+      "Density-functional perturbation theory on a hybrid ground state returns UNSUPPORTED.",
+      "Non-convergence of the outer cycle is not an error: the state is returned with converged = false, the outer history and a warning."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per outer cycle: (bands x reduced k points x spins) x (occupied states x full-mesh points) x two FFTs to build W, plus O(N_pw x bands^2) for the compression; each inner Hamiltonian application adds O(N_pw x bands) for ACE. The stress costs one FFT per (occupied band, occupied source) pair; a band structure five to seven full applications per k point and spin.",
+    "formal_memory": "Occupied states on the full mesh as complex grid fields, plus one rank-(bands) projector set per k point and spin.",
+    "measured": [
+      "Debug build on the laptop, 2026-10-18, two rayon threads, exchange tolerance 1e-6, the starting density cycle at the caller's tolerances: silicon at Gamma, 2.2 Ha, 12^3 grid, 6 bands: PBE 1.6 s, PBE0 with ACE 8 s and with the full operator 21 s, seven outer cycles each, energies equal to 1e-9 Hartree. H2 in an 8 Bohr box at 4 Ha (18^3 grid): PBE 3.6 s, PBE0 with ACE 18 s and with the full operator 27 s. Silicon on a Gamma-centred 2x2x2 mesh at 2.2 Ha: PBE 5 s, PBE0 with ACE 70 s in eight outer cycles.",
+      "Debug build, same day, exchange tolerance 1e-5 and the loose starting cycle: the silicon-at-Gamma test (PBE, PBE0 with ACE and with the full operator, six outer cycles each, 43 and 44 density cycles) takes 26 s; H2 at 8 Bohr and 4 Ha, PBE and PBE0, 22 s."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-pw/src/exchange/tests.rs: the transform path equals the plane-wave double sum with exact wavevectors to 1e-12 relative, for targets on a three-point mesh with a time-reversal partner and between its points, with the truncated and the screened kernel; the matrix is Hermitian to 1e-14 and negative semidefinite.",
+      "crates/qemicore-pw/src/exchange/tests.rs: ACE reproduces the full operator on its bands to 2e-16 of the largest element, gives the same exchange energy to 1e-13 relative, is Hermitian and differs from the full operator off its span; dependent bands are refused.",
+      "crates/qemicore-pw/src/exchange/tests.rs: the truncated kernel gives the isolated Coulomb self-energy of a Gaussian charge, sqrt(a/2pi), with errors 1.3e-6, 2.3e-10 and 5e-14 Hartree in cubes of 6, 8 and 10 Bohr and to 1e-10 on a 2x2x2 mesh with the supercell radius; the bare kernel with K = 0 dropped is off by half the Madelung energy (-0.141 at 10 Bohr); the screened kernel gives the closed form sqrt(a/2pi) - sqrt(mu/pi) to 1e-10; the minimum-image kernel on the grid is invariant under a shift of the wavevector by a reciprocal vector.",
+      "crates/qemicore-pw/tests/hybrid.rs: silicon at Gamma with ACE and with the full operator reaches the same PBE0 state (energies to 1e-8, eigenvalues to 1e-6), the terms sum to the total, direct and Harris-Foulkes energies agree to 1e-7, the inner-minus-hybrid error falls every outer cycle, and the Gamma gap opens over PBE.",
+      "crates/qemicore-pw/tests/hybrid.rs: H2 in a box against the Gaussian-basis PBE0 fixture (PySCF 2.13, cc-pVQZ): the PBE-to-PBE0 shift of the occupied level to 5 mHa and the Hartree-Fock exchange energy to 10 %; the one-shot `run` on the hybrid's own bands equals its exchange energy over the fraction; the exchange energy of PBE H2 converges with the box.",
+      "crates/qemicore-pw/tests/hybrid.rs: 1-, 2- and 4-thread hybrid runs on a mesh with a time-reversal partner agree bit for bit; a screened test hybrid runs with the short-range kernel and a smaller exchange energy; every refusal above is reached by name. Ignored by default (84 s in debug): silicon on a Gamma-centred 2x2x2 mesh at 2.2 Ha opens its minimum gap over the mesh from 0.052 Hartree (PBE) to 0.115 (PBE0).",
+      "crates/qemicore-pw/src/exchange/tests.rs: the kernels' slopes in K^2 and in R_c equal central differences of the kernels across the series and closed-form branches (1e-6 relative) and are continuous into K = 0; the strain derivative of the exchange energy at fixed coefficients equals a fourth-order finite difference to 1e-8 relative for both kernels, and freezing the radius halves it.",
+      "crates/qemicore-pw/tests/hybrid_derivatives.rs: forces and stress of PBE0 ground states equal finite differences of the PBE0 energy; hybrid bands reproduce the mesh eigenvalues and an explicit plane-wave matrix off the mesh, and open the silicon gaps over PBE (see the forces, stress and bands cards)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published hybrid band gap or lattice constant is reproduced; the cutoffs the debug tests afford are far from converged."
+    },
+    "deviations": {
+      "not_yet": "Only the qualitative H2 comparison with the Gaussian-basis fixture is recorded; no converged plane-wave hybrid has been compared with another plane-wave code."
+    }
+  },
+  "reference_deviations": [
+    "Quantum ESPRESSO and VASP treat the exchange singularity by auxiliary-function (Gygi-Baldereschi type) corrections by default; here it is the spherical truncation of Spencer and Alavi, which converges the same limit from a different direction.",
+    "Quantum ESPRESSO reduces the q mesh of exact exchange independently of the k mesh; here the q mesh is the full k mesh.",
+    "Hybrids on GGA pseudopotentials are accepted silently by the plane-wave codes; here they need allow_functional_mismatch and are reported as an omitted error term."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The kernel of each source is evaluated at the minimum image of the wavevector shift.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/exchange.rs",
+          "function": "minimum_image",
+          "literal": "if g2 < length {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "A reduced point that is not its own time-reversal partner stands for two sources of half its weight.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/exchange.rs",
+          "function": "new",
+          "literal": "layout.push((index, true, 0.5 * weight));"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The ACE projectors solve xi L^dagger = W column by column.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/exchange.rs",
+          "function": "build",
+          "literal": "let lower = cholesky(&a, rank)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The outer cycle compresses the full operator of the current bands into ACE for the next inner cycle.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "function": "solve_hybrid",
+          "literal": "exchange::Ace::build(&ground.vectors[k][s], image)"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "Space-group reduction is refused with a hybrid.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/scf.rs",
+          "function": "check_hybrid",
+          "literal": "if settings.symmetry == Symmetry::SpaceGroup {"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Linear response of a hybrid ground state is refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-pw/src/dfpt.rs",
+          "function": "check",
+          "literal": "crate::exchange::require_semilocal(ground, \"density-functional perturbation theory\")?;"
+        }
+      ]
+    }
+  ]
+}

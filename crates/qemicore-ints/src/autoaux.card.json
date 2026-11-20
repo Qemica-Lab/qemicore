@@ -1,0 +1,304 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Automatic auxiliary basis sets by pivoted Cholesky of the one-centre product space",
+    "aliases": [
+      "AutoAux",
+      "automatic density-fitting basis",
+      "auto auxiliary basis"
+    ],
+    "module_path": "qemicore_ints::autoaux",
+    "entry_points": [
+      "generate()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 1
+  },
+  "theory": {
+    "algorithm": "generate() builds a density-fitting auxiliary set for any orbital basis, atom by atom, from the atom's orbital shells alone. The shells are decontracted to their distinct primitives (radial power, exponent). Every pair of primitives on the atom gives a product with radial part r^(l1+l2) exp(-(a1+a2) r^2) that couples to each L allowed by the triangle rule with l1+l2+L even; for each such L the candidate is the solid-harmonic Gaussian r^L exp(-a_eff r^2) whose mean radius over its square equals the product's, which is the product itself for L = l1+l2. For each L the candidates are ordered by increasing sum of off-diagonal Coulomb-metric elements and a pivoted Cholesky decomposition of the metric of the normalized candidates, evaluated in closed form, selects pivots until the largest remaining diagonal is at or below the threshold; the pivots are the auxiliary primitives. Optionally every L above max(2 l_occ, l_occ + l_orbital + l_inc) is dropped (pruning), an explicit cap on L is applied, and the primitives of each L are contracted with the eigenvectors of the atom's fitted three-index Gram matrix whose eigenvalue is at or above a second threshold. Every shell product enters the candidate list; the reduced list of the papers (only the Cholesky pivots of the atom's two-electron integrals) is not implemented. Atoms with the same element and the same shells share one generated set. The result is an ordinary BasisSet of spherical shells with a name that records the options.",
+    "equations": [
+      {
+        "latex": "\\alpha_{\\mathrm{eff}}=(\\alpha_{1}+\\alpha_{2})\\left[\\frac{\\Gamma(L+2)\\,\\Gamma(n+\\tfrac32)}{\\Gamma(n+2)\\,\\Gamma(L+\\tfrac32)}\\right]^{2},\\qquad n=l_{1}+l_{2}",
+        "cites": "lehtola2021"
+      },
+      {
+        "latex": "S^{L}_{ab}=\\left[\\frac{2\\sqrt{\\alpha_{a}\\alpha_{b}}}{\\alpha_{a}+\\alpha_{b}}\\right]^{L+1/2},\\qquad \\max_{a}\\Big(S^{L}_{aa}-\\sum_{k}L_{ak}^{2}\\Big)\\le\\tau",
+        "cites": "lehtola2021"
+      },
+      {
+        "latex": "L\\le\\max\\left(2\\,l_{\\mathrm{occ}},\\;l_{\\mathrm{occ}}+l_{\\mathrm{orbital}}+l_{\\mathrm{inc}}\\right)",
+        "cites": "lehtola2023"
+      },
+      {
+        "latex": "W=J^{T}J,\\quad J=I\\,V^{-1/2},\\qquad W c_{k}=w_{k}c_{k},\\quad w_{k}\\ge\\varepsilon",
+        "cites": "lehtola2023"
+      }
+    ],
+    "equation_source": "Written as implemented in effective_exponent_factor(), coulomb_overlap(), select(), atom_template() and contract(). The cited papers give the candidate construction, the pivoted Cholesky selection, the pruning rule and the contraction; the closed-form metric of normalized one-centre solid-harmonic Gaussians, the telescoped evaluation of the Gamma-function ratio, the tie-breaking by index and the averaging of the Gram block over M are this code's."
+  },
+  "citations": [
+    {
+      "key": "lehtola2021",
+      "reference": "S. Lehtola, \"Straightforward and accurate automatic auxiliary basis set generation for molecular calculations with atomic orbital basis sets\", J. Chem. Theory Comput. 17, 6886 (2021).",
+      "covers": "The primitive auxiliary set: candidates from one-centre products of decontracted orbital primitives, and their selection by a pivoted Cholesky decomposition of the Coulomb metric at a threshold of 1e-7."
+    },
+    {
+      "key": "lehtola2023",
+      "reference": "S. Lehtola, \"Automatic generation of accurate and cost-efficient auxiliary basis sets\", arXiv:2306.11039 (2023).",
+      "covers": "The two optional reductions: pruning of high angular momentum by the l_inc rule, contraction of the primitives by the fitted three-index Gram matrix, and the small, large and verylarge settings."
+    },
+    {
+      "key": "yang2007",
+      "reference": "R. Yang, A. P. Rendell and M. J. Frisch, \"Automatically generated Coulomb fitting basis sets: Design and accuracy for systems containing H to Kr\", J. Chem. Phys. 127, 074102 (2007).",
+      "covers": "The ranges of the highest occupied angular momentum per element that the pruning rule reads."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "threshold",
+      "summary": "Cholesky threshold of the primitive selection: selection for an angular momentum stops when the largest remaining diagonal of the Coulomb metric of normalized candidates is at or below it.",
+      "default": "1e-7",
+      "units": "dimensionless; the squared Coulomb norm of what the selected functions cannot represent of the worst remaining candidate",
+      "allowed_range": "Strictly between 0 and 1; anything else is QError::InvalidInput.",
+      "effect": "Larger gives a smaller, coarser set. With an orbital basis that has polarization functions the fitting error falls with it; without them the error stops falling, because products on two centres need auxiliary angular momentum the atom's own products do not contain.",
+      "code": {
+        "file": "crates/qemicore-ints/src/autoaux.rs",
+        "literal": "pub const DEFAULT_THRESHOLD: f64 = 1e-7"
+      }
+    },
+    {
+      "name": "l_increment",
+      "summary": "Pruning increment: Some(l_inc) drops every auxiliary L above max(2 l_occ, l_occ + l_orbital + l_inc).",
+      "default": "None",
+      "units": "angular momentum quantum number",
+      "allowed_range": "Any unsigned integer or None; the published settings use 0 (small) and 1 (large, verylarge).",
+      "effect": "Removes the highest angular momenta, which carry most of the functions of an unpruned set. Required, or l_cap, for an orbital basis with g functions: the unpruned set would reach L = 8, above the fitting kernel's ceiling, and is refused.",
+      "code": {
+        "file": "crates/qemicore-ints/src/autoaux.rs",
+        "literal": "l_increment: None"
+      }
+    },
+    {
+      "name": "l_cap",
+      "summary": "Explicit ceiling on the auxiliary angular momentum, applied after the pruning rule.",
+      "default": "None",
+      "units": "angular momentum quantum number",
+      "allowed_range": "Any unsigned integer or None.",
+      "effect": "A truncation the caller asks for; nothing in the method chooses it. A cap of zero leaves s functions only.",
+      "code": {
+        "file": "crates/qemicore-ints/src/autoaux.rs",
+        "literal": "l_cap: None"
+      }
+    },
+    {
+      "name": "contraction",
+      "summary": "Contraction threshold: Some(eps) keeps, per L, the eigenvectors of the atom's fitted three-index Gram matrix with eigenvalue at or above eps as general contractions over that L's primitives.",
+      "default": "None",
+      "units": "Hartree squared, an eigenvalue of the Gram matrix of fitted atomic integrals",
+      "allowed_range": "Positive and finite, or None; the published settings are 1e-4 (small), 1e-5 (large) and 1e-6 (verylarge).",
+      "effect": "Fewer auxiliary functions for the same primitives. The contraction evaluates the atom's three-centre integrals, so it is the only stage that costs integrals.",
+      "code": {
+        "file": "crates/qemicore-ints/src/autoaux.rs",
+        "literal": "contraction: None"
+      }
+    },
+    {
+      "name": "contraction_metric_floor",
+      "summary": "Eigenvalue floor of the normalized primitive metric inside the contraction.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "A compile-time constant, not a setting.",
+      "effect": "Primitive directions at or below it are dropped before the Gram matrix is diagonalized; it equals the fit's own metric threshold, so a direction dropped here is one the fit would discard.",
+      "code": {
+        "file": "crates/qemicore-ints/src/autoaux.rs",
+        "literal": "pub const CONTRACTION_METRIC_FLOOR: f64 = 1e-10"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Exponents in inverse square Bohr; thresholds dimensionless except the contraction threshold, an eigenvalue of fitted atomic integrals in Hartree squared.",
+    "signs": "Contraction coefficients carry the eigensolver's sign; a fit over the set is invariant to it.",
+    "orbital_phase_and_ordering": "Spherical shells only, atom by atom in the molecule's order, L ascending within an atom, exponents descending within an L (contractions by descending eigenvalue). The basis name is autoaux(cholesky <threshold>[, l_inc …][, l_cap …][, contracted …]) of <orbital basis name>.",
+    "normalization": "Candidates are compared as normalized functions in the Coulomb metric, so the metric's diagonal is one and the threshold is relative. Shells are built by Shell::new_pure, which normalizes them as every other shell of the workspace.",
+    "frozen_core": "None at this layer: the set is generated from all orbital shells of an atom."
+  },
+  "error_term": {
+    "budget_terms": [
+      "factorization"
+    ],
+    "estimation": "generate() emits no ErrorTerm and computes no error estimate. A fit over the generated set is budgeted by its consumer exactly as a fit over a tabulated set is (see the density-fitting card); the generator's own measured errors are in validation.deviations and do not enter a budget."
+  },
+  "validity": {
+    "domain": [
+      "Real Gaussian orbital basis sets within the native kernel's angular-momentum ceiling, spherical or Cartesian shells, any element; the molecule supplies only the atomic numbers the pruning rule reads."
+    ],
+    "limitations": [
+      "An orbital basis without polarization functions is fitted poorly: the candidates are products on one centre, so an s-only hydrogen yields s auxiliary functions and nothing else, and the error of the Hartree-Fock plus MP2 energy stays near 70 to 80 microhartree per electron on water in STO-3G and 6-31G whatever the threshold. A tabulated set is the better choice there.",
+      "The unpruned primitive set is several times the size of a hand-optimized fitting set; this is for coverage, not speed.",
+      "The reduced candidate list of the papers (products prescreened by a Cholesky decomposition of the atom's two-electron integrals) is not implemented; every shell product is a candidate.",
+      "An unpruned set for an orbital basis with g functions needs auxiliary shells above the fitting kernel's ceiling and is refused; l_increment or l_cap must bring it below."
+    ],
+    "failure_modes": [
+      "QError::InvalidInput for a threshold outside (0, 1), a contraction threshold that is not positive and finite, or a shell whose atom index is not in the molecule; QError::Numeric when the orbital basis has no shells or the options leave no auxiliary function; QError::Unsupported when the set would carry a shell above MAX_AUXILIARY_L or the orbital basis a shell above the native kernel's ceiling; the contraction propagates integral, eigensolver, memory and cancellation failures."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per distinct atom type: O(p^2) candidate exponents for p decontracted primitives, O(c k^2) for the pivoted Cholesky of c candidates with k pivots per L; the contraction adds the atom's three-centre integrals, O(n^2 N), and one eigendecomposition per L.",
+    "formal_memory": "O(c k) doubles for the Cholesky vectors of one L; the contraction holds the atom's three-centre integrals, n^2 N doubles for n orbital and N primitive auxiliary functions of the atom.",
+    "measured": {
+      "not_yet": "No timing has been recorded. The primitive stage is closed-form arithmetic on exponents and takes no measurable time on the molecules of the unit tests; the contraction of a heavy element in a large basis has not been timed."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-ints/src/autoaux/tests.rs: the_closed_form_metric_is_the_two_centre_kernel holds coulomb_overlap to the native two-centre kernel; the_candidate_matches_the_products_mean_radius checks effective_exponent_factor against the mean-radius condition; candidates_follow_the_coupling_rules checks the triangle and parity rules; selection_is_nested_and_meets_its_threshold; the_fit_error_falls_with_the_threshold; the_generated_set_against_the_tabulated_one (LiH cc-pVDZ: worst fitted integral below a tenth of def2-universal-JKFIT's; water 6-31G: worse than the tabulated set, the unpolarized case); pruning_and_contraction_reduce_the_set; contracted_sets_fit_within_their_ceilings; the_set_does_not_depend_on_threads_or_shell_order compares bits; unsupported_requests_are_refused; atoms_without_shells_and_the_occupied_ranges.",
+      "tests/tests/auto_auxiliary_jobs.rs runs RI-JK RHF and DF-MP2 on water in cc-pVDZ through the job drivers over the generated set and compares with the dense reference."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set is run. The published W4-17 and other statistics of the two papers are not reproduced; the only energies are the five molecule and basis combinations of examples/autoaux_errors.rs."
+    },
+    "deviations": [
+      "Error of the converged Hartree-Fock plus MP2 energy per electron at the default threshold when fitted integrals replace exact ones (examples/autoaux_errors.rs, a plain Roothaan iteration written for the measurement): water STO-3G 79 microhartree (89 functions), water 6-31G 76 (134), water cc-pVDZ 1.3 (251), LiH cc-pVDZ 0.6 (228), H2 cc-pVDZ 0.9 (52); def2-universal-JKFIT on the same five gives -7.8, 3.3, 4.3, 30 and 150."
+    ]
+  },
+  "reference_deviations": {
+    "not_yet": "The generated exponents have not been compared with those of the author's reference implementation or of ERKALE, PySCF or Psi4 for the same orbital basis. Choices known to differ between implementations and able to change which primitives are selected: every shell product is a candidate here rather than the prescreened subset, and ties in the pivot search are broken by index."
+  },
+  "claims": [
+    {
+      "field": "parameters.threshold",
+      "statement": "Selection stops when the largest remaining diagonal is at or below the threshold.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/autoaux.rs",
+          "function": "select",
+          "literal": "if count == 0 || largest <= threshold {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Candidates are ordered by increasing sum of off-diagonal metric elements, ties by position, before the pivot search.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/autoaux.rs",
+          "function": "select",
+          "literal": "order.sort_by(|&a, &b| crowding[a].total_cmp(&crowding[b]).then(a.cmp(&b)));"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The pruning rule keeps L up to max(2 l_occ, l_occ + l_orbital + l_inc).",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/autoaux.rs",
+          "function": "atom_template",
+          "literal": "l_keep = l_keep.min((2 * occupied).max(occupied + l_orbital + increment));"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "A set that would carry a shell above the kernel's ceiling is refused, with a hint naming the pruning and the cap.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/autoaux.rs",
+          "function": "atom_template",
+          "literal": "if l_keep > MAX_AUXILIARY_L {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/autoaux.rs",
+          "function": "atom_template",
+          "literal": "prune the set (Options::l_increment) or cap it"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "Atoms with the same element and shells share one generated template.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/autoaux.rs",
+          "function": "generate",
+          "literal": "let known = templates.iter().position(|(k, _)| *k == key);"
+        }
+      ]
+    },
+    {
+      "field": "conventions.orbital_phase_and_ordering",
+      "statement": "Every generated shell is spherical.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/autoaux.rs",
+          "function": "generate",
+          "literal": "shells.push(Shell::new_pure("
+        }
+      ]
+    },
+    {
+      "field": "conventions.orbital_phase_and_ordering",
+      "statement": "The basis name records the threshold and the orbital basis.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/autoaux.rs",
+          "function": "generate",
+          "literal": "\"autoaux(cholesky {:e}{}{}{}) of {}\","
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The Gamma-function ratio is evaluated as a telescoped product.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/autoaux.rs",
+          "function": "effective_exponent_factor",
+          "literal": "ratio *= (k + 0.5) / (k + 1.0);"
+        }
+      ]
+    },
+    {
+      "field": "parameters.contraction",
+      "statement": "The contraction is evaluated from the density-fitting module's three-centre integrals of the atom alone.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-ints/src/autoaux.rs",
+          "function": "contract",
+          "literal": "let raw = crate::df::three_centre(&ctx, &orbital, &auxiliary)?;"
+        }
+      ]
+    },
+    {
+      "field": "validation.tests",
+      "statement": "The unit tests named exist.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-ints/src/autoaux/tests.rs",
+          "literal": "fn the_generated_set_against_the_tabulated_one()"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-ints/src/autoaux/tests.rs",
+          "literal": "fn the_set_does_not_depend_on_threads_or_shell_order()"
+        },
+        {
+          "kind": "present",
+          "file": "crates/qemicore-ints/src/autoaux/tests.rs",
+          "literal": "fn unsupported_requests_are_refused()"
+        }
+      ]
+    }
+  ]
+}

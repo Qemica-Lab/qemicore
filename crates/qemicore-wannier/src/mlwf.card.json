@@ -1,0 +1,268 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Maximally localised Wannier functions of an isolated group of states",
+    "aliases": [
+      "MLWF",
+      "Marzari-Vanderbilt localisation",
+      "spread minimisation"
+    ],
+    "module_path": "qemicore_wannier::mlwf",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The gauge U(k) of a group of J states is chosen to minimise the spread Omega = sum_n (<r^2>_n - <r>_n^2), evaluated from the overlaps in the current gauge, M~(k,b) = U(k)^dagger M(k,b) U(k+b), by the finite-difference formulas of Marzari and Vanderbilt. The start is the Lowdin-orthonormalised projection A (A^dagger A)^{-1/2}. The gradient G(k) = 4 sum_b w_b (A[R] - S[T]) is the derivative in the sense dOmega = <Re tr[G dW]> for U -> U exp(dW). The default method uses Fletcher-Reeves conjugate directions, restarted from the gradient every five steps and whenever a direction does not descend, with the step taken from the parabola through the spread, its slope and one trial value; the alternative is steepest descent with a fixed step that is halved when it would raise the spread. Every accepted step lowers the spread. The branch of Im ln M~_nn is taken relative to a guiding centre per function (its trial centre, then its own centre). The run stops when the spread changes by less than the tolerance on three consecutive steps; otherwise the last gauge is returned with `converged == false` and the whole history. Centres, individual spreads, the three parts of the spread and, on request, the imaginary-to-real ratio of every function on the supercell grid are returned.",
+    "equations": [
+      {
+        "latex": "\\Omega=\\Omega_I+\\Omega_{OD}+\\Omega_D,\\quad \\Omega_I=\\frac1N\\sum_{k,b}w_b\\Big(J-\\sum_{mn}|\\tilde M_{mn}|^2\\Big)",
+        "cites": "marzari1997"
+      },
+      {
+        "latex": "\\bar r_n=-\\frac1N\\sum_{k,b}w_b\\,b\\,\\mathrm{Im}\\ln\\tilde M_{nn},\\quad \\Omega_D=\\frac1N\\sum_{k,b}w_b\\sum_n(\\mathrm{Im}\\ln\\tilde M_{nn}+b\\cdot\\bar r_n)^2",
+        "cites": "marzari1997"
+      },
+      {
+        "latex": "G^{(k)}=4\\sum_b w_b\\big(\\mathcal A[R]-\\mathcal S[T]\\big),\\ R_{mn}=\\tilde M_{mn}\\tilde M_{nn}^*,\\ T_{mn}=\\frac{\\tilde M_{mn}}{\\tilde M_{nn}}\\big(\\mathrm{Im}\\ln\\tilde M_{nn}+b\\cdot\\bar r_n\\big)",
+        "cites": "marzari1997"
+      },
+      {
+        "latex": "U^{(k)}\\leftarrow U^{(k)}\\exp\\!\\big(t\\,D^{(k)}/4w\\big),\\quad w=\\sum_b w_b",
+        "cites": "marzari1997"
+      },
+      {
+        "latex": "U^{(k)}_0=A^{(k)}\\big(A^{(k)\\dagger}A^{(k)}\\big)^{-1/2}",
+        "cites": "lowdin1950"
+      }
+    ],
+    "equation_source": "Spread, centres, gradient and update: Marzari and Vanderbilt (1997), equations for Omega_I, Omega_OD, Omega_D, the gradient and the steepest-descent step. The starting gauge is Lowdin's symmetric orthonormalisation. The conjugate-gradient variant with a parabolic line search follows the practice described for wannier90 (Mostofi et al. 2008) but is written from the formulas, not from that code."
+  },
+  "citations": [
+    {
+      "key": "marzari1997",
+      "reference": "N. Marzari and D. Vanderbilt, \"Maximally localized generalized Wannier functions for composite energy bands\", Phys. Rev. B 56, 12847 (1997).",
+      "covers": "The spread functional and its decomposition, the finite-difference formulas with their completeness condition (Appendix B), and the gradient of the spread with respect to the gauge."
+    },
+    {
+      "key": "lowdin1950",
+      "reference": "P.-O. Lowdin, \"On the non-orthogonality problem connected with the use of atomic wave functions in the theory of molecules and crystals\", J. Chem. Phys. 18, 365 (1950).",
+      "covers": "Symmetric orthonormalisation by the inverse square root of the overlap matrix."
+    },
+    {
+      "key": "marzari2012",
+      "reference": "N. Marzari, A. A. Mostofi, J. R. Yates, I. Souza and D. Vanderbilt, \"Maximally localized Wannier functions: Theory and applications\", Rev. Mod. Phys. 84, 1419 (2012).",
+      "covers": "Review of the method, its conventions and Wannier interpolation."
+    },
+    {
+      "key": "mostofi2008",
+      "reference": "A. A. Mostofi, J. R. Yates, Y.-S. Lee, I. Souza, D. Vanderbilt and N. Marzari, \"wannier90: A tool for obtaining maximally-localised Wannier functions\", Comput. Phys. Commun. 178, 685 (2008).",
+      "covers": "The reference implementation whose conventions and file layouts the field uses; no code of it is used here."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_iterations",
+      "summary": "Largest number of accepted steps; zero returns the projected gauge unchanged.",
+      "default": "5000",
+      "units": "steps",
+      "allowed_range": "Any u32.",
+      "effect": "A run that reaches it returns `converged == false` with its history.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/mlwf.rs",
+        "literal": "max_iterations: 5000,"
+      }
+    },
+    {
+      "name": "tolerance",
+      "summary": "Convergence threshold on the decrease of the spread per step.",
+      "default": "1e-10",
+      "units": "Bohr squared",
+      "allowed_range": "Positive and finite.",
+      "effect": "Tighter values cost more steps; the gradient norm at exit is returned so the caller can judge.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/mlwf.rs",
+        "literal": "tolerance: 1e-10,"
+      }
+    },
+    {
+      "name": "step",
+      "summary": "The step in units of 1/4w: the step of steepest descent, the trial step of the line search.",
+      "default": "0.5",
+      "units": "dimensionless",
+      "allowed_range": "Positive and finite.",
+      "effect": "Too large a fixed step is halved until the spread descends; the line search is insensitive to it.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/mlwf.rs",
+        "literal": "step: 0.5,"
+      }
+    },
+    {
+      "name": "method",
+      "summary": "Search direction and step length.",
+      "default": "Method::ConjugateGradient",
+      "units": "enum",
+      "allowed_range": "SteepestDescent or ConjugateGradient.",
+      "effect": "Conjugate gradient reaches the same minimum in fewer steps (11 against 96 on the two-band test).",
+      "code": {
+        "file": "crates/qemicore-wannier/src/mlwf.rs",
+        "literal": "method: Method::ConjugateGradient,"
+      }
+    },
+    {
+      "name": "convergence_window",
+      "summary": "Consecutive steps that must each change the spread by less than the tolerance.",
+      "default": "3",
+      "units": "steps",
+      "allowed_range": "Fixed.",
+      "effect": "Guards against a single small step being read as convergence.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/mlwf.rs",
+        "literal": "pub const CONVERGENCE_WINDOW: usize = 3;"
+      }
+    },
+    {
+      "name": "reset_interval",
+      "summary": "Steps between restarts of the conjugate directions from the gradient.",
+      "default": "5",
+      "units": "steps",
+      "allowed_range": "Fixed.",
+      "effect": "Bounds the damage of directions that are not transported between gauges.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/mlwf.rs",
+        "literal": "pub const RESET_INTERVAL: usize = 5;"
+      }
+    },
+    {
+      "name": "projection_floor",
+      "summary": "Smallest eigenvalue of A^dagger A accepted when the projections are orthonormalised.",
+      "default": "1e-8",
+      "units": "dimensionless",
+      "allowed_range": "Fixed.",
+      "effect": "Trial functions that are linearly dependent inside the group are refused.",
+      "code": {
+        "file": "crates/qemicore-wannier/src/mlwf.rs",
+        "literal": "pub const PROJECTION_FLOOR: f64 = 1e-8;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree atomic units: energies in Hartree, lengths in Bohr, wavevectors in inverse Bohr, spreads in Bohr squared. k points are reciprocal fractional coordinates; a mesh of N1 x N2 x N3 holds k = (i/N1, j/N2, l/N3) at index (i N2 + j) N3 + l.",
+    "signs": "Centres are r_n = -(1/N) sum w_b b Im ln M~_nn, defined modulo a lattice vector and returned in the cell of the guiding centres.",
+    "orbital_phase_and_ordering": "Wannier functions are in the order of the trial functions. The gauge V(k) = frame(k) U(k) has bands of the Bloch set as rows. The overall phase of each function is that of its projection; the reality check removes a global phase before it measures.",
+    "normalization": "U(k) is unitary; a Wannier function integrates to one over the supercell of the mesh.",
+    "frozen_core": "Not applicable in the molecular sense: the states come from norm-conserving pseudopotentials, so only the valence electrons the pseudopotential declares exist here; no orbital is frozen by this module."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The localisation changes the gauge, not the subspace: it has no effect on eigenvalues at mesh points and carries no budget term. Its consequence for the model, the interpolation error, is measured in `qemicore_wannier::model`.",
+    "estimation": "Returned for the caller to judge: whether the criterion was met, the history of the spread, the gradient norm at exit, and the imaginary-to-real ratio of every function. A local minimum is possible; no certificate of a global minimum is given."
+  },
+  "validity": {
+    "domain": [
+      "Isolated groups of up to 64 states on any mesh with a complete vector set; subspaces produced by `disentangle::run`."
+    ],
+    "limitations": [
+      "The spread is not convex in the gauge: a poor start can end in a local minimum, typically with complex functions; the reality ratio reports it and nothing repairs it.",
+      "No symmetry constraint, no selective localisation, no penalty functionals.",
+      "The reality check needs mesh divisions with prime factors 2, 3 and 5 only."
+    ],
+    "failure_modes": [
+      "More states than trial functions (entangled bands), inconsistent shapes, overlaps of another Bloch set or invalid controls return INVALID_INPUT.",
+      "Linearly dependent trial functions return INVALID_INPUT naming the smallest overlap eigenvalue.",
+      "A reality check on a mesh whose supercell grid has no transform returns UNSUPPORTED; without the check the localisation runs.",
+      "Non-convergence is not an error: the result carries `converged == false` and its history."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N_iter N_k N_b J^3) plus, for the reality check, one supercell transform per function.",
+    "formal_memory": "O(N_k N_b J^2) for the rotated overlaps.",
+    "measured": [
+      "Debug, 2026-10-14: silicon valence bands, 4x4x4 mesh, converged in under 30 steps, 3.7 s including four supercell transforms; eight sp3 functions on a 3x3x3 mesh, 15 steps, 3 s."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-wannier/tests/analytic.rs: for a one-band model whose real gauge has Omega_D = 0, the minimised spread equals the spread summed directly from the Gaussians in the test to 1e-9 on 2^3 and 4^3 meshes, and the isolated-Gaussian closed form (3/b^2)(1 - exp(-sigma^2 b^2/2)) to 1e-4 relative; the centre is at the origin and the function is real.",
+      "crates/qemicore-wannier/tests/analytic.rs: the gradient agrees with a central finite difference of the spread along a random anti-Hermitian direction to 1e-6 relative (measured 4e-9).",
+      "crates/qemicore-wannier/tests/analytic.rs: after a random unitary on the bands of every mesh point Omega_I is unchanged to 1e-10, the unminimised spread changes, and minimisation from displaced trial functions of other widths returns to the same spread to 1e-8 by both methods (11 conjugate-gradient steps, 96 steepest-descent steps); a run cut at two steps is returned unconverged with three history entries.",
+      "crates/qemicore-wannier/tests/silicon.rs: four valence functions at the bond midpoints to 1e-5 Bohr with equal spreads to 1e-6 and imaginary ratios below 1e-4 on three meshes; eight disentangled sp3 functions equivalent to 1e-4.",
+      "crates/qemicore-wannier/tests/robustness.rs: bitwise identity at 1, 2 and 8 threads; refusals, cancellation and memory limit."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set is run for this module."
+    },
+    "deviations": [
+      "Not asserted, printed by the test: silicon valence functions at a 5 Ha cutoff have spreads of 1.03, 1.37 and 1.61 square Angstrom on 2^3, 3^3 and 4^3 meshes, still growing; the value recalled for converged calculations is roughly 2 square Angstrom."
+    ]
+  },
+  "reference_deviations": [
+    "Wannier90 offers guiding centres as an option and uses the plain principal branch otherwise; here the branch is always taken relative to a guiding centre, which is the trial centre at the start.",
+    "The conjugate directions are not transported between gauges and the line search uses one trial point; wannier90's defaults differ in detail, and step counts are not comparable.",
+    "No `.chk` checkpoint is written."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "A trial step is accepted only if it does not raise the spread beyond rounding.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/mlwf.rs",
+          "function": "run",
+          "literal": "if candidate.2.spread.total <= measured.spread.total + slack {"
+        }
+      ]
+    },
+    {
+      "field": "parameters.convergence_window",
+      "statement": "Convergence needs the window of consecutive quiet steps.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/mlwf.rs",
+          "function": "run",
+          "literal": "if quiet >= CONVERGENCE_WINDOW {"
+        }
+      ]
+    },
+    {
+      "field": "parameters.projection_floor",
+      "statement": "The starting gauge is the Lowdin-orthonormalised projection, refused below the floor.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/mlwf.rs",
+          "function": "run",
+          "literal": ".map(|a| lowdin(ctx, a, PROJECTION_FLOOR, \"wannier.trials\"))"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The conjugate directions restart at the reset interval.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/mlwf.rs",
+          "function": "run",
+          "literal": "since_reset = (since_reset + 1) % RESET_INTERVAL;"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "More states than trial functions are refused and pointed at disentanglement.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-wannier/src/mlwf.rs",
+          "function": "check",
+          "literal": "if count == 0 || overlaps.states() != count {"
+        }
+      ]
+    }
+  ]
+}

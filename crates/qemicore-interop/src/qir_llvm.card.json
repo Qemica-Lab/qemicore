@@ -1,0 +1,224 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "QIR base-profile export and import",
+    "aliases": [
+      "QIR",
+      "Quantum Intermediate Representation",
+      "base profile",
+      "LLVM IR"
+    ],
+    "module_path": "qemicore_interop::qir_llvm",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "The writer (export, and export_version with a choice of QIR version) emits a textual LLVM module with one entry point laid out as the four blocks of the base profile: entry (runtime initialisation), body (gates), measurements (mz and reset) and output (one array record and one result record per classical bit, each with its own label held in a global constant), ending in `ret i64 0`. Qubits and results are static identifiers written as null or inttoptr constants, typed (`%Qubit*`) in QIR 1 and opaque (`ptr`) in QIR 2; a gate is a call to __quantum__qis__<name>__body (or __adj for S and T adjoint), a rotation takes its angle first as a hexadecimal double constant, and a measured result is `writeonly`. It refuses, naming the instruction's position, whatever the base profile cannot hold: a conditioned gate, a gate after a measurement or reset, a second measurement or reset of one qubit, a gate with no instruction in the set, a classical bit not measured exactly once. The reader (run) is line oriented: it reads the entry point's calls in file order, across blocks joined by unconditional branches to the next block, in typed or opaque pointer spelling and under either version number, and takes the register sizes from the entry point's attributes. The circuit's global phase, which QIR has no instruction for, travels in a comment that only this module reads.",
+    "equations": [
+      {
+        "latex": "R_P(\\theta) = e^{-i\\theta P/2} \\;\\; \\text{for}\\;\\; \\texttt{\\_\\_quantum\\_\\_qis\\_\\_r\\{x,y,z\\}\\_\\_body}(\\theta, q)",
+        "cites": "qirspec"
+      },
+      {
+        "latex": "\\texttt{\\%Qubit* inttoptr (i64 } j \\texttt{ to \\%Qubit*)} \\;\\leftrightarrow\\; \\text{qubit } j",
+        "cites": "qirspec"
+      }
+    ],
+    "equation_source": "The QIR specification of the QIR Alliance, read on 2026-10-14 from the qir-alliance/qir-spec repository at the tags 1.0 and 2.1 and on main: specification/profiles/Base_Profile.md (sections Program Structure, Entry Point Definition, Quantum Instruction Set, Runtime Functions, Output Recording, Data Types and Values, Qubit and Result Usage, Attributes, Module Flags Metadata), specification/Instruction_Set.md and specification/output_schemas/Labeled.md. The second equation is the document's static identifier. The first is NOT in the specification: Instruction_Set.md leaves the quantum instruction set to the backend, and the rotation convention is the one of qemicore_qir::circuit, assumed and not verified to be the one a given QIR consumer gives its rx, ry and rz instructions."
+  },
+  "citations": [
+    {
+      "key": "qirspec",
+      "reference": "QIR Alliance, \"QIR Specification\", github.com/qir-alliance/qir-spec: specification/profiles/Base_Profile.md, specification/Instruction_Set.md and specification/output_schemas/Labeled.md at the tags 1.0 and 2.1 and on main, as read on 2026-10-14; a specification document, not a journal paper.",
+      "covers": "The profile this module writes: the i64 entry point and its five attributes, the four blocks, static identifiers in typed (QIR 1) and opaque (QIR 2) pointers, the irreversible and writeonly attributes, the rule that a qubit is not used after an irreversible call, the output-recording calls with their non-null labels, and the four module flags with their merge behaviours. It does NOT fix the quantum instruction set, reset, or the initialisation call."
+    },
+    {
+      "key": "lattner2004",
+      "reference": "C. Lattner and V. Adve, \"LLVM: A Compilation Framework for Lifelong Program Analysis & Transformation\", Proceedings of the International Symposium on Code Generation and Optimization (CGO), 75 (2004).",
+      "covers": "The intermediate representation whose textual form is written and read: the syntax of calls, constants, attribute groups and metadata."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "ENTRY_POINT",
+      "summary": "Name of the entry-point function the writer defines. The reader accepts any name.",
+      "default": "main",
+      "units": "an LLVM function name",
+      "allowed_range": "a compile-time constant",
+      "effect": "Changes the name in the exported text and nothing else.",
+      "code": {
+        "file": "crates/qemicore-interop/src/qir_llvm.rs",
+        "literal": "pub const ENTRY_POINT: &str = \"main\";"
+      }
+    },
+    {
+      "name": "OUTPUT_LABELING_SCHEMA",
+      "summary": "Value of the entry point's \"output_labeling_schema\" attribute, which the Base Profile requires to be a string naming how the front end labelled the output records.",
+      "default": "qemicore_v1",
+      "units": "none",
+      "allowed_range": "a compile-time constant; the specification allows an arbitrary string",
+      "effect": "Names the labelling in the output metadata of a backend that reflects entry-point attributes; changes nothing a circuit holds.",
+      "code": {
+        "file": "crates/qemicore-interop/src/qir_llvm.rs",
+        "literal": "pub const OUTPUT_LABELING_SCHEMA: &str = \"qemicore_v1\";"
+      }
+    },
+    {
+      "name": "MAX_SOURCE_BYTES",
+      "summary": "Largest source text the reader accepts. A file handed to the wrong reader is refused by size before it is refused line by line.",
+      "default": "64 * 1024 * 1024",
+      "units": "bytes",
+      "allowed_range": "a compile-time constant shared by every reader of the crate",
+      "effect": "Raising it admits larger inputs at a proportionally larger admitted memory footprint; it changes no result for an input under it.",
+      "code": {
+        "file": "crates/qemicore-interop/src/text.rs",
+        "literal": "pub const MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Angles in radians, written as the sixteen hexadecimal digits of the IEEE-754 double, which is exact for every value; decimal double constants are also read.",
+    "signs": "R_P(theta) = exp(-i theta P / 2) as in qemicore_qir::circuit; s__adj and t__adj are the adjoints of S and T. The global phase comment carries the phase with the circuit's sign.",
+    "orbital_phase_and_ordering": "Not applicable in the sense of the schema: this module holds no orbitals. Qubit j is the pointer with static identifier j and classical bit i the result pointer with identifier i, typed in QIR 1 and `ptr` in QIR 2. A rotation's angle precedes its qubit; controls precede the target; mz takes the qubit then the result. Output records are written in classical-bit order under one array record, labelled `0_a`, `1_a0r`, `2_a1r` and so on.",
+    "normalization": "None: angles are carried bit for bit. The global phase is not part of QIR and is carried in a comment, `; qemicore.global_phase = 0x...`, which other consumers ignore.",
+    "frozen_core": "Not applicable. Nothing is frozen or correlated here; the module moves text into structures and back."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "A format conversion computes no energy. It is exact or it is refused, so it adds no interval to the error budget; what it could add is a wrong input, which is what the refusals and the bitwise round-trip tests are for.",
+    "estimation": "Nothing is estimated. Numbers are written in a decimal form that reads back to the same bits and read with a correctly rounded parser, so the conversion itself contributes no rounding; the tests hold that on the bits and not to a tolerance."
+  },
+  "validity": {
+    "domain": [
+      "Circuits of H, X, Y, Z, S, T and their adjoints, Rx, Ry, Rz, CX, CZ, SWAP and CCX whose measurements and resets all come after their gates, with every classical bit measured once.",
+      "QIR base-profile modules of version 1 or 2 with one entry point and static qubit and result identifiers, in the spelling of this module or of the specification's example."
+    ],
+    "limitations": [
+      "Checked against the text of the specification and, on 2026-10-18, against one LLVM: Apple clang 21.0.0 parsed, verified and compiled the modules written for three circuits in both versions (tests/fixtures/qir_toolchain/README.md). That shows well-formed LLVM IR only: under opaque pointers LLVM does not check a call against its declaration, and no QIR consumer (PyQIR, a QIR runner, a vendor's validator) has read a module written here. Version 1's typed pointers were parsed by an LLVM that no longer uses them; no LLVM 14 or earlier was tried.",
+      "The specification does not fix the quantum instruction set. The names written and read - h x y z s t and the two adjoints, rx ry rz with the angle first, cnot (and cx on reading), cz, swap, ccx, mz, reset - are the ones in common use; only h, cnot and mz appear in the specification, in its example. A backend that declares other names needs a renaming pass.",
+      "reset is not mentioned by the base profile document. It is written with the irreversible attribute, in the measurements block, which is consistent with the document's rules and not required by them.",
+      "Sx, Sxdg, Phase, Cy and Ccz are refused on export; lowering them to the instruction set is a compiler pass this module does not perform.",
+      "Mid-circuit measurement, reset before a gate, a second measurement or reset of one qubit and feed-forward are refused on export. The adaptive profile is neither written nor read.",
+      "Only modules that declare the profile base_profile are read; a module marked custom or adaptive_profile is refused even when its body is within the subset. Blocks must be listed in execution order, though the specification allows any order.",
+      "Output labels and target and source lines are read past: a circuit has no place for them, so they do not survive a round trip. The labels written follow the pattern of the examples in the labeled output schema, which the schema presents as an example and not a requirement."
+    ],
+    "failure_modes": [
+      "A circuit outside the base profile: QError::Unsupported naming the instruction's index and why, never a reordered or truncated program.",
+      "QIR outside the base profile (a conditional branch, a call that returns a value, an instruction outside the set): QError::Unsupported with its line.",
+      "A malformed line, operand or constant, or an identifier outside the required counts: QError::InvalidInput with its line. A non-finite double is refused."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(n) in the number of instructions on export and in the number of lines on import.",
+    "formal_memory": "O(number of instructions). Admitted against the context's budget at 4 bytes per source byte before reading starts.",
+    "measured": {
+      "not_yet": "Never timed. The cost is one pass over the text, and nothing in a calculation waits on it; a measurement would be made if a multi-gigabyte input ever made it matter, which the source-size ceiling currently rules out."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-interop/tests/qir_llvm.rs: the_exported_module_is_the_documented_text, a whole module in each of QIR 1 and QIR 2 written by hand in the layout of the specification's example and compared byte for byte.",
+      "crates/qemicore-interop/tests/qir_llvm.rs: exported_modules_keep_the_rules_of_the_base_profile_document, 200 random modules checked as text, without this crate's reader, for the i64 entry point, one distinct non-null null-terminated label per output record with the right array length, writeonly results, one pointer spelling per version, and no qubit named again after an irreversible call.",
+      "crates/qemicore-interop/tests/qir_llvm.rs: another_generators_spelling_of_the_same_program_reads_the_same, a hand-written module with opaque pointers, one block, decimal doubles, an i64 exit code and output labels, read to the same circuit.",
+      "crates/qemicore-interop/tests/qir_llvm.rs: export_then_import_is_the_identity_on_base_profile_circuits and angles_and_the_global_phase_survive_bit_for_bit, 300 random circuits and 300 doubles drawn from raw bits.",
+      "crates/qemicore-interop/tests/qir_llvm.rs: what_the_base_profile_cannot_hold_is_refused_on_export, each refusal with the instruction index it must name.",
+      "crates/qemicore-interop/tests/qir_llvm.rs: qir_outside_the_base_profile_is_refused_by_name_and_line and module_level_problems_are_refused, 42 modules each with the wording its refusal must carry.",
+      "crates/qemicore-interop/tests/qir_llvm.rs: the_context_is_honoured and mutated_modules_return_and_never_panic (3000 fixed-seed mutations).",
+      "crates/qemicore-interop/src/qir_llvm.rs: every_instruction_written_is_one_the_reader_maps_back, the two instruction tables against each other and against the gates' arities.",
+      "crates/qemicore-interop/tests/qir_toolchain.rs: the_exporter_still_writes_the_modules_llvm_parsed and llvm_parsed_and_verified_every_module, six modules (Bell, GHZ and every written instruction, versions 1 and 2) as compiled once offline by Apple clang 21.0.0, with negative controls showing its parser and verifier ran (tests/fixtures/qir_toolchain/README.md)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "There is no benchmark set for a file format. The validation that would take its place is a corpus of files written by the other programs, and none is checked in: nothing here was run against a real third-party file."
+    },
+    "deviations": {
+      "not_yet": "Not measured against a QIR consumer. One LLVM (Apple clang 21.0.0) has parsed, verified and compiled the exported modules, version 1 and 2, with no diagnostic; no module has been given to PyQIR or to a hardware provider's QIR validator, and no module written by one has been read."
+    }
+  },
+  "reference_deviations": [
+    "Not validated against any implementation of QIR. The layout was compared with the text of the specification section by section (see theory.equation_source); the tests hold the exported text to that document's rules and to two modules written by hand in the layout of its example. The only tool run on the output is an LLVM (clang 21), which checks LLVM well-formedness and not the QIR profile.",
+    "Before 2026-10-14 the exporter deviated from the specification in four places, all corrected: it returned void where the Base Profile requires an i64 exit code; it passed null output labels where the document requires non-null, distinct, null-terminated strings; it wrote \"output_labeling_schema\" without the string value the document gives it; and it would measure or reset a qubit twice, which the document's rule on qubit usage forbids. The reader refused `writeonly` at a call, which the document's own example writes, and refused major version 2.",
+    "The quantum instruction names beyond h, cnot and mz, the rotation convention behind rx, ry and rz, and the treatment of reset are not in the specification and remain unverified."
+  ],
+  "claims": [
+    {
+      "field": "validity.failure_modes",
+      "statement": "A conditioned gate is refused on export, since the base profile has no feed-forward.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/qir_llvm.rs",
+          "function": "blocks",
+          "literal": "\"a gate conditioned on a classical bit\","
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "The five gates with no instruction in the set map to none and are refused.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/qir_llvm.rs",
+          "function": "instruction_of",
+          "literal": "Gate::Sx | Gate::Sxdg | Gate::Phase(_) | Gate::Cy | Gate::Ccz => return None,"
+        }
+      ]
+    },
+    {
+      "field": "conventions.units",
+      "statement": "A double is written as the sixteen hexadecimal digits of its bits.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/qir_llvm.rs",
+          "function": "double",
+          "literal": "format!(\"double 0x{:016X}\", value.to_bits())"
+        }
+      ]
+    },
+    {
+      "field": "validity.limitations",
+      "statement": "Only the base profile is read.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/qir_llvm.rs",
+          "function": "run",
+          "literal": "profile == \"base_profile\""
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "The global phase travels in a comment with a fixed prefix.",
+      "evidence": [
+        {
+          "kind": "present",
+          "file": "crates/qemicore-interop/src/qir_llvm.rs",
+          "literal": "pub const GLOBAL_PHASE_COMMENT: &str = \"; qemicore.global_phase = \";"
+        }
+      ]
+    },
+    {
+      "field": "reference_deviations",
+      "statement": "The entry point returns the i64 exit code 0 and a qubit is refused a second irreversible call.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/qir_llvm.rs",
+          "function": "export_version",
+          "literal": "\"\\ndefine i64 @{ENTRY_POINT}() #0 {{\""
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-interop/src/qir_llvm.rs",
+          "function": "blocks",
+          "literal": "&format!(\"a second measurement or reset of qubit {qubit}\"),"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,665 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "SMD universal solvation model (IEF-PCM bulk electrostatics + CDS)",
+    "aliases": [
+      "SMD",
+      "solvation model based on density",
+      "Marenich-Cramer-Truhlar SMD",
+      "IEF-PCM with SMD radii",
+      "CDS surface tension term",
+      "SMD gradient",
+      "analytic IEF-PCM gradient",
+      "CDS gradient",
+      "SMD18",
+      "named solvent",
+      "Minnesota solvent descriptors"
+    ],
+    "module_path": "qemicore_solv::smd",
+    "entry_points": [
+      "Smd",
+      "run()"
+    ],
+    "version_introduced": "0.0.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "SMD splits the solvation free energy at fixed geometry into a bulk-electrostatic term and a cavity-dispersion-solvent-structure (CDS) term (eq 1; the concentration term is zero at 1 mol/L in both phases). The electrostatic term is a self-consistent reaction field of the full SCF density: the cavity is the union of spheres of SMD's intrinsic Coulomb radii (Table 3 SMD(aq) column; oxygen by eq 16 from the solvent's Abraham acidity, 0.82 for water from Table 2), solvent radius zero, discretised by this crate's smooth switching/Gaussian icosahedral rule, and the surface charges solve the isotropic IEF-PCM equation (qemicore_solv::ief): the K x K response -S^-1 [2pi(eps+1)/(eps-1) I - DA]^-1 [2pi I - DA] is formed once per geometry by one LU and one Cholesky factorisation and K parallel right-hand sides, then symmetrised, so the energy 1/2 q.V and the Fock term -sum_k q_k <mu|1/|r-r_k||nu> are an exact function/derivative pair. The double-layer matrix D uses the same Gaussian smearing as S, and its diagonal is defined by the row-sum identity sum_j D_ij a_j = -2pi, which makes a uniform potential an exact eigenvector; on a sphere the equation then reproduces Kirkwood's dielectric screening (l+1)(eps-1)/((l+1)eps+l) for every multipole. C-PCM electrostatics on the same spheres can be chosen instead (the paper's section 7 tests SMD with C-PCM); it is the existing qemicore_solv::cpcm solver through cpcm::on_cavity. The SMD struct is the FockContribution; its energy is the reaction field only. The CDS term (eq 6) is geometry-only: per-atom solvent-accessible surface areas A_k from spheres of Bondi radius (Table 3 Bondi column) plus r_s = 0.4 A, computed by qemicore_solv::sasa as an arc-union slicing integral split at every neighbour's cap boundaries; sigma_k from the Table 4 water column in water or from eq 8 (n, alpha, beta) elsewhere; sigma^[M] from eq 9 with Table 5 (gamma, phi, psi, beta), zero in water. Eq 7 is evaluated in the per-element forms of the Supporting Information (Part III, pp S2-S3): sigma_k is the single-element Table 4 term plus pair terms, each a Table 4 pair coefficient times sums of the cutoff tanh T(R, r, dr) = exp(dr/(R - dr - r)) for R < r + dr (else 0) over neighbours of the named element, with the C-N term squared and the N-C term in a nested form raised to the power 1.3; the cutoffs r_ZZ' and dr_ZZ' are the SI Part III table (p S4), and unlisted pairs are zero. Every coefficient is the Table 4 water column in water and eq 8 elsewhere. Smd::free_energy returns Delta G_EP = E(solvated SCF) - E(gas SCF), G_CDS and their sum. Solvent::named reads the Minnesota Solvent Descriptor Database (qemicore_solv::solvents: 179 solvents by name or alias, all seven descriptors), with water kept at SI Part II Table S4's eps = 78.36. Nuclear gradients (Smd::gradient, cds_gradient): with Q = -S^-1 Y^-1 R, Y = 2pi(eps+1)/(eps-1) I - DA, R = 2pi I - DA, and the energy 1/2 V.Q.V at fixed density, dE = q.dV + 1/2 V.dQ.V with V.dQ.V = -a.dS.u + b.d(DA).w, a = S^-1 V, u = Q V, b = Y^-T a, w = V - Y^-1 R V; dS is C-PCM's (element separations and switching functions), d(DA)_ij moves with r_i - r_j through the smeared kernel's slope and its radial curvature and with a_j through F_j, and the row-sum diagonal turns the contraction into sum b_i (w_j - w_i) d(DA)_ij. The dense path re-forms the factors for the gradient (one LU, one transposed LU solve, one Cholesky). The CDS gradient is sum_k (sigma_k + sigma^M) dA_k/dR, with the exact area derivative dA_k/dc_j = -(a/d) integral over the exposed arcs of the k-j intersection circle of (p - c_j) dphi in closed form, plus sum_k A_k dsigma_k/dR through the cutoff tanh functions (the squared C-N sum and the nested N-C power 1.3 included). Options (run_with_options, ief::Options): the surface solver (krylov::Solver: dense, preconditioned conjugate gradients on S and restarted GMRES on Y and Y^T, matrix-free, or automatic above the dense ceiling) and the double layer's diagonal (ief::Diagonal: the row-sum identity, default, or the self-field diagonal of Lange and Herbert 2010 eq 3.8, D_ii = -zeta_i sqrt(2/pi)/(2 R_I) times a_i, which keeps the IEF diagonal at least 2pi(eps+1)/(eps-1) where faded elements make the row-sum diagonal approach +2pi). Radius tables (run_with_table, cds_in, smd::RadiusTable): Smd2009 (default) is run itself; Smd18 (Engelage et al. 2018) replaces the Coulomb radii of Br (3.06 -> 2.60 A) and I (2.74 A) and keeps every other SMD parameter, which admits iodine with Bondi's 1.98 A CDS radius, no Table 4 surface tension (absent parameters are zero) and the SI's C-I cutoff (2.6, 0.3) in the nitrogen form.",
+    "equations": [
+      {
+        "latex": "\\Delta G_S^\\circ = \\Delta G_{\\mathrm{ENP}} + G_{\\mathrm{CDS}} + \\Delta G^\\circ_{\\mathrm{conc}}, \\qquad \\Delta G^\\circ_{\\mathrm{conc}} = 0 \\text{ (1 mol/L in both phases)}",
+        "cites": "marenich2009"
+      },
+      {
+        "latex": "G_{\\mathrm{CDS}} = \\sum_k \\sigma_k A_k(\\mathbf R,\\{R_{Z_k}+r_s\\}) + \\sigma^{[M]} \\sum_k A_k(\\mathbf R,\\{R_{Z_k}+r_s\\}), \\qquad r_s = 0.4\\,\\text{\\AA}",
+        "cites": "marenich2009"
+      },
+      {
+        "latex": "\\sigma_{\\mathrm H} = \\tilde\\sigma_{\\mathrm H} + \\tilde\\sigma_{\\mathrm{HC}}\\sum_{k'\\in\\mathrm C}T(R_{kk'};\\mathrm{HC}) + \\tilde\\sigma_{\\mathrm{HO}}\\sum_{k'\\in\\mathrm O}T(R_{kk'};\\mathrm{HO}), \\quad \\sigma_{\\mathrm C} = \\tilde\\sigma_{\\mathrm C} + \\tilde\\sigma_{\\mathrm{CC}}\\sum_{k'\\in\\mathrm C, k'\\ne k}T + \\tilde\\sigma_{\\mathrm{CN}}\\Big[\\sum_{k'\\in\\mathrm N}T\\Big]^2",
+        "cites": "marenich2009si"
+      },
+      {
+        "latex": "\\sigma_{\\mathrm N} = \\tilde\\sigma_{\\mathrm N} + \\tilde\\sigma_{\\mathrm{NC}}\\Big\\{\\sum_{k'\\in\\mathrm C}T(R_{kk'};\\mathrm{NC})\\Big[\\sum_{k''\\ne k',k}T(R_{k'k''};\\mathrm C Z_{k''})\\Big]^2\\Big\\}^{1.3} + \\tilde\\sigma_{\\mathrm{NC(3)}}\\sum_{k'\\in\\mathrm C}T(R_{kk'};\\mathrm{NC(3)})",
+        "cites": "marenich2009si"
+      },
+      {
+        "latex": "\\sigma_{\\mathrm O} = \\tilde\\sigma_{\\mathrm O} + \\tilde\\sigma_{\\mathrm{OC}}\\sum_{\\mathrm C}T + \\tilde\\sigma_{\\mathrm{ON}}\\sum_{\\mathrm N}T + \\tilde\\sigma_{\\mathrm{OO}}\\sum_{\\mathrm O, k'\\ne k}T + \\tilde\\sigma_{\\mathrm{OP}}\\sum_{\\mathrm P}T, \\qquad T(R,r,\\Delta r) = \\begin{cases}\\exp\\big(\\tfrac{\\Delta r}{R-\\Delta r-r}\\big) & R < r+\\Delta r\\\\ 0 & \\text{otherwise}\\end{cases}",
+        "cites": "marenich2009si"
+      },
+      {
+        "latex": "\\tilde\\sigma_i = \\tilde\\sigma_i^{[n]} n + \\tilde\\sigma_i^{[\\alpha]} \\alpha + \\tilde\\sigma_i^{[\\beta]} \\beta \\ \\text{(non-aqueous)}, \\qquad \\tilde\\sigma_i = \\tilde\\sigma_i^{[\\mathrm{water}]} \\ \\text{(water)}",
+        "cites": "marenich2009"
+      },
+      {
+        "latex": "\\sigma^{[M]} = \\tilde\\sigma^{[\\gamma]}(\\gamma/\\gamma_0) + \\tilde\\sigma^{[\\phi^2]}\\phi^2 + \\tilde\\sigma^{[\\psi^2]}\\psi^2 + \\tilde\\sigma^{[\\beta^2]}\\beta^2 \\ \\text{(non-aqueous)}, \\qquad \\sigma^{[M]} = 0 \\ \\text{(water)}",
+        "cites": "marenich2009"
+      },
+      {
+        "latex": "\\rho_{\\mathrm O} = \\begin{cases} 1.52 & \\alpha \\ge 0.43 \\\\ 1.52 + 1.8(0.43-\\alpha) & \\alpha < 0.43 \\end{cases}\\ \\text{\\AA}",
+        "cites": "marenich2009"
+      },
+      {
+        "latex": "\\Big[2\\pi\\frac{\\varepsilon+1}{\\varepsilon-1}\\mathbf I - \\mathbf D\\mathbf A\\Big]\\mathbf S\\,\\mathbf q = -\\big[2\\pi\\mathbf I - \\mathbf D\\mathbf A\\big]\\mathbf V, \\qquad (\\mathbf D\\mathbf A)_{ii} = -2\\pi - \\sum_{j\\ne i} D_{ij} a_j",
+        "cites": "cances1997"
+      },
+      {
+        "latex": "E_{\\mathrm{rf}} = \\tfrac12 \\mathbf V^{\\mathsf T} \\tfrac12(\\mathbf Q+\\mathbf Q^{\\mathsf T}) \\mathbf V, \\qquad F_{\\mu\\nu} = -\\sum_k q_k \\langle\\mu|\\tfrac{1}{|\\mathbf r-\\mathbf r_k|}|\\nu\\rangle",
+        "cites": "cances1997"
+      },
+      {
+        "latex": "\\mathbf V^{\\mathsf T}\\partial\\mathbf Q\\,\\mathbf V = -\\mathbf a^{\\mathsf T}\\partial\\mathbf S\\,\\mathbf u + \\mathbf b^{\\mathsf T}\\partial(\\mathbf D\\mathbf A)\\,\\mathbf w,\\quad \\mathbf a=\\mathbf S^{-1}\\mathbf V,\\ \\mathbf u=\\mathbf Q\\mathbf V,\\ \\mathbf b=\\mathbf Y^{-\\mathsf T}\\mathbf a,\\ \\mathbf w=\\mathbf V-\\mathbf Y^{-1}\\mathbf R\\mathbf V",
+        "cites": "cances1997"
+      },
+      {
+        "latex": "\\frac{\\partial A_k}{\\partial\\mathbf c_j} = -\\frac{a_k}{d_{kj}}\\int_{\\mathrm{exposed}}(\\mathbf p(\\phi)-\\mathbf c_j)\\,d\\phi",
+        "cites": "marenich2009"
+      },
+      {
+        "latex": "(\\mathbf D\\mathbf A)_{ii}^{\\mathrm{self}} = -\\frac{\\zeta_i\\sqrt{2/\\pi}}{2R_I}\\,a_i",
+        "cites": "lange2010"
+      }
+    ],
+    "equation_source": "Eqs 1, 6, 8, 9 and 16, Tables 2-5 and the solvent radius are Marenich, Cramer and Truhlar (2009); eq 7's per-element forms, the cutoff tanh, the exponent 1.3 and the cutoff table are its Supporting Information Part III (pp S2-S4), and water's dielectric constant is SI Part II Table S4 (p S10); all read from the published PDFs; every constant is annotated in smd.rs with its table or equation. The IEF-PCM matrix equation is the isotropic integral-equation formalism of Cances, Mennucci and Tomasi (1997), the formalism the SMD paper cites for its bulk electrostatics; its sign convention and the double-layer diagonal are fixed here by the row-sum identity derived in ief.rs, not transcribed, and the result is validated against Kirkwood's (1934) closed-form series rather than against a published table. The symmetrisation of the response is this implementation's choice, justified in ief.rs: the energy at a given potential depends only on the symmetric part. The surface Coulomb matrix and smooth cavity are those of qemicore_solv::cpcm and qemicore_solv::cavity (York and Karplus 1999; Lange and Herbert 2010, see their cards)."
+  },
+  "citations": [
+    {
+      "key": "marenich2009",
+      "reference": "A. V. Marenich, C. J. Cramer and D. G. Truhlar, \"Universal Solvation Model Based on Solute Electron Density and on a Continuum Model of the Solvent Defined by the Bulk Dielectric Constant and Atomic Surface Tensions\", J. Phys. Chem. B 113, 6378 (2009).",
+      "covers": "The model (eqs 1, 4, 6-9, 16), the intrinsic Coulomb radii and Bondi radii of Table 3, water's acidity from Table 2, the atomic surface tensions of Table 4, the molecular surface-tension coefficients of Table 5, the solvent radius 0.4 A and gamma_0 = 1 cal/mol/A^2 (text after eqs 6 and 9), and the section 7 C-PCM/IEF-PCM comparison quoted in the C-PCM deviation sentence."
+    },
+    {
+      "key": "marenich2009si",
+      "reference": "A. V. Marenich, C. J. Cramer and D. G. Truhlar, Supporting Information (Parts I-III, revised March 27, 2009) to J. Phys. Chem. B 113, 6378 (2009).",
+      "covers": "Part III, pp S2-S4: the per-element functional forms of eq 7, the cutoff tanh switching function, the nitrogen exponent 1.3 and the table of r_ZZ' and dr_ZZ'. Part II, Table S4 (p S10): water's dielectric constant 78.36 (and eps, alpha, beta, but not n, gamma, phi, psi, for the other training solvents). Part I, Table S1 (pp S31-S33): the experimental reference solvation free energies compared with as measurements. Part II, Table S1: the HF/6-31G* mean signed errors by solute class quoted for context."
+    },
+    {
+      "key": "cances1997",
+      "reference": "E. Cances, B. Mennucci and J. Tomasi, \"A new integral equation formalism for the polarizable continuum model: Theoretical background and applications to isotropic and anisotropic dielectrics\", J. Chem. Phys. 107, 3032 (1997).",
+      "covers": "The integral-equation formalism for an isotropic dielectric whose discretised form is solved here. The matrix form, its sign convention and the diagonal of D are written out in ief.rs from the row-sum identity and checked against Kirkwood's series; they are not a transcription of this paper's equations."
+    },
+    {
+      "key": "kirkwood1934",
+      "reference": "J. G. Kirkwood, \"Theory of Solutions of Molecules Containing Widely Separated Charges with Special Application to Zwitterions\", J. Chem. Phys. 2, 351 (1934).",
+      "covers": "The closed-form reaction-field energy of point charges in a spherical cavity in a dielectric, with multipole screening (l+1)(eps-1)/((l+1)eps+l), against which the IEF-PCM response is tested."
+    },
+    {
+      "key": "bondi1964",
+      "reference": "A. Bondi, \"van der Waals Volumes and Radii\", J. Phys. Chem. 68, 441 (1964).",
+      "covers": "The van der Waals radii of the CDS surface, used as Table 3 of Marenich et al. reprints them; a test checks those values against the workspace's own Bondi table in qemicore_mol::radii."
+    },
+    {
+      "key": "lange2010",
+      "reference": "A. W. Lange and J. M. Herbert, \"A smooth, nonsingular, and faithful discretization scheme for polarizable continuum models: The switching/Gaussian approach\", J. Chem. Phys. 133, 244111 (2010).",
+      "covers": "The switching/Gaussian surface; eq 3.8, the self-field diagonal D_ii = -zeta_i sqrt(2/pi)/(2 R_I) of the opt-in Diagonal::SelfField, and sec. IV B, the sum-rule (row-sum) diagonal's breakdown for elements switched off inside another sphere."
+    },
+    {
+      "key": "hestenes1952",
+      "reference": "M. R. Hestenes and E. Stiefel, \"Methods of conjugate gradients for solving linear systems\", J. Res. Natl. Bur. Stand. 49, 409 (1952).",
+      "covers": "Conjugate gradients, the Krylov method used for the symmetric positive-definite surface Coulomb matrix."
+    },
+    {
+      "key": "saad1986",
+      "reference": "Y. Saad and M. H. Schultz, \"GMRES: A Generalized Minimal Residual Algorithm for Solving Nonsymmetric Linear Systems\", SIAM J. Sci. Stat. Comput. 7, 856 (1986).",
+      "covers": "Restarted GMRES with Givens rotations, the Krylov method used for the non-symmetric IEF-PCM matrix and its transpose."
+    },
+    {
+      "key": "engelage2018",
+      "reference": "E. Engelage, N. Schulz, F. Heinen, S. M. Huber, D. G. Truhlar and C. J. Cramer, \"Refined SMD Parameters for Bromine and Iodine Accurately Model Halogen-Bonding Interactions in Solution\", Chem. Eur. J. 24, 15983 (2018), doi:10.1002/chem.201803652.",
+      "covers": "SMD18: the refined intrinsic Coulomb radii of Br (2.60 A) and I (2.74 A) with every other SMD parameter unchanged (p 15984, Table 1), and iodine's Bondi radius 1.98 A as the 2009 placeholder; read from the authors' personal copy linked from comp.chem.umn.edu/solvation/coulomb_radii.htm."
+    },
+    {
+      "key": "winget1999mnsddb",
+      "reference": "P. Winget, D. M. Dolney, D. J. Giesen, C. J. Cramer and D. G. Truhlar, \"Minnesota Solvent Descriptor Database\", University of Minnesota, version date July 9, 1999, updated June 6, 2010, May 22, 2021 (DMSO) and January 6, 2026 (water), https://comp.chem.umn.edu/solvation/mnsddb.pdf.",
+      "covers": "The n, n25, alpha, beta, gamma, eps, phi and psi of 179 solvents behind Solvent::named and qemicore_solv::solvents, vendored verbatim as data/solvation/minnesota-solvents.tsv (provenance and BLAKE3 hash in data/solvation/README.md); its preamble states that the SMD model is defined as using these parameters."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "solvent (required)",
+      "summary": "Water at a given dielectric constant, a solvent named from the Minnesota Solvent Descriptor Database (Solvent::named: 179 solvents by name or alias; water at SMD's 78.36), or any solvent by its seven descriptors (eps, n, alpha, beta, gamma in cal/mol/A^2, phi, psi). No default.",
+      "default": "solvent: Solvent",
+      "units": "eps, n, alpha, beta, phi, psi dimensionless; gamma in cal mol^-1 A^-2",
+      "allowed_range": "eps finite and >= 1; n >= 1; alpha, beta, gamma >= 0; phi and psi in [0, 1]; all finite",
+      "effect": "eps sets the electrostatic screening; alpha sets oxygen's Coulomb radius by eq 16; n, alpha, beta set the atomic surface tensions by eq 8 and gamma, phi, psi, beta the molecular one by eq 9. Water uses its own Table 4 column and no molecular term.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "pub fn new(solvent: Solvent) -> Self {"
+      }
+    },
+    {
+      "name": "electrostatics",
+      "summary": "The bulk-electrostatic solver: IEF-PCM, as the SMD parameters were fitted with, or C-PCM on the same spheres.",
+      "default": "Electrostatics::Iefpcm",
+      "units": "enumeration",
+      "allowed_range": "Iefpcm or Cpcm",
+      "effect": "C-PCM stabilises slightly more for multipoles beyond the monopole: measured +0.088 kcal/mol (IEF less negative) for water HF/6-31G in water at nu = 4, zero for F-. The report carries the chosen solver's deviation sentence.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "electrostatics: Electrostatics::Iefpcm,"
+      }
+    },
+    {
+      "name": "cavity frequency",
+      "summary": "Subdivision frequency of the icosahedral rule on each Coulomb-radius sphere (crate::cavity::DEFAULT_FREQUENCY = 4, 162 points per sphere before switching).",
+      "default": "DEFAULT_FREQUENCY",
+      "units": "dimensionless",
+      "allowed_range": "1 to 16, and the resulting surface at most 2048 elements for IEF-PCM",
+      "effect": "Finer rules reduce the discretisation error of the electrostatic term (Kirkwood series: 1e-3 relative at 162 points, 2e-4 at 642) at O(K^3) cost to form the IEF-PCM response.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "frequency: DEFAULT_FREQUENCY,"
+      }
+    },
+    {
+      "name": "SASA quadrature points per sphere",
+      "summary": "Points of the z integral of each sphere's exposed area, shared among the pieces between cap boundaries (at least eight per piece).",
+      "default": "2000",
+      "units": "count",
+      "allowed_range": "1 to 1000000",
+      "effect": "The two-sphere closed form is met to 1.8e-7 relative at the default; spheres cut only by neighbours on the slicing axis are exact.",
+      "code": {
+        "file": "crates/qemicore-solv/src/sasa.rs",
+        "literal": "pub const DEFAULT_SLICES: usize = 2000;"
+      }
+    },
+    {
+      "name": "solvent radius r_s (text after eq 6)",
+      "summary": "Added to each Bondi radius to define the solvent-accessible spheres of the CDS term.",
+      "default": "0.4",
+      "units": "Angstrom",
+      "allowed_range": "fixed by the model",
+      "effect": "Larger radii give larger areas and a CDS term proportionally larger in magnitude.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "pub const SOLVENT_RADIUS_ANGSTROM: f64 = 0.4;"
+      }
+    },
+    {
+      "name": "water dielectric constant (SI Part II, Table S4)",
+      "summary": "Water's static dielectric constant in SMD, used by Solvent::named(\"water\") and by solvents::SolventRecord::dielectric for water. The database prints 78.355; 78.36 is kept so named water is bit-identical to before the table. Solvent::Water still accepts any value.",
+      "default": "78.36",
+      "units": "dimensionless",
+      "allowed_range": "fixed for the named solvent",
+      "effect": "Sets the electrostatic screening of named water.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "pub const WATER_DIELECTRIC: f64 = 78.36;"
+      }
+    },
+    {
+      "name": "water acidity (Table 2)",
+      "summary": "Abraham's alpha for water, used in eq 16 for oxygen's Coulomb radius when the solvent is water.",
+      "default": "0.82",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the model",
+      "effect": "Above 0.43 it gives oxygen the radius 1.52 A, Table 3's SMD(aq) entry.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "pub const WATER_ACIDITY: f64 = 0.82;"
+      }
+    },
+    {
+      "name": "eq 16 oxygen radius",
+      "summary": "Oxygen's intrinsic Coulomb radius at and above the acidity threshold.",
+      "default": "1.52",
+      "units": "Angstrom",
+      "allowed_range": "fixed by the model",
+      "effect": "Sets the electrostatic cavity around oxygen in protic solvents.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "pub const OXYGEN_RADIUS_ANGSTROM: f64 = 1.52;"
+      }
+    },
+    {
+      "name": "eq 16 acidity threshold",
+      "summary": "Below this solvent acidity oxygen's radius grows linearly.",
+      "default": "0.43",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the model",
+      "effect": "At alpha = 0 the radius is 2.294 A, Table 3's SMD(DMSO) 2.29 to the printed digits (tested).",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "pub const OXYGEN_ACIDITY_THRESHOLD: f64 = 0.43;"
+      }
+    },
+    {
+      "name": "eq 16 slope",
+      "summary": "Growth of oxygen's radius per unit of acidity below the threshold.",
+      "default": "1.8",
+      "units": "Angstrom per unit alpha",
+      "allowed_range": "fixed by the model",
+      "effect": "Weakly acidic solvents get a larger oxygen cavity and weaker electrostatic solvation of oxygen.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "pub const OXYGEN_RADIUS_SLOPE: f64 = 1.8;"
+      }
+    },
+    {
+      "name": "Table 3 intrinsic Coulomb radius of hydrogen (sample of the table)",
+      "summary": "Table 3 SMD(aq) column, transcribed for H, C, N, F, Si, P, S, Cl and Br (3.06, added 2026-10-20 when the element table reached krypton); each line is annotated in the source.",
+      "default": "1.20",
+      "units": "Angstrom",
+      "allowed_range": "fixed by the model",
+      "effect": "Sets the electrostatic cavity sphere of each atom.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "1 => Some(1.20),  // Table 3, H, SMD(aq)"
+      }
+    },
+    {
+      "name": "Table 4 hydrogen surface tension in water (sample of the table)",
+      "summary": "Table 4 rows [water, n, alpha, beta] for H, C, O, N, F, Cl, S, Si, Br and the ten pair rows (H,C; C,C; H,O; O,C; O,O; C,N; N,C; N,C(3); O,N; O,P); blank entries are zero (footnote a). Br has no pair row.",
+      "default": "48.69",
+      "units": "cal mol^-1 A^-2",
+      "allowed_range": "fixed by the model",
+      "effect": "In water, the hydrogens' share of G_CDS; a carbon neighbour reduces it through the H,C pair term (-60.77 times the cutoff tanh).",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "(1, [48.69, 0.0, 0.0, 0.0]),        // Table 4, H"
+      }
+    },
+    {
+      "name": "Table 5 sigma^[gamma]",
+      "summary": "Coefficient of gamma/gamma_0 in the molecular surface tension, eq 9.",
+      "default": "0.35",
+      "units": "cal mol^-1 A^-2",
+      "allowed_range": "fixed by the model",
+      "effect": "The macroscopic surface tension's contribution to the CDS term in non-aqueous solvents.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "pub const SIGMA_GAMMA: f64 = 0.35;"
+      }
+    },
+    {
+      "name": "Table 5 sigma^[phi^2]",
+      "summary": "Coefficient of the squared aromatic-carbon fraction in eq 9.",
+      "default": "-4.19",
+      "units": "cal mol^-1 A^-2",
+      "allowed_range": "fixed by the model",
+      "effect": "Aromatic solvents lower the CDS term.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "pub const SIGMA_PHI2: f64 = -4.19;"
+      }
+    },
+    {
+      "name": "Table 5 sigma^[psi^2]",
+      "summary": "Coefficient of the squared electronegative-halogen fraction in eq 9.",
+      "default": "-6.68",
+      "units": "cal mol^-1 A^-2",
+      "allowed_range": "fixed by the model",
+      "effect": "Halogenated solvents lower the CDS term.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "pub const SIGMA_PSI2: f64 = -6.68;"
+      }
+    },
+    {
+      "name": "Table 5 sigma^[beta^2]",
+      "summary": "Coefficient of the squared basicity in eq 9, zero in SMD and kept so that eq 9 reads as printed.",
+      "default": "0.00",
+      "units": "cal mol^-1 A^-2",
+      "allowed_range": "fixed by the model",
+      "effect": "None: the coefficient is zero.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "pub const SIGMA_BETA2: f64 = 0.00;"
+      }
+    },
+    {
+      "name": "gamma_0 (text after eq 9)",
+      "summary": "The unit surface tension dividing gamma in eq 9.",
+      "default": "1.0",
+      "units": "cal mol^-1 A^-2",
+      "allowed_range": "fixed by the model",
+      "effect": "Makes gamma, supplied in cal mol^-1 A^-2, a pure number in eq 9.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "pub const GAMMA_0: f64 = 1.0;"
+      }
+    },
+    {
+      "name": "IEF-PCM element ceiling",
+      "summary": "The most surface elements for which the dense IEF-PCM response is formed.",
+      "default": "2048",
+      "units": "count",
+      "allowed_range": "fixed",
+      "effect": "Bounds memory at four K x K matrices (134 MiB) and work at about 3K^3 flops; larger surfaces are refused with the count.",
+      "code": {
+        "file": "crates/qemicore-solv/src/ief.rs",
+        "literal": "pub const MAX_ELEMENTS: usize = 2048;"
+      }
+    },
+    {
+      "name": "cutoff r_HC (SI Part III table; sample of the table)",
+      "summary": "(r_ZZ', dr_ZZ') pairs of the SI Part III table, p S4, for H-C, H-O, C-C, C-N, N-C, N-C(3), O-C, O-N, O-O, O-P and the C-Z' rows of the nitrogen form, C-Br and C-I included (C-I read only for iodine under SMD18); each line is annotated in the source.",
+      "default": "1.55",
+      "units": "Angstrom",
+      "allowed_range": "fixed by the model",
+      "effect": "The pair term of a hydrogen switches on below r + dr = 1.85 A from a carbon.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "const CUTOFF_HC: Cutoff = (1.55, 0.3);"
+      }
+    },
+    {
+      "name": "cutoff r_NC(3) (SI Part III table)",
+      "summary": "The short cutoff of the N-C(3) term, which only a triple-bond-length N-C pair reaches.",
+      "default": "1.225",
+      "units": "Angstrom",
+      "allowed_range": "fixed by the model",
+      "effect": "Switches on the N-C(3) term below 1.29 A.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "const CUTOFF_NC3: Cutoff = (1.225, 0.065);"
+      }
+    },
+    {
+      "name": "nitrogen exponent (SI Part III, p S2)",
+      "summary": "The power applied to the braced nested sum of the N-C term.",
+      "default": "1.3",
+      "units": "dimensionless",
+      "allowed_range": "fixed by the model",
+      "effect": "Shapes how the N-C term grows with the number of carbon neighbours and their own neighbours.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "pub const NITROGEN_EXPONENT: f64 = 1.3;"
+      }
+    },
+    {
+      "name": "diagonal",
+      "summary": "The double layer's diagonal for IEF-PCM, chosen through run_with_options. RowSum (default) is the identity (DA)_ii = -2pi - sum_j (DA)_ij; SelfField is the element's own Gaussian self-field (Lange and Herbert 2010 eq 3.8).",
+      "default": "RowSum",
+      "units": "choice",
+      "allowed_range": "RowSum or SelfField",
+      "effect": "SelfField keeps the IEF matrix's diagonal at least 2pi(eps+1)/(eps-1) for elements faded inside a neighbour (acetate at 92 points per sphere: smallest diagonal -1.67 with RowSum, 6.45 with SelfField) and halves the roughness of the acetate solvation energy along a carboxyl-carbon displacement; it changes Delta G_EP by -0.001 to -0.003 kcal/mol for water, ammonia, methanol and CH3Cl and -0.023 kcal/mol for acetate (HF/STO-3G, 162 points per sphere), and loses the row-sum identity's exact Born and Kirkwood results (Born error 1.4e-4 at 162 points).",
+      "code": {
+        "file": "crates/qemicore-solv/src/ief.rs",
+        "literal": "    #[default]\n    RowSum,"
+      }
+    },
+    {
+      "name": "solver tolerance",
+      "summary": "Relative residual at which an iterative surface solve stops (krylov::KrylovSettings::tolerance), for run_with_options with an iterative solver.",
+      "default": "1e-10",
+      "units": "dimensionless",
+      "allowed_range": "[1e-14, 1e-4]",
+      "effect": "The energy error is first order in it: below 1e-10 of the reaction-field energy at the default in the tests; a solve that does not converge within max_iterations is refused.",
+      "code": {
+        "file": "crates/qemicore-solv/src/krylov.rs",
+        "literal": "pub const DEFAULT_TOLERANCE: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "radius table",
+      "summary": "Which intrinsic Coulomb radii the electrostatic cavity uses, chosen through run_with_table / cds_in / radii::smd_radii_in. Smd2009 is Marenich et al. Table 3 (iodine refused); Smd18 is Engelage et al. 2018.",
+      "default": "RadiusTable::Smd2009",
+      "units": "choice",
+      "allowed_range": "Smd2009 or Smd18",
+      "effect": "Smd18 changes only Br and I: CH3Br HF/STO-3G in water, Delta G_EP -1.292 (Smd2009) vs -1.626 (Smd18) kcal/mol, G_CDS +1.367 in both.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "if table == RadiusTable::Smd2009 {"
+      }
+    },
+    {
+      "name": "SMD18 bromine Coulomb radius",
+      "summary": "Engelage et al. 2018, p 15984 and Table 1; opt-in (RadiusTable::Smd18).",
+      "default": "2.60",
+      "units": "Angstrom",
+      "allowed_range": "fixed by the model",
+      "effect": "Smaller than SMD's 3.06 A, so bromine-containing solutes solvate more strongly; the paper reports Br- in MeCN moving from -225.8 to -257.5 kJ/mol (experiment -248.1).",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "pub const SMD18_BROMINE_COULOMB_RADIUS: f64 = 2.60;"
+      }
+    },
+    {
+      "name": "SMD18 iodine Coulomb radius",
+      "summary": "Engelage et al. 2018 (taken from SM1, found optimal); opt-in (RadiusTable::Smd18), the only table that admits iodine.",
+      "default": "2.74",
+      "units": "Angstrom",
+      "allowed_range": "fixed by the model",
+      "effect": "Sets iodine's electrostatic sphere; the 2009 placeholder (Bondi 1.98 A) is 'much too small' per the paper.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "pub const SMD18_IODINE_COULOMB_RADIUS: f64 = 2.74;"
+      }
+    },
+    {
+      "name": "iodine Bondi radius",
+      "summary": "Iodine's CDS radius under SMD18 is Bondi's 1.98 A plus r_s, by SMD's rule for elements outside Table 3; the value as Engelage et al. 2018 print it.",
+      "default": "1.98",
+      "units": "Angstrom",
+      "allowed_range": "fixed by the model",
+      "effect": "Sets iodine's solvent-accessible area (CH3I: 55.30 A^2 at 2.38 A); iodine has no Table 4 surface tension, so in water its area enters G_CDS only through the neighbours' pair terms.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "pub const IODINE_BONDI_RADIUS: f64 = 1.98;"
+      }
+    },
+    {
+      "name": "cutoff r_CI (SI Part III table)",
+      "summary": "The C-I row of the SI Part III table, read by the nitrogen form's inner sum; carried since iodine is admitted under SMD18.",
+      "default": "2.6",
+      "units": "Angstrom",
+      "allowed_range": "fixed by the model",
+      "effect": "An iodine bonded to a carbon that neighbours a nitrogen enters that nitrogen's N-C term; no iodine-free molecule reads it.",
+      "code": {
+        "file": "crates/qemicore-solv/src/smd.rs",
+        "literal": "(53, (2.6, 0.3)), // SI III Table, \"C, I\""
+      }
+    },
+    {
+      "name": "named-solvent table",
+      "summary": "The Minnesota Solvent Descriptor Database, 179 rows vendored verbatim (data/solvation/minnesota-solvents.tsv, README with BLAKE3 hash), looked up by name or alias with case, blanks and punctuation ignored (solvents::lookup).",
+      "default": "data/solvation/minnesota-solvents.tsv",
+      "units": "n, alpha, beta, phi, psi, eps dimensionless; gamma cal mol^-1 A^-2",
+      "allowed_range": "the 179 solvents and the crate's aliases; any other name is UNSUPPORTED",
+      "effect": "Supplies all seven SMD descriptors and the dielectric constant (and eps_inf = n25^2, else n^2, for nonequilibrium work) for C-PCM, COSMO, IEF-PCM and SMD.",
+      "code": {
+        "file": "crates/qemicore-solv/src/solvents.rs",
+        "literal": "include_str!(\"../../../data/solvation/minnesota-solvents.tsv\")"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Hartree, Bohr and elementary charges for the electrostatic part and every energy. The CDS term is also reported in the paper's units: radii in Angstrom, areas in Angstrom^2, surface tensions in cal mol^-1 A^-2, converted to Hartree with qemicore_common::units::HARTREE_PER_KCAL_MOL / 1000.",
+    "signs": "As qemicore_solv::cpcm: the density counts electrons of charge -1, the solute potential is nuclear minus electronic, the Fock term is minus the symmetrised surface charges contracted with the potential integrals. Delta G_EP = E(solvated) - E(gas) is negative for a stabilised solute; the CDS term carries the sign of the surface tensions.",
+    "orbital_phase_and_ordering": "Reads only the total density matrix in the basis order of the BasisSet it was built with; independent of orbital phase and ordering. Per-atom CDS entries are in atom order.",
+    "normalization": "Restricted densities are spin-summed; an unrestricted pair is summed and the same Fock matrix returned for both spins. The response matrix is symmetrised, so the Fock term is the exact derivative of the energy with independent density-matrix elements.",
+    "frozen_core": "Not applicable: the reaction field acts on the total SCF density; correlated methods would see it only through the orbitals."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "No ErrorTerm is emitted. SMD's model error (the paper's mean unsigned errors are 0.6-1.0 kcal/mol for neutrals and about 4 kcal/mol for ions with 6-31G*) is a statistical property of the parametrisation, not a bound, and the discretisation errors characterised in the tests are not converted into intervals.",
+    "estimation": "Measured: IEF-PCM against Kirkwood's series for off-centre point charges, at most 1.2e-3 relative at 162 points per sphere and 2.0e-4 at 642, at eps = 2 and 78.39; Gauss's law 6.4e-5 at 362 points; SASA against the two-sphere zone formula, 1.8e-7 relative at the default 2000 points; against an independent golden-spiral integration of water's three spheres, within 8e-5 (the spiral's own resolution)."
+  },
+  "validity": {
+    "domain": [
+      "RHF, UHF and (through qemicore_solv::sum) Kohn-Sham single points of molecules of H, C, N, O, F, Si, P, S, Cl and Br (I under RadiusTable::Smd18, where a basis exists), in water, in any of the 179 named solvents of the Minnesota Solvent Descriptor Database, or in a solvent given by its descriptors, with the full eq 7 including its pair terms.",
+      "The CDS term alone (cds(), atomic_surface_tensions()) for the same molecules, and the IEF-PCM response alone (qemicore_solv::ief) for point-charge solutes in any union of spheres."
+    ],
+    "limitations": [
+      "Elements outside Table 3 are refused (the paper's fallback to Bondi's paper or 2.0 A depends on which elements Bondi tabulated, which neither source states). Bromine, in Tables 3 and 4 and the SI, is carried; its CDS radius is SMD's 1.85 A Bondi column, not the 1.83 A of the general van der Waals table. Iodine is refused under the default radius table and admitted under SMD18 (Coulomb 2.74 A, Bondi 1.98 A CDS radius, zero Table 4 tension, C-I cutoff); the workspace has no all-electron iodine basis and continuum solvation with an ECP is refused (the solvation layers use the full nuclear charge), so only the geometric parts of an iodine calculation run today.",
+      "Named solvents are the 179 rows of the Minnesota Solvent Descriptor Database; any other solvent must be given by all seven descriptors. Water stays at SMD's 78.36 (SI Part II Table S4), not the database's 78.355.",
+      "Electrostatic deviations from the paper's protocol, stated on every report: discretisation by the smooth switching/Gaussian icosahedral rule instead of Gaussian03's GEPOL tesserae of 0.2 A^2, the double-layer diagonal from the row-sum identity, a symmetrised response, and no outlying-charge correction. With Electrostatics::Cpcm, C-PCM replaces the IEF-PCM the surface tensions were fitted with.",
+      "The CDS areas are computed by a numerical slicing integral (exact in angle) rather than the paper's analytical algorithm; both define the same geometric area.",
+      "Gradients are the explicit derivative at fixed density (Smd::gradient: reaction field plus CDS); added to the SCF gradient on the solvated density (gradient::run with Environment::Smd for HF, gradient::run_kohn_sham for KS) they give the gradient of E_SCF + G_CDS. The CDS part is the exact area derivative, while the energy integrates areas by slices: they agree to the slicing error's derivative (default 2000 slices: 1.5e-7 Eh/bohr for water, 7.5e-6 for CH3Cl). The row-sum diagonal's sum-rule breakdown on buried elements roughens the energy and limits finite-difference agreement on acetate to 1.5e-6 Eh/bohr; the opt-in self-field diagonal gives 3.4e-7.",
+      "The dense IEF-PCM response is bounded at 2048 surface elements (four K x K matrices at the peak, one kept); run_with_options with an iterative solver accepts up to 200000, at four Krylov solves per set of charges (two CG, two GMRES) and O(K) memory besides the potential table. The CDS term is not part of the SCF energy; Smd::free_energy adds it."
+    ],
+    "failure_modes": [
+      "An invalid descriptor (eps < 1, n < 1, negative alpha/beta/gamma, phi or psi outside [0, 1], non-finite): INVALID_INPUT before any work.",
+      "An element outside Table 3 (outside Table 3 plus iodine under SMD18): UNSUPPORTED naming the atom and element; iodine under the default table points to SMD18.",
+      "More than 2048 surface elements with IEF-PCM: UNSUPPORTED with the count; tables beyond the memory budget: MEM_EXCEEDED before the response or any integral is formed.",
+      "A singular IEF matrix or an indefinite surface Coulomb matrix: NUMERIC from the factorisation. Not observed.",
+      "A solvent name neither the database nor the aliases know: UNSUPPORTED, pointing to the descriptors."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Once per geometry: O(K^3) for the IEF-PCM response (one LU, one Cholesky, K solves through each), K one-electron potential sweeps of O(n_shell^2), O(N slices m) for the areas with m overlapping neighbours per atom, and O(N^3) at most for eq 7 (the nitrogen form's nested sum). Per SCF iteration: O(K^2) for the response mat-vec and O(K n^2) for two contractions.",
+    "formal_memory": "8 K^2 bytes kept for the symmetrised response and 24 K^2 more while it is formed, plus 8 K n(n+1)/2 bytes for the potential table, all admitted against the memory budget before allocation.",
+    "measured": {
+      "not_yet": "No release-profile timing. In the debug test profile, water in 6-31G at nu = 4 (352 elements) is prepared and both gas and solvated SCFs converge in well under a second; the largest IEF-PCM surface run in the tests is 642 elements."
+    }
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-solv/tests/ief.rs: off_centre_charges_converge_to_kirkwoods_series_and_cpcm_does_not compares the IEF-PCM energy of one, two and three off-centre charges in a sphere with Kirkwood's series at eps = 2 and 78.39 (errors at most 1.2e-3 at 162 points and 2.0e-4 at 642, decreasing), while C-PCM is 22-25 percent off for dipolar solutes at eps = 2.",
+      "crates/qemicore-solv/tests/ief.rs: a_centred_charge_gives_the_cpcm_energy_and_converges_to_born (identity to 1e-11); the_conductor_limit_is_cpcm_on_any_cavity (eps = 1e12, two spheres, 1e-9); the_surface_charge_obeys_gausss_law; bitwise thread identity; ceiling, memory and cancellation refusals.",
+      "crates/qemicore-solv/tests/smd.rs: two_spheres_match_the_zone_closed_form_in_any_orientation (four radius pairs, four orientations, worst 1.8e-7); three_spheres_match_an_independent_point_integration (golden-spiral integration written in the test); areas_are_translation_exact_and_rotation_invariant_to_the_quadrature.",
+      "crates/qemicore-solv/tests/smd.rs: single_ions_have_closed_form_cds_terms (F-, Cl-, P in water and a hypothetical solvent: Table 4 and 5 values re-entered in the test times 4 pi (R + 0.4)^2); diatomics_have_closed_form_cds_terms (H2, HF, HCl by the zone formula); water_in_water_is_the_hydrogen_term_alone.",
+      "crates/qemicore-solv/tests/smd.rs: the_iefpcm_fock_term_is_the_derivative_of_the_energy; cpcm_electrostatics_is_the_existing_solver_on_the_coulomb_radii (bitwise equal to cpcm::on_cavity on the same spheres); unit_dielectric_constant_reproduces_the_gas_phase_bitwise; the_contribution_is_bitwise_identical_at_one_two_and_eight_threads; memory_ceiling_and_cancellation_are_refused_before_work.",
+      "crates/qemicore-solv/src/smd.rs unit tests: eq_16_reproduces_both_oxygen_entries_of_table_3 (1.52 at alpha 0.82, 2.29 at alpha 0); the_bondi_column_agrees_with_the_workspace_bondi_table; uncovered_elements_are_refused_by_name.",
+      "crates/qemicore-solv/tests/smd.rs: the_cutoff_tanh_has_its_closed_form_and_vanishes_smoothly; pair_terms_match_a_hand_evaluation_of_the_si_forms (methane, hydrogen cyanide, water and hydrogen peroxide in water and a hypothetical solvent, every sigma_k to 1e-12 against the SI forms and cutoffs re-entered in the test); uncovered_elements_bad_descriptors_and_unnamed_solvents_are_refused.",
+      "crates/qemicore-solv/tests/smd.rs: tiny_solutes_in_water_at_hf_631gs_against_the_si_reference_values prints SMD/IEF-PCM/HF/6-31G* for H2, H2O, NH3, CH4, CH3OH and H2S in water against SI Part I Table S1 experimental values; only the identity Delta G_S = Delta G_EP + G_CDS is asserted.",
+      "crates/qemicore-solv/tests/solv_grad.rs: smd_iefpcm_gradient_of_{water,ammonia,hydrogen_cyanide,chloromethane}_matches_finite_differences: SCF expression plus Smd::gradient's electrostatic part against central differences (h = 1e-3 bohr) of the solvated HF/STO-3G energy, 42 points per sphere, to 1e-6; measured 1.7e-7, 2.8e-7, 8.8e-7, 2.0e-7 Eh/bohr.",
+      "crates/qemicore-solv/tests/solv_grad.rs: cds_gradients_match_finite_differences_of_the_cds_energy (the four molecules, water and a non-aqueous descriptor set, 2e5 slices, to 1e-7), cds_gradient_at_the_default_area_resolution, the_full_smd_gradient_of_water_is_the_derivative_of_the_free_energy_surface, smd_with_cpcm_electrostatics_matches_finite_differences, self_field_iefpcm_gradient_of_acetate_matches_finite_differences, the_self_field_diagonal_reproduces_born_to_the_discretisation_error, a_forced_iterative_smd_scf_and_gradient_agree_with_the_dense_ones, the_automatic_solver_below_the_ceiling_changes_no_bit.",
+      "crates/qemicore-solv/src/ief.rs unit tests: the_response_gradient_matches_finite_differences_of_a_classical_solute (dense and iterative, both diagonals, to 1e-8), the_kernel_curvature_is_the_derivative_of_its_slope_on_every_branch, the_self_field_diagonal_keeps_the_iefpcm_diagonal_away_from_zero; sasa.rs: the_area_gradient_has_its_closed_form_and_matches_differences.",
+      "crates/qemicore-solv/tests/solvents.rs: names_and_aliases_find_one_row_each (source names, Gaussian-style spellings and aliases; unknown names refused); descriptors_equal_the_printed_values (1-octanol, chloroform, benzene, acetonitrile, DMSO, 1-chlorohexane, water re-entered from the database PDF, exact); water_stays_bit_identical (named water is Solvent::Water at 78.36 and its SMD/HF/STO-3G energy and G_CDS are bitwise the explicit ones).",
+      "crates/qemicore-solv/tests/solvents.rs: smd_runs_in_named_non_aqueous_solvents (H2O SMD/IEF-PCM/HF/STO-3G: Delta G_S -2.411 in chloroform, -3.786 in 1-octanol, -4.512 kcal/mol in water; Delta G_EP orders with eps); smd18_changes_only_the_bromine_and_iodine_coulomb_radii (CH3Br: only Br's Coulomb radius moves, CDS radii and G_CDS bitwise SMD's, Smd2009 through run_with_table bitwise run); iodine_is_admitted_by_smd18_alone (CH3I refused by default with a pointer to SMD18; under SMD18 radii 2.74/2.38 A, zero iodine tension, CDS and cavity build).",
+      "crates/qemicore-solv/src/solvents.rs unit tests: the_vendored_table_parses_completely (179 rows, 11 without n25); every_key_names_exactly_one_row (no two names or aliases share a lookup key)."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No per-molecule SMD values exist in the paper or its SI (only mean errors by class), so no code-to-code benchmark is possible. Six tiny solutes are compared with the SI's experimental reference values as measurements (see deviations)."
+    },
+    "deviations": [
+      "Measured against SI Part I Table S1 experimental values (kcal/mol), SMD/IEF-PCM/HF/6-31G* (Cartesian d), eps 78.36, nu = 4, approximate unoptimised geometries typed in the test: H2 1.76 vs 2.33 (-0.58), H2O -9.31 vs -6.31 (-3.00), NH3 -4.12 vs -4.29 (+0.17), CH4 2.29 vs 2.00 (+0.29), CH3OH -5.51 vs -5.11 (-0.40), H2S -1.57 vs -0.70 (-0.87); mean signed -0.73. For context only, SI Part II Table S1 gives the paper's HF/6-31G* mean signed error for its class 'H2, NH3, H2O, (H2O)2' as -1.38. Water's Delta G_EP changes by 0.02 kcal/mol from nu = 4 to nu = 8, so its deviation is not discretisation.",
+      "Measured, not compared: water HF/6-31G in water (eps 78.36, nu = 4, 352 elements): Delta G_EP -13.779 (IEF-PCM) and -13.868 (C-PCM) kcal/mol, G_CDS +1.442, Delta G_S -12.337 with IEF-PCM. F- HF/6-31G: Delta G_EP -94.531 for both solvers, G_CDS +1.678."
+    ]
+  },
+  "reference_deviations": [
+    "No comparison with Gaussian, GAMESS, NWChem or any other SMD implementation has been made; the electrostatic discretisation and the absence of an outlying-charge correction make energies differ from theirs.",
+    "The solute potential at a surface element is evaluated at the element's position, as in qemicore_solv::cpcm."
+  ],
+  "claims": [
+    {
+      "field": "theory.equations",
+      "statement": "The nitrogen form raises its braced nested sum to the power 1.3, and the switching function is the SI's cutoff tanh.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/smd.rs",
+          "function": "atomic_surface_tensions",
+          "literal": "braced.powf(NITROGEN_EXPONENT)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/smd.rs",
+          "function": "cutoff_tanh",
+          "literal": "(width / (distance - width - radius)).exp()"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The diagonal of the double layer is defined by the row-sum identity.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/ief.rs",
+          "function": "double_layer",
+          "literal": "row[i] = -2.0 * PI - off_diagonal;"
+        }
+      ]
+    },
+    {
+      "field": "conventions.normalization",
+      "statement": "The response matrix is symmetrised before use.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/ief.rs",
+          "function": "formed",
+          "literal": "let mean = 0.5 * (columns[i * n + j] + columns[j * n + i]);"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "In water the molecular surface tension is zero; elsewhere it is eq 9.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/smd.rs",
+          "function": "molecular_surface_tension",
+          "literal": "Self::Water { .. } => 0.0,"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "The IEF-PCM response and the potential table are quoted against the memory budget before either is built.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/smd.rs",
+          "function": "run",
+          "literal": "ctx.memory().check(response.saturating_add(table))?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The SMD gradient adds the IEF-PCM potential and response derivatives and the CDS gradient, the latter on Table 3's radii or on the explicit CDS radii a model built by run_with_radii carries (SMD18, the element fallback).",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/smd.rs",
+          "function": "gradient",
+          "literal": "term.field.response_gradient(&ctx, &potential, &mut out)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/smd.rs",
+          "function": "gradient",
+          "literal": "None => cds_gradient(&ctx, mol, &self.settings.solvent, self.settings.areas)?,"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/smd.rs",
+          "function": "gradient",
+          "literal": "Some(radii) => cds_gradient_with_radii("
+        }
+      ]
+    },
+    {
+      "field": "parameters",
+      "statement": "SMD18 replaces only the bromine and iodine Coulomb radii; every other radius is SMD's.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/smd.rs",
+          "function": "coulomb_radius_in",
+          "literal": "(RadiusTable::Smd18, 35 | 53) =>"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-solv/src/smd.rs",
+          "function": "coulomb_radius_in",
+          "literal": "_ => coulomb_radius(z, acidity),"
+        }
+      ]
+    }
+  ]
+}

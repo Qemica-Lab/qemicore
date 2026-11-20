@@ -1,0 +1,182 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Exchange-correlation energy and matrices of a semilocal functional in Gaussian Bloch orbitals",
+    "aliases": [
+      "periodic XC quadrature",
+      "k-point exchange-correlation matrix",
+      "Bloch functions on a grid"
+    ],
+    "module_path": "qemicore_gbloch::xc",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 2
+  },
+  "theory": {
+    "algorithm": "Every Bloch function, and its gradient when the functional needs it, is tabulated at every point of the cell quadrature and every k-point as a lattice sum of the contracted Gaussian with its Bloch phase, cut where the rigorous envelope of the shell falls below a threshold. The density and its gradient at a point are the k-average of the quadratic form of P(k) in those values. Each point is handed as a closed-shell pair of spin densities to Functional::evaluate of qemicore_dft, with that layer's density floor; the energy is the weighted sum of the energy densities and V(k) is assembled from the weighted potential and, for a gradient-corrected functional, the vector that multiplies the gradient of the product of two Bloch functions. The functional itself is not written here. Functionals of the kinetic-energy density, range-separated hybrids and functionals with nonlocal correlation are refused by name.",
+    "equations": [
+      {
+        "latex": "\\varphi_{\\mu\\mathbf k}(\\mathbf r)=\\sum_{\\mathbf T}e^{i\\mathbf k\\cdot\\mathbf T}\\mu(\\mathbf r-\\mathbf T),\\qquad \\rho(\\mathbf r)=\\frac1{N_k}\\sum_{\\mathbf k}\\sum_{\\mu\\nu}P_{\\mu\\nu}(\\mathbf k)\\,\\varphi_{\\mu\\mathbf k}(\\mathbf r)\\varphi^*_{\\nu\\mathbf k}(\\mathbf r)",
+        "cites": "towler1996"
+      },
+      {
+        "latex": "E_{xc}=\\sum_g w_g\\,e\\big(\\rho_g,|\\nabla\\rho_g|^2\\big)",
+        "cites": "kohn1965"
+      },
+      {
+        "latex": "V_{\\mu\\nu}(\\mathbf k)=\\sum_g w_g\\Big[v_\\rho\\,\\varphi^*_{\\mu\\mathbf k}\\varphi_{\\nu\\mathbf k}+\\big(2v_{\\sigma_{\\alpha\\alpha}}+v_{\\sigma_{\\alpha\\beta}}\\big)\\tfrac12\\nabla\\rho\\cdot\\nabla\\big(\\varphi^*_{\\mu\\mathbf k}\\varphi_{\\nu\\mathbf k}\\big)\\Big]",
+        "cites": "pople1992"
+      },
+      {
+        "latex": "\\delta E_{xc}=\\frac1{N_k}\\sum_{\\mathbf k}\\mathrm{Re}\\,\\mathrm{tr}\\,V(\\mathbf k)\\,\\delta P(\\mathbf k)",
+        "cites": "pople1992"
+      }
+    ],
+    "equation_source": "The gradient-corrected matrix element without second derivatives of the density is that of Pople, Gill and Johnson, written here for complex Bloch functions and a Hermitian P(k); the spin bookkeeping (the closed-shell point as two equal spin densities, and the vector 2 v_aa grad rho_a + v_ab grad rho_b) is that of the molecular quadrature of qemicore_dft. The third and fourth equations are verified against central differences of the energy."
+  },
+  "citations": [
+    {
+      "key": "kohn1965",
+      "reference": "W. Kohn and L. J. Sham, \"Self-Consistent Equations Including Exchange and Correlation Effects\", Phys. Rev. 140, A1133 (1965).",
+      "covers": "The exchange-correlation energy as a functional of the density and its functional derivative as a potential."
+    },
+    {
+      "key": "pople1992",
+      "reference": "J. A. Pople, P. M. W. Gill and B. G. Johnson, \"Kohn-Sham density-functional theory within a finite basis set\", Chem. Phys. Lett. 199, 557 (1992).",
+      "covers": "The matrix elements of a gradient-corrected exchange-correlation potential in a finite basis without second derivatives of the density."
+    },
+    {
+      "key": "towler1996",
+      "reference": "M. D. Towler, A. Zupan and M. Causa, \"Density functional theory in periodic systems using local Gaussian basis sets\", Comput. Phys. Commun. 98, 181 (1996).",
+      "covers": "Evaluation of the crystalline density and exchange-correlation matrix elements in Bloch sums of Gaussians on atom-centred grids."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "threshold",
+      "summary": "A shell enters the lattice sum of a basis-function value at an image while its rigorous envelope, and that of its gradient when gradients are sampled, is at least this at the point.",
+      "default": "1e-10",
+      "units": "Bohr^(-3/2) for values",
+      "allowed_range": "1e-16 to 1e-4",
+      "effect": "The error of one function value is bounded by the reported value_tail; the cost grows with the logarithm of its inverse to the power three halves.",
+      "code": {
+        "file": "crates/qemicore-gbloch/src/xc.rs",
+        "literal": "pub const DEFAULT_VALUE_THRESHOLD: f64 = 1e-10;"
+      }
+    },
+    {
+      "name": "density floor",
+      "summary": "Points whose density is below the floor of the functional layer contribute nothing to the energy or the matrices.",
+      "default": "DENSITY_CUTOFF",
+      "units": "Bohr^-3",
+      "allowed_range": "the constant of qemicore_dft::functional, 1e-12",
+      "effect": "The same convention as the molecular quadrature, so that the two agree in the molecular limit.",
+      "code": {
+        "file": "crates/qemicore-gbloch/src/xc.rs",
+        "literal": "if rho < DENSITY_CUTOFF {"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Atomic units; the energy is per unit cell.",
+    "signs": "P(k) = 2 C_occ C_occ^dagger and rho = sum P_mu,nu phi_mu conj(phi_nu), so the pairing of an energy with a matrix is Re tr(P V), as everywhere in this crate.",
+    "orbital_phase_and_ordering": "Functions in the order of the orbital BasisSet of the cell, k-points in the order of KPoints, grid points in the order of the Grid. The Bloch phase is exp(i k.T) on the image displaced by T.",
+    "normalization": "The quadrature of the density is the electron count per cell up to the quadrature error, which XcValue::electrons reports.",
+    "frozen_core": "Not applicable: all-electron, every electron is in the density."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "No job reaches this crate yet: no JobSpec dispatches to it and no result document carries its numbers, so there is no result budget to emit a term into. qemicore_gbloch::rks builds a Budget from the diagnostics this module returns.",
+    "estimation": "value_tail and gradient_tail are rigorous bounds on what the lattice sum of one function value or gradient component leaves out, from the lattice sum of the shell's envelope beyond the cut. The imaginary part of the density as summed is reported; it is rounding for a Hermitian P(k). The quadrature error is not estimated here."
+  },
+  "validity": {
+    "domain": [
+      "LDA and GGA functionals of qemicore_dft and the semilocal part of global hybrids, closed-shell, on any uniform k-mesh that contains the zone centre.",
+      "Orbital shells up to d, Cartesian or spherical."
+    ],
+    "limitations": [
+      "Meta-GGAs, range-separated hybrids and functionals with nonlocal correlation are refused by name.",
+      "Closed shells only: one density, equal spin potentials.",
+      "The table of basis values is dense, 16 N_points N_k N bytes and four times that with gradients, and is admitted against the memory budget; there is no screening of functions that vanish at a point beyond the lattice-sum cut.",
+      "No derivative with respect to nuclear positions or strain."
+    ],
+    "failure_modes": [
+      "A density or a functional value that is not finite at a point is an error, not a skipped point.",
+      "A density matrix that is not Hermitian to 1e-8 is refused: the gradient formula assumes it."
+    ]
+  },
+  "scaling": {
+    "formal_time": "O(N_points N_shells N_images N_k) for the table once, then O(N_points N_k N^2) per evaluation for the density and for the matrices.",
+    "formal_memory": "16 N_points N_k N bytes for the table, times four with gradients, plus O(N_k N^2).",
+    "measured": [
+      "Unoptimised debug build on a loaded machine: the triclinic three-function cell on 2335 points and two k-points takes a few milliseconds per evaluation; H2O in STO-3G on 27779 points, 25 ms."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-gbloch/tests/ks_identities.rs: in a 40 Bohr cell the Bloch functions of water in cc-pVDZ at the zone centre equal the molecular basis values of qemicore_dft::basis_eval to 3e-13 and their gradients to 7e-11, with spherical d shells.",
+      "crates/qemicore-gbloch/tests/f_shells.rs: in a 40 Bohr cell the Bloch functions of the f shells of H2 in cc-pVQZ, spherical on one atom and Cartesian on the other, equal the molecular basis values to 1e-13 and their gradients to 1e-12 (measured 7e-15 and 2e-14); on a 3x1x2 mesh of the triclinic cell with a Cartesian f primitive the quadrature of the Bloch products of the f functions gives S(k) to 1.5e-5 and T(k) to 1.3e-4, the level of the 60-shell, degree-29 grid for a primitive of exponent 1.8.",
+      "crates/qemicore-gbloch/tests/ks_identities.rs: on a 3x1x2 mesh the values and gradients at points displaced by a lattice vector are those at the original points times the Bloch phase to 9e-15, and the quadrature of their products reproduces the analytic lattice sums S(k) and T(k) to 4.2e-5 and 1.3e-5.",
+      "crates/qemicore-gbloch/tests/ks_identities.rs: the energy of the assembly equals the direct sum of w e(rho, |grad rho|^2) written in the test through Density::restricted to 1e-12, for SVWN and PBE on three grids; the Slater exchange energy of a density uniform to 3e-8 equals the closed form -(3/4)(3/pi)^(1/3) N^(4/3) Omega^(-1/3) to the error of the quadrature of the cell volume, 4e-4, and to 1e-7 once that is divided out.",
+      "crates/qemicore-gbloch/tests/ks_identities.rs: central differences of the energy along random Hermitian changes of P(k) on a 3x1x1 mesh equal (1/N_k) Re tr V dP to 2e-11 for SVWN, PBE and the semilocal part of B3LYP; V(k) is exactly Hermitian and V(-k) is the conjugate of V(k) to 1e-12.",
+      "crates/qemicore-gbloch/tests/ks_supercell.rs: energies on 2x1x1, 1x3x1 and 2x2x2 meshes equal those of the supercells on the replicated grid to 1e-14, which tests the phases and the k-weights of the density and of the matrices.",
+      "crates/qemicore-gbloch/tests/ks_invariants.rs: refusals of SCAN and wB97M-V by name, of a gradient-corrected functional on a table without gradients, of densities of another shape or not Hermitian and of a grid of another cell; one, two and eight threads give the same bits."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No published exchange-correlation energy of a crystal has been reproduced; see the Kohn-Sham card for what a brief literature search did and did not find."
+    },
+    "deviations": {
+      "not_yet": "No comparison with another periodic Gaussian code has been made."
+    }
+  },
+  "reference_deviations": [
+    "The table of basis values is stored for every point, k-point and function; production codes screen functions by point and batch the grid.",
+    "The lattice sum of a function value is cut on a rigorous envelope per shell, not on one real-space cutoff for the calculation."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "A meta-GGA and a composite functional are refused before any point is evaluated.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-gbloch/src/xc.rs",
+          "function": "admit",
+          "literal": "kinetic::refuse(functional, CONSUMER)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-gbloch/src/xc.rs",
+          "function": "admit",
+          "literal": "composite::refuse(functional, CONSUMER)?;"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The functional is evaluated by the functional layer of qemicore_dft, not here.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-gbloch/src/xc.rs",
+          "function": "point_term",
+          "literal": "let value = functional.evaluate(&Density {"
+        }
+      ]
+    },
+    {
+      "field": "conventions.signs",
+      "statement": "The matrix is assembled as M plus its adjoint, so it is exactly Hermitian.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-gbloch/src/xc.rs",
+          "function": "assemble",
+          "literal": "let value = m[mu * n + nu] + m[nu * n + mu].conj();"
+        }
+      ]
+    }
+  ]
+}
