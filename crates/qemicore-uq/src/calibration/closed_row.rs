@@ -6,7 +6,7 @@
 //! One rule, [`RULE`]: an observation whose substrate has multiplicity one is
 //! **first-row** when every element of the substrate is hydrogen to neon and
 //! **second-row** when its heaviest element is sodium to argon
-//! ([`Row`](super::row::Row), the labels of [`row`](super::row)). An
+//! ([`Row`], the labels of [`row`](super::row)). An
 //! observation whose substrate is open-shell has **no label** and belongs to
 //! no population of the bundle, the pooled one included: the pooled model is
 //! over the closed-shell substrates of every row. Both the multiplicity and
@@ -27,12 +27,12 @@
 //! coupled-cluster benchmark — misses open-shell substrates by an amount set
 //! by spin contamination, in either row, and its second-row open shells are
 //! too few to fit. Their model is the spin-class one
-//! ([`classed`](super::classed)); this rule adds nothing to it.
+//! ([`classed`]); this rule adds nothing to it.
 //!
 //! # Everything else
 //!
 //! The partition, the fit, the unsupported record, the fallback and the
-//! replay are [`classed`](super::classed)'s. What that module does not
+//! replay are [`classed`]'s. What that module does not
 //! claim, this one does not either.
 
 use std::collections::BTreeMap;

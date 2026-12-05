@@ -487,7 +487,19 @@ fn request_to_py<'py>(py: Python<'py>, request: &SelectionRequest) -> PyResult<B
             out.set_item("functions", functions.clone())?;
             out.set_item("threshold", threshold)?;
         }
+        // Named as the job spec names them (`active.avas.reference`,
+        // `active.picked`); `orbitals` is already the requested count.
+        Rule::AvasMinimal {
+            basis,
+            functions,
+            threshold,
+        } => {
+            out.set_item("reference", basis)?;
+            out.set_item("functions", functions.clone())?;
+            out.set_item("threshold", threshold)?;
+        }
         Rule::Entropy { fraction } => out.set_item("fraction", fraction)?,
+        Rule::Picked { orbitals } => out.set_item("picked", orbitals.clone())?,
         Rule::Window | Rule::Natural => {}
     }
     Ok(out)
@@ -501,16 +513,26 @@ fn request_from_py(request: &Bound<'_, PyAny>) -> PyResult<SelectionRequest> {
     let rule = match rule.as_str() {
         "window" => Rule::Window,
         "natural" => Rule::Natural,
-        "avas" => Rule::Avas {
-            functions: item(request, "functions")?.extract()?,
-            threshold: item(request, "threshold")?.extract()?,
+        "avas" => match optional(request, "reference") {
+            Some(basis) => Rule::AvasMinimal {
+                basis: basis.extract()?,
+                functions: item(request, "functions")?.extract()?,
+                threshold: item(request, "threshold")?.extract()?,
+            },
+            None => Rule::Avas {
+                functions: item(request, "functions")?.extract()?,
+                threshold: item(request, "threshold")?.extract()?,
+            },
         },
         "entropy" => Rule::Entropy {
             fraction: item(request, "fraction")?.extract()?,
         },
+        "picked" => Rule::Picked {
+            orbitals: item(request, "picked")?.extract()?,
+        },
         other => {
             return Err(PyValueError::new_err(format!(
-                "unknown active-space rule {other:?}; the rules are window, natural, avas and entropy"
+                "unknown active-space rule {other:?}; the rules are window, natural, avas, entropy and picked"
             )));
         }
     };

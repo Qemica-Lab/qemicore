@@ -44,7 +44,7 @@
 //! the complete-basis limit has an intrinsic error of several kcal/mol on
 //! main-group thermochemistry. The coupled-cluster composite above it
 //! ([`COMPOSITE`]: CCSD(T)/cc-pVDZ with an MP2 focal-point correction to the
-//! cc-pV[TQ]Z limit) is measured against W4-11 like the reference rung, and
+//! cc-pV\[TQ\]Z limit) is measured against W4-11 like the reference rung, and
 //! its held-out interval on closed-shell hydrogenation energies is about
 //! 2.5 kcal/mol wide for molecules of hydrogen to neon and about 10 for
 //! molecules with a second-row element ([`rows`]) — set by the hardest
@@ -817,7 +817,7 @@ pub const WAVEFUNCTION_LADDER: [Rung; 5] = [
 ];
 
 /// The coupled-cluster composite above the reference rung: `CCSD(T)` in
-/// cc-pVDZ with the MP2 focal-point correction to the cc-pV[TQ]Z limit
+/// cc-pVDZ with the MP2 focal-point correction to the cc-pV\[TQ\]Z limit
 /// (`method.focal_point`, [`crate::focal_point`]), frozen core, density
 /// fitted.
 ///

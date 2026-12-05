@@ -548,8 +548,8 @@ pub fn reference_workspace_bytes(
 /// What [`XcIntegrator::gradient_terms`] asks the budget for on `points` grid
 /// points, in bytes: the derivative tables of the blocks it has in flight.
 ///
-/// The gradient samples the basis a block of [`GRADIENT_BLOCK`] points at a
-/// time, [`GRADIENT_WAVE`] blocks at once at most, and a block holds its own
+/// The gradient samples the basis a block of `GRADIENT_BLOCK` points at a
+/// time, `GRADIENT_WAVE` blocks at once at most, and a block holds its own
 /// tables and nothing of another's. For a functional of the density alone a
 /// block's table carries first derivatives and the peak is its sampling
 /// ([`basis_eval::workspace_bytes`], scratch included). A functional reading

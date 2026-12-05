@@ -391,7 +391,7 @@ struct Pointwise {
 const CHUNK: usize = 2048;
 
 /// Chunks of grid points whose partial Fock matrices are alive at once in
-/// [`Continuum::grid_matrix`]. A memory constant: the partials are folded in
+/// `Continuum::grid_matrix`. A memory constant: the partials are folded in
 /// chunk order whatever their grouping.
 pub const GRID_WAVE: usize = 32;
 

@@ -5,7 +5,7 @@
 //! # What is measured
 //!
 //! The composite ([`COMPOSITE`]) is `CCSD(T)/cc-pVDZ` with the MP2
-//! focal-point correction to the cc-pV[TQ]Z limit, frozen core, density
+//! focal-point correction to the cc-pV\[TQ\]Z limit, frozen core, density
 //! fitted. Every species is run as the job the contract's rung writes
 //! ([`qemicore_workflow::contract::Rung::apply_to`]) and as nothing else, so
 //! the residuals are of the calculation a `task.target` job would run: its

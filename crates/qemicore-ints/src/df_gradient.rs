@@ -39,7 +39,7 @@
 //! # The derivative integrals
 //!
 //! Both come from the four-centre kernel with a shell standing alone
-//! ([`md::Distribution::single`]), as the fit's own integrals do. A
+//! (`md::Distribution::single`), as the fit's own integrals do. A
 //! three-centre integral has three derivatives: the two on the orbital
 //! centres are the kernel on `(μν|P)` and on `(νμ|P)`, and the one on the
 //! auxiliary centre is minus their sum, by translational invariance. A

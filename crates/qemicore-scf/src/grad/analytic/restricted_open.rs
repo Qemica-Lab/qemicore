@@ -6,7 +6,8 @@
 //! Existing native derivative-integral contractions supply the nuclear gradient;
 //! no displacement, extra SCF or four-index ERI array is used here.
 //!
-//! [`gradient_with_term`] is the same assembly for a reference converged with
+//! [`gradient_with_term`](crate::grad::analytic::restricted_open::gradient_with_term)
+//! is the same assembly for a reference converged with
 //! a term in its spin operators — restricted open-shell Kohn–Sham — less the
 //! term's own explicit geometry dependence, which the caller adds.
 

@@ -22,7 +22,7 @@
 //! # Everything else
 //!
 //! The partition, the per-population fit, the unsupported record, the
-//! fallback to the pooled model and the replay are [`classed`](super::classed)'s,
+//! fallback to the pooled model and the replay are [`classed`]'s,
 //! written once over [`Rule`]. What that module does not claim, this one does
 //! not either: the bound is marginal over exchangeable formula groups of the
 //! benchmark, the key was chosen after the benchmark's spread was seen to
