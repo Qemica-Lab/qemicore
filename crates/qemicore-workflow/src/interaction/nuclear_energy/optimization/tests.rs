@@ -386,13 +386,21 @@ fn accepted_index_mapping_checks_rejections_final_bits_and_cycle_energies() {
     let mut owned = run(&ctx, &input, &moved(&input), 0.001, limited(), &[]).unwrap();
     let outcome = &mut owned.result;
     assert_eq!(outcome.optimization.cycles[0].rejected, 0);
+    assert_eq!(outcome.optimization.cycles[0].evaluations, 1);
+    // A rejection retried at the geometry already evaluated adds no record:
+    // the accepted evaluation is found by the cycle's evaluation count.
+    outcome.optimization.cycles[0].rejected = 1;
+    assert_eq!(
+        binding::accepted(&outcome.optimization, &outcome.journal.evaluations).unwrap(),
+        vec![0, 1]
+    );
     // Structural stress only: insert a rejected initial-shaped record under
     // the already-funded maximum journal capacity, not a claimed native trial.
     outcome
         .journal
         .evaluations
         .insert(1, outcome.journal.evaluations[0].clone());
-    outcome.optimization.cycles[0].rejected = 1;
+    outcome.optimization.cycles[0].evaluations = 2;
     assert_eq!(
         binding::accepted(&outcome.optimization, &outcome.journal.evaluations).unwrap(),
         vec![0, 2]

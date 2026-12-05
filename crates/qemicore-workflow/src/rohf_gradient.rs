@@ -13,6 +13,7 @@ use qemicore_tensor::workspace::Reservation;
 pub(crate) fn capabilities() -> serde_json::Value {
     serde_json::json!({
         "default": "analytic for exact dense/direct ROHF; finite-difference for fitted ROHF",
+        "kohn_sham": "with a functional (ROKS) the same assembly on the Kohn-Sham spin operators, the exact exchange scaled by the functional's fraction, plus the functional's own quadrature gradient; consumers gradient and optimize only",
         "numerical_override": "explicit task.step in Bohr",
         "consumers": ["gradient", "optimize", "frequencies", "saddle", "irc", "neb"],
         "convention": "roothaan; physical spin Focks and shared-orbital Pulay multiplier",
@@ -94,11 +95,17 @@ fn validate_rank(ctx: &Ctx, mol: &Molecule, basis: &BasisSet, settings: ScfSetti
     Ok(())
 }
 
+/// The energy and analytic gradient of a restricted open-shell reference at
+/// this geometry: Hartree–Fock, or with `xc` restricted open-shell
+/// Kohn–Sham — the same driver and the same assembly with the functional's
+/// term in the two spin operators, and the functional's own gradient (its
+/// quadrature differentiated with its basis functions and weights) added.
 pub(crate) fn evaluate(
     ctx: &Ctx,
     mol: &Molecule,
     basis: &BasisSet,
     settings: ScfSettings,
+    xc: Option<&qemicore_dft::contribution::XcContribution>,
 ) -> Result<(f64, Vec<[f64; 3]>)> {
     if !matches!(settings.fock, FockBuild::Dense | FockBuild::Direct) {
         return Err(QError::Unsupported {
@@ -119,9 +126,29 @@ pub(crate) fn evaluate(
     // Recheck at every moved geometry, before spending an SCF on a projected
     // reference. Never change the algorithm silently midway through a path.
     validate_rank(ctx, mol, basis, settings)?;
-    let state = rohf::run(ctx, mol, basis, &MdEngine, settings)?;
-    let gradient = restricted_open::gradient(ctx, mol, basis, &state)?;
-    Ok((state.energy_total, gradient.components))
+    let Some(xc) = xc else {
+        let state = rohf::run(ctx, mol, basis, &MdEngine, settings)?;
+        let gradient = restricted_open::gradient(ctx, mol, basis, &state)?;
+        return Ok((state.energy_total, gradient.components));
+    };
+    let state = rohf::run_with_contribution(
+        ctx,
+        mol,
+        basis,
+        &MdEngine,
+        settings,
+        rohf::Convention::default(),
+        Some(xc),
+    )?;
+    let mut components =
+        restricted_open::gradient_with_term(ctx, mol, basis, &state, xc)?.components;
+    let functional = xc.gradient(ctx, basis, &state.density_alpha, &state.density_beta)?;
+    for (found, own) in components.iter_mut().zip(&functional) {
+        for (component, term) in found.iter_mut().zip(own) {
+            *component += term;
+        }
+    }
+    Ok((state.energy_total, components))
 }
 
 pub(crate) fn cached_plan(

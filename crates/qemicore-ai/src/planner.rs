@@ -64,7 +64,7 @@ use qemicore_common::schema::job::JobSpec;
 use qemicore_common::schema::plan::{CostEstimate, PlanDocument};
 use qemicore_common::{QError, Result};
 use qemicore_mol::Molecule;
-use qemicore_workflow::contract::{LADDER, Rung, SpinClass, effective_error_for};
+use qemicore_workflow::contract::{JobClass, LADDER, Rung, effective_error_in};
 use qemicore_workflow::plan_with_ctx;
 use qemicore_workflow::planner::{self, DETERMINISTIC_ID, PlanningRequest, WorkflowPlanner};
 use serde::{Deserialize, Serialize};
@@ -339,7 +339,7 @@ impl PlannerModel {
                 chosen: None,
             });
         }
-        let class = SpinClass::of(&default.spec);
+        let class = JobClass::of(&default.spec);
         if default.spec.mol.mult != 1 {
             return Err(model::out_of_distribution(
                 "an open-shell job; the error models are closed-shell",
@@ -357,7 +357,7 @@ impl PlannerModel {
                 Err(QError::Cancelled { .. }) => return Err(ctx.check_cancelled().unwrap_err()),
                 Err(_) => f64::INFINITY,
             };
-            let contract_error = effective_error_for(&rung, class);
+            let contract_error = effective_error_in(&rung, class);
             let ok = contract_error <= target
                 && seconds.is_finite()
                 && seconds >= 0.0

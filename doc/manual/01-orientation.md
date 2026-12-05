@@ -49,8 +49,9 @@ rather than prose:
 
 The runtime dependency graph is correspondingly small. The full third-party set
 declared in the workspace `Cargo.toml` is `serde`, `serde_json`, `thiserror`,
-`rayon`, `blake3`, `signal-hook`, `rusqlite` (bundled SQLite), `toml` and
-`schemars` (plus their transitive crates and build tooling in `Cargo.lock`). **There is no
+`rayon`, `blake3`, `signal-hook`, `rusqlite` (bundled SQLite), `toml`,
+`schemars` and `mimalloc` (the allocator of the static Linux executable only;
+[Running on a cluster](03-running.md#running-on-a-cluster)) (plus their transitive crates and build tooling in `Cargo.lock`). **There is no
 BLAS, no LAPACK, and no linear-algebra crate.** `qemicore-tensor` declares
 `default = ["faer"]` in its `[features]` table, but no `faer` package appears in
 the lockfile: the eigensolvers are hand-written in
@@ -394,7 +395,6 @@ lines) and its `build.rs` (8 lines).
 | Integrals | `backend/libcint.rs`, `backend/native/rys.rs` (`df.rs`, `rij.rs`, `seminumerical_k.rs` and `screening.rs` are now implemented; see [Exchange–correlation functionals](02-capabilities.md#exchangecorrelation-functionals) and [Density-fitted and integral-direct Fock builds](11-scf.md#density-fitted-and-integral-direct-fock-builds)) |
 | Relativistic | no stub left: `ints/src/relativistic/soc.rs` is implemented. Spin-free one-electron X2C for HF and KS (energies, gradients, optimization, frequencies, moments) and spin–orbit coupling by state interaction over TDA or CASCI states; no two-electron or dipole picture change, point nuclei only, no four-component treatment, and general heavy-element accuracy is not validated |
 | SCF | `scf/src/{smearing,broken_symmetry}.rs` — no fractional occupations in the molecular SCF, no broken-symmetry setup or Yamaguchi projection (the two periodic engines smear on their own, [Plane-wave DFT jobs](08-periodic-methods.md#plane-wave-dft-jobs) and [Gaussian periodic jobs: `GTO-HF`, `GTO-DFT`, `GTO-MP2`](08-periodic-methods.md#gaussian-periodic-jobs-gto-hf-gto-dft-gto-mp2), and the Gaussian one takes a broken-symmetry start, `cell.gaussian.initial_moments`) |
-| Basis | `basis/src/auto/select.rs` — no `basis=auto` (`auto/ladder.rs` is implemented: basis-set ladders such as `cc-pV[DT]Z`) |
 | FFI | `libcint-sys/src/lib.rs` and its `build.rs` — libcint is **not vendored, not linked, not callable**; the backend was planned behind `IntegralEngine` and deliberately not taken |
 | Bindings | none any longer: `bindings/qemicore-py` is a PyO3 module with `run`, the report renderers and a generated typed layer ([The Python package and its typed models](03-running.md#the-python-package-and-its-typed-models)); the ASE calculator is written (`qemicore.ase`); the `agent` extra named in its `pyproject.toml` is empty |
 | Tooling | `tools/manual-gen` generates only the per-method reference and the citation registry; the user manual and validation report are not generated |

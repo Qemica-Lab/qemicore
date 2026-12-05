@@ -101,12 +101,12 @@ is the complete table:
 | `HF` | UHF | open shell | `plan.rationale` = `"open-shell HF resolved to UHF"` |
 | `RHF` | RHF | closed shell only | open shell → `INVALID_INPUT` naming `method.method`, message quotes the multiplicity and the unpaired count and points at UHF/ROHF |
 | `UHF` | UHF | any | |
-| `ROHF` | ROHF | any | refuses any functional (see below) |
-| `MP2` | MP2 on RHF | closed shell | `plan.level` = `MP2/<basis>`; unrestricted MP2 on UHF for an open shell; beside the energy, numerical `gradient`, `optimize`, `saddle`, `irc` and `frequencies` ([§ Numerical derivatives of correlated energies](15-geometry-optimization.md#correlated-energies)) and the finite-field `dipole` and `polarizability` ([§ Numerical derivatives and field properties of multireference energies](15-geometry-optimization.md#multireference-energies-and-field-properties)) |
+| `ROHF` | ROHF | any | with a functional it is ROKS: the energy, its gradient and an optimisation (see below) |
+| `MP2` | MP2 on RHF | closed shell | `plan.level` = `MP2/<basis>`; unrestricted MP2 on UHF for an open shell, and for a closed shell with `method.reference = "uhf"` (energy only); beside the energy, numerical `gradient`, `optimize`, `saddle`, `irc` and `frequencies` ([§ Numerical derivatives of correlated energies](15-geometry-optimization.md#correlated-energies)) and the finite-field `dipole` and `polarizability` ([§ Numerical derivatives and field properties of multireference energies](15-geometry-optimization.md#multireference-energies-and-field-properties)) |
 | `SCS-MP2`, `SOS-MP2`, `kappa-MP2`, `sigma2-MP2` | the named second-order variant where MP2 runs as a single point: RHF on a closed shell, UHF on an open one, dense or fitted (`engine.fock = "df"`) | `task.prop = "energy"` only | spin-component scaling with the published coefficients, or energy-gap regularisation with `method.mp2.kappa` (default `1.1` Eh⁻¹) or `method.mp2.sigma` (default `0.4` Eh⁻²); `correlation.variant`; see the "Named MP2 variants" paragraph below |
 | `MP2-F12` | the RHF energy job, then explicitly correlated MP2 in the 3C(FIX) approximation (fixed SP amplitudes, approximation C, CABS singles, STG-6G geminal) — **research track**, labelled so in the capabilities and in every result | closed shell only, `task.prop = "energy"` only, all-electron, dense integrals, gas phase | `plan.level` = `MP2-F12/<basis>`; optional `method.f12` = `{gamma, ri_basis, cabs_threshold}` (`gamma` default `1.0` Bohr⁻¹; `ri_basis` the RIFIT set matched to `method.basis`), resolved and written back; `energy.correlation` is MP2 plus the F12 correction plus the CABS singles, itemised in `correlation.f12`; refused by name: open shells, `method.frozen_core`, a functional, cells, X2C and ECP, solvent, embedding, a fitted or Cholesky reference, ladders and the contract; validated against PySCF 2.13 `mp2f12_slow` on He and H₂ in cc-pVDZ only |
-| `CCSD` | CCSD on RHF; UCCSD on UHF for an open shell | `task.prop = "energy"`; `"excitations"` for EOM-CCSD (closed shell only); on the dense route the numerical `gradient`, `optimize`, `saddle`, `irc` and `frequencies` and the finite-field `dipole` and `polarizability` | `plan.level` = `CCSD/<basis>`; see the limits below, [§ Numerical derivatives of correlated energies](15-geometry-optimization.md#correlated-energies) and [§ Numerical derivatives and field properties of multireference energies](15-geometry-optimization.md#multireference-energies-and-field-properties) |
-| `CCSD(T)` | CCSD, then the perturbative triples `(T)`, on RHF; UCCSD(T) on UHF for an open shell | `task.prop = "energy"`; on the dense route the numerical `gradient`, `optimize`, `saddle`, `irc` and `frequencies` and the finite-field `dipole` and `polarizability` | `plan.level` = `CCSD(T)/<basis>`; see the limits below |
+| `CCSD` | CCSD on RHF; UCCSD on UHF for an open shell, and for a closed shell with `method.reference = "uhf"` (energy only) | `task.prop = "energy"`; `"excitations"` for EOM-CCSD (closed shell only); on the dense route the numerical `gradient`, `optimize`, `saddle`, `irc` and `frequencies` and the finite-field `dipole` and `polarizability` | `plan.level` = `CCSD/<basis>`; see the limits below, [§ Numerical derivatives of correlated energies](15-geometry-optimization.md#correlated-energies) and [§ Numerical derivatives and field properties of multireference energies](15-geometry-optimization.md#multireference-energies-and-field-properties) |
+| `CCSD(T)` | CCSD, then the perturbative triples `(T)`, on RHF; UCCSD(T) on UHF for an open shell, and for a closed shell with `method.reference = "uhf"` (energy only) | `task.prop = "energy"`; on the dense route the numerical `gradient`, `optimize`, `saddle`, `irc` and `frequencies` and the finite-field `dipole` and `polarizability` | `plan.level` = `CCSD(T)/<basis>`; see the limits below |
 | `ROHF-CCSD`, `ROHF-CCSD(T)` | UCCSD on the ROHF determinant in semicanonical orbitals, with the semicanonical `(T)` of Watts, Gauss and Bartlett | open shell only, `task.prop = "energy"` only | `plan.level` = `ROHF-CCSD(T)/<basis>`; not PySCF's default ROHF-based `(T)`; see the open-shell paragraph below |
 | `PNO-CCSD`, `PNO-CCSD(T)` | coupled cluster in pair natural orbitals on RHF, in PAO domains, from factors only (`engine.fock = "df"` or `engine.cholesky_threshold`; the dense route is refused) | closed shell only, `task.prop = "energy"` only | `plan.level` = `PNO-CCSD(T)/<basis>`; thresholds in `method.pno`; see the paragraph below |
 | `EOM-CCSD` | `CCSD`, canonicalised | `task.prop = "excitations"` only | another spelling of `CCSD` on an excitation job; refused on every other property |
@@ -263,9 +263,10 @@ What follows describes the single-point energy.
 
 **Open shells.** `CCSD` and `CCSD(T)` at `mol.mult` above one run unrestricted
 (UCCSD, UCCSD(T), `qemicore_corr::cc::unrestricted`) on the UHF determinant the
-job converges for the open shell — the one unrestricted MP2 runs on. Nothing
-else selects the route: `mol.mult = 1` always runs the closed-shell method on
-RHF. The determinant's energy as the method recomputes it is held against the
+job converges for the open shell — the one unrestricted MP2 runs on. A closed
+shell reaches the route only by name (`method.reference = "uhf"`, below):
+without it `mol.mult = 1` runs the closed-shell method on RHF. The
+determinant's energy as the method recomputes it is held against the
 UHF electronic energy to `1e-6` Eh. Over the dense integrals at most 96
 correlated orbitals of each spin (refused from the count before the SCF), and
 one frozen-core count for both spins, at most the β occupation. The
@@ -280,6 +281,40 @@ for UHF), and `off_diagonal_fock`, the largest off-diagonal element of the
 occupied and virtual blocks of either Fock matrix. A reference whose
 `⟨S²⟩` exceeds `S(S+1)` by more than `0.1` warns `CC_SPIN_CONTAMINATION`
 (beside the SCF's own `SPIN_CONTAMINATION`).
+
+#### The UHF determinant of a closed shell
+
+*`method.reference = "uhf"` (2026-11-26).* On an `MP2`, `CCSD` or `CCSD(T)`
+job with `mol.mult = 1` the member converges UHF in place of RHF and runs
+unrestricted MP2, UCCSD or UCCSD(T) on it — the open-shell methods with equal
+numbers of electrons in the two spins. It is for a closed shell whose
+restricted solution is unstable: a stretched bond, a singlet diradical.
+
+The engine does not break spin symmetry unasked. A UHF started from a
+restricted guess stays on the restricted determinant; `engine.stability.mode
+= "follow"` moves it to the lower one (`SCF_FOLLOWED_INSTABILITY`,
+`SPIN_CONTAMINATION` and, for coupled cluster, `CC_SPIN_CONTAMINATION` say
+so, and `diag.s_squared` gives the contamination). Without it the job warns
+`SCF_UNSTABLE` and its energy is the closed-shell method's.
+
+| Check | Result |
+|---|---|
+| Water, 6-31G: UHF-referenced MP2, CCSD, CCSD(T) against the RHF-referenced jobs, dense, from Cholesky vectors (`1e-10`), fitted (cc-pVDZ) and with a frozen core | within `4e-10` Eh (gate `1e-8`) |
+| H₂ at 2.5 Å, 6-31G: UCCSD on the broken-symmetry UHF (0.14 Eh below RHF, `⟨S²⟩` 0.98) against closed-shell CCSD on RHF — both exact for two electrons | `1e-12` Eh (gate `1e-9`) |
+| Stretched water (`⟨S²⟩` 1.76) and LiH at 3.6 Å, 6-31G: UHF, UMP2, UCCSD and UCCSD(T) against PySCF 2.13.1 on the same determinant | within `7e-9` Eh (gate `5e-8`) |
+
+It is a **single-point energy on one basis set**, dense or from factors,
+with `method.frozen_core`, the SCF controls and `engine.stability`. Refused
+by name: every other `task.prop`, a basis-set ladder, frozen natural
+orbitals, natural auxiliary functions, the focal-point composite, an
+environment, a dispersion correction, counterpoise, the accuracy contract
+and the density analyses; every other method, the ROHF-referenced and
+pair-natural-orbital ones included; an open shell, which already runs on
+UHF; and any value but `"uhf"`. The member is written back in lower case
+and is part of the job's identity; `plan.rationale` states it. Perturbative
+triples on a strongly contaminated determinant are not a remedy for a
+multireference problem: the result says how contaminated it is and the
+choice stays the user's.
 
 #### Open-shell energies from factors
 
@@ -1192,9 +1227,14 @@ Cholesky vectors at `1e-11` Eh gives the dense job's energy to `1e-9` Eh; `metho
 `embedding` block; `method.ecp`, `method.nuclei` and the ECP and X2C routes; a
 `cell` or a crystal format; `engine.interaction`; `task.counterpoise`;
 `task.split_calibration`; the resource controls (`task.encoding`, `spectral`,
-`sparsity`, `dynamics`); and every density analysis or export of the
-reference (`task.charges`, `localize`, `irreps`, `bond_orders`, `multipoles`,
-`cubes`, `molden`, the RESP, Bader and iterative-Hirshfeld requests).
+`sparsity`, `dynamics`); and every density analysis of the reference
+(`task.charges`, `localize`, `irreps`, `bond_orders`, `multipoles`, the RESP,
+Bader and iterative-Hirshfeld requests). `task.molden` and `task.cubes` are
+read on a dense CASSCF, NEVPT2 or CASPT2 energy and write the job's
+own orbitals — the active ones natural, with their occupations
+([Orbitals of a multireference job](17-correlation.md#orbitals-of-a-multireference-job-taskmolden-taskcubes)) —
+and are refused on selected CI, on the factorised routes and beside a
+derivative.
 Conversely `method.multireference` on any other method is `INVALID_INPUT`.
 
 ## Excited states
@@ -1239,7 +1279,31 @@ error statements are passed through: *not estimated* for the linear-response
 methods, and for EOM-CCSD a per-state heuristic labelled as one. A
 full-response job on an unstable reference fails with `SCF_UNSTABLE`; a
 Tamm–Dancoff job on the same reference runs and warns
-`TDA_NONPOSITIVE_ROOT`. `qemicore capabilities` lists every refusal under
+`TDA_NONPOSITIVE_ROOT`.
+
+**Symmetry labels.** `task.irreps = true` on a CIS, TDHF, TDA or TDDFT job
+labels each state with the irrep of its spatial part in the molecule's largest
+abelian subgroup: `excitations.symmetry_group` names the group and each
+state's `symmetry` the irrep. In an abelian group a state transforms as the
+product of the irreps of any occupied–virtual pair that carries it, so the
+label is that product for the pairs the state lists in `contributions`, when
+they agree; `"?"` when they do not or an orbital has no label, which is what a
+degenerate pair of a non-abelian molecule gives. The orbitals labelled are the
+response's own (it re-diagonalises the occupied and virtual blocks), by the
+quadrature of [Orbital symmetry labels](18-properties.md#orbital-symmetry-labels-taskirreps).
+A triplet has the label of its spatial part. Held to the dipole selection
+rules, which no labelling enters: formaldehyde's lowest singlet is the dark
+¹A₂ n→π*, every A₂ state has zero oscillator strength and no bright state is
+A₂; in ethylene every gerade state is dark and every bright state ungerade,
+for CIS and for PBE0 alike. An EOM-CCSD state is labelled from its
+amplitudes: its singles `i → a` and its doubles `ij → ab` all transform as
+one irrep in an abelian group, so the label is the common product over every
+amplitude the state lists above `1e-3` (of a right eigenvector normalised to
+one), on the dense route and from factors alike; `"?"` when they disagree or
+an orbital has no label, as for the canonical orbitals of a degenerate set.
+Formaldehyde's EOM-CCSD states obey the same rule — the lowest singlet is
+¹A₂ and dark — and the Cholesky route's states carry the dense route's
+labels. `qemicore capabilities` lists every refusal under
 `excitations.unsupported`.
 
 ## Exchange–correlation functionals
@@ -1576,8 +1640,47 @@ benchmark set of density-sensitive reactions has been run.
 
 DFT restrictions actually in the code:
 
-* **ROHF + any functional is refused** (`UNSUPPORTED`, "the ROHF driver does not
-  yet take a Fock contribution; run the open-shell case as UHF").
+* **ROHF + a functional is ROKS: the energy, its gradient and an
+  optimisation on it** (`crates/qemicore-workflow/src/roks.rs`). The
+  restricted open-shell driver
+  takes the exchange–correlation term into its two spin operators — the exact
+  exchange scaled by the functional's fraction, the energy and the two spin
+  potentials evaluated as the unrestricted driver evaluates them — and combines
+  them into the one effective operator its orbitals diagonalise. The energy is
+  the unrestricted Kohn–Sham functional of a determinant whose two spins share
+  their orbitals: never below the UKS energy, and the RKS energy on a closed
+  shell. Against PySCF's `dft.ROKS` (6-31G, grid level 6): OH with B3LYP-G to
+  `4e-8` Eh; OH with PBE0, triplet O₂ and CH₃ with PBE to `3–6e-6`, the offset
+  this engine's RKS and UKS energies have for those two functionals. With a
+  functional the driver uses neither the second-order step nor the stability
+  analysis, both built on the Hartree–Fock kernel; it converges by DIIS and,
+  when that stalls, takes up a level shift of 0.3 Eh — the hydroxyl radical
+  with a pure functional swaps its two π orbitals between doubly and singly
+  occupied every iteration otherwise. The meta-GGAs with a quadrature floor —
+  SCAN, r²SCAN and its hybrids — are ordinary exchange–correlation terms and
+  run the same way: against PySCF, r²SCAN to `2e-5` Eh, SCAN to `1e-4`, the
+  offset this engine's UKS SCAN energy has against the same library on the
+  same molecule (the functional's quadrature, not the driver). The
+  **gradient** is the restricted open-shell assembly on the Kohn–Sham spin
+  operators — the exact exchange scaled in the operators and in the
+  two-electron derivative, the shared-orbital multiplier
+  `C sym(Fα n_α + Fβ n_β) Cᵀ` with its closed–open cross terms — with the
+  functional's own quadrature gradient added
+  (`grad::analytic::restricted_open::gradient_with_term`). Against PySCF's
+  ROKS gradients with the grid response on (triplet O₂ with PBE, NH₂ with
+  B3LYP-G, CH₃ with PBE0): `3e-6` Eh/Bohr; against central differences of
+  the ROKS energy (`task.step`), `2e-7` for a GGA, a hybrid and r²SCAN. A
+  radical with a degenerate, partly filled level (OH) is the exception for
+  central differences only: its two π orientations differ by microhartrees
+  in the quadrature, which a difference of energies magnifies and the
+  analytic gradient does not see. An optimisation walks that gradient. In an
+  environment — a solvent or external charges — ROKS, like ROHF, is a
+  single-point energy. Refused by what was asked for, at plan time: every
+  `task.prop` but `energy`, `gradient` and `optimize`, a basis-set ladder or
+  an accuracy target, and `engine.second_order.mode = "always"`. A
+  range-separated functional, VV10, a dispersion correction (B97M-D4
+  included) and an initial-guess provider stay refused with an ROHF
+  reference by their own doors.
 * RKS and UKS both work: `FockDensity` is spin-general from the start
   (`crates/qemicore-scf/src/fock.rs`), and `contribution.rs::spin_densities`
   halves a restricted (spin-summed) density into two spin densities. See
@@ -1870,10 +1973,11 @@ and a partial override on a functional with no row.
 
 ## Basis sets
 
-**Twenty basis sets, through krypton.** STO-3G, 3-21G, 6-31G, 6-31G\*,
+**Twenty-two basis sets, through krypton.** STO-3G, 3-21G, 6-31G, 6-31G\*,
 6-31G\*\*, 6-311G\*\*, 6-311++G\*\*, cc-pVDZ, cc-pVTZ, aug-cc-pVDZ,
-aug-cc-pVTZ, cc-pVQZ, def2-SVP, def2-TZVP, def2-TZVPP and def2-QZVP as orbital
-sets, and cc-pV[DTQ]Z-RIFIT and def2-universal-JKFIT as auxiliary sets, each
+aug-cc-pVTZ, cc-pVQZ, cc-pV5Z (H–Ar), def2-SVP, def2-TZVP, def2-TZVPP and
+def2-QZVP as orbital sets, and cc-pV[DTQ5]Z-RIFIT and def2-universal-JKFIT as
+auxiliary sets, each
 vendored from the Basis Set Exchange; the table in
 [The vendored basis library](06-molecules-and-basis.md#the-vendored-basis-library) gives each one's elements. Anything else,
 or an element a set does not cover, is `UNSUPPORTED` — never a silent
@@ -1919,6 +2023,69 @@ excitations (*Excitations in a continuum*). A
 Kohn–Sham job hands the driver the sum of the exchange–correlation term and
 the environment's (`qemicore_solv::sum::Sum`).
 
+**MP2 in an environment (the PTE scheme).** `method.method = "MP2"` with a
+solvent or with external charges runs as a single-point energy. MP2 reads the
+reference's orbitals and orbital energies and nothing else, so on a
+Hartree–Fock field converged in the environment its correlation energy is that
+of the solvated (or embedded) orbitals, with the reference's reaction field
+held fixed: the correlated density does not polarise the continuum, and no
+second, relaxed field (PTED) is iterated. `energy.scf` is the reference's
+energy in the environment, to the bit that of the Hartree–Fock job;
+`energy.total` adds the correlation energy; `solvation.energy_reported` reads
+`solvated_correlated`, and every energy of the solvation block — the
+solvated and gas-phase ones, the electrostatic free energy — stays the
+reference's. The solvation energy at the MP2 level is the difference of this
+job and a gas-phase MP2 job. Water in C-PCM at 6-31G: `E_corr` is −0.128154 Eh
+against −0.128853 in the gas phase, so the PTE solvation energy is −12.56 mEh
+where the Hartree–Fock one is −13.26. The job's correlation energy is the
+closed-shell MP2 sum written out from the four-index integrals over the
+orbitals of a directly converged solvated field, to `1e-10` Eh. No gradient of
+this energy is assembled.
+
+**Coupled cluster in an environment.** `CCSD` and `CCSD(T)` energies — on a
+closed shell, on the UHF determinant of an open shell and on the ROHF one
+(`ROHF-CCSD`, `ROHF-CCSD(T)`), over the dense integrals or from factors — and
+`PNO-CCSD` and `PNO-CCSD(T)` run in a solvent or in external charges in the
+same scheme. Coupled cluster does not read orbital energies: it
+builds its Fock operator from a one-electron Hamiltonian and the integrals, so
+the environment's Fock term at the converged density is added to that
+Hamiltonian (`coupled_cluster::ReferenceField`). The operator is then the one
+the reference's orbitals diagonalise — the Brillouin condition holds and `(T)`
+sees a canonical reference — and the field is held fixed. The method's own
+check of the reference energy it recomputes against the SCF's is kept, with
+the difference between `Tr(P V)` and the term's energy accounted for: it
+passes to `1e-13` Eh, where the gas-phase Hamiltonian would be off by the
+reaction-field energy. The MP2 energy the method reports on its way equals the
+MP2 sum on the solvated orbitals above (`1e-9`), and the correlation energy
+that of the library's CCSD called on a directly converged field with the
+term's potential in its core Hamiltonian (`1e-8`). Water in C-PCM at 6-31G:
+CCSD `E_corr` −0.134497 Eh against −0.135398 in the gas phase, `(T)` −0.000918.
+Every other route carries the same field. The open-shell equations take the
+one potential into the Hamiltonian the two spins share: on the hydroxyl
+radical the reference check passes on the UHF and on the ROHF determinant,
+the MP2 energy the UHF-referenced method reports on its way is the energy of
+the MP2 job in the same field (`1e-9`), and the two references give one CCSD
+total energy to microhartrees while the field moves either by millihartrees.
+The factorised closed-shell and UHF routes and the pair-natural-orbital
+methods take the SCF's own orbital energies as their mean field, which are
+the solvated reference's; the ROHF routes build theirs from the Hamiltonian
+with the field in it. From Cholesky vectors at `1e-10` the job is the dense
+job to `1e-8` Eh on all three references; on the density-fitted route and for
+PNO-CCSD(T) the solvent shifts the energy as it shifts the dense CCSD(T)
+energy, to `5e-6`. A Cholesky factorisation beside an environment is admitted
+for a coupled-cluster job only. Refused, naming the environment:
+`method.fno_threshold`, `method.focal_point`, every `task.prop` but `energy`,
+and so EOM-CCSD.
+
+**A restricted open-shell reference in an environment.** `ROHF`, with or
+without a functional, converges its energy in a solvent or in external
+charges: the driver takes the environment's term into its two spin operators
+as it takes a functional's. On a closed shell it reaches the RHF energy in
+the same field; on a radical it lies above the UHF energy by the spin
+polarisation; the gas-phase energy of the solvation block is the gas-phase
+ROHF (or ROKS) energy. Its gradient is assembled for the gas-phase operator
+and is refused in an environment.
+
 ### Solvent, cavity, charges and what the job reports
 
 - **Implicit solvent.** `method.solvent = "cpcm"` or `"cosmo"` (`"C-PCM"` is
@@ -1936,6 +2103,42 @@ the environment's (`qemicore_solv::sum::Sum`).
   vacuum and reproduces the gas-phase energy to the bit. `"smd"` names the
   third model, which does carry a solvent table for water; it is described
   after the worked examples below.
+- **The table of potential integrals, or none.** The reaction field reads
+  `⟨μ|1/|r − r_k||ν⟩` at its `K` surface elements twice an SCF iteration. By
+  default they are stored, `K·n(n+1)/2` numbers for `n` functions: 0.46 GB
+  for caffeine in def2-SVP (1877 elements, 246 functions) and 27 GB for four
+  of them. `method.continuum.potentials = "direct"` stores none and
+  evaluates them in each contraction (`qemicore_ints::site_potential`), the
+  same integrals summed in another order: the energy agrees with the stored
+  job's to rounding (1e-10 Eh asserted) and not to the bit, which is why the
+  request chooses and the run id records it, and the memory ceiling never
+  does. Energies only, and not beside a certificate, a conductor surface, an
+  outlying-charge correction, the residual correction, the element fallback
+  or SMD18's radii, whose assemblies read the table.
+- **What it costs.** Caffeine at B3LYP/def2-SVP in water on 12 threads,
+  where the gas-phase job takes 6.3 s and holds 0.47 GB:
+
+  | model | time | resident | planned |
+  |---|---|---|---|
+  | C-PCM | 11.3 s | 0.96 GB | 0.98 GB |
+  | COSMO | 11.3 s | 0.95 GB | 0.98 GB |
+  | SMD (IEF-PCM) | 12.9 s | 1.09 GB | 1.11 GB |
+  | SMD (C-PCM electrostatics) | 11.5 s | 0.99 GB | |
+  | C-PCM, `potentials = "direct"` | 13.6 s | 0.50 GB | 0.53 GB |
+  | SMD, `potentials = "direct"` | 15.2 s | 0.60 GB | |
+
+  The job is its two fields: the continuum's takes 20 iterations from the
+  gas phase's orbitals where the gas phase takes 23 from the guess, each at
+  the gas phase's price and a contraction of the table. With a functional
+  the two terms reach the driver as one sum, which forwards the functional's
+  warm-up with the reaction field beside it (`Sum::forwarding_warmup`,
+  [SCF warm-up](11-scf.md)); without that every iteration of the solvated
+  field runs the functional on its own grid (12.7 s for the C-PCM job). The
+  surface factorisations — the Cholesky factor of the surface Coulomb
+  matrix, the LU factor of IEF-PCM's — and the table's two contractions are
+  shared out among the threads with every entry computed by the serial
+  sweep's expression in its order, so they are that sweep's to the bit at
+  any thread count (`qemicore_solv::linear`).
 - **Cavity.** `method.cavity = { "radius_scale": 1.2, "frequency": 4 }` (the
   defaults): Bondi van der Waals spheres (Mantina for Be, B, Al; H–Ar only —
   a heavier element is refused, not given a guessed radius) scaled by
@@ -1945,7 +2148,14 @@ the environment's (`qemicore_solv::sum::Sum`).
   members are resolved and written back, so the run id records the cavity.
 - **What the job runs, and which number is the energy.** Two self-consistent
   fields, in the continuum and in the gas phase, at the same level, geometry
-  and settings. **`energy.total` and `energy.scf` are the energy in solvent**,
+  and settings. A closed-shell or unrestricted single point converges the
+  gas phase first, from the configured guess, and starts the field in the
+  continuum from its orbitals, both on one preparation of the integrals; the
+  gas-phase numbers are the gas-phase job's to the bit, and
+  `diag.iterations`, the continuum field's, is the shorter count. (A
+  restricted open shell, a job with a guess provider and one on another
+  integral kernel converge the continuum's field from the guess and the gas
+  phase after it, as every job did until 2026-12-03.) **`energy.total` and `energy.scf` are the energy in solvent**,
   reaction-field energy included; the `solvation` block carries both totals
   (`energy_solvated`, `energy_gas`), their difference
   `free_energy_electrostatic`, the reaction-field energy alone, the cavity's
@@ -1987,7 +2197,12 @@ the environment's (`qemicore_solv::sum::Sum`).
   to `2.4e-7` Eh/bohr on H₂O, H₂O⁺, H₂ and H₂⁺, and ε = 1 gives the
   gas-phase gradient to the bit; through the job layer a C-PCM gradient
   equals the library call bit for bit and central differences of energy jobs
-  to `1e-6` (`tests/tests/solvation_jobs.rs`). `"frequencies"`, `"saddle"`
+  to `1e-6` (`tests/tests/solvation_jobs.rs`). The gradient is taken on a
+  field it converges for itself from the configured guess, as an
+  optimisation's is at every geometry, where the job's reported energy is
+  the field's that followed the gas phase: one state converged twice, equal
+  to the threshold (to the bit until 2026-12-03, when both ran one path).
+  `"frequencies"`, `"saddle"`
   and `"irc"` run on the same references and models (not SMD) from a
   **semi-numerical Hessian**: central differences of this analytic gradient
   at `engine.hessian_step`, the cavity or embedding term rebuilt at each
@@ -1999,9 +2214,37 @@ the environment's (`qemicore_solv::sum::Sum`).
   ([Numerical gradients](15-geometry-optimization.md#numerical-gradients)). Refused by name: a
   range-separated functional (LDA, GGA and global-hybrid Kohn–Sham gradients
   in an environment are assembled, as is the SMD gradient; see "Gradients in
-  a continuum beyond Hartree–Fock" below), `task.step` (a numerical gradient
-  would difference the gas-phase energy) and `engine.fock = "df"` (the
-  expression differentiates the exact integrals).
+  a continuum beyond Hartree–Fock" below) and `task.step` (a numerical gradient
+  would difference the gas-phase energy). **A density-fitted reference is
+  differentiated as the fitted energy** — `engine.fock = "df"` named, or the
+  default above 120 functions — with three- and two-centre derivative
+  integrals over the auxiliary set the field converged on
+  ([the gradient of a density-fitted reference](16-derivatives.md#the-gradient-of-a-density-fitted-reference)),
+  Hartree–Fock and Kohn–Sham alike. Until 2026-12-04 the Kohn–Sham assembly
+  contracted the fitted density with the exact four-centre derivatives, the
+  gradient of neither energy, and a named fitted reference was refused while
+  the default resolved to one: ferrocene at PBE0/def2-SVP in C-PCM was
+  1.4e-5 Eh/bohr from the differences of the job's own energies and is
+  2e-8 now, and one gradient's two-electron term there costs 2.7 s where
+  the exact derivatives cost 35.
+- **Carried SCF starts.** Every geometry of an optimisation and every
+  displaced geometry of a frequency job is a field converged from the
+  configured guess unless the job says otherwise. `engine.opt.scf_start =
+  "previous"` starts each evaluation of an optimisation or saddle search
+  from the occupied orbitals of the geometry evaluated before, and
+  `engine.hessian = { "seeded": true }` starts a frequency job's displaced
+  fields from those of the field converged at the reference geometry (in an
+  environment the block reads `seeded` alone); both go through the guided
+  driver's never-worse check and fall back to the guess. The converged state
+  is the same to the SCF threshold. Ferrocene at PBE0+D3(BJ)/def2-SVP in
+  C-PCM (acetonitrile), 12 threads: a field from the guess stalls in DIIS
+  and finishes under the second-order solver, 28 iterations and 16 s; from
+  the geometry before, 2 s. With the fitted gradient above, its
+  optimisation (10 cycles) takes 150 s where it took 521, to the same
+  energy within 1e-8 Eh, and its frequency job (126 displaced gradients)
+  1503 s where each displaced gradient took 43 s (91 min, extrapolated from
+  the first six). Peak resident memory: 0.91 GB and 1.31 GB, where the
+  exact-derivative route held 0.80 and 1.14 GB.
 - **Level.** `plan.level` names the environment in its method part —
   `RHF+C-PCM/6-31G`, `PBE+COSMO/6-31G`, `UHF+point-charges/STO-3G`, and
   `+SMD`, `+SMD(C-PCM)` and `+gaussian-charges` for the other models — so a
@@ -2040,8 +2283,7 @@ embedding`), before any calculation and before a run id exists, by `run`,
 `plan` and the resolver in the same words: the two environments together
 (their sum would not polarise the continuum by the charges); any `task.prop`
 other than the energy, its derivatives and (in C-PCM or COSMO) excitations —
-and a derivative with a range-separated functional, `task.step` or
-`engine.fock = "df"` (no other
+and a derivative with a range-separated functional or `task.step` (no other
 derivative or response of either term is wired); `MP2`, `CCSD` and
 `CCSD(T)`; `ROHF` (its driver takes no Fock contribution); the ECP and X2C
 routes, `method.ecp` and `method.nuclei`; a `cell` or a crystal format;
@@ -2318,6 +2560,24 @@ none from the joint fit is vendored. Refused by name: a gradient, Hessian,
 excitation or any other property; a charged solute on a grid coarser than
 0.15 Bohr (the library measured an ion's switching layer as unresolved
 above it); point charges beside it; a box above 2²¹ points (plan time).
+What it costs is its sites: every SCF iteration evaluates the density's
+potential at each point of the box where the dielectric is not vacuum, its
+field at the points where the dielectric varies, and the Fock matrix's sum
+over both — the potential and the field from one Hermite Coulomb table a
+point (`site_potential::potentials_and_fields`), the Fock matrix from the
+integrals and their analytic site derivatives together
+(`weighted_field_matrix`), so that the Fock term is the exact derivative of
+the grid energy (1.2e-7 relative against a five-point difference; until
+2026-12-03 the field integrals were a central difference at two sites 1e-3
+Bohr apart). Caffeine at B3LYP/def2-SVP on the default box (120 × 108 × 81,
+367,991 points in the dielectric) on 12 threads: 632 s at
+`engine.convergence = 1e-6`, 14 iterations of some 41 s, 1.55 GB resident
+and 1.56 GB planned, against 11 s for C-PCM. **Ask for
+`engine.convergence = 1e-6`** on a molecule of that size: at the default
+1e-8 the warm-started solve's residual leaves the energy wandering by
+3e-11 Hartree from the fifteenth iteration and the job ends `SCF_NO_CONV`
+at sixty (measured on caffeine; unchanged by the above, and every SCCS test
+of the repository asks for 1e-6).
 Water in RHF/STO-3G on a 0.5 Bohr box with a 6 Bohr margin: ΔG −0.00668
 Hartree (E_el −0.01029, cavitation +0.00547, pressure–volume −0.00242)
 (`tests/tests/sccs_continuum_jobs.rs`, about 140 s in debug for the job
@@ -2548,25 +2808,62 @@ water at RHF/STO-3G: 50 s in debug).
 
 *Climbing the species: `answer.climb = true`.* With `task.target` set and
 every species in `answer.computed`, an answer whose target the first
-evaluation does not meet under the contract has each species' energy re-run
-as a single point at its frequencies job's structure, with `task.target` set
-to its share `t = T/Σ|ν_i|` of the tolerance `T` on the governing free
-energy; the job-level contract then picks and escalates the rung (correlated
-rungs included), the record takes that single point's energy, terms and
-omissions — the thermal corrections stay the frequencies job's — and the
-relation is evaluated again. The share bounds the reaction's error by the
-triangle inequality whatever the signs and assumes no cancellation between
-species (a quadrature reading would allow `T/√Σν²`). It is the mechanism a
-network's climb uses ([Workflow graphs, reaction networks and the barrier workflow: `graph`](04-commands.md#workflow-graphs-reaction-networks-and-the-barrier-workflow-graph)),
-and the climbed equilibrium equals one assembled by hand from hand-run
-optimisation, frequency and targeted single-point jobs, to the bit
-(`tests/tests/answer_solvation_jobs.rs`). Refused at the door: no
-`task.target`; supplied records, alone or beside computed species; and pKa
-and redox, because C-PCM and COSMO are refused with the contract's
-correlated rungs — in the continuum's own words, with no fallback. A species
-whose single point the engine refuses or fails is named, and the first
-answer stands. Absent or `false`, nothing is re-run and the run id is
-unchanged; the single points are run, not looked up in a store.
+evaluation does not meet under the contract is climbed under the
+**one-level rule**: one level of the ladder is chosen for the whole
+relation, every species' energy is re-run at it, and that level's claim on
+a relative energy is taken **once**.
+
+The claim is a measured interval of reaction energies at one level — the
+benchmark's hydrogenation energies, up to ten molecules a reaction — so the
+cancellation between species is already in it. Two things follow. The
+tolerance is not split: each species' single point carries `task.target =
+T`, the relation's own tolerance, not a share of it. And the species are
+not left to choose their own levels: each single point carries `task.level`
+([The accuracy contract](21-accuracy-contract.md#a-named-level-tasklevel)), so one relation never mixes levels, where nothing
+cancels.
+
+The level is the cheapest, by the summed cost prediction, that every
+species is eligible for and whose claim — the widest over the species' spin
+classes — is within `T`. The record takes the single point's energy, terms
+and omissions, the thermal corrections staying the frequencies job's, and
+the relation is evaluated again. The target is **met under the contract**
+when every species ran at that one level and the claim plus `Σ|ν_i| ×` each
+run's own terms is within `T`. When the runs' own terms push it past, every
+species is re-run together at the next level that would hold, and
+`answer.climb.abandoned` names the levels left; when there is none, the
+answer at the last level stands, marked not met. `answer.climb` carries the
+rule, the level, the verdict before and after (`level`, or `levels` when a
+relation's species ran at more than one) and each species' run.
+
+Until 2026-11-29 the tolerance was split `T/Σ|ν_i|` between the species and
+each was handed to the job-level contract alone. That bounded the error by
+the triangle inequality with no cancellation assumed, which asked of each
+species what was only ever measured of their difference: a four-species
+relation could not be met below four times the narrowest claim, and its
+species could land on different levels. Measured on 76 reaction energies of
+two sets that are not vendored (2026-11-27, a harness outside the tree):
+with every species at one level the claimed intervals held for 71 to 75 of
+76; with levels left to each species, between 28 and 41 of the 76
+reactions mixed levels and the errors reached hundreds of kcal/mol. A
+network's climb follows the same rule, with targets that share a species
+run at one level together ([Workflow graphs, reaction networks and the barrier workflow: `graph`](04-commands.md#workflow-graphs-reaction-networks-and-the-barrier-workflow-graph)).
+
+What the claim does not cover is said on each species' result and is not
+changed by the rule: the benchmark's reactions are between closed-shell
+main-group molecules at fixed geometries, so a barrier, a free energy in
+solution, or a reaction of radicals at a level measured on closed shells is
+outside it. The climbed equilibrium equals one assembled by hand from
+hand-run optimisation, frequency and single-point jobs with the level
+named, to the bit (`tests/tests/answer_solvation_jobs.rs`). Refused at the
+door: no `task.target`; supplied records, alone or beside computed species;
+and pKa and redox, because C-PCM and COSMO are refused with the contract's
+correlated rungs — in the continuum's own words, with no fallback. When no
+level claims the tolerance for every species, each is named with that
+refusal and the narrowest claim there is, and the first answer stands; a
+species whose single point is refused or fails is named, and the answer is
+the first pass's or, when a level had been run in full, that level's.
+Absent or `false`, nothing is re-run and the run id is unchanged; the
+single points are run, not looked up in a store.
 
 ```json
 { "mol": { "geom": "" },

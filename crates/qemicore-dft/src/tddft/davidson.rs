@@ -26,6 +26,12 @@
 //!
 //! A solve that does not converge is an error carrying its history. Nothing
 //! here is parallel: the operators are, and their determinism is theirs.
+//!
+//! The operators are applied to every vector that has no image yet in one
+//! call — the starting vectors, then each iteration's corrections — so an
+//! operator that contracts a batch of vectors for less than as many single
+//! ones gets the batch. Every Rayleigh–Ritz step reports itself as a progress
+//! event: the iteration, and the largest residual of the requested roots.
 
 use std::fmt::Write as _;
 
@@ -158,7 +164,17 @@ impl Reading {
     }
 }
 
-type Apply<'a> = dyn FnMut(&[f64]) -> Result<Vec<f64>> + 'a;
+/// The operators of a solve applied to a batch of vectors: one list of
+/// images per operator, each in the batch's order.
+type Apply<'a> = dyn FnMut(&[Vec<f64>]) -> Result<Vec<Vec<Vec<f64>>>> + 'a;
+
+/// One operator's batch application from its single-vector one.
+#[cfg(test)]
+fn each(
+    mut apply: impl FnMut(&[f64]) -> Vec<f64>,
+) -> impl FnMut(&[Vec<f64>]) -> Result<Vec<Vec<Vec<f64>>>> {
+    move |vectors| Ok(vec![vectors.iter().map(|v| apply(v)).collect()])
+}
 
 pub(crate) fn dot(a: &[f64], b: &[f64]) -> f64 {
     let mut total = 0.0;
@@ -249,20 +265,33 @@ impl Subspace {
         self.basis.len()
     }
 
-    /// Apply every operator to every basis vector that has no image yet.
-    fn apply_pending(&mut self, ctx: &Ctx, operators: &mut [&mut Apply<'_>]) -> Result<()> {
-        for index in self.images[0].len()..self.basis.len() {
-            for (which, apply) in operators.iter_mut().enumerate() {
-                ctx.check_cancelled()?;
-                let image = apply(&self.basis[index])?;
-                if image.len() != self.dimension || image.iter().any(|v| !v.is_finite()) {
-                    return Err(numeric(
-                        "the operator returned a malformed or nonfinite vector",
-                    ));
-                }
-                self.images[which].push(image);
-                self.products += 1;
-            }
+    /// Apply every operator to every basis vector that has no image yet, all
+    /// of them in one call.
+    fn apply_pending(&mut self, ctx: &Ctx, apply: &mut Apply<'_>) -> Result<()> {
+        let first = self.images[0].len();
+        if first == self.basis.len() {
+            return Ok(());
+        }
+        ctx.check_cancelled()?;
+        let pending = self.basis.len() - first;
+        let images = apply(&self.basis[first..])?;
+        let well_formed = images.len() == self.images.len()
+            && images.iter().all(|list| {
+                list.len() == pending
+                    && list.iter().all(|image| {
+                        image.len() == self.dimension && image.iter().all(|v| v.is_finite())
+                    })
+            });
+        if !well_formed {
+            return Err(numeric(
+                "the operator returned a malformed or nonfinite vector",
+            ));
+        }
+        for (which, list) in images.into_iter().enumerate() {
+            self.images[which].extend(list);
+            self.products += pending;
+        }
+        for index in first..self.basis.len() {
             for which in 0..self.images.len() {
                 let row: Vec<f64> = (0..=index)
                     .map(|other| {
@@ -423,6 +452,16 @@ fn resolved(controls: Controls, root: usize, residual: f64) -> bool {
     residual <= limit
 }
 
+/// One Rayleigh–Ritz step as a progress event: the iteration and the largest
+/// residual of the requested roots that the step has, in Hartree.
+fn report(ctx: &Ctx, controls: Controls, iteration: u32, residuals: &[f64]) {
+    let worst = residuals
+        .iter()
+        .take(controls.roots)
+        .fold(0.0_f64, |a, &b| a.max(b));
+    ctx.progress(Some(u64::from(iteration)), Some(worst), None);
+}
+
 fn not_converged(ctx: &Ctx, what: &str, controls: Controls, history: &[Step], why: &str) -> QError {
     let mut message = format!(
         "the {what} Davidson solve {why} for {} roots at a residual tolerance of {:e} Eh \
@@ -475,7 +514,7 @@ pub(crate) fn symmetric(
     let mut outcome = Outcome::default();
     for iteration in 1..=controls.max_iterations {
         ctx.check_cancelled()?;
-        space.apply_pending(ctx, &mut [&mut *apply])?;
+        space.apply_pending(ctx, apply)?;
         let (values, rotation) = linalg::eigh(ctx, &space.matrix(0))?;
         let count = controls.followed.min(space.len());
         let coefficients: Vec<Vec<f64>> = (0..count).map(|k| rotation.column(k).to_vec()).collect();
@@ -498,6 +537,7 @@ pub(crate) fn symmetric(
             energies: values[..count].iter().map(|&v| reading.energy(v)).collect(),
             residuals: residuals.clone(),
         });
+        report(ctx, controls, iteration, &residuals);
         if let Some(floor) = floor
             && values[0] <= floor
         {
@@ -641,8 +681,8 @@ fn orthonormal_span(candidates: Vec<Vec<f64>>) -> Vec<Vec<f64>> {
 
 /// The `followed` lowest roots of `(A−B)(A+B) R = ω² R`.
 ///
-/// `plus` applies `A + B` and `minus` applies `A − B`; both act on one shared
-/// orthonormal basis. A root is converged when both `(A+B)R − ωL` and
+/// `apply` returns the images under `A + B` and then under `A − B`; both act
+/// on one shared orthonormal basis. A root is converged when both `(A+B)R − ωL` and
 /// `(A−B)L − ωR` are below tolerance. The error arm is a certificate that one
 /// of the two operators is not positive definite: the reference is unstable.
 ///
@@ -652,8 +692,7 @@ pub(crate) fn paired(
     ctx: &Ctx,
     differences: &[f64],
     controls: Controls,
-    plus: &mut Apply<'_>,
-    minus: &mut Apply<'_>,
+    apply: &mut Apply<'_>,
 ) -> Result<std::result::Result<Paired, Breach>> {
     let dimension = differences.len();
     check_controls(dimension, controls)?;
@@ -661,7 +700,7 @@ pub(crate) fn paired(
     let mut outcome = Outcome::default();
     for iteration in 1..=controls.max_iterations {
         ctx.check_cancelled()?;
-        space.apply_pending(ctx, &mut [&mut *plus, &mut *minus])?;
+        space.apply_pending(ctx, apply)?;
         let count = controls.followed.min(space.len());
         let reduced = match reduce(ctx, &space.matrix(1), &space.matrix(0), count)? {
             Ok(reduced) => reduced,
@@ -690,6 +729,7 @@ pub(crate) fn paired(
             energies: reduced.energies.clone(),
             residuals: residuals.clone(),
         });
+        report(ctx, controls, iteration, &residuals);
         let done = |k: usize| outcome.exhaustive || resolved(controls, k, residuals[k]);
         if count == controls.followed && (0..count).all(done) {
             let keep = controls.roots;
@@ -798,7 +838,7 @@ mod tests {
             controls(3, 2, n, 40),
             Reading::Energy,
             None,
-            &mut |x| Ok(operator(x)),
+            &mut each(|x| operator(x)),
         )
         .expect("solve")
         .expect("no floor");
@@ -838,7 +878,7 @@ mod tests {
             controls(n, 0, n, n),
             Reading::Energy,
             None,
-            &mut |x| Ok(operator(x)),
+            &mut each(|x| operator(x)),
         )
         .expect("solve")
         .expect("no floor");
@@ -863,7 +903,7 @@ mod tests {
             controls(2, 2, n, 24),
             Reading::Squared,
             Some(0.0),
-            &mut |x| Ok(operator(x)),
+            &mut each(|x| operator(x)),
         )
         .expect("solve")
         .expect_err("a negative root");
@@ -895,13 +935,17 @@ mod tests {
         let exact = paired_reference(&m, &d, 0.04);
         let ctx = Ctx::new();
         let k_operator = chain(&d, 0.04);
-        let solved = paired(
-            &ctx,
-            &m,
-            controls(4, 2, n, 36),
-            &mut |x| Ok(k_operator(x)),
-            &mut |x| Ok(x.iter().zip(&m).map(|(x, m)| x * m).collect()),
-        )
+        let solved = paired(&ctx, &m, controls(4, 2, n, 36), &mut |vectors: &[Vec<
+            f64,
+        >]| {
+            Ok(vec![
+                vectors.iter().map(|x| k_operator(x)).collect(),
+                vectors
+                    .iter()
+                    .map(|x| x.iter().zip(&m).map(|(x, m)| x * m).collect())
+                    .collect(),
+            ])
+        })
         .expect("solve")
         .expect("stable");
         assert!(!solved.outcome.exhaustive);
@@ -932,8 +976,12 @@ mod tests {
             &ctx,
             &positive,
             controls(2, 1, n, n),
-            &mut |x| Ok(broken(x)),
-            &mut |x| Ok(identity_like(x)),
+            &mut |vectors: &[Vec<f64>]| {
+                Ok(vec![
+                    vectors.iter().map(|x| broken(x)).collect(),
+                    vectors.iter().map(|x| identity_like(x)).collect(),
+                ])
+            },
         )
         .expect("solve")
         .expect_err("A + B is indefinite");
@@ -942,8 +990,12 @@ mod tests {
             &ctx,
             &positive,
             controls(2, 1, n, n),
-            &mut |x| Ok(identity_like(x)),
-            &mut |x| Ok(broken(x)),
+            &mut |vectors: &[Vec<f64>]| {
+                Ok(vec![
+                    vectors.iter().map(|x| identity_like(x)).collect(),
+                    vectors.iter().map(|x| broken(x)).collect(),
+                ])
+            },
         )
         .expect("solve")
         .expect_err("A - B is indefinite");
@@ -958,9 +1010,14 @@ mod tests {
         let operator = chain(&d, -0.45);
         let mut tight = controls(3, 2, n, 24);
         tight.max_iterations = 3;
-        let error = symmetric(&ctx, &d, tight, Reading::Energy, None, &mut |x| {
-            Ok(operator(x))
-        })
+        let error = symmetric(
+            &ctx,
+            &d,
+            tight,
+            Reading::Energy,
+            None,
+            &mut each(|x| operator(x)),
+        )
         .expect_err("three iterations cannot converge this");
         let QError::Numeric { operation, message } = error else {
             panic!("wrong error");
@@ -973,7 +1030,7 @@ mod tests {
     }
 
     #[test]
-    fn cancellation_stops_a_solve_between_products() {
+    fn cancellation_stops_a_solve_between_batches() {
         let n = 80;
         let d = vec![1.0; n];
         let ctx = Ctx::new();
@@ -987,17 +1044,20 @@ mod tests {
             controls(2, 2, n, 24),
             Reading::Energy,
             None,
-            &mut |x| {
+            &mut each(|x| {
                 calls += 1;
                 if calls == 5 {
                     handle.cancel_token().cancel();
                 }
-                Ok(operator(x))
-            },
+                operator(x)
+            }),
         )
         .expect_err("cancelled");
         assert!(matches!(error, QError::Cancelled { .. }), "{error:?}");
-        assert_eq!(calls, 5);
+        // The solve asks between batches; an operator asks inside its own.
+        // The first batch is the starting vectors — the degenerate diagonal
+        // fills the subspace of twenty-four — and no second one is applied.
+        assert_eq!(calls, 24);
     }
 
     #[test]
@@ -1012,7 +1072,7 @@ mod tests {
             bad,
             Reading::Energy,
             None,
-            &mut |x| Ok(x.to_vec()),
+            &mut each(<[f64]>::to_vec),
         )
         .expect_err("capacity below four per followed root");
         assert!(matches!(error, QError::InvalidInput { .. }));
@@ -1027,7 +1087,7 @@ mod tests {
         let basis = starting_vectors(&d, controls(2, 0, n, 8));
         let mut space = Subspace::new(n, 1, basis);
         space
-            .apply_pending(&ctx, &mut [&mut |x: &[f64]| Ok(operator(x))])
+            .apply_pending(&ctx, &mut each(|x| operator(x)))
             .expect("apply");
         let (_, rotation) = linalg::eigh(&ctx, &space.matrix(0)).expect("eigh");
         let kept: Vec<Vec<f64>> = (0..3).map(|k| rotation.column(k).to_vec()).collect();

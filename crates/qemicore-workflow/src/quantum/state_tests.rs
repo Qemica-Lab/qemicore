@@ -380,9 +380,11 @@ fn every_ceiling_is_refused_in_the_words_of_the_crate_that_holds_it() {
                 "method": {"kind": "krylov", "dimension": 2, "step": 0.5}}),
             format!("MAX_QUBITS is {}", measure::MAX_QUBITS),
         ),
-        // The exact-evolution oracle needs the spectrum, which stops sooner.
+        // The exact-evolution oracle needs the spectrum, which stops sooner:
+        // at the whole space of ten qubits, or at a sector of 5000 states
+        // above them. Ten electrons in ten orbitals are 63 504.
         (
-            json!({"verb": "solve", "hamiltonian": wide(exact::MAX_EXACT_QUBITS / 2 + 1, 2),
+            json!({"verb": "solve", "hamiltonian": wide(measure::MAX_QUBITS / 2, 10),
                 "initial_state": {"prepared": {"kind": "hf"}},
                 "method": {"kind": "krylov", "dimension": 2, "step": 0.5}}),
             format!("at most {} qubits", exact::MAX_EXACT_QUBITS),
@@ -599,4 +601,100 @@ fn the_capability_block_lists_the_solvers_as_resolution_reads_them() {
         solve::resolve_assumptions_for_test(&method, &assumptions)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
     }
+}
+
+/// A circuit-mode solve writes its method's circuit when asked: the
+/// Hadamard test of one application, which parses back as the circuit the
+/// result describes; a request that asks for none is the request it was;
+/// the oracle and a method without a unitary are refused by field.
+#[test]
+fn a_solve_exports_the_circuit_of_its_method_where_it_has_one() {
+    let krylov = json!({"kind": "krylov", "dimension": 3, "step": 0.4});
+    let mut trotter = solve_task(&krylov);
+    trotter["unitary"] = json!({"kind": "trotter", "order": 2, "steps": 2});
+    let plain = run(&trotter);
+    assert_eq!(plain.status, Status::Ok);
+    let Some(Data::Solve(without)) = &plain.data else {
+        panic!("not a solve");
+    };
+    assert!(without.circuit.is_none());
+    assert!(
+        serde_json::to_value(without.as_ref())
+            .unwrap()
+            .get("circuit")
+            .is_none()
+    );
+    assert!(plain.identity["task"].get("export").is_none());
+
+    let mut asked = trotter.clone();
+    asked["export"] = json!(["qir", "qasm3", "qasm3"]);
+    let response = run(&asked);
+    assert_eq!(response.status, Status::Ok, "{:?}", response.error);
+    assert_ne!(response.content_hash, plain.content_hash);
+    assert_eq!(response.identity["task"]["export"], json!(["qasm3", "qir"]));
+    assert_eq!(response.identity["task"]["qir_version"], 1);
+    let Some(Data::Solve(data)) = &response.data else {
+        panic!("not a solve");
+    };
+    // The energy does not depend on what was written out.
+    assert_eq!(data.solution, without.solution);
+    let circuit = data.circuit.as_ref().expect("a circuit");
+    assert_eq!(circuit.kind, "hadamard_test");
+    assert_eq!(circuit.unitary, "trotter");
+    assert_eq!(circuit.evolution_time, Some(0.4));
+    assert_eq!((circuit.system_qubits, circuit.ancilla), (4, 4));
+    assert_eq!((circuit.qubits, circuit.clbits, circuit.power), (5, 1, 1));
+    assert!(!circuit.prepares_initial_state);
+    let text = circuit.exports.qasm3.as_ref().expect("qasm3");
+    let parsed = qemicore_interop::qasm3::run(&Ctx::new(), text).expect("parses back");
+    assert_eq!(parsed.qubits(), 5);
+    assert_eq!(parsed.len(), circuit.instructions);
+    assert_eq!(parsed.count(|_| true) + 1, circuit.instructions);
+    assert!(circuit.exports.qir.is_some());
+
+    // The walk operator, for the Chebyshev basis.
+    let mut walk = solve_task(&json!({"kind": "krylov", "basis": "chebyshev", "dimension": 3}));
+    walk["export"] = json!(["qasm3"]);
+    let response = run(&walk);
+    assert_eq!(response.status, Status::Ok, "{:?}", response.error);
+    let Some(Data::Solve(data)) = &response.data else {
+        panic!("not a solve");
+    };
+    let circuit = data.circuit.as_ref().expect("a circuit");
+    assert_eq!(circuit.unitary, "walk");
+    assert_eq!(circuit.evolution_time, None);
+    assert!(circuit.qubits > 5);
+    assert!(circuit.exports.qasm3.is_some() && circuit.exports.qir.is_none());
+
+    // A method that chooses its own evolution time reports the one it ran.
+    let mut qcels = solve_task(&json!({"kind": "qcels", "precision": 0.05}));
+    qcels["unitary"] = json!({"kind": "trotter"});
+    qcels["assumptions"] = json!({"overlap": 0.8});
+    qcels["export"] = json!(["qasm3"]);
+    let response = run(&qcels);
+    assert_eq!(response.status, Status::Ok, "{:?}", response.error);
+    let Some(Data::Solve(data)) = &response.data else {
+        panic!("not a solve");
+    };
+    let DetailDoc::Qcels { tau, .. } = &data.detail else {
+        panic!("not QCELS");
+    };
+    assert_eq!(data.circuit.as_ref().unwrap().evolution_time, Some(*tau));
+
+    // No circuit to write: the oracle, and a method that applies no unitary.
+    let mut oracle = solve_task(&krylov);
+    oracle["export"] = json!(["qasm3"]);
+    let message = refused(&oracle).to_string();
+    assert!(
+        message.contains("solve.export") && message.contains("oracle"),
+        "{message}"
+    );
+    let mut expansion = solve_task(&json!({"kind": "subspace_expansion"}));
+    expansion["export"] = json!(["qasm3"]);
+    let message = refused(&expansion).to_string();
+    assert!(message.contains("applies no unitary"), "{message}");
+    // A QIR version without a QIR export is refused as on the other verbs.
+    let mut version = trotter;
+    version["qir_version"] = json!(2);
+    assert!(refused(&version).to_string().contains("solve.qir_version"));
 }

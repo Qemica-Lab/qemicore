@@ -96,7 +96,7 @@ fn standalone_spin_model_families_cache_and_optimization_have_distinct_identitie
         ),
         (
             "rohf_davidson",
-            "native-model-surface/analytic-angular-wide/rohf-davidson/1",
+            "native-model-surface/analytic-angular-wide/rohf-davidson/2",
         ),
     ] {
         let mut r = request();

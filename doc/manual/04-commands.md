@@ -28,6 +28,7 @@ section here.
   - [`qemicore solve` — the ground energy, with the classical default](#qemicore-solve--the-ground-energy-with-the-classical-default)
   - [`qemicore cost` — a published model of a materials Hamiltonian](#qemicore-cost--a-published-model-of-a-materials-hamiltonian)
   - [`qemicore embed` — a lattice model, and its quantum region](#qemicore-embed--a-lattice-model-and-its-quantum-region)
+  - [What the quantum commands cost](#what-the-quantum-commands-cost)
   - [What the quantum commands do not offer](#what-the-quantum-commands-do-not-offer)
 - [Replay, the time capsule and the SBOM: `record`, `replay`, `capsule`, `sbom`](#replay-the-time-capsule-and-the-sbom-record-replay-capsule-sbom)
   - [The release identity](#the-release-identity)
@@ -260,6 +261,197 @@ the two decode to $-1.178$ and $-1.080\,E_h$, one step of the six-bit register
 apart. `tests/tests/quantum_end_to_end.rs` holds the same chain to the closed
 form of minimal-basis H₂ and to exact diagonalisation by `qemicore-ops`, over
 the qubitization walk and over a product formula.
+
+#### Worked samples on the statevector backend
+
+*Added 2026-11-21.* Two small circuits with the files that go in and the
+`data` that comes out, run with the binary of that day. The outputs are
+copied from the result documents and abridged where marked: `identity` (the
+resolved request, each file replaced by its digest), the members that are
+`null` on this backend (`truncation`, `logical`) and the `null` members of an
+operator summary are left out.
+
+**A three-qubit GHZ state: shots and an expectation value.** The circuit,
+`ghz.qasm`:
+
+```
+OPENQASM 3.0;
+include "stdgates.inc";
+qubit[3] q;
+h q[0];
+cx q[0], q[1];
+cx q[1], q[2];
+```
+
+The observable $Z_0Z_1 + \tfrac12 X_0X_1X_2$ as OpenFermion qubit-operator
+text, `zz.txt` (the text does not say how wide its register is, so the
+command does):
+
+```
+1.0 [Z0 Z1] +
+0.5 [X0 X1 X2]
+```
+
+```sh
+qemicore simulate --circuit ghz.qasm --backend statevector --shots 1000 --seed 7 \
+    --observable zz.txt --observable-format openfermion_qubit --observable-qubits 3 \
+    --output ghz.json
+```
+
+`ghz.json`, exit code 0:
+
+```json
+{
+  "schema": "qemicore.quantum-result/1",
+  "version": "0.1.0",
+  "content_hash": "6f0de05b2b4e0f583341583eb7130a849fbba2c8bef4d05fc22c6136dbdf5c61",
+  "status": "ok",
+  "data": {
+    "verb": "simulate",
+    "requested": "statevector",
+    "backend": "statevector",
+    "reason": "asked for by name",
+    "qubits": 3,
+    "clbits": 0,
+    "instructions": 3,
+    "seed": 7,
+    "classical_bits": "",
+    "classical_value": null,
+    "measurements": 0,
+    "resets": 0,
+    "samples": {
+      "shots": 1000,
+      "qubits": [0, 1, 2],
+      "counts": [
+        {"bits": "111", "index": 7, "count": 539},
+        {"bits": "000", "index": 0, "count": 461}
+      ]
+    },
+    "expectations": [
+      {
+        "name": "zz.txt",
+        "operator": {"format": "openfermion_qubit", "qubits": 3, "terms": 2,
+                     "one_norm": 1.5, "identity_coefficient": 0.0},
+        "value": 1.5000000000000004,
+        "imaginary": 0.0
+      }
+    ]
+  },
+  "error_code": null,
+  "error": null
+}
+```
+
+Only `000` and `111` are drawn, 461 and 539 of 1000 (the expected count is
+500 with a standard deviation of 15.8). The state is an eigenstate of both
+strings with eigenvalue $+1$, so the expectation value is $1 + \tfrac12$; the
+`4e-16` is rounding and is not removed. The same seed gives the same counts
+on every machine and at every thread count. In `bits`, character $k$ is the
+$k$-th qubit of `samples.qubits`, and `index` is $\sum_k b_k 2^k$. With
+`--backend auto` this circuit goes to the stabilizer simulator instead, every
+gate being a named Clifford gate; the counts are then drawn by that backend's
+own sampler and are not these (508 and 492 at the same seed).
+
+The same request as a document, for `--request` or the library
+(`qemicore::workflow::quantum::execute_json`); a file's text goes in whole,
+and the result has the same `content_hash` as the one above:
+
+```json
+{
+  "schema": "qemicore.quantum-request/1",
+  "task": {
+    "verb": "simulate",
+    "backend": "statevector",
+    "circuit": {"format": "qasm3",
+                "text": "OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[3] q;\nh q[0];\ncx q[0], q[1];\ncx q[1], q[2];\n"},
+    "seed": 7,
+    "shots": 1000,
+    "observables": [
+      {"name": "zz.txt",
+       "operator": {"format": "openfermion_qubit", "qubits": 3,
+                    "text": "1.0 [Z0 Z1] +\n0.5 [X0 X1 X2]\n"}}
+    ]
+  }
+}
+```
+
+**Teleportation: mid-circuit measurement and feed-forward.** Qubit 0 is put
+in $R_y(1)\lvert 0\rangle$, qubits 1 and 2 share a Bell pair, and the two
+measured bits condition the corrections on qubit 2. `teleport.qasm`:
+
+```
+OPENQASM 3.0;
+include "stdgates.inc";
+qubit[3] q;
+bit[2] c;
+ry(1.0) q[0];
+h q[1];
+cx q[1], q[2];
+cx q[0], q[1];
+h q[0];
+c[0] = measure q[0];
+c[1] = measure q[1];
+if (c[1]) x q[2];
+if (c[0]) z q[2];
+```
+
+and `z2.txt`:
+
+```
+1.0 [Z2]
+```
+
+```sh
+qemicore simulate --circuit teleport.qasm --backend statevector --seed 3 \
+    --shots 2000 --sample-qubits 2 \
+    --observable z2.txt --observable-format openfermion_qubit --observable-qubits 3 \
+    --output teleport.json
+```
+
+`data` of `teleport.json`, abridged as above:
+
+```json
+{
+  "verb": "simulate",
+  "requested": "statevector",
+  "backend": "statevector",
+  "reason": "asked for by name",
+  "qubits": 3,
+  "clbits": 2,
+  "instructions": 9,
+  "seed": 3,
+  "classical_bits": "10",
+  "classical_value": 1,
+  "measurements": 2,
+  "resets": 0,
+  "samples": {
+    "shots": 2000,
+    "qubits": [2],
+    "counts": [
+      {"bits": "0", "index": 0, "count": 1538},
+      {"bits": "1", "index": 1, "count": 462}
+    ]
+  },
+  "expectations": [
+    {
+      "name": "z2.txt",
+      "operator": {"format": "openfermion_qubit", "qubits": 3, "terms": 1,
+                   "one_norm": 1.0, "identity_coefficient": 0.0},
+      "value": 0.5403023058681401,
+      "imaginary": 0.0
+    }
+  ]
+}
+```
+
+With seed 3 the measurements read $c_0 = 1$, $c_1 = 0$ (`classical_bits` is
+`"10"`, character $i$ being bit $i$), so the `z` correction ran and the `x`
+did not. Qubit 2 then holds the state qubit 0 started in:
+$\langle Z_2\rangle = \cos 1 = 0.5403023058681398$, reproduced to `3e-16`,
+and 1538 of 2000 shots read `0` against an expected
+$2000\cos^2\tfrac12 = 1540.3$. Another seed takes another branch of the two
+measurements and arrives at the same $\langle Z_2\rangle$; the shots sample
+the one collapsed final state and do not re-run the circuit, as stated above.
 
 ### `qemicore convert` — interchange
 
@@ -617,7 +809,8 @@ qemicore solve --hamiltonian h2.fcidump --state hf \
 | `--counts-file <file>` | A `qemicore.sqd-counts/1` document (`method.counts_file = {"text": …}`): `schema`, `qubits`, `bit_order` (`qubit_0_last`, Qiskit's, or `qubit_0_first`), `spin_orbitals` (`interleaved`, this workspace's, or `alpha_then_beta`, ffsim's and qiskit-addon-sqd's), optional `source`, and `counts` from a bitstring or `0x…` key to shots. Both declarations are required: a wrong guess at either is a plausible energy from the wrong space. |
 | `--diagnostics`, `--no-classical-comparison`, `--reference none\|casci` | What the samples were worth (`method.diagnostics = {enabled, classical_comparison, reference}`), in `data.detail.diagnostics`. |
 | `--counts <file>` | For `sample-based-diagonalisation`: measured outcomes instead of shots drawn here — a `qemicore simulate` result whose `--sample-qubits` were `0, 1, …` in order, or a JSON list of `{"bits", "count"}` with character `j` for qubit `j` (request field `method.counts`). Without it, `--sampling <N>` draws `N` shots of the initial state. |
-| `--unitary exact\|trotter\|walk` | How the base unitary is realised. `exact` is the exact-evolution **oracle** of `qemicore_estim::hadamard_test` — no circuit; it needs the spectrum and so at most 10 qubits. `trotter` (`--order`, `--steps`) and `walk` are circuits simulated gate by gate. Default `exact`; `walk` for, and only for, the Chebyshev basis; none for a subspace expansion or a sample-based diagonalisation. |
+| `--unitary exact\|trotter\|walk` | How the base unitary is realised. `exact` is the exact-evolution **oracle** of `qemicore_estim::hadamard_test` — no circuit; it needs the spectrum: the whole one up to 10 qubits, and above them the spectrum of the particle-number sector the initial state lies in, up to 5000 states, when the Hamiltonian conserves that sector (see [the sector spectrum](#the-exact-oracle-above-ten-qubits-the-sector-spectrum)). `trotter` (`--order`, `--steps`) and `walk` are circuits, every gate of which is applied to the simulated state. Default `exact`; `walk` for, and only for, the Chebyshev basis; none for a subspace expansion or a sample-based diagonalisation. |
+| `--qasm <file>`, `--qir <file>` `[--qir-version 1\|2]` | *Added 2026-11-21.* Write the method's circuit (request field `export`; `data.circuit` on the result): the Hadamard test of one application of the base unitary at the evolution time the method chose, real quadrature, ancilla measured into one classical bit, without the preparation of the initial state. With `--unitary trotter` or `walk` only: `exact` is an oracle with no circuit, and `subspace-expansion` and `sample-based-diagonalisation` apply no unitary, so both are refused by field. A method's deeper circuits repeat the controlled block, `solution.cost.max_depth` times in the deepest. |
 | `--sampling analytic\|guaranteed\|<N>` | `analytic` (default): expectation values read off the state. `guaranteed`: the number of shots the method's own bound asks for. `<N>`: a fixed count (`{"fixed": N}` in a request). Krylov and subspace expansion state no bound, and refuse `guaranteed`. QCELS and ODMD refuse it too (`UNSUPPORTED`): their published sample conditions carry no constants, and the request is not run at another count. A sample-based diagonalisation takes `<N>` shots of the state, or none at all when `--counts` gives them. |
 | `--overlap-floor <η>`, `--gap <Δ>`, `--prior-energy <E> --prior-radius <r>` | **The caller's assumptions** (`assumptions.overlap`, `.gap`, `.prior`). The phase estimations and QCELS read the overlap floor; the Gaussian filter reads all three; Krylov, ODMD and subspace expansion read none. A method's missing assumption and an assumption no method reads are both refused. |
 
@@ -632,7 +825,9 @@ statement needs; `trotter`, the product-formula error **as an entry of its
 own** — the measured distance of the lowered step from exact evolution, and
 that distance as an energy — never folded into `error`. Then `assumptions`,
 the caller's, repeated with `checked: false`; `classical`, exact
-diagonalisation when the register is within 10 qubits — `lowest_eigenvalue`,
+diagonalisation when the register is within 10 qubits, or of the state's
+sector for an oracle request above them — `dimension`, `lowest_eigenvalue`
+(of the matrix that was diagonalised: the sector's, for a sector),
 `ground_energy` (the lowest level the state has weight on) and `overlap`, the
 weight that is actually there, which is the success probability textbook
 phase estimation would have from the same state; and `detail`, what the
@@ -657,6 +852,42 @@ krylov --dimension 3 --step 0.7` and analytic sampling the same command gives
 $-1.1372852150654729$, `assurance: heuristic`, and a `regularisation` report
 that kept two of three overlap eigenvalues ($2.98$, $0.0235$; dropped
 $8\times10^{-17}$).
+
+#### The exact oracle above ten qubits: the sector spectrum
+
+*Added 2026-12-03. Library: `qemicore_estim::exact::Spectrum::in_sector`,
+`solver::System::with_sector_spectrum`; tests:
+`crates/qemicore-estim/tests/hadamard_test.rs`.*
+
+The oracle applies `e^{-iHt}` by diagonalisation, and the whole matrix of a
+register stops at 10 qubits (1024 states). A fermion Hamiltonian conserves
+`N_α` and `N_β`, and a state specification lies in one such sector, so the
+oracle needs the block of that sector alone: 400 determinants for six
+electrons in six orbitals where the register has 4096 states, 4900 for eight
+in eight where it has 65 536. A `solve` request on more than 10 qubits whose
+unitary is `exact` — by name or by a method's default — is therefore given
+the sector's spectrum when
+
+- every basis state the initial state has an amplitude on carries the same
+  number of set qubits of even index and of odd index (`N_α`, `N_β` in the
+  Jordan–Wigner layout; a basis state, a state specification);
+- the sector has at most 5000 states (`exact::MAX_SECTOR_DIMENSION`); and
+- the Hamiltonian's action on every basis state of the sector stays in it
+  (a column that carries more than `1e-10` of its largest element out is
+  refused: an operator text that is not a fermion operator of this layout).
+
+Otherwise the request is refused as it was, by the oracle, naming both
+ceilings. `classical` is then the sector's: `dimension` is the sector's and
+`lowest_eigenvalue` is the lowest level **of the sector**, which is the
+lowest level of the operator only if no other electron count undercuts it.
+A request within 10 qubits is diagonalised whole as before, and a request
+above them that asks for `trotter` or `walk`, or for a method that applies no
+unitary, is built without any spectrum as before: no result that existed
+moves. Measured (N₂ in 6-31G, CASSCF dumps, 12 threads): robust phase
+estimation and a three-vector Krylov space on 12 qubits take 0.07 s each
+(refused before); on 16 qubits 52 s and 0.93 GB, all of it the
+diagonalisation of the 4900-state block, and `classical.ground_energy` is
+the CASSCF energy of the job that wrote the dump to `1e-14` Eh.
 
 #### QCELS and ODMD
 
@@ -959,6 +1190,68 @@ sites, or $4m$ closed antiperiodically) and the molecular DMET and
 defect-embedding pipelines of the same crate are not reached by this command
 (molecular DMET and projection embedding run as jobs through the
 `fragmentation` block instead).
+
+### What the quantum commands cost
+
+*Measured 2026-12-03, 12 threads, on active-space dumps of N₂ in 6-31G
+(`qemicore run --fcidump`) and on synthetic circuits. "Before" is the build
+of the day before; results marked ≡ are the same result document, byte for
+byte.*
+
+| Command | Case | Before | Now | |
+|---|---|---|---|---|
+| `simulate`, stabilizer | 1000 qubits, 200 000 gates, 1000 shots | 30.8 s | 1.0 s | ≡ |
+| `simulate`, statevector | 28 qubits, 1000 shots: peak memory | 6.15 GB | 4.1 GB | ≡ |
+| `solve`, subspace expansion | 12 qubits | 18.0 s | 2.6 s | ≡ |
+| `solve`, Krylov, `exact` | 10 qubits, 3 vectors | 2.2 s | 0.6 s | ≡ |
+| `solve`, Krylov, `trotter` | 12 qubits, 3 vectors | 62.5 s | 0.04 s | `7e-13` Eh |
+| `solve`, robust phase estimation, `trotter` | 8 / 12 qubits | 4.7 / 353 s | 1.3 / 82 s | same energy |
+| `solve`, `exact` | 12 / 16 qubits | refused | 0.07 / 52 s | new |
+| `circuit`, `trotter`, one step | 20 / 24 qubits (3863 / 9525 strings) | 15.3 / 164 s | 1.7 / 17 s | bound at `4e-9` |
+
+- **Shots of a stabilizer state** are worked out once and evaluated a shot
+  (`Tableau::shot_sampler`): which of the named qubits is drawn and which the
+  earlier outcomes determine does not depend on the outcomes. The outcomes
+  are those of measuring a copy of the tableau, draw for draw.
+- **Shots of a statevector** keep the running sum of the probabilities at
+  every 64th amplitude instead of at every one: an eighth of a byte an
+  amplitude where the table was eight, which was a third of a sampled
+  simulation's memory. The same indices from the same draws.
+- **A circuit unitary's expectation values** (`solve --unitary trotter|walk`)
+  are read from the states the unitary reaches without its control, which
+  every word of a method shares; the circuit of each word, simulated from the
+  start with its ancilla, is `hadamard_test::Engine::simulated_amplitude` and
+  agrees to rounding. The deep circuits of a phase estimation still apply
+  every gate of every power: 82 s of the table is 8192 product-formula steps.
+- **The commutator bound of a product formula** (`data.trotter_bound`) is
+  summed an outer term a thread. Its second sum moved by what one
+  accumulator over every triple had lost: `6e-11` of itself for 1081 strings,
+  `4e-9` for 3863.
+
+What was measured and left as it is:
+
+- **A phase estimation over the walk carries its scratch register in the
+  state.** The multiply controlled gates of SELECT take `k − 2` clean scratch
+  qubits for `k` controls, and the simulator holds them: six electrons in six
+  orbitals at seven phase bits are 35 qubits (12 system, 8 selection, 7
+  phase, 8 scratch), four in three are 25 (89 s, 0.55 GB), four in four are
+  29 (8.6 GB of amplitudes). The scratch is zero outside a ladder and the
+  phase register could be replaced by the autocorrelation of the walk; both
+  are changes to the circuit or to what is simulated, and neither is made.
+- **A compiled phase estimation holds about 500 bytes a gate**: 3.4 GB for
+  the six million gates of eight orbitals over a product formula, 6 GB for
+  ten orbitals over the walk, and the compile verb admits none of it against
+  the memory ceiling.
+- **The matrix-product backend is one thread**, in the one-sided Jacobi
+  decomposition of every two-site block: 19 s for 40 qubits at depth 40 and
+  bond 64, cubic in the bond.
+- **The purified two-particle matrix** (`estimate.energy`, `purified_rdm`)
+  diagonalises three matrices 500 times a bootstrap replica with the complex
+  Jacobi solver: 42 s at 8 qubits and 595 s at 12 with the default 200
+  replicas.
+- **A matrix-product state specification of more than 65 536 determinants**
+  is refused by the analysis of its energy after the sweeps have run (18 s
+  for twelve orbitals).
 
 ### What the quantum commands do not offer
 
@@ -1397,37 +1690,65 @@ leave 6.673 mEh: no single source closes the target, and every source
 together would have to shrink by the factor 0.051. **Without `climb`,
 nothing is re-run at a higher level**: the tolerance is the output.
 
-**Climbing the contract: `[network] climb = true`.** For every reaction whose
-target the first pass did not meet *under the contract*, each species of its
-governing free energy is re-run as a single point `<species>.climb` with
-`task.target` set to its share `t = T/Σ|ν_i|` of the tolerance `T` — the
-net stoichiometry for `K`; the saddle and the reactants for `k` — so the
-job-level contract picks and runs the cheapest rung it claims within `t`.
-The share bounds the reaction's error by the triangle inequality whatever
-the signs, assuming no cancellation between species (a quadrature reading
-would allow `T/√Σν²`; stated on the result as the split rule). The climb is a
-second graph run through the same store with the first pass seeded, and the
-network is evaluated again on the new energies. A target counts as met under
-the contract only when every species of its free energy came from a
-contract-chosen job and the budget's half-width plus `Σ|ν_i|·claim_i` is
-within the tolerance; the budget-only verdict stays beside it.
+**Climbing the contract: `[network] climb = true`.** A target counts as met
+*under the contract* when every species of its governing free energy — the
+net stoichiometry for `K`; the saddle and the reactants for `k` — came from
+a contract-chosen job, all at one level of the ladder, and that level's
+claim on a relative energy, taken once, plus `Σ|ν_i| ×` the runs' own terms
+is within the tolerance `T`; the budget-only verdict stays beside it. The
+claim is a measured interval of reaction energies at one level, so the
+cancellation between species is already in it: it is not divided between
+the species, and it is the widest over their classes, since one level claims
+differently for a closed shell, an open shell and a second-row molecule
+([Climbing the species](02-capabilities.md#climbing-the-species), the same rule on an answer job).
+
+A species has one energy in a network, so targets that share a species
+cannot be given levels of their own. Every target the first pass did not
+meet is put in a **group** with each target it reaches through shared
+species, met ones included, and the group is run at one level: the cheapest,
+by the cost prediction summed over the group's species, that every species
+is eligible for and whose claim holds each target's own tolerance. Each
+species is re-run as a single point `<species>.climb` with `task.level` that
+level and `task.target` the tightest tolerance among the targets it is in,
+so the job-level contract reports on that level and tries no other. A group
+whose targets are all met is left alone, and a group that shares no species
+with another chooses its own level. A climb runs each species once: the
+level is chosen on its claim, and when the runs' own terms — convergence
+residues, fits, orders of magnitude below a claim — then leave a target
+past its tolerance, it is reported not met at that level with the margin,
+and a target tighter by that margin asks for the next level. (An answer
+job's climb climbs again there; a network does not, because the jobs it may
+run are counted before it starts.)
+
+Until 2026-11-29 the tolerance was split `t = T/Σ|ν_i|` between the species
+and each was handed to the job-level contract alone. That asked of each
+species what was only measured of their difference — the four species of
+H₂ + Li₂ → 2 LiH needed a target four times the claim — and let one
+reaction's species land on different levels.
+
+The climb is a further graph run through the same store with the first pass
+seeded, and the network is evaluated again on the new energies.
 `network.climb` carries the rule, the first-pass verdict, per reaction the
-coefficients, each species' tolerance, the verdict before and after and
-whether it climbed (or why not), per species the rung, claim, run ids and
-escalations, and the steps the climb took. Not climbed, with the reason:
-targets already met, targets on answers that were not computed, and `k`
-targets under Eckart tunnelling (not linear in the energies); a species
-whose single point the engine refuses — no rung claims its share, or a
-continuum refuses the contract — is named, and its reactions keep their
-first-pass verdict. `climb` absent or `false` leaves the graph's identity and
-document unchanged. The climbed graph written by hand and run without
-`climb` gives a bit-identical network, and each climb single point is the
-hand-written energy job (same run id, a cache hit) (`tests/tests/network_jobs.rs`);
-on H₂ + Li₂ → 2 LiH a share of 6.81·10⁻² Eh selects RHF/6-31G (a
-worked figure of 2026-10-15). `graph
+coefficients, the tolerance, the level, the verdict before and after and
+whether it climbed (or why not), per species the level, claim
+and run ids, and the steps the climb took. Not climbed, with the reason:
+targets already met in a group that is all met, targets on answers that were
+not computed, `k` targets under Eckart tunnelling (not linear in the
+energies), and a target no level of its group holds, which is named with
+`TARGET_UNREACHABLE` and the narrowest claim there is; a species whose
+single point the engine refuses — a continuum that refuses the contract — is
+named, and its reactions keep their first-pass verdict. `climb` absent or
+`false` leaves the graph's identity and document unchanged. The climbed
+graph written by hand and run without `climb` gives a bit-identical network,
+and each climb single point is the hand-written energy job (same run id, a
+cache hit) (`tests/tests/network_jobs.rs`); on H₂ + Li₂ → 2 LiH a tolerance
+of 6.64·10⁻² Eh on `ΔG°` runs all three species at RHF/6-31G, whose claim
+for first-row closed shells is 6.33·10⁻² Eh (2026-11-29; the split rule
+needed 2.7·10⁻¹). `graph
 --plan` bounds the extra jobs (`climb_jobs`: one single point per species and
 one answer step per reaction quantity), which the served tool's job
-guardrail counts, but does not price their memory or time.
+guardrail counts, but does not price their memory or time. The count is a
+bound: a climb runs nothing a second time.
 
 ```toml
 [network]

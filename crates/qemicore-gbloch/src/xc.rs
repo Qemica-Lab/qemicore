@@ -32,6 +32,21 @@
 //! rigorous bound on the error of one function value. A supercell and the
 //! k-mesh it folds to keep the same terms.
 //!
+//! # Stored or direct
+//!
+//! The values of every Bloch function at every point and k-point are
+//! `16 N_g N_k N` bytes, four times that with gradients: gigabytes for a few
+//! atoms on a small mesh, and the largest array of a Kohn–Sham job. [`sample`]
+//! holds them for the whole grid. [`sample_direct`] holds nothing: every
+//! evaluation recomputes them a batch of points at a time
+//! ([`DIRECT_BYTES`] of values), which repeats the lattice sums of the basis
+//! at every evaluation (β-cristobalite, 6-31G, 2×2×2, PBE: a job of 27 s
+//! and 8.9 GB becomes one of 35 s and 1.2 GB). [`sample_admitted`] stores
+//! the table when the memory budget has room for it and is direct otherwise. A point's values are computed
+//! by the same loop either way, and its density, its functional values and
+//! its terms of every matrix element are formed and summed in the same
+//! order, so the two give the same numbers to the bit.
+//!
 //! # Determinism
 //!
 //! Points are sampled, and their densities formed, in parallel chunks that
@@ -47,13 +62,17 @@ use qemicore_dft::functional::{DENSITY_CUTOFF, Density, Functional, composite, k
 use qemicore_tensor::workspace::Reservation;
 
 use crate::bounds::{Envelope, reach};
-use crate::cell::{Cell, KPoints};
+use crate::cell::{Cell, KPoints, lattice_points};
 use crate::grid::Grid;
 use crate::hermite::ShellData;
 use crate::linalg::{C, CMatrix, phase};
 
 /// Grid points per parallel task.
 const POINT_CHUNK: usize = 128;
+
+/// Bytes of Bloch-function values a direct evaluation holds at once: one
+/// batch of points, recomputed for every evaluation.
+pub const DIRECT_BYTES: usize = 256 << 20;
 
 /// Rows of one `V(k)` per assembly task.
 const ROW_BLOCK: usize = 8;
@@ -108,15 +127,64 @@ pub fn table_bytes(
         })
 }
 
+/// Where the values of a [`Sampled`] are.
+#[derive(Debug, Clone)]
+enum Storage {
+    /// `[((g·N_k + k)·N + μ)·width + c]`: `c = 0` the value, `1..=3` the gradient.
+    Table(Vec<C>),
+    /// Nowhere: computed from this a batch of points at a time.
+    Direct(Box<Source>),
+}
+
+/// What the Bloch-function values at a point are computed from.
+#[derive(Debug, Clone)]
+struct Source {
+    /// The lattice vectors and their duals ([`Cell::lattice`]).
+    lattice: ([[f64; 3]; 3], [[f64; 3]; 3]),
+    shells: Vec<ShellData>,
+    /// First basis function of each shell.
+    offsets: Vec<usize>,
+    atoms: Vec<AtomShells>,
+    /// The k-points, Cartesian.
+    kvectors: Vec<[f64; 3]>,
+    /// The grid points.
+    points: Vec<[f64; 3]>,
+    /// Most functions, or Cartesian components, of one shell.
+    largest: usize,
+}
+
+/// The values of a run of consecutive grid points.
+struct View<'a> {
+    /// The table of those points alone, laid out as [`Storage::Table`].
+    table: &'a [C],
+    /// The first point.
+    first: usize,
+    /// Entries per point and k-point: `N × width`.
+    row: usize,
+    nk: usize,
+}
+
+impl View<'_> {
+    /// The points the view holds.
+    fn points(&self) -> std::ops::Range<usize> {
+        self.first..self.first + self.table.len() / (self.row * self.nk).max(1)
+    }
+
+    /// The `N × width` entries of one point and k-point.
+    fn block(&self, point: usize, k: usize) -> &[C] {
+        let at = ((point - self.first) * self.nk + k) * self.row;
+        &self.table[at..at + self.row]
+    }
+}
+
 /// Bloch functions, and optionally their gradients, at every grid point and
-/// every k-point.
+/// every k-point: stored, or recomputed a batch of points at a time.
 #[derive(Debug, Clone)]
 pub struct Sampled {
     nk: usize,
     nbf: usize,
     width: usize,
-    /// `[((g·N_k + k)·N + μ)·width + c]`: `c = 0` the value, `1..=3` the gradient.
-    table: Vec<C>,
+    storage: Storage,
     weights: Vec<f64>,
     /// Rigorous bound on what the lattice sum of one function value leaves out.
     pub value_tail: f64,
@@ -125,7 +193,8 @@ pub struct Sampled {
     /// Largest number of lattice images one atom's shells were visited at for
     /// a single point.
     pub images: usize,
-    /// Bytes of the table.
+    /// Bytes of the values held at once: the whole table when it is stored,
+    /// one batch of points when it is not.
     pub table_bytes: u64,
     /// The threshold the lattice sums were cut on.
     pub threshold: f64,
@@ -162,13 +231,37 @@ impl Sampled {
         &self.weights
     }
 
+    /// Whether the values are held for the whole grid ([`sample`]) and not
+    /// recomputed by every evaluation ([`sample_direct`]).
+    #[must_use]
+    pub fn stored(&self) -> bool {
+        matches!(self.storage, Storage::Table(_))
+    }
+
+    /// The `N × width` entries of one point and every k-point: read from the
+    /// table, or computed for this point alone.
+    fn at(&self, point: usize) -> Vec<C> {
+        let stride = self.nk * self.nbf * self.width;
+        match &self.storage {
+            Storage::Table(table) => table[point * stride..(point + 1) * stride].to_vec(),
+            Storage::Direct(source) => {
+                let mut out = vec![C::ZERO; stride];
+                source
+                    .point(point, self.nk, self.nbf, self.width, &mut out)
+                    .expect("the lattice sums of a point were enumerated when it was sampled");
+                out
+            }
+        }
+    }
+
     /// `φ_μk` at grid point `point`.
     ///
     /// # Panics
     /// If an index is out of range.
     #[must_use]
     pub fn value(&self, point: usize, k: usize, mu: usize) -> C {
-        self.table[((point * self.nk + k) * self.nbf + mu) * self.width]
+        assert!(point < self.points(), "grid point out of range");
+        self.at(point)[(k * self.nbf + mu) * self.width]
     }
 
     /// `∇φ_μk` at grid point `point`; zero if gradients were not sampled.
@@ -177,22 +270,70 @@ impl Sampled {
     /// If an index is out of range.
     #[must_use]
     pub fn gradient(&self, point: usize, k: usize, mu: usize) -> [C; 3] {
+        assert!(point < self.points(), "grid point out of range");
         if self.width == 4 {
-            let at = ((point * self.nk + k) * self.nbf + mu) * 4;
-            [self.table[at + 1], self.table[at + 2], self.table[at + 3]]
+            let values = self.at(point);
+            let at = (k * self.nbf + mu) * 4;
+            [values[at + 1], values[at + 2], values[at + 3]]
         } else {
             [C::ZERO; 3]
         }
     }
 
-    /// The `N × width` entries of one point and k-point.
-    fn block(&self, point: usize, k: usize) -> &[C] {
-        let at = (point * self.nk + k) * self.nbf * self.width;
-        &self.table[at..at + self.nbf * self.width]
+    /// Hand `each` the values of the whole grid as runs of consecutive
+    /// points, in point order: one run when the table is stored, otherwise
+    /// batches of at most [`DIRECT_BYTES`] of values, each computed, handed
+    /// over and overwritten by the next.
+    fn batches(&self, ctx: &Ctx, mut each: impl FnMut(&View<'_>) -> Result<()>) -> Result<()> {
+        let row = self.nbf * self.width;
+        let stride = self.nk * row;
+        let source = match &self.storage {
+            Storage::Table(table) => {
+                return each(&View {
+                    table,
+                    first: 0,
+                    row,
+                    nk: self.nk,
+                });
+            }
+            Storage::Direct(source) => source,
+        };
+        // The batch is as large as [`DIRECT_BYTES`] and the budget allow,
+        // down to one parallel chunk: its size moves no number.
+        let mut batch = direct_batch(stride).min(self.points().next_multiple_of(POINT_CHUNK));
+        let _memory = loop {
+            match Reservation::new(ctx, (16 * batch * stride) as u64) {
+                Ok(memory) => break memory,
+                Err(refusal) if batch <= POINT_CHUNK => return Err(refusal),
+                Err(_) => batch = (batch / 2).next_multiple_of(POINT_CHUNK),
+            }
+        };
+        let mut table = vec![C::ZERO; batch * stride];
+        for first in (0..self.points()).step_by(batch) {
+            ctx.check_cancelled()?;
+            let count = batch.min(self.points() - first);
+            let slots = &mut table[..count * stride];
+            slots.fill(C::ZERO);
+            source.fill(ctx, first, self.nk, self.nbf, self.width, slots)?;
+            each(&View {
+                table: slots,
+                first,
+                row,
+                nk: self.nk,
+            })?;
+        }
+        Ok(())
     }
 }
 
+/// Points of one batch of a direct evaluation: [`DIRECT_BYTES`] of values in
+/// whole parallel chunks, and at least one chunk.
+fn direct_batch(stride: usize) -> usize {
+    (DIRECT_BYTES / (16 * stride.max(1)) / POINT_CHUNK).max(1) * POINT_CHUNK
+}
+
 /// The shells of one atom and how far their lattice sums reach.
+#[derive(Debug, Clone)]
 struct AtomShells {
     position: [f64; 3],
     /// `(shell, squared radius of its sphere)`.
@@ -248,15 +389,155 @@ fn shell_values(shell: &ShellData, d: [f64; 3], width: usize, cart: &mut [f64], 
     }
 }
 
+impl Source {
+    /// Add the values of grid point `point` at every k-point into `out`
+    /// (`N_k × N × width` entries, zero on entry). Returns the largest
+    /// number of lattice images one atom's shells were visited at.
+    fn point(
+        &self,
+        point: usize,
+        nk: usize,
+        nbf: usize,
+        width: usize,
+        out: &mut [C],
+    ) -> Result<usize> {
+        let mut cart = vec![0.0; self.largest * width];
+        let mut values = vec![0.0; self.largest * width];
+        let mut phases = vec![C::ZERO; nk];
+        self.accumulate(point, nbf, width, out, &mut cart, &mut values, &mut phases)
+    }
+
+    /// [`Self::point`] with its three work arrays supplied.
+    #[allow(clippy::too_many_arguments)] // The point, its slot and the work arrays of the task.
+    fn accumulate(
+        &self,
+        point: usize,
+        nbf: usize,
+        width: usize,
+        out: &mut [C],
+        cart: &mut [f64],
+        values: &mut [f64],
+        phases: &mut [C],
+    ) -> Result<usize> {
+        let point = self.points[point];
+        let mut most = 0_usize;
+        for atom in &self.atoms {
+            let centre = [0, 1, 2].map(|c| point[c] - atom.position[c]);
+            let translations =
+                lattice_points(&self.lattice.0, &self.lattice.1, centre, atom.radius)?;
+            most = most.max(translations.len());
+            for t in translations {
+                let d = [0, 1, 2].map(|c| centre[c] - t[c]);
+                let r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                for (slot, kvec) in phases.iter_mut().zip(&self.kvectors) {
+                    *slot = phase(kvec[0] * t[0] + kvec[1] * t[1] + kvec[2] * t[2]);
+                }
+                for &(index, radius2) in &atom.shells {
+                    if r2 > radius2 {
+                        continue;
+                    }
+                    let shell = &self.shells[index];
+                    shell_values(shell, d, width, cart, values);
+                    let count = shell.size * width;
+                    for (k, &factor) in phases.iter().enumerate() {
+                        let at = (k * nbf + self.offsets[index]) * width;
+                        for (slot, &value) in out[at..at + count].iter_mut().zip(&values[..count]) {
+                            *slot += factor.scale(value);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(most)
+    }
+
+    /// Add the values of the points from `first` on into `slots` (zero on
+    /// entry), one `N_k × N × width` run per point, in parallel chunks that
+    /// own disjoint points. Returns the largest number of lattice images one
+    /// atom's shells were visited at for a single point.
+    fn fill(
+        &self,
+        ctx: &Ctx,
+        first: usize,
+        nk: usize,
+        nbf: usize,
+        width: usize,
+        slots: &mut [C],
+    ) -> Result<usize> {
+        let stride = nk * nbf * width;
+        let images: Vec<usize> = slots
+            .par_chunks_mut(POINT_CHUNK * stride.max(1))
+            .enumerate()
+            .map(|(chunk, slots)| -> Result<usize> {
+                ctx.check_cancelled()?;
+                let mut cart = vec![0.0; self.largest * width];
+                let mut values = vec![0.0; self.largest * width];
+                let mut phases = vec![C::ZERO; nk];
+                let mut most = 0_usize;
+                for (offset, out) in slots.chunks_mut(stride).enumerate() {
+                    most = most.max(self.accumulate(
+                        first + chunk * POINT_CHUNK + offset,
+                        nbf,
+                        width,
+                        out,
+                        &mut cart,
+                        &mut values,
+                        &mut phases,
+                    )?);
+                }
+                Ok(most)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(images.into_iter().max().unwrap_or(0))
+    }
+
+    /// The largest number of lattice images one atom's shells are visited at
+    /// for a single point, counted without evaluating a function.
+    fn images(&self, ctx: &Ctx) -> Result<usize> {
+        let most: Vec<usize> = self
+            .points
+            .par_chunks(POINT_CHUNK)
+            .map(|points| -> Result<usize> {
+                ctx.check_cancelled()?;
+                let mut most = 0_usize;
+                for point in points {
+                    for atom in &self.atoms {
+                        let centre = [0, 1, 2].map(|c| point[c] - atom.position[c]);
+                        let translations =
+                            lattice_points(&self.lattice.0, &self.lattice.1, centre, atom.radius)?;
+                        most = most.max(translations.len());
+                    }
+                }
+                Ok(most)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(most.into_iter().max().unwrap_or(0))
+    }
+}
+
+/// How [`sampled`] keeps the values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Keep {
+    /// The whole table.
+    Stored,
+    /// Nothing between evaluations.
+    Direct,
+    /// The whole table when the memory budget admits it beside `held` bytes
+    /// the caller holds unreserved, nothing otherwise.
+    Admitted {
+        /// Bytes held beside the table without a reservation.
+        held: u64,
+    },
+}
+
 /// Sample the Bloch functions of `cell` at every point of `grid` and every
-/// k-point of `kpoints`.
+/// k-point of `kpoints`, and hold the values for the whole grid.
 ///
 /// # Errors
 /// Returns [`QError::InvalidInput`] for a threshold outside `1e-16..=1e-4`
 /// and for a grid that is not that of this cell (another atom count,
 /// mismatched or non-finite arrays), and propagates memory admission of the
 /// table and cancellation.
-#[allow(clippy::too_many_lines)] // Setup, one parallel pass, and its bounds.
 pub fn sample(
     ctx: &Ctx,
     cell: &Cell<'_>,
@@ -264,6 +545,60 @@ pub fn sample(
     grid: &Grid,
     gradients: bool,
     threshold: f64,
+) -> Result<Sampled> {
+    sampled(ctx, cell, kpoints, grid, gradients, threshold, Keep::Stored)
+}
+
+/// As [`sample`], holding no values: every evaluation computes them a batch
+/// of points at a time ([`DIRECT_BYTES`]), and returns the numbers [`sample`]
+/// gives to the bit. The memory of the table is traded for its lattice sums
+/// at every evaluation.
+///
+/// # Errors
+/// As [`sample`], without the admission of the table.
+pub fn sample_direct(
+    ctx: &Ctx,
+    cell: &Cell<'_>,
+    kpoints: &KPoints,
+    grid: &Grid,
+    gradients: bool,
+    threshold: f64,
+) -> Result<Sampled> {
+    sampled(ctx, cell, kpoints, grid, gradients, threshold, Keep::Direct)
+}
+
+/// [`sample`] when the memory budget has room for the table, and
+/// [`sample_direct`] when it has not: the same numbers either way, so the
+/// budget decides the time a job takes and never its result.
+///
+/// `held` is what the caller holds beside the table without a reservation
+/// in the budget — the fitted tensors of the job — and the table is stored
+/// only when the budget has room for both.
+///
+/// # Errors
+/// As [`sample_direct`].
+pub fn sample_admitted(
+    ctx: &Ctx,
+    cell: &Cell<'_>,
+    kpoints: &KPoints,
+    grid: &Grid,
+    gradients: bool,
+    threshold: f64,
+    held: u64,
+) -> Result<Sampled> {
+    let keep = Keep::Admitted { held };
+    sampled(ctx, cell, kpoints, grid, gradients, threshold, keep)
+}
+
+#[allow(clippy::too_many_lines)] // Setup, one parallel pass, and its bounds.
+fn sampled(
+    ctx: &Ctx,
+    cell: &Cell<'_>,
+    kpoints: &KPoints,
+    grid: &Grid,
+    gradients: bool,
+    threshold: f64,
+    keep: Keep,
 ) -> Result<Sampled> {
     let ctx = ctx.child("gbloch/xc/sample");
     ctx.check_cancelled()?;
@@ -287,7 +622,12 @@ pub fn sample(
     let (nk, nbf) = (kpoints.len(), cell.basis().n_functions());
     let width = if gradients { 4 } else { 1 };
     let bytes = table_bytes(np, nk, nbf, gradients)?;
-    let _memory = Reservation::new(&ctx, bytes)?;
+    let stored = match keep {
+        Keep::Stored => true,
+        Keep::Direct => false,
+        Keep::Admitted { held } => ctx.memory().check(bytes.saturating_add(held)).is_ok(),
+    };
+    let _memory = Reservation::new(&ctx, if stored { bytes } else { 0 })?;
 
     let shells: Vec<ShellData> = cell.basis().shells.iter().map(ShellData::new).collect();
     let offsets = cell.basis().shell_offsets();
@@ -324,62 +664,36 @@ pub fn sample(
         .max()
         .unwrap_or(1);
     let stride = nk * nbf * width;
+    let source = Source {
+        lattice: cell.lattice(),
+        shells,
+        offsets,
+        atoms,
+        kvectors: kpoints.cartesian().to_vec(),
+        points: grid.points.clone(),
+        largest,
+    };
 
-    let mut table = vec![C::ZERO; np * stride];
-    let images: Vec<usize> = table
-        .par_chunks_mut(POINT_CHUNK * stride.max(1))
-        .enumerate()
-        .map(|(chunk, slots)| -> Result<usize> {
-            ctx.check_cancelled()?;
-            let mut cart = vec![0.0; largest * width];
-            let mut values = vec![0.0; largest * width];
-            let mut phases = vec![C::ZERO; nk];
-            let mut most = 0_usize;
-            for (offset, out) in slots.chunks_mut(stride).enumerate() {
-                let point = grid.points[chunk * POINT_CHUNK + offset];
-                for atom in &atoms {
-                    let centre = [0, 1, 2].map(|c| point[c] - atom.position[c]);
-                    let translations = cell.translations(centre, atom.radius)?;
-                    most = most.max(translations.len());
-                    for t in translations {
-                        let d = [0, 1, 2].map(|c| centre[c] - t[c]);
-                        let r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-                        for (slot, kvec) in phases.iter_mut().zip(kpoints.cartesian()) {
-                            *slot = phase(kvec[0] * t[0] + kvec[1] * t[1] + kvec[2] * t[2]);
-                        }
-                        for &(index, radius2) in &atom.shells {
-                            if r2 > radius2 {
-                                continue;
-                            }
-                            let shell = &shells[index];
-                            shell_values(shell, d, width, &mut cart, &mut values);
-                            let count = shell.size * width;
-                            for (k, &factor) in phases.iter().enumerate() {
-                                let at = (k * nbf + offsets[index]) * width;
-                                for (slot, &value) in
-                                    out[at..at + count].iter_mut().zip(&values[..count])
-                                {
-                                    *slot += factor.scale(value);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            Ok(most)
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let (storage, images, held) = if stored {
+        let mut table = vec![C::ZERO; np * stride];
+        let images = source.fill(&ctx, 0, nk, nbf, width, &mut table)?;
+        (Storage::Table(table), images, bytes)
+    } else {
+        let images = source.images(&ctx)?;
+        let held = (16 * direct_batch(stride).min(np) * stride) as u64;
+        (Storage::Direct(Box::new(source)), images, held)
+    };
 
     Ok(Sampled {
         nk,
         nbf,
         width,
-        table,
+        storage,
         weights: grid.weights.clone(),
         value_tail,
         gradient_tail,
-        images: images.into_iter().max().unwrap_or(0),
-        table_bytes: bytes,
+        images,
+        table_bytes: held,
         threshold,
     })
 }
@@ -419,6 +733,7 @@ fn check_densities(sampled: &Sampled, densities: &[CMatrix]) -> Result<()> {
 /// `(ρ, ∇ρ, Im ρ)` at one point.
 fn point_density(
     sampled: &Sampled,
+    view: &View<'_>,
     point: usize,
     densities: &[CMatrix],
     row: &mut [C],
@@ -426,7 +741,7 @@ fn point_density(
     let (n, width) = (sampled.nbf, sampled.width);
     let (mut rho, mut imaginary, mut gradient) = (0.0, 0.0, [0.0; 3]);
     for (k, p) in densities.iter().enumerate() {
-        let phi = sampled.block(point, k);
+        let phi = view.block(point, k);
         row.fill(C::ZERO);
         for mu in 0..n {
             let value = phi[mu * width];
@@ -459,15 +774,14 @@ fn point_density(
     (rho * scale, gradient.map(|g| g * scale), imaginary * scale)
 }
 
-/// Evaluate `ρ`, and `∇ρ` when gradients were sampled, at every grid point.
-///
-/// # Errors
-/// Returns [`QError::InvalidInput`] for densities that are not one Hermitian
-/// matrix per k-point over the sampled basis, and propagates cancellation.
-pub fn density(ctx: &Ctx, sampled: &Sampled, densities: &[CMatrix]) -> Result<OnGrid> {
-    check_densities(sampled, densities)?;
-    let np = sampled.points();
-    let mut slots = vec![(0.0, [0.0; 3], 0.0); np];
+/// `(ρ, ∇ρ, Im ρ)` at the points of `view`, into their slots.
+fn view_density(
+    ctx: &Ctx,
+    sampled: &Sampled,
+    view: &View<'_>,
+    densities: &[CMatrix],
+    slots: &mut [(f64, [f64; 3], f64)],
+) -> Result<()> {
     slots
         .par_chunks_mut(POINT_CHUNK)
         .enumerate()
@@ -475,23 +789,43 @@ pub fn density(ctx: &Ctx, sampled: &Sampled, densities: &[CMatrix]) -> Result<On
             ctx.check_cancelled()?;
             let mut row = vec![C::ZERO; sampled.nbf];
             for (offset, slot) in slots.iter_mut().enumerate() {
-                *slot = point_density(sampled, chunk * POINT_CHUNK + offset, densities, &mut row);
+                let point = view.first + chunk * POINT_CHUNK + offset;
+                *slot = point_density(sampled, view, point, densities, &mut row);
             }
             Ok(())
-        })?;
+        })
+}
+
+/// The density on the grid from the slots of [`view_density`].
+fn on_grid(sampled: &Sampled, slots: &[(f64, [f64; 3], f64)]) -> OnGrid {
+    let np = slots.len();
     let mut out = OnGrid {
         density: Vec::with_capacity(np),
         gradient: Vec::with_capacity(if sampled.gradients() { np } else { 0 }),
         imaginary: 0.0,
     };
-    for (rho, gradient, imaginary) in slots {
+    for &(rho, gradient, imaginary) in slots {
         out.density.push(rho);
         if sampled.gradients() {
             out.gradient.push(gradient);
         }
         out.imaginary = out.imaginary.max(imaginary.abs());
     }
-    Ok(out)
+    out
+}
+
+/// Evaluate `ρ`, and `∇ρ` when gradients were sampled, at every grid point.
+///
+/// # Errors
+/// Returns [`QError::InvalidInput`] for densities that are not one Hermitian
+/// matrix per k-point over the sampled basis, and propagates cancellation.
+pub fn density(ctx: &Ctx, sampled: &Sampled, densities: &[CMatrix]) -> Result<OnGrid> {
+    check_densities(sampled, densities)?;
+    let mut slots = vec![(0.0, [0.0; 3], 0.0); sampled.points()];
+    sampled.batches(ctx, |view| {
+        view_density(ctx, sampled, view, densities, &mut slots[view.points()])
+    })?;
+    Ok(on_grid(sampled, &slots))
 }
 
 /// An exchange–correlation energy with its matrices.
@@ -570,12 +904,20 @@ fn point_term(
     })
 }
 
-/// `V(k)` for every k-point from the weighted point terms.
-fn assemble(ctx: &Ctx, sampled: &Sampled, terms: &[Term]) -> Result<Vec<CMatrix>> {
-    let (n, nk, width) = (sampled.nbf, sampled.nk, sampled.width);
-    // `M_μν = Σ_g φ*_μ a_ν` with `a_ν = ½ w v_ρ φ_ν + vector · ∇φ_ν`; then
-    // `V = M + M†`, which is the whole symmetric expression.
-    let mut data = vec![C::ZERO; nk * n * n];
+/// Add the points of `view` to `M(k)` of every k-point: `M_μν = Σ_g φ*_μ a_ν`
+/// with `a_ν = ½ w v_ρ φ_ν + vector · ∇φ_ν`, in `data` as one row-major
+/// `N × N` block per k-point. `terms` are the weighted point terms of the
+/// view's points, in their order. Each element is advanced over the points in
+/// order by the task that owns its row, so views handed over in point order
+/// leave the sum of the whole grid in point order.
+fn accumulate(
+    ctx: &Ctx,
+    sampled: &Sampled,
+    view: &View<'_>,
+    terms: &[Term],
+    data: &mut [C],
+) -> Result<()> {
+    let (n, width) = (sampled.nbf, sampled.width);
     data.par_chunks_mut(n * n)
         .enumerate()
         .try_for_each(|(k, matrix)| -> Result<()> {
@@ -586,11 +928,11 @@ fn assemble(ctx: &Ctx, sampled: &Sampled, terms: &[Term]) -> Result<Vec<CMatrix>
                     ctx.check_cancelled()?;
                     let first = block * ROW_BLOCK;
                     let mut a = vec![C::ZERO; n];
-                    for (point, term) in terms.iter().enumerate() {
+                    for (point, term) in view.points().zip(terms) {
                         if !term.active {
                             continue;
                         }
-                        let phi = sampled.block(point, k);
+                        let phi = view.block(point, k);
                         let local = 0.5 * term.scale;
                         for (nu, slot) in a.iter_mut().enumerate() {
                             let mut value = phi[nu * width].scale(local);
@@ -613,9 +955,13 @@ fn assemble(ctx: &Ctx, sampled: &Sampled, terms: &[Term]) -> Result<Vec<CMatrix>
                     }
                     Ok(())
                 })
-        })?;
-    Ok(data
-        .chunks(n * n)
+        })
+}
+
+/// `V(k)` for every k-point from the sums of [`accumulate`]: `V = M + M†`,
+/// which is the whole symmetric expression.
+fn assemble(data: &[C], n: usize) -> Vec<CMatrix> {
+    data.chunks(n * n)
         .map(|m| {
             let mut out = CMatrix::zeros(n, n);
             for mu in 0..n {
@@ -629,7 +975,7 @@ fn assemble(ctx: &Ctx, sampled: &Sampled, terms: &[Term]) -> Result<Vec<CMatrix>
             }
             out
         })
-        .collect())
+        .collect()
 }
 
 /// The exchange–correlation energy per cell and `V(k)` at the density `P(k)`.
@@ -659,25 +1005,31 @@ pub fn run(
     }
     let (np, n, nk) = (sampled.points(), sampled.nbf, sampled.nk);
     let _memory = Reservation::new(&ctx, (np * 80 + 2 * 16 * nk * n * n) as u64)?;
-    let field = density(&ctx, sampled, densities)?;
+    check_densities(sampled, densities)?;
+    // A run of points at a time (the whole grid when the table is stored):
+    // its densities, the functional at each, and its terms of every matrix.
+    let mut slots = vec![(0.0, [0.0; 3], 0.0); np];
     let mut terms = vec![Term::default(); np];
-    terms
-        .par_chunks_mut(POINT_CHUNK)
-        .enumerate()
-        .try_for_each(|(chunk, slots)| -> Result<()> {
-            ctx.check_cancelled()?;
-            for (offset, slot) in slots.iter_mut().enumerate() {
-                let point = chunk * POINT_CHUNK + offset;
-                let gradient = field.gradient.get(point).copied().unwrap_or([0.0; 3]);
-                *slot = point_term(
-                    functional,
-                    sampled.weights[point],
-                    field.density[point],
-                    gradient,
-                )?;
-            }
-            Ok(())
-        })?;
+    let mut data = vec![C::ZERO; nk * n * n];
+    sampled.batches(&ctx, |view| {
+        let points = view.points();
+        view_density(&ctx, sampled, view, densities, &mut slots[points.clone()])?;
+        let (slots, weights) = (&slots[points.clone()], &sampled.weights[points.clone()]);
+        terms[points.clone()]
+            .par_chunks_mut(POINT_CHUNK)
+            .enumerate()
+            .try_for_each(|(chunk, out)| -> Result<()> {
+                ctx.check_cancelled()?;
+                for (offset, slot) in out.iter_mut().enumerate() {
+                    let at = chunk * POINT_CHUNK + offset;
+                    let (rho, gradient, _) = slots[at];
+                    *slot = point_term(functional, weights[at], rho, gradient)?;
+                }
+                Ok(())
+            })?;
+        accumulate(&ctx, sampled, view, &terms[points], &mut data)
+    })?;
+    let field = on_grid(sampled, &slots);
     let (mut energy, mut electrons, mut active) = (0.0, 0.0, 0_usize);
     for ((term, &weight), &rho) in terms.iter().zip(&sampled.weights).zip(&field.density) {
         electrons += weight * rho;
@@ -689,7 +1041,7 @@ pub fn run(
     Ok(XcValue {
         energy,
         electrons,
-        potential: assemble(&ctx, sampled, &terms)?,
+        potential: assemble(&data, n),
         imaginary: field.imaginary,
         active,
     })
@@ -815,29 +1167,44 @@ pub fn run_polarized(
     }
     let (np, n, nk) = (sampled.points(), sampled.nbf, sampled.nk);
     let _memory = Reservation::new(&ctx, (np * 160 + 4 * 16 * nk * n * n) as u64)?;
-    let fields = [
-        density(&ctx, sampled, alpha)?,
-        density(&ctx, sampled, beta)?,
+    check_densities(sampled, alpha)?;
+    check_densities(sampled, beta)?;
+    let mut slots = [
+        vec![(0.0, [0.0; 3], 0.0); np],
+        vec![(0.0, [0.0; 3], 0.0); np],
     ];
     let mut terms = vec![[Term::default(); 2]; np];
-    terms
-        .par_chunks_mut(POINT_CHUNK)
-        .enumerate()
-        .try_for_each(|(chunk, slots)| -> Result<()> {
-            ctx.check_cancelled()?;
-            for (offset, slot) in slots.iter_mut().enumerate() {
-                let point = chunk * POINT_CHUNK + offset;
-                let gradient =
-                    |s: usize| fields[s].gradient.get(point).copied().unwrap_or([0.0; 3]);
-                *slot = point_terms_polarized(
-                    functional,
-                    sampled.weights[point],
-                    [fields[0].density[point], fields[1].density[point]],
-                    [gradient(0), gradient(1)],
-                )?;
-            }
-            Ok(())
-        })?;
+    let mut data = [vec![C::ZERO; nk * n * n], vec![C::ZERO; nk * n * n]];
+    sampled.batches(&ctx, |view| {
+        let points = view.points();
+        let [slots_alpha, slots_beta] = &mut slots;
+        view_density(&ctx, sampled, view, alpha, &mut slots_alpha[points.clone()])?;
+        view_density(&ctx, sampled, view, beta, &mut slots_beta[points.clone()])?;
+        let (of_alpha, of_beta) = (&slots_alpha[points.clone()], &slots_beta[points.clone()]);
+        let weights = &sampled.weights[points.clone()];
+        terms[points.clone()]
+            .par_chunks_mut(POINT_CHUNK)
+            .enumerate()
+            .try_for_each(|(chunk, out)| -> Result<()> {
+                ctx.check_cancelled()?;
+                for (offset, slot) in out.iter_mut().enumerate() {
+                    let at = chunk * POINT_CHUNK + offset;
+                    *slot = point_terms_polarized(
+                        functional,
+                        weights[at],
+                        [of_alpha[at].0, of_beta[at].0],
+                        [of_alpha[at].1, of_beta[at].1],
+                    )?;
+                }
+                Ok(())
+            })?;
+        let [data_alpha, data_beta] = &mut data;
+        let alpha_terms: Vec<Term> = terms[points.clone()].iter().map(|t| t[0]).collect();
+        accumulate(&ctx, sampled, view, &alpha_terms, data_alpha)?;
+        let beta_terms: Vec<Term> = terms[points].iter().map(|t| t[1]).collect();
+        accumulate(&ctx, sampled, view, &beta_terms, data_beta)
+    })?;
+    let fields = [on_grid(sampled, &slots[0]), on_grid(sampled, &slots[1])];
     let (mut energy, mut electrons, mut active) = (0.0, 0.0, 0_usize);
     for (point, (pair, &weight)) in terms.iter().zip(&sampled.weights).enumerate() {
         electrons += weight * (fields[0].density[point] + fields[1].density[point]);
@@ -846,13 +1213,11 @@ pub fn run_polarized(
             active += 1;
         }
     }
-    let alpha_terms: Vec<Term> = terms.iter().map(|t| t[0]).collect();
-    let beta_terms: Vec<Term> = terms.iter().map(|t| t[1]).collect();
     Ok(XcSpinValue {
         energy,
         electrons,
-        potential_alpha: assemble(&ctx, sampled, &alpha_terms)?,
-        potential_beta: assemble(&ctx, sampled, &beta_terms)?,
+        potential_alpha: assemble(&data[0], n),
+        potential_beta: assemble(&data[1], n),
         imaginary: fields[0].imaginary.max(fields[1].imaginary),
         active,
     })

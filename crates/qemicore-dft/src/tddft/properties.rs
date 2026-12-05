@@ -139,7 +139,7 @@ pub(crate) fn state(
 ///
 /// `tamm_dancoff` selects `A` in place of `A − B`. A pure functional's
 /// `A − B` is diagonal and costs nothing; otherwise this is three operator
-/// applications.
+/// applications, made in one call.
 ///
 /// # Errors
 /// Propagates operator failures and cancellation.
@@ -153,15 +153,17 @@ pub(crate) fn sum_rule(
         return Ok(None);
     }
     let reference = operator.reference();
+    let positions: Vec<Vec<f64>> = (0..3)
+        .map(|axis| reference.position(axis).to_vec())
+        .collect();
+    let images = if tamm_dancoff {
+        operator.tamm_dancoff_many(ctx, &positions)?
+    } else {
+        operator.minus_many(ctx, &positions)?
+    };
     let mut total = 0.0;
-    for axis in 0..3 {
-        let d = reference.position(axis);
-        let image = if tamm_dancoff {
-            operator.tamm_dancoff(ctx, d)?
-        } else {
-            operator.minus(ctx, d)?
-        };
-        total += dot(d, &image);
+    for (d, image) in positions.iter().zip(&images) {
+        total += dot(d, image);
     }
     let mut recovered = 0.0;
     for state in states {

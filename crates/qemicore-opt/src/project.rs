@@ -29,6 +29,23 @@
 //! hard-coding six would leave a linear molecule with a spurious mode whose
 //! projection removes a real degree of freedom — a bend, exactly the coordinate
 //! that takes a linear structure off axis.
+//!
+//! # Linear, to what tolerance
+//!
+//! A structure that an optimizer walked onto a line is not on it exactly: a
+//! saddle search that ends at linear water leaves the oxygen `1e-6` Bohr off the
+//! H–H axis. Rotation about that axis is then a generator of norm `1e-4` rather
+//! than zero — and, normalized, it is the out-of-plane bend. Counting it as a
+//! sixth rigid mode discards a vibration: the Hessian has the bend's full
+//! curvature along it, because a structure that close to the line is stationary
+//! only to the order of its distance from it.
+//!
+//! A vibrational analysis therefore asks one question, [`is_linear`], and the
+//! thermochemistry that consumes its frequencies asks the same one, so the two
+//! cannot count modes differently. The optimizer's Cartesian projection
+//! ([`RigidModes::of`]) keeps the plain drop threshold: holding a step back from
+//! one direction costs an optimization nothing, and changing which steps it
+//! takes is not something a mode count should do.
 
 use qemicore_mol::Molecule;
 use qemicore_tensor::dense::Matrix;
@@ -41,6 +58,97 @@ use qemicore_tensor::dense::Matrix;
 /// value is far above the rounding of an `O(1)` Gram–Schmidt and far below any
 /// genuine mode, so nothing sits near it.
 const DROP: f64 = 1e-6;
+
+/// Largest ratio of the smallest principal moment of inertia to the largest at
+/// which a structure is linear for a rovibrational analysis.
+///
+/// At `1e-8` the atoms sit within about `1e-4` of the molecule's length from one
+/// line. Below that the moment about the axis is so small that a rigid rotor
+/// about it has no classical partition function, and the "rotation" is the
+/// degenerate partner of a bend; a structure that close to a line is a linear
+/// one carrying the residue of an optimization. Exactly linear input measures
+/// around `1e-30`, so nothing genuine sits near the threshold from below, and a
+/// structure bent on purpose is orders of magnitude above it.
+pub const LINEAR_MOMENT_RATIO: f64 = 1e-8;
+
+/// Whether a structure is linear for a rovibrational analysis: its smallest
+/// principal moment of inertia is at most [`LINEAR_MOMENT_RATIO`] of its
+/// largest. `masses` are per atom, in any one unit.
+///
+/// **The one linearity decision of a frequency job.** The rigid-body rank of
+/// [`RigidModes::mass_weighted`] follows it and so does the rotor of
+/// [`crate::thermo`], which is what keeps `3N − 5` frequencies from meeting a
+/// three-axis rotor or the reverse. It is deliberately not the point group's
+/// criterion: that one is strict (`1e-6` Bohr) because a symmetry number must
+/// not be assumed, and a structure can be `C2v` there and linear here.
+///
+/// A single atom is not linear, and neither is a structure with no extent.
+#[must_use]
+pub fn is_linear(mol: &Molecule, masses: &[f64]) -> bool {
+    linear_axis(mol, |i| masses[i].sqrt()).is_some()
+}
+
+/// The laboratory axis closest to the molecular one when the structure is
+/// linear in the sense of [`is_linear`], `None` when it is not.
+///
+/// Decided from invariants of the weighted second-moment tensor `S = Σ w² d dᵀ`
+/// rather than from its eigenvalues, so it needs no eigensolver and gives the
+/// same answer in every orientation. With eigenvalues `s₁ ≥ s₂ ≥ s₃` the
+/// principal moments are `tr S − sₖ`; near a line `s₂, s₃ ≪ s₁` and the ratio of
+/// the smallest moment to the largest is `(s₂ + s₃)/s₁`, which is the second
+/// invariant over the squared trace to first order.
+fn linear_axis(mol: &Molecule, weight: impl Fn(usize) -> f64) -> Option<usize> {
+    let n = mol.atoms.len();
+    if n < 2 {
+        return None;
+    }
+    let total: f64 = (0..n).map(|i| weight(i) * weight(i)).sum();
+    let mut centre = [0.0; 3];
+    for (i, atom) in mol.atoms.iter().enumerate() {
+        let share = weight(i) * weight(i) / total;
+        centre[0] += atom.position.x * share;
+        centre[1] += atom.position.y * share;
+        centre[2] += atom.position.z * share;
+    }
+    let mut s = [[0.0_f64; 3]; 3];
+    for (i, atom) in mol.atoms.iter().enumerate() {
+        let w2 = weight(i) * weight(i);
+        let d = [
+            atom.position.x - centre[0],
+            atom.position.y - centre[1],
+            atom.position.z - centre[2],
+        ];
+        for a in 0..3 {
+            for b in 0..3 {
+                s[a][b] += w2 * d[a] * d[b];
+            }
+        }
+    }
+    let trace = s[0][0] + s[1][1] + s[2][2];
+    // No extent, or a geometry that is not finite: nothing to call a line.
+    if !trace.is_finite() || trace <= 0.0 {
+        return None;
+    }
+    // The second invariant as the sum of the principal 2×2 minors, each of
+    // which is non-negative in exact arithmetic: no difference of two numbers
+    // of the size of `trace²`.
+    let minors = (s[0][0] * s[1][1] - s[0][1] * s[0][1])
+        + (s[0][0] * s[2][2] - s[0][2] * s[0][2])
+        + (s[1][1] * s[2][2] - s[1][2] * s[1][2]);
+    // False for a non-finite `minors` too.
+    let linear = minors <= LINEAR_MOMENT_RATIO * trace * trace;
+    if !linear {
+        return None;
+    }
+    // The axis along which the structure extends furthest; the first on a tie.
+    let mut axis = 0;
+    for a in 1..3 {
+        if s[a][a] > s[axis][axis] {
+            axis = a;
+        }
+    }
+    Some(axis)
+}
 
 /// An orthonormal basis for the translations and rotations of one geometry.
 #[derive(Debug, Clone)]
@@ -59,7 +167,7 @@ impl RigidModes {
     /// rigid-body ones.
     #[must_use]
     pub fn of(mol: &Molecule) -> Self {
-        Self::weighted(mol, &vec![1.0; mol.atoms.len()])
+        Self::weighted(mol, &vec![1.0; mol.atoms.len()], None)
     }
 
     /// Build the basis in **mass-weighted** coordinates.
@@ -76,11 +184,26 @@ impl RigidModes {
     /// generators come out orthogonal to the translations, which is what makes
     /// the rank count trustworthy.
     ///
+    /// A structure that is linear by [`is_linear`] has five modes here even
+    /// when it is not on its line to the last digit: the generator about the
+    /// axis is left out rather than normalized into the bend it would be. The
+    /// two that are kept are the rotations about the laboratory axes furthest
+    /// from the molecular one, which span the rotations perpendicular to it up
+    /// to the structure's own distance from the line.
+    ///
     /// `masses` are in electron masses, one per atom, in input order.
     #[must_use]
     pub fn mass_weighted(mol: &Molecule, masses: &[f64]) -> Self {
         let roots: Vec<f64> = masses.iter().map(|m| m.sqrt()).collect();
-        Self::weighted(mol, &roots)
+        let modes = Self::weighted(mol, &roots, None);
+        // Only where the drop threshold kept all three rotations: an exactly
+        // linear structure is built as it always was, to the last bit.
+        if modes.count() == 6
+            && let Some(axis) = linear_axis(mol, |i| roots[i])
+        {
+            return Self::weighted(mol, &roots, Some(axis));
+        }
+        modes
     }
 
     /// The shared construction. `weight[i]` scales atom `i`'s contribution and
@@ -93,7 +216,9 @@ impl RigidModes {
     /// `O(molecular size)` rather than `O(distance from origin)`, so a structure
     /// far from the origin does not arrive with rotation vectors that swamp the
     /// translations.
-    fn weighted(mol: &Molecule, weight: &[f64]) -> Self {
+    ///
+    /// `without` names a laboratory axis whose rotation is not a candidate.
+    fn weighted(mol: &Molecule, weight: &[f64], without: Option<usize>) -> Self {
         let n = mol.atoms.len();
         let dimension = 3 * n;
         // The weighted centroid. With `√m` weights the translation vector is
@@ -116,7 +241,7 @@ impl RigidModes {
             }
             candidates.push(t);
         }
-        for axis in 0..3 {
+        for axis in (0..3).filter(|axis| Some(*axis) != without) {
             let mut omega = [0.0; 3];
             omega[axis] = 1.0;
             let mut r = vec![0.0; dimension];
@@ -296,6 +421,115 @@ mod tests {
     #[test]
     fn a_bent_molecule_has_six_rigid_modes() {
         assert_eq!(RigidModes::of(&water()).count(), 6);
+    }
+
+    /// Linear water as a saddle search leaves it: the oxygen `1.2e-6` Bohr off
+    /// the H–H axis. Strictly `C2v`, and a linear molecule to every purpose.
+    fn nearly_linear_water(offset: f64) -> Molecule {
+        molecule(vec![
+            ("O", [0.0, offset, 0.0]),
+            ("H", [1.797, 0.0, 0.0]),
+            ("H", [-1.797, 0.0, 0.0]),
+        ])
+    }
+
+    fn masses(mol: &Molecule) -> Vec<f64> {
+        mol.atoms
+            .iter()
+            .map(|a| qemicore_mol::element::mass(a.z).expect("mass"))
+            .collect()
+    }
+
+    /// The window that used to count six: off the line by more than rounding
+    /// and by far less than a bend. Rotation about the axis there is the
+    /// out-of-plane bend, and projecting it out loses a vibration.
+    #[test]
+    fn a_nearly_linear_molecule_has_five_in_mass_weighted_coordinates() {
+        for offset in [1e-8, 1e-7, 1.2e-6, 1e-5, 1e-4] {
+            let mol = nearly_linear_water(offset);
+            let masses = masses(&mol);
+            assert!(is_linear(&mol, &masses), "offset {offset:e}");
+            let modes = RigidModes::mass_weighted(&mol, &masses);
+            assert_eq!(modes.count(), 5, "offset {offset:e}");
+            // What is kept is still orthonormal and still holds the translations.
+            for a in 0..5 {
+                for b in 0..5 {
+                    let dot: f64 = modes.basis[a]
+                        .iter()
+                        .zip(&modes.basis[b])
+                        .map(|(x, y)| x * y)
+                        .sum();
+                    let expected = f64::from(u8::from(a == b));
+                    assert!((dot - expected).abs() < 1e-12, "<{a}|{b}> = {dot}");
+                }
+            }
+            // The out-of-plane bend — oxygen one way, hydrogens the other, no net
+            // momentum — is NOT rigid-body motion of a linear molecule.
+            let roots: Vec<f64> = masses.iter().map(|m| m.sqrt()).collect();
+            let bend = [
+                0.0,
+                0.0,
+                roots[0] * 2.0 * masses[1],
+                0.0,
+                0.0,
+                -roots[1] * masses[0],
+                0.0,
+                0.0,
+                -roots[2] * masses[0],
+            ];
+            assert!(modes.rigid_fraction(&bend) < 1e-6, "offset {offset:e}");
+        }
+    }
+
+    /// The decision does not depend on how the molecule lies in the frame.
+    #[test]
+    fn linearity_is_the_same_in_every_orientation() {
+        let (c, s) = (0.6_f64, 0.8_f64);
+        for (offset, linear) in [(1.2e-6, true), (1e-4, true), (1e-2, false), (0.5, false)] {
+            let flat = nearly_linear_water(offset);
+            let turned = molecule(
+                ["O", "H", "H"]
+                    .into_iter()
+                    .zip(&flat.atoms)
+                    .map(|(symbol, atom)| {
+                        let (x, y, z) = (atom.position.x, atom.position.y, atom.position.z);
+                        // Rotate about z, then about x, and move off the origin.
+                        let (x, y) = (c * x - s * y, s * x + c * y);
+                        let (y, z) = (c * y - s * z, s * y + c * z);
+                        (symbol, [x + 3.0, y - 1.0, z + 2.0])
+                    })
+                    .collect(),
+            );
+            for mol in [&flat, &turned] {
+                let masses = masses(mol);
+                assert_eq!(is_linear(mol, &masses), linear, "offset {offset:e}");
+                assert_eq!(
+                    RigidModes::mass_weighted(mol, &masses).count(),
+                    if linear { 5 } else { 6 },
+                    "offset {offset:e}"
+                );
+            }
+        }
+    }
+
+    /// A single atom and a bent molecule are not linear; a diatomic always is.
+    #[test]
+    fn linearity_of_the_plain_cases() {
+        let neon = molecule(vec![("Ne", [0.3, -1.0, 2.0])]);
+        assert!(!is_linear(&neon, &masses(&neon)));
+        assert!(!is_linear(&water(), &masses(&water())));
+        let hf = molecule(vec![("H", [0.1, 0.2, 0.3]), ("F", [1.0, -0.7, 1.4])]);
+        assert!(is_linear(&hf, &masses(&hf)));
+        assert_eq!(RigidModes::mass_weighted(&hf, &masses(&hf)).count(), 5);
+    }
+
+    /// The optimizer's Cartesian projection is not changed by any of this: it
+    /// keeps the plain drop threshold, so the steps an optimization takes near a
+    /// line are the ones it always took.
+    #[test]
+    fn the_cartesian_projection_keeps_its_own_threshold() {
+        assert_eq!(RigidModes::of(&nearly_linear_water(1e-4)).count(), 6);
+        assert_eq!(RigidModes::of(&nearly_linear_water(0.0)).count(), 5);
     }
 
     /// The rank is discovered rather than assumed, and this is the case that

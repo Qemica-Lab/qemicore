@@ -131,6 +131,7 @@ use qemicore_common::{QError, Result};
 use qemicore_mol::{Molecule, Point};
 use qemicore_tensor::workspace::Reservation;
 
+pub mod constraints;
 mod diagnostics;
 pub mod infrared;
 mod lattice;
@@ -248,6 +249,11 @@ pub struct Settings {
     pub invariance: Option<Invariance>,
     /// Explicit masses in u, one per atom; absent uses the isotope table.
     pub masses_u: Option<Vec<f64>>,
+    /// Pairs of atoms (indices in input order) whose distance is held at its
+    /// starting value ([`constraints`]); empty holds nothing. Not with the
+    /// Langevin thermostat or a periodic cell. Given velocities are projected
+    /// onto the constraints, and each pair removes one degree of freedom.
+    pub constraints: Vec<[usize; 2]>,
     /// Bound on energy unconverged forces may inject, hartree per atom.
     pub max_force_drift: f64,
     /// Conserved-quantity excursion that stops the run, hartree per atom.
@@ -265,6 +271,7 @@ impl Default for Settings {
             stride: STRIDE,
             invariance: None,
             masses_u: None,
+            constraints: Vec::new(),
             max_force_drift: FORCE_DRIFT_PER_ATOM,
             max_energy_error: ENERGY_ERROR_PER_ATOM,
         }
@@ -331,6 +338,13 @@ impl Settings {
             return Err(invalid(
                 "temperature_k",
                 "a thermostat needs a positive target temperature",
+            ));
+        }
+        if !self.constraints.is_empty() && matches!(self.thermostat, Thermostat::Langevin { .. }) {
+            return Err(invalid(
+                "constraints",
+                "bond constraints are not offered with the Langevin thermostat, whose noise \
+                 would have to be constrained too; use nve or bussi",
             ));
         }
         if !positive(self.max_force_drift) {
@@ -492,7 +506,9 @@ where
 /// Maxwell–Boltzmann ones when `velocities` is absent.
 ///
 /// Given velocities are used unchanged: a continuation must not be
-/// re-projected or rescaled.
+/// re-projected or rescaled. With [`Settings::constraints`] they are
+/// projected onto the constraints, which leaves the velocities of a
+/// constrained run's own end unchanged.
 ///
 /// # Errors
 /// As [`run`], plus [`QError::InvalidInput`] for velocities of the wrong
@@ -529,6 +545,7 @@ struct System {
     masses: Vec<f64>,
     invariance: Invariance,
     dof: usize,
+    bonds: Option<constraints::Bonds>,
 }
 
 impl System {
@@ -552,7 +569,19 @@ impl System {
         } else {
             velocities::removed_modes(invariance, structure, &masses)
         };
-        let dof = 3 * atoms - removed.min(3 * atoms);
+        let bonds = if settings.constraints.is_empty() {
+            None
+        } else {
+            if cell.is_some() {
+                return Err(invalid(
+                    "constraints",
+                    "bond constraints are not offered in a periodic cell",
+                ));
+            }
+            Some(constraints::Bonds::new(structure, &settings.constraints)?)
+        };
+        let held = bonds.as_ref().map_or(0, constraints::Bonds::count);
+        let dof = (3 * atoms).saturating_sub(removed + held);
         if dof == 0 {
             return Err(invalid(
                 "invariance",
@@ -564,6 +593,7 @@ impl System {
             masses,
             invariance,
             dof,
+            bonds,
         })
     }
 
@@ -621,22 +651,7 @@ impl<'a> Dynamics<'a> {
         if let Some(lattice) = cell {
             wrap(&mut current, lattice);
         }
-        let v = if let Some(given) = velocities {
-            if given.len() != atoms || given.iter().flatten().any(|c| !c.is_finite()) {
-                return Err(invalid(
-                    "velocities",
-                    "provide one finite velocity per atom in input order",
-                ));
-            }
-            given.to_vec()
-        } else {
-            let mut drawn = velocities::maxwell_boltzmann(&mut normal, &system.masses, kt);
-            if !matches!(settings.thermostat, Thermostat::Langevin { .. }) {
-                velocities::project(system.invariance, &current, &system.masses, &mut drawn);
-            }
-            velocities::rescale_to(&mut drawn, &system.masses, kt, system.dof);
-            drawn
-        };
+        let v = initial_velocities(velocities, &current, settings, &system, &mut normal, dt)?;
 
         let evaluation = evaluate(ctx, source, &current, atoms, 0)?;
         let tolerance = settings.max_force_drift * atoms as f64;
@@ -727,6 +742,10 @@ impl<'a> Dynamics<'a> {
             ou.apply(&mut self.v, &mut self.normal);
             self.heat += velocities::kinetic(masses, &self.v) - before;
             drift(&mut self.current, &self.v, 0.5 * dt);
+        } else if let Some(bonds) = &self.system.bonds {
+            let before = self.current.clone();
+            drift(&mut self.current, &self.v, dt);
+            bonds.positions(&mut self.current, &before, &mut self.v, masses, dt)?;
         } else {
             drift(&mut self.current, &self.v, dt);
         }
@@ -736,6 +755,9 @@ impl<'a> Dynamics<'a> {
         self.evaluation = evaluate(ctx, source, &self.current, masses.len(), step)?;
         self.max_gradient_error = self.max_gradient_error.max(self.evaluation.gradient_error);
         kick(&mut self.v, &self.evaluation.gradient, masses, 0.5 * dt);
+        if let Some(bonds) = &self.system.bonds {
+            bonds.velocities(&self.current, &mut self.v, masses, dt)?;
+        }
         if let Some(bussi) = &self.bussi {
             let before = velocities::kinetic(masses, &self.v);
             if !bussi.apply(&mut self.v, before, &mut self.normal) {
@@ -819,6 +841,46 @@ impl<'a> Dynamics<'a> {
             warnings: self.warnings,
         }
     }
+}
+
+/// The velocities a run starts from: the given ones, or Maxwell–Boltzmann
+/// ones with the declared rigid motion removed, at the target temperature;
+/// either way with no component along a held bond.
+fn initial_velocities(
+    velocities: Option<&[[f64; 3]]>,
+    current: &Molecule,
+    settings: &Settings,
+    system: &System,
+    normal: &mut Normal,
+    dt: f64,
+) -> Result<Vec<[f64; 3]>> {
+    let atoms = current.atoms.len();
+    let kt = BOLTZMANN_HARTREE_PER_KELVIN * settings.temperature_k;
+    let mut v = if let Some(given) = velocities {
+        if given.len() != atoms || given.iter().flatten().any(|c| !c.is_finite()) {
+            return Err(invalid(
+                "velocities",
+                "provide one finite velocity per atom in input order",
+            ));
+        }
+        given.to_vec()
+    } else {
+        let mut drawn = velocities::maxwell_boltzmann(normal, &system.masses, kt);
+        if !matches!(settings.thermostat, Thermostat::Langevin { .. }) {
+            velocities::project(system.invariance, current, &system.masses, &mut drawn);
+        }
+        velocities::rescale_to(&mut drawn, &system.masses, kt, system.dof);
+        drawn
+    };
+    if let Some(bonds) = &system.bonds {
+        // No velocity along a held bond; drawn velocities are brought
+        // back to the target temperature afterwards.
+        bonds.velocities(current, &mut v, &system.masses, dt)?;
+        if velocities.is_none() {
+            velocities::rescale_to(&mut v, &system.masses, kt, system.dof);
+        }
+    }
+    Ok(v)
 }
 
 /// Bytes the trajectory will hold, admitted before the first evaluation.

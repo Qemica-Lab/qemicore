@@ -32,13 +32,27 @@
 //! evaluated by FFT, truncated at a maximum lag `L` and tapered by a window
 //! `w` (Hann by default) so the transform has no truncation ripple, and the
 //! cosine transform is zero-padded so peaks can be located between the
-//! natural frequency spacing `1/(L Δt)`. The optional harmonic quantum
-//! correction multiplies the classical line shape by `βħω/(1 − e^{−βħω})`,
-//! the factor Ramírez, López-Ciudad, Kumar and Marx (J. Chem. Phys. 121,
-//! 3973 (2004)) found best among the simple corrections and the only one
-//! consistent with the fluctuation–dissipation theorem. It reweights
-//! intensities (and moves a maximum only within its line width); it does
-//! not move a classical band toward a quantum one.
+//! natural frequency spacing `1/(L Δt)`.
+//!
+//! # The harmonic quantum correction is this line shape
+//!
+//! Ramírez, López-Ciudad, Kumar and Marx (J. Chem. Phys. 121, 3973 (2004))
+//! write the absorption as `ω(1 − e^{−βħω}) Q(ω) I_cl(ω)`, with `I_cl` the
+//! transform of the classical *dipole* autocorrelation and `Q` the quantum
+//! correction, and find the harmonic one, `Q = βħω/(1 − e^{−βħω})`, best
+//! among the simple corrections and the only one consistent with the
+//! fluctuation–dissipation theorem. The product is `βħ ω² I_cl(ω)`: the
+//! prefactor's `1 − e^{−βħω}` cancels the correction's, and what is left is
+//! `ω²` times the dipole spectrum — the transform of the dipole-derivative
+//! autocorrelation above, which is also the absorption of a classical dipole
+//! in a classical field. So [`QuantumCorrection::Harmonic`] and
+//! [`QuantumCorrection::None`] name one line shape from its two derivations
+//! and return the same numbers; neither multiplies anything. Until
+//! 2026-11-30 `Harmonic` multiplied this line shape by `Q` a second time,
+//! which over-weighted a 3500 cm⁻¹ band about seventeen-fold at 300 K against
+//! a low one. The form with the quantum prefactor and no correction
+//! (`Q = 1`, `ω(1 − e^{−βħω}) I_cl`) is not offered. No factor moves a
+//! classical band toward a quantum one.
 //!
 //! Peaks are local maxima above a fraction of the strongest, located by a
 //! three-point parabola (on the logarithm where positive), with the FWHM
@@ -69,7 +83,7 @@ use std::cell::RefCell;
 
 use qemicore_common::ctx::Ctx;
 use qemicore_common::schema::error_term::{ConfidenceBasis, ErrorTerm, TermKind};
-use qemicore_common::units::{BOLTZMANN_HARTREE_PER_KELVIN, WAVENUMBERS_PER_HARTREE};
+use qemicore_common::units::WAVENUMBERS_PER_HARTREE;
 use qemicore_common::{QError, Result};
 use qemicore_mol::Molecule;
 use qemicore_tensor::fft::{Direction, Plan};
@@ -186,14 +200,29 @@ pub enum Window {
     Rectangular,
 }
 
-/// Correction from the classical to an approximate quantum line shape.
+/// Which derivation the absorption line shape is read under. Both give the
+/// transform of the dipole-derivative autocorrelation (module documentation).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum QuantumCorrection {
-    /// The classical line shape.
+    /// The classical line shape: a classical dipole in a classical field.
     #[default]
     None,
-    /// Multiply by `βħω/(1 − e^{−βħω})` at the series temperature.
+    /// The harmonic correction `βħω/(1 − e^{−βħω})` on the dipole spectrum
+    /// under the quantum prefactor `ω(1 − e^{−βħω})`: the same line shape,
+    /// at any temperature.
     Harmonic,
+}
+
+impl QuantumCorrection {
+    /// The factor on the dipole-derivative line shape: one for both, since
+    /// the harmonic correction and the quantum absorption prefactor multiply
+    /// to the `ω²` that line shape already carries.
+    #[must_use]
+    pub const fn line_shape_factor(self) -> f64 {
+        match self {
+            Self::None | Self::Harmonic => 1.0,
+        }
+    }
 }
 
 /// Controls of [`run`].
@@ -272,9 +301,8 @@ pub struct Spectrum {
 ///
 /// # Errors
 /// Refuses invalid settings, a non-positive time step, fewer than
-/// [`MIN_SAMPLES`] dipoles (per block when blocking), non-finite dipoles, a
-/// harmonic correction without a positive temperature, and propagates FFT,
-/// memory and cancellation errors.
+/// [`MIN_SAMPLES`] dipoles (per block when blocking), non-finite dipoles, and
+/// propagates FFT, memory and cancellation errors.
 pub fn run(ctx: &Ctx, series: &DipoleSeries, settings: Settings) -> Result<Spectrum> {
     ctx.check_cancelled()?;
     validate(series, &settings)?;
@@ -343,14 +371,6 @@ fn validate(series: &DipoleSeries, s: &Settings) -> Result<()> {
         return Err(invalid(
             "settings",
             "lag fraction and threshold in (0, 1), padding 1..=64, positive wavenumbers, blocks >= 1",
-        ));
-    }
-    if s.quantum_correction == QuantumCorrection::Harmonic
-        && !(series.temperature_k.is_finite() && series.temperature_k > 0.0)
-    {
-        return Err(invalid(
-            "temperature_k",
-            "the harmonic correction needs a positive temperature",
         ));
     }
     Ok(())
@@ -441,7 +461,6 @@ fn analyse(
     let spacing = 1.0 / (k_len as f64 * dt_s * CM_PER_SECOND);
     let nyquist = 1.0 / (2.0 * dt_s * CM_PER_SECOND);
     let top = s.max_wavenumber.min(nyquist);
-    let kt_cm = BOLTZMANN_HARTREE_PER_KELVIN * series.temperature_k * WAVENUMBERS_PER_HARTREE;
     let mut wavenumbers = Vec::new();
     let mut intensity = Vec::new();
     for (k, v) in line.iter().enumerate().take(k_len / 2 + 1) {
@@ -459,15 +478,10 @@ fn analyse(
         } else {
             (x / x.sin()).powi(2)
         };
-        let factor = transfer
-            * match s.quantum_correction {
-                QuantumCorrection::None => 1.0,
-                QuantumCorrection::Harmonic if k == 0 => 1.0,
-                QuantumCorrection::Harmonic => {
-                    let x = nu / kt_cm;
-                    x / -(-x).exp_m1()
-                }
-            };
+        // The line shape is already ω² times the dipole spectrum, which is
+        // what the harmonic correction makes of the quantum absorption
+        // formula; the correction is not applied to it again.
+        let factor = transfer * s.quantum_correction.line_shape_factor();
         wavenumbers.push(nu);
         intensity.push(v[0] * factor);
     }

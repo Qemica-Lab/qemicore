@@ -437,6 +437,7 @@ impl Machine<'_> {
         let simulation = statevector::Options {
             seed: Some(0),
             parallel_threshold_qubits: usize::MAX,
+            ..statevector::Options::default()
         };
         Ok(
             statevector::evolve(ctx, start, &steps[slot].1, &simulation)?

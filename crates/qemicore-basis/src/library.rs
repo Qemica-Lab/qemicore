@@ -414,6 +414,16 @@ const VENDORED: &[Vendored] = &[
         gaps: CORRELATION_CONSISTENT_GAP,
         ecp_pair: "",
     },
+    // Quintuple zeta, the fourth rung of the ladder: h functions on the heavy
+    // atoms (l = 5), g on hydrogen. H-Ar only: the fourth period was not
+    // retrieved.
+    Vendored {
+        display: "cc-pV5Z",
+        names: &["ccpv5z"],
+        parts: &[part!("cc-pv5z.qbas", 1, 18)],
+        gaps: "K-Kr: cc-pV5Z was retrieved for H-Ar only",
+        ecp_pair: "",
+    },
     // An *auxiliary* set: fitted to expand products of cc-pVDZ functions, not
     // to describe orbitals. Requesting it as `method.basis` would run a
     // calculation in a basis nobody fitted for that. It lives in the same
@@ -456,6 +466,13 @@ const VENDORED: &[Vendored] = &[
                cc-pVQZ-RIFIT for them; Sc-Zn: the published set reaches k \
                functions (l = 7), past the l = 6 ceiling of the .qbas format \
                and the integral engine",
+        ecp_pair: "",
+    },
+    Vendored {
+        display: "cc-pV5Z-RIFIT",
+        names: &["ccpv5zrifit", "ccpv5zri"],
+        parts: &[part!("cc-pv5z-rifit.qbas", 1, 18)],
+        gaps: "K-Kr: cc-pV5Z-RIFIT was retrieved for H-Ar only",
         ecp_pair: "",
     },
     // The JK-fitting set: fitted to expand the products a Coulomb or exchange
@@ -538,9 +555,105 @@ const POPLE_POLARIZED_GAP: &str = "Sc-Zn: the Basis Set Exchange publishes \
 const CORRELATION_CONSISTENT_GAP: &str = "K: the Basis Set Exchange (data \
     version 1) publishes no all-electron correlation-consistent set for it";
 
+/// Sets registered at run time by [`register_derived`], each under the name
+/// its content determines.
+static DERIVED: std::sync::RwLock<Vec<&'static Vendored>> = std::sync::RwLock::new(Vec::new());
+
+/// Prefix of the name a derived set is registered under.
+pub const DERIVED_PREFIX: &str = "adapted-";
+
+/// Hex digits of the content hash in a derived set's name.
+const DERIVED_DIGITS: usize = 16;
+
+/// The name a derived set is known by: [`DERIVED_PREFIX`] and the first
+/// sixteen hex digits of its content hash.
+///
+/// # Errors
+/// What [`crate::loader::load_str`] refuses: a malformed file, or one whose
+/// recorded hash is not the hash of its content.
+pub fn derived_name(text: &str) -> Result<String> {
+    let file = crate::loader::load_str("derived basis", text)?;
+    Ok(format!(
+        "{DERIVED_PREFIX}{}",
+        &file.content_hash()?.to_hex()[..DERIVED_DIGITS]
+    ))
+}
+
+/// Whether `name` is spelled as a derived set's name.
+#[must_use]
+pub fn is_derived_name(name: &str) -> bool {
+    name.trim().to_ascii_lowercase().starts_with(DERIVED_PREFIX)
+}
+
+/// Make a derived set — a `.qbas` document that is not vendored, such as one
+/// written by [`crate::auto::adapt`] — reachable through [`BasisSet::build`]
+/// and the other lookups, and return the name it is reachable under.
+///
+/// The name is a function of the content ([`derived_name`]), so a name never
+/// stands for two sets and [`BasisSet::build`] stays a function of its
+/// arguments: registering is idempotent and nothing is ever replaced or
+/// removed. The text is verified exactly as a vendored file is. It is kept
+/// for the life of the process (a few kilobytes a set).
+///
+/// # Errors
+/// As [`derived_name`].
+pub fn register_derived(text: &str) -> Result<String> {
+    let name = derived_name(text)?;
+    let folded = normalize(&name);
+    let mut derived = DERIVED.write().map_err(|_| QError::Internal {
+        location: "qemicore_basis::library::register_derived".into(),
+        message: "the derived-basis registry is poisoned".into(),
+    })?;
+    if derived.iter().any(|v| v.names.contains(&folded.as_str())) {
+        return Ok(name);
+    }
+    let display: &'static str = Box::leak(name.clone().into_boxed_str());
+    let folded: &'static str = Box::leak(folded.into_boxed_str());
+    let names: &'static [&'static str] = Box::leak(vec![folded].into_boxed_slice());
+    let part = Part {
+        path: "derived basis",
+        text: Box::leak(text.to_owned().into_boxed_str()),
+        span: (1, 118),
+    };
+    let parts: &'static [Part] = Box::leak(vec![part].into_boxed_slice());
+    derived.push(Box::leak(Box::new(Vendored {
+        display,
+        names,
+        parts,
+        gaps: "",
+        ecp_pair: "",
+    })));
+    Ok(name)
+}
+
 /// The registry row for any accepted spelling.
 fn lookup(name: &str) -> Result<&'static Vendored> {
     let normalized = normalize(name);
+    if let Some(found) = VENDORED
+        .iter()
+        .find(|v| v.names.contains(&normalized.as_str()))
+    {
+        return Ok(found);
+    }
+    if is_derived_name(name) {
+        let derived = DERIVED.read().map_err(|_| QError::Internal {
+            location: "qemicore_basis::library::lookup".into(),
+            message: "the derived-basis registry is poisoned".into(),
+        })?;
+        return derived
+            .iter()
+            .copied()
+            .find(|v| v.names.contains(&normalized.as_str()))
+            .ok_or_else(|| QError::Unsupported {
+                what: format!("derived basis set {name:?}"),
+                hint: Some(
+                    "a derived set is defined by its text: give the `.qbas` document it \
+                     names as method.basis_definition (the name is the content hash of \
+                     that document)"
+                        .into(),
+                ),
+            });
+    }
     VENDORED
         .iter()
         .find(|v| v.names.contains(&normalized.as_str()))
@@ -755,9 +868,15 @@ impl BasisSet {
             shells,
             // Every file of a family carries the family's published name, which
             // a test pins; the first loaded one speaks for all.
-            name: files
-                .first()
-                .map_or_else(|| entry.display.to_string(), |f| f.name.clone()),
+            // A derived set is known by the name its content determines:
+            // that is the name the rest of the engine can look it up by.
+            name: if is_derived_name(entry.display) {
+                entry.display.to_string()
+            } else {
+                files
+                    .first()
+                    .map_or_else(|| entry.display.to_string(), |f| f.name.clone())
+            },
         })
     }
 
@@ -971,9 +1090,11 @@ mod tests {
             ("aug-cc-pVDZ", join(span(1, 18), span(21, 36))),
             ("aug-cc-pVTZ", join(span(1, 18), span(21, 36))),
             ("cc-pVQZ", join(span(1, 18), span(20, 36))),
+            ("cc-pV5Z", span(1, 18)),
             ("cc-pVDZ-RIFIT", join(span(1, 18), span(31, 36))),
             ("cc-pVTZ-RIFIT", join(span(1, 18), span(21, 36))),
             ("cc-pVQZ-RIFIT", join(span(1, 18), span(31, 36))),
+            ("cc-pV5Z-RIFIT", span(1, 18)),
             ("def2-universal-JKFIT", h_kr.clone()),
             ("def2-SVP", h_kr.clone()),
             ("def2-TZVP", h_kr.clone()),

@@ -16,6 +16,8 @@ reported width can be trusted. The cards and gates behind these numbers are in
   - [The cost model and the ladder](#the-cost-model-and-the-ladder)
   - [Selection and escalation](#selection-and-escalation)
   - [The spin class of the reference rung](#the-spin-class-of-the-reference-rung)
+  - [The coupled-cluster composite](#the-coupled-cluster-composite)
+  - [A named level: `task.level`](#a-named-level-tasklevel)
   - [What the verdict means, and what enters the run id](#what-the-verdict-means-and-what-enters-the-run-id)
 - [Learned Δ-rungs in the contract](#learned-δ-rungs-in-the-contract)
   - [What is refused beside a rung](#what-is-refused-beside-a-rung)
@@ -91,7 +93,11 @@ and 11 kcal/mol from RHF/6-31G to the extrapolated limit, where they were 45,
 41, 33, 20 and 16. An open-shell job can be given only the three MP2 rungs:
 the RHF and DFT rungs are restricted closed-shell and are not eligible for it.
 Their claims are about 22.5 kcal/mol wider than they were, about 56, 43 and 38,
-so an open-shell target below about 38.3 kcal/mol is refused. 1 kcal/mol is
+so an open-shell target below about 38.3 kcal/mol is refused. A closed-shell
+job has one more level above these, the coupled-cluster composite at about
+2.5 kcal/mol for a molecule of hydrogen to neon and about 10.4 for one with
+a sodium-to-argon element ([The coupled-cluster composite](#the-coupled-cluster-composite)); an open-shell job
+does not. 1 kcal/mol is
 refused for both classes. The sum is taken in every class, so
 in none does a rung claim to beat the level it was measured against. The bands
 of the rungs below the top are unchanged same-sample fits over closed-shell
@@ -138,6 +144,239 @@ byte-equality test and `tests/tests/contract_spin_class.rs` do.
 the hydroxyl radical asking for 60 kcal/mol: `qemicore plan --request` on it reports
 `MP2/cc-pVDZ` with the open-shell model on `plan.contract.reference`, where
 the same target for a closed-shell molecule buys `RHF/6-31G`.
+
+**A closed-shell job's reference term is keyed by the row of its elements as
+well** (2026-11-29). The closed-shell interval above is one figure over 91
+substrates of which 26 hold a sodium-to-argon element, and the level misses
+those by far more: P₄ by `+20.8` kcal/mol, with SO₃, CCl₂ and S₄ past ten. At
+a nominal 90% over the mixed population those fall in the excluded tenth, so
+the one interval understated the error of a second-row molecule and
+overstated that of a first-row one. `calibrate --set w4-11-rows` refits the
+closed-shell residuals per row class
+(`closed-shell-substrate-heaviest-row/1`,
+`data/benchmarks/w4-11-row-classes.json`), by the same partition:
+
+| Class | Decided from | Members | Fits the bias | Sets the width | Held out, inside | Interval at nominal 90% |
+|---|---|---|---|---|---|---|
+| closed-shell first-row | `mol.mult = 1`, every element hydrogen to neon | 65 | 13 | 41 in 31 formula groups | 11 of 11 | `−5.0/+10.3` kcal/mol |
+| closed-shell second-row | `mol.mult = 1`, heaviest element sodium to argon | 26 | 6 | 15 in 15 formula groups | 5 of 5 | `−20.8/+23.4` |
+
+A closed-shell job with a row class takes its class's model as the reference
+term; every rung below composes its band with that term, so the whole
+wavefunction ladder moves with it:
+
+| Level | First-row | Second-row | Closed-shell, no row class |
+|---|---|---|---|
+| `RHF/6-31G` | 39.7 | 52.8 | 40.7 |
+| `RHF/cc-pVDZ` | 35.1 | 48.2 | 36.0 |
+| `MP2/cc-pVDZ` | 27.9 | 41.0 | 28.9 |
+| `MP2/cc-pVTZ` | 14.9 | 28.0 | 15.9 |
+| `MP2/cc-pV[DT]Z` | 10.3 | 23.4 | 11.3 |
+| composite | 2.5 | 10.4 | 3.5, `out_of_domain` |
+
+kcal/mol, the wider side. So a second-row closed-shell target between about
+10.4 and 23.4 kcal/mol, which ran `MP2/cc-pV[DT]Z` before, now runs the
+composite when the job is eligible for it and is refused when it is not, and
+looser second-row targets land one or two rungs higher than they did. A
+first-row target lands where it did or a rung lower. The DFT rungs carry the
+same reference term and move alike.
+
+What stays as it was: an open-shell job keeps the open-shell model in either
+row — the level's error on open shells is set by spin contamination (the
+first-row open shells alone would claim about 41 kcal/mol, and the nine
+second-row ones are too few to fit), so the row adds nothing there; a
+closed-shell job with an element past argon keeps the closed-shell model,
+which is the pooled population's; and a selection with no job in hand keeps
+the spin-class figure. The caveats are the composite's
+([The coupled-cluster composite](#the-coupled-cluster-composite)): the key was chosen after the residuals were seen;
+every closed-shell molecule with a second-row element takes the width its
+worst members set, hydrogen sulfide included; the second-row class is 26
+molecules and its width is one of them (P₄). The term carries a `row-class
+model` reason naming the rule and the file, and its status is `unverified`
+as before. `tests/tests/contract_spin_class.rs` recomputes both intervals
+from the vendored residuals with independent arithmetic.
+
+### The coupled-cluster composite
+
+Above the reference rung stands one more level, for closed-shell jobs: the
+**coupled-cluster composite**, `CCSD(T)/cc-pVDZ` with the MP2 focal-point
+correction to the cc-pV[TQ]Z limit (`method.focal_point`,
+[Correlation](17-correlation.md)), conventional frozen core, density-fitted.
+It is what the refusal of a tight target used to name as not built: coupled
+cluster near the basis-set limit under a measured error model.
+
+**The job.** The rung writes more than a method and a basis. A target that
+selects it resolves to
+
+```json
+{"method": {"method": "CCSD(T)", "basis": "cc-pVDZ",
+            "focal_point": {"basis": "cc-pV[TQ]Z"},
+            "frozen_core": "conventional"},
+ "engine": {"fock": "df"}}
+```
+
+and a contracted job has that pinned job's run id and energy, bit for bit.
+`plan.level` reads `CCSD(T)/cc-pVDZ`, as it does for the pinned job; the
+rationale and the `coupled_cluster.focal_point` block say it is the composite.
+
+**Its claim is its own measurement, not a band against another level.**
+`calibrate --set w4-11-composite` runs every closed-shell species of W4-11
+as exactly that job and takes the residuals of the 91 hydrogenation energies
+whose substrate has multiplicity one (H₂ and the hydrides are closed-shell,
+so no open-shell calculation enters, and there is no atomization model: an
+atom is an open shell). The additivity assumption of the focal-point
+correction, the frozen core and the fit are therefore **inside** the
+measured interval. The term is the level's only term:
+`plan.contract.reference` is absent.
+
+**The claim is keyed by the row of the job's elements.** The largest
+residuals of the population are second-row hypervalent molecules in a basis
+without tight d functions — SO₃ `−10.4`, SiF₄ `−8.2`, SO₂ `−6.5`, AlF₃
+`−5.4` kcal/mol — several times what the composite misses a first-row
+molecule by. One pooled interval (`−3.4/+3.5`, the first version, 2026-11-27)
+therefore overstated the error of a first-row molecule and understated that
+of a second-row one: of its 16 held-out observations only 13 were inside,
+and two of the three misses were S₂O and SiF₄. `calibrate --set
+w4-11-composite-rows` derives one held-out model per row class from the same
+residuals, by the partition the reference rung's models use, and the
+contract takes a job's from its elements alone
+(`substrate-heaviest-row/1`):
+
+| Class | Decided from | Members | Fits the bias | Sets the width | Held out, inside | Interval at nominal 90% |
+|---|---|---|---|---|---|---|
+| first-row | every element hydrogen to neon | 65 | 13 | 41 in 31 formula groups | 10 of 11 | `−2.4/+2.5` kcal/mol |
+| second-row | heaviest element sodium to argon | 26 | 6 | 15 in 15 formula groups | 5 of 5 | `−9.4/+10.4` |
+| pooled | no row class: an element past argon, an unreadable molecule | 91 | 19 | 56 in 47 formula groups | 13 of 16 | `−3.4/+3.5`, `out_of_domain` |
+
+The reference rung's intervals on the same reactions are `−5.0/+10.3`
+first-row and `−20.8/+23.4` second-row
+([The spin class of the reference rung](#the-spin-class-of-the-reference-rung)), so the composite claims less than
+it in each row.
+
+**What the key is and is not.** It is a property of the specification,
+decided before the level is chosen, so nothing a run produces can move a job
+to the narrower figure. It was chosen after the residuals were seen, which
+the bundle's note says; the choice is not blind. It is a label, not a
+diagnostic: every molecule with a sodium-to-argon element takes the width
+the hypervalent ones set, hydrogen sulfide and silane included, because
+whether a molecule is hypervalent is not something the rule asks. The
+second-row class is small — fifteen formula groups set its width, which at
+that count is the largest score among them (SO₃'s), and its held-out part
+is five molecules — and the first-row class holds no lithium,
+helium or neon species, so it is a claim about those only by the rule. A
+job with an element past argon has no row class: it is given the pooled
+model with `out_of_domain` and the reason, never a row's. The first-row
+class still misses one held-out observation in eleven (BN, `+3.6`, a
+molecule whose reference is not dominant), which a row cannot see.
+
+**Reactions it was not fitted on.** A balanced reaction between the
+substrates is a signed sum of their hydrogenation energies, because the
+hydrides and H₂ cancel, so its residual follows from the vendored file with
+no calculation. `tests/tests/contract_composite.rs` forms every
+isomerisation among the closed-shell species that way: 17 pairs, every one
+of first-row molecules, all inside the first-row interval, the largest error
+`1.4` kcal/mol where the reference rung's is `8.9`. Outside the repository, once, on 2026-11-27: 73 reaction
+energies of two GMTKN55 subsets that are not vendored (G2RC and FH51, the
+three largest FH51 reactions left out by the size ceiling) gave mean
+absolute errors of `1.2` and `0.4` kcal/mol; 69 were inside the pooled
+`±3.5`, and 58 of the 59 with no sodium-to-argon element inside `±2.5`. That
+is a measurement on those sets with a harness that is not in the tree, not
+a gate, and it certifies nothing about a job.
+
+**Who gets it.** A job is eligible when it is the job that was measured:
+
+| Condition | Otherwise |
+|---|---|
+| `mol.mult = 1` | no model: every measured species is closed-shell, so an open-shell job and a selection with no job in hand have an infinite error here |
+| `engine.fock` absent or `df` | not eligible: the dense or direct composite is another calculation |
+| `method.frozen_core` absent or `conventional` | not eligible |
+| no `engine.grid` | not eligible, as for every wavefunction rung |
+| the fitted coupled-cluster methods admit the size | not eligible: the same count the plan and the run refuse on, about twenty atoms in cc-pVDZ |
+| within `task.budget`, when one is set | refused with both numbers |
+
+An ineligible job is told so in the refusal of a target only the composite
+could meet. Chemical accuracy is still refused, now by the composite's own
+width for the job's row class, and the refusal says how that width is
+known.
+
+**Cost.** `1.5e-8·o³v³` seconds for the coupled-cluster part (`o` correlated
+occupied and `v` virtual orbitals in cc-pVDZ) plus fitted MP2 in cc-pVTZ and
+cc-pVQZ. The coefficient is the upper envelope over 75 molecules of 6 to 22
+atoms taking five seconds or more, at four threads; `o³v³` is an empirical
+fit over that range, not the method's asymptotic scaling. A heuristic, like
+every figure of the cost model.
+
+**The run's own terms.** The composite was measured fitted, so its
+factorisation terms are inside the interval and the contract's second look
+does not add them again; the convergence residues are added as for every
+rung.
+
+**What changed for a request that ran before.** Nothing for a target a
+cheaper rung meets: the composite is dearer than every rung below it, and
+those run ids are what they were. Two things did change for closed-shell
+jobs. A target between the composite's claim and the reference rung's,
+refused before, now runs the composite: from about 2.5 kcal/mol for a
+first-row molecule and from about 10.4 for one with a second-row element
+(under the pooled model of 2026-11-27 both started at 3.5, which a
+second-row molecule's own class does not support). And a job that landed on
+`MP2/cc-pV[DT]Z` and missed its target by its own terms, delivered before
+with `met = false` and `TARGET_MISSED`, now escalates to the composite when
+that meets the target and the job is eligible.
+
+**Where it is not offered.** Open-shell jobs. Learned Δ-rungs: the
+composite's key is its coupled-cluster part's, and a rung trained on plain
+`CCSD(T)/cc-pVDZ` is another level, so `task.learned` cannot name it. The
+answer jobs' ladder ([`answer.target.contract`](02-capabilities.md)), which
+is climbed with no spin class in hand, lists the rungs that have a figure
+there and so not the composite. An answer job's climb, which does have each
+species in hand, uses each species' own class and takes the widest
+([Climbing the species](02-capabilities.md#climbing-the-species)): one second-row species makes the relation's
+claim the second-row one. The capabilities document carries the models under
+`error_estimators.spin_class_models.composite`.
+
+### A named level: `task.level`
+
+A target alone can land two molecules on two levels: the cost model is
+applied to each molecule, a level's eligibility depends on the molecule (its
+size, its spin), and the second look escalates each job on its own terms. A
+claim of the contract is a claim about a relative energy **at one level**,
+so the energies of one comparison must come from one. `task.level` names it:
+
+```json
+{"mol": {"geom": "..."},
+ "task": {"target": "5 kcal/mol", "level": "CCSD(T)/cc-pVDZ"}}
+```
+
+The value is a rung's key, as `plan.level` spells it: `RHF/6-31G`,
+`RHF/cc-pVDZ`, `SVWN/6-31G*`, `PBE/6-31G*`, `BLYP/6-31G*`, `PBE0/6-31G*`,
+`B3LYP/6-31G*`, `MP2/cc-pVDZ`, `MP2/cc-pVTZ`, `MP2/cc-pV[DT]Z`, and
+`CCSD(T)/cc-pVDZ` for the coupled-cluster composite. The contract then
+selects nothing. It writes that level, reports its claim against the target
+and never climbs:
+
+- `plan.rationale` begins `named <- task.level …` and says whether the claim
+  meets the target; `plan.contract.met` is that verdict, false before
+  anything runs when the claim is over the target, which is a report and not
+  a refusal;
+- a run whose claim with its own terms is over the target is delivered with
+  `met = false` and `TARGET_MISSED`, whose message says the level was named
+  and no other is tried;
+- the job is the pinned level's job: the same run id and energy, the level
+  and the target being provenance.
+
+Refused under `task.level`, by the run and the plan alike: no `task.target`
+to hold the claim against; a value that is not a rung, with the list; a
+level with no error model for the job's spin class (the composite on an
+open shell); a level the job is not eligible for (a restricted rung on an
+open shell, the composite beside `engine.fock = "dense"`); and
+`task.learned` beside it. A budget the level does not fit is
+`TARGET_UNREACHABLE` with both numbers. A pinned method beside a target is
+refused as before.
+
+How to use it for a reaction by hand: plan the hardest species with the
+target alone, read `plan.level`, and run every species with that level
+named. An answer job's climb does this for a relation
+([Climbing the species](02-capabilities.md#climbing-the-species)).
 
 ### What the verdict means, and what enters the run id
 
@@ -408,7 +647,11 @@ measured rather than asserted:
   inside — and are counts on W4-11, not coverage of anything else. The files'
   own pooled same-sample summaries (`−7.9/+15.7` and `−22.7/+10.6`) are
   unchanged and are no longer what the contract reads. [Targets and budgets](#targets-and-budgets) says how a job
-  gets its class.
+  gets its class. A closed-shell job with a row class reads the same
+  residuals refitted per row (`--set w4-11-rows`,
+  `data/benchmarks/w4-11-row-classes.json`): `−5.0/+10.3` first-row (65
+  energies, 11 of 11 held out inside) and `−20.8/+23.4` second-row (26, 5 of
+  5).
 * **The same residuals keyed by what each run reports about its reference**
   (`--set w4-11-reference-classes`, `data/benchmarks/w4-11-reference-classes.json`):
   a measured bundle that **no part of the engine reads**. Every W4-11 species

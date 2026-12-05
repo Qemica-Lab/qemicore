@@ -618,6 +618,7 @@ pub(crate) fn run_rhf(
             stability: r.stability,
             eri: None,
             fitting: Some(info),
+            fit: None,
         });
     }
     let session = connect(ctx, request)?;

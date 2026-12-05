@@ -25,8 +25,7 @@ use qemicore_common::{QError, Result};
 use qemicore_scf::driver::FockBuild;
 
 use crate::execute::{
-    Flavour, contract_info, correlated_label, flavour_for, level_basis, plan_level, plan_rationale,
-    select_functional,
+    Flavour, contract_info, correlated_label, level_basis, plan_level, select_functional,
 };
 use crate::settings::largest_rung;
 
@@ -48,6 +47,11 @@ pub(crate) fn deterministic(
     spec: &JobSpec,
 ) -> Result<PlanDocument> {
     ctx.check_cancelled()?;
+    // A job leaving the basis set to the engine is planned as the job naming
+    // the set the run would choose.
+    if let Some(chosen) = crate::basis_auto::resolved(ctx, spec)? {
+        return deterministic(ctx, &chosen);
+    }
     crate::providers::validate_request(spec)?;
     let spec = &*crate::providers::normalized(spec);
     crate::mp2_variants::validate_request(spec)?;
@@ -87,6 +91,7 @@ pub(crate) fn deterministic(
     crate::numerical_derivatives::validate_request(spec)?;
     crate::multireference::validate_request(spec)?;
     crate::mean_field::validate_request(spec)?;
+    reference_doors(spec)?;
     crate::fchk_export::validate_request(spec)?;
     crate::environment::validate_request(spec)?;
     crate::dispersion::validate_request(spec)?;
@@ -135,6 +140,40 @@ pub(crate) fn deterministic(
 /// electrons of one spin than its basis has functions is planned, and the
 /// orthogonalizer turns it away.
 pub fn plan(spec: &JobSpec, memory_limit: u64) -> Result<PlanDocument> {
+    // A job leaving the basis set to the engine is planned as the job naming
+    // the set the run would choose.
+    match crate::basis_auto::resolved(
+        &qemicore_common::ctx::Ctx::new().with_memory_limit(memory_limit),
+        spec,
+    )? {
+        Some(chosen) => plan_named(&chosen, memory_limit),
+        None => plan_named(spec, memory_limit),
+    }
+}
+
+/// The plan's rationale: [`crate::execute::rationale_of`] on the resolved job.
+fn rationale(
+    resolved: &crate::settings::Resolved,
+    method: &str,
+    closed_shell: bool,
+) -> Result<String> {
+    crate::execute::rationale_of(
+        &resolved.spec,
+        resolved.contract.as_ref(),
+        method,
+        closed_shell,
+    )
+}
+
+/// The doors of a named reference: a restricted open-shell Kohn-Sham job
+/// and a correlated job on the UHF determinant of a closed shell.
+fn reference_doors(spec: &JobSpec) -> Result<()> {
+    crate::roks::validate_request(spec)?;
+    crate::reference::validate_request(spec)
+}
+
+/// [`plan`] of a job that names its basis set.
+fn plan_named(spec: &JobSpec, memory_limit: u64) -> Result<PlanDocument> {
     crate::providers::validate_request(spec)?;
     let spec = &*crate::providers::normalized(spec);
     crate::mp2_variants::validate_request(spec)?;
@@ -186,6 +225,7 @@ pub fn plan(spec: &JobSpec, memory_limit: u64) -> Result<PlanDocument> {
     crate::numerical_derivatives::validate_request(spec)?;
     crate::multireference::validate_request(spec)?;
     crate::mean_field::validate_request(spec)?;
+    reference_doors(spec)?;
     crate::fchk_export::validate_request(spec)?;
     crate::environment::validate_request(spec)?;
     crate::dispersion::validate_request(spec)?;
@@ -251,7 +291,7 @@ fn molecular_plan(
     let mol = crate::settings::molecule_of(canonical)?;
     let occ = mol.occupation()?;
     let method = canonical.method.method.to_ascii_uppercase();
-    let flavour = flavour_for(&method, canonical.mol.mult, &occ)?;
+    let flavour = crate::execute::flavour_of(canonical, &occ)?;
     // MP2, a named variant of it, or a double hybrid's perturbative term.
     let wants_correlation = crate::mp2_variants::job_is_second_order(canonical);
     let functional = select_functional(canonical, &mut Vec::new())?;
@@ -270,7 +310,7 @@ fn molecular_plan(
         flavour,
         &level_basis,
     );
-    let rationale = plan_rationale(resolved.contract.as_ref(), &method, occ.is_closed_shell());
+    let rationale = rationale(&resolved, &method, occ.is_closed_shell())?;
 
     if crate::internal_optimization::requested(canonical) {
         crate::internal_optimization::validate(ctx, canonical, &mol, &resolved.constraints)?;
@@ -388,7 +428,8 @@ fn coupled_cluster_memory(
         return Ok(0);
     };
     let occupation = mol.occupation()?;
-    let occupied = [occupation.alpha, occupation.beta];
+    let occupied =
+        crate::coupled_cluster::Occupied::of(&resolved.spec, [occupation.alpha, occupation.beta])?;
     // A factorised route is admitted and priced by its own storage, at the
     // vector counts the route fixes or assumes; the dense one by orbitals.
     let vectors = crate::coupled_cluster::job_vectors(
@@ -615,7 +656,10 @@ fn single_point_cost(
                     resolved.pno.as_ref(),
                     crate::coupled_cluster::fno_controls(&resolved.spec)?,
                     functions,
-                    [occupation.alpha, occupation.beta],
+                    crate::coupled_cluster::Occupied::of(
+                        &resolved.spec,
+                        [occupation.alpha, occupation.beta],
+                    )?,
                     resolved.frozen_core,
                     crate::coupled_cluster::job_vectors(
                         &resolved.spec,
@@ -864,6 +908,18 @@ fn response_workspace(
 /// allowance (`internal_optimization::workspace_bytes`) holds a table on the
 /// unpruned point bound with more per point than one quadrature's terms; a
 /// geometry's gradient can hold more than that, and the excess is added.
+///
+/// A linear-response excitation job is priced at what it holds instead of a
+/// reference's table: the quadrature's block scratch, or the kernel
+/// response's, whichever is larger. Its SCF builds no table and neither does
+/// its solve (2026-12-02). A single point on the ordinary contribution is
+/// priced the same way, at one evaluation's block scratch (`scf_alone`,
+/// 2026-12-03): caffeine in def2-SVP was quoted 2.49 GB and held 0.47, and
+/// four of them 65 GB, which no workstation was then allowed to try. The
+/// table the remaining single-reference jobs are priced with — finite-field
+/// properties, finite-difference derivatives, the routes of the
+/// range-separated and nonlocal functionals — is an over-quote for those
+/// that build none, left as it was.
 fn reference_workspace(
     ctx: &qemicore_common::ctx::Ctx,
     resolved: &crate::settings::Resolved,
@@ -893,6 +949,23 @@ fn reference_workspace(
             grid.pruned_points_under(qemicore_dft::grid::GridScheme::Lebedev, mol)?,
             gradients,
         )?
+    } else if crate::excitations::is_response(spec) {
+        // A linear-response job: its SCF and every product of its solve run
+        // the blocked quadrature, which holds a block's scratch and builds
+        // no table of basis values. One evaluation or one kernel response is
+        // alive at a time; the larger is the stage.
+        qemicore_dft::xc::scf_workspace_bytes(basis, true, gradients)?.max(
+            qemicore_dft::xc::response_workspace_bytes(basis, true, gradients)?,
+        )
+    } else if let Some(kinetic) = scf_alone(spec)? {
+        // A single point: its reference runs the blocked quadrature of its
+        // SCF and of the electron count after it, and nothing that samples a
+        // table of basis values. One evaluation's block scratch is the stage.
+        if kinetic {
+            qemicore_dft::xc::scf_workspace_bytes_with_kinetic(basis, true)?
+        } else {
+            qemicore_dft::xc::scf_workspace_bytes(basis, true, gradients)?
+        }
     } else {
         crate::ks_response::plain_bytes(ctx, spec, basis, mol, grid, gradients)?
     };
@@ -900,6 +973,25 @@ fn reference_workspace(
         field: "plan.memory".into(),
         message: "Kohn-Sham reference workspace overflow".into(),
     })
+}
+
+/// Whether a Kohn-Sham job's reference does nothing but converge its field:
+/// a single point on the ordinary contribution. `Some(kinetic)` then, with
+/// whether the functional reads the kinetic-energy density (whose quadrature
+/// reserves a little more a block).
+///
+/// A functional with range separation or nonlocal correlation runs on a
+/// route of its own, which builds grids and tables this does not describe,
+/// and every property but the energy may sample the basis after the SCF
+/// (the London response does, on the whole grid): those keep the reference
+/// quote they had.
+fn scf_alone(spec: &JobSpec) -> Result<Option<bool>> {
+    if spec.task.prop != "energy" {
+        return Ok(None);
+    }
+    Ok(crate::execute::select_functional(spec, &mut Vec::new())?
+        .filter(|(_, f)| f.range_separation().is_none() && f.nonlocal_correlation().is_none())
+        .map(|(_, f)| f.needs_kinetic()))
 }
 
 fn population_memory(

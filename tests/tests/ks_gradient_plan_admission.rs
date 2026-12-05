@@ -11,20 +11,25 @@
 //! and direct integrals:
 //!
 //! - an optimization visits its geometries before the reported single point
-//!   exists, and holds at each the reference and then the derivative tables
-//!   beside the retained table;
+//!   exists, and holds at each the reference and then a wave of the
+//!   gradient's block tables beside the retained table;
 //! - a gradient is taken after the single point, whose table is still alive,
 //!   and holds that table as well.
+//!
+//! The gradient samples its derivative tables a block of 256 points at a
+//! time, sixty-four blocks in flight at most, and asks the budget for that
+//! wave once (`qemicore_dft::xc::gradient_wave_bytes`). Until 2026-12-01 the
+//! tables covered the grid and each was asked for whole.
 //!
 //! The plan is an admission threshold and not the need. The cache path admits
 //! the whole plan before anything runs, so no ceiling under it is admitted,
 //! the plan this replaced among them, and what is admitted completes. A
 //! direct run plans nothing at entry and asks the budget for one table at a
-//! time, so its need is its largest table on the grid it builds; the second
-//! test pins the difference by leaving a gradient exactly that. An
-//! optimization builds a grid at every geometry it visits, a few points
-//! apart, so its largest table is known only as no more than the one on the
-//! planner's point count, and it is left that.
+//! time, so its need is its largest request; the second test pins the
+//! difference by leaving a gradient exactly that. The gradient's wave does
+//! not depend on how many points a geometry's grid keeps, once it has a
+//! wave's worth of blocks, so an optimization's largest request is the same
+//! at every geometry it visits.
 use qemicore_basis::BasisSet;
 use qemicore_common::{
     QError,
@@ -129,25 +134,28 @@ fn reference(basis: &BasisSet, points: usize, gradients: bool) -> u64 {
         )
 }
 
-/// What one differentiated geometry holds: the reference while its SCF runs,
-/// then the gradient's tables beside the retained one. A first-derivative
-/// table is 32 bytes a function and point and its sampler's scratch is the
-/// peak for a functional of the density alone; a functional reading the
-/// density gradient then samples second derivatives (48) beside both tables,
-/// in 256-point tasks of [`S_TASK`] bytes of scratch and 4,096 fixed.
-fn geometry(basis: &BasisSet, points: usize, gradients: bool) -> u64 {
+/// What the gradient asks the budget for, once: the derivative tables of a
+/// wave of blocks, 256 points a block and sixty-four blocks at most. A block's
+/// first-derivative table is 32 bytes a function and point and its sampler's
+/// scratch is the peak for a functional of the density alone; a functional
+/// reading the density gradient then samples second derivatives (48) beside
+/// it, one 256-point task of [`S_TASK`] bytes of scratch and 4,096 fixed.
+fn wave(basis: &BasisSet, points: usize, gradients: bool) -> u64 {
     let functions = basis.n_functions();
-    let retained = table(functions, points, gradients);
-    let gradient = if gradients {
-        retained
-            + table(functions, points, true)
-            + (48 * functions * points) as u64
-            + points.div_ceil(256) as u64 * S_TASK
-            + 4_096
+    let block = points.min(256);
+    let live = points.div_ceil(256).min(64) as u64;
+    live * if gradients {
+        table(functions, block, true) + (48 * functions * block) as u64 + S_TASK + 4_096
     } else {
-        retained + basis_eval::workspace_bytes(&Ctx::new(), basis, points, true).unwrap()
-    };
-    reference(basis, points, gradients).max(gradient)
+        basis_eval::workspace_bytes(&Ctx::new(), basis, block, true).unwrap()
+    }
+}
+
+/// What one differentiated geometry holds: the reference while its SCF runs,
+/// then the gradient's wave of block tables beside the retained one.
+fn geometry(basis: &BasisSet, points: usize, gradients: bool) -> u64 {
+    let retained = table(basis.n_functions(), points, gradients);
+    reference(basis, points, gradients).max(retained + wave(basis, points, gradients))
 }
 
 fn planned(spec: &JobSpec) -> u64 {
@@ -246,11 +254,19 @@ const RECORDED: [(&str, &str); 4] = [
 #[test]
 fn a_ceiling_the_cache_path_admits_is_one_the_run_completes_under() {
     let mut recorded = 0;
-    for (name, _, prop, spec, previous, expected) in jobs() {
+    for (name, gradients, prop, spec, previous, expected) in jobs() {
         let plan = qemicore_workflow::plan(&spec, u64::MAX).unwrap();
         let bytes = plan.memory.required_bytes;
         assert_eq!(bytes, expected, "{name}");
-        assert!(previous < bytes, "{name}");
+        // The gradient adds to the reference's plan, except where a wave of
+        // first-derivative block tables beside the retained table is less
+        // than the reference's own peak: an optimization under a functional
+        // of the density alone, whose plan is then the reference's.
+        if gradients || prop == "gradient" {
+            assert!(previous < bytes, "{name}");
+        } else {
+            assert_eq!(previous, bytes, "{name}");
+        }
         if let Some((_, id)) = RECORDED.iter().find(|(job, _)| *job == name) {
             assert_eq!(plan.run_id, *id, "{name}");
             recorded += 1;
@@ -261,6 +277,9 @@ fn a_ceiling_the_cache_path_admits_is_one_the_run_completes_under() {
         // stored, and the refusal names the plan.
         let mut store = SqliteStore::in_memory().unwrap();
         for ceiling in [previous, previous + (bytes - previous) / 2, bytes - 1] {
+            if ceiling >= bytes {
+                continue;
+            }
             let short = Ctx::new().with_memory_limit(ceiling);
             match execute_cached(&short, &spec, Some(&mut store)) {
                 Err(QError::MemoryExceeded {
@@ -293,7 +312,7 @@ fn a_ceiling_the_cache_path_admits_is_one_the_run_completes_under() {
 }
 
 #[test]
-fn the_plan_exceeds_the_largest_table_by_what_a_caller_may_hold() {
+fn the_plan_exceeds_the_gradient_wave_by_what_a_caller_may_hold() {
     let settings =
         qemicore_workflow::settings::resolve(&job(false, Some("PBE"), "dense", "energy"))
             .unwrap()
@@ -310,38 +329,31 @@ fn the_plan_exceeds_the_largest_table_by_what_a_caller_may_hold() {
             .unwrap()
             .len();
         assert_eq!(POINT_BOUND - points, POINT_DROP, "{name}");
-        // What the run asks of the budget, one request at a time, on the grid
-        // it builds: each table when it is sampled, and the per-point terms
-        // of each quadrature. The largest is the gradient's last table, the
-        // first derivatives under a local functional and the second under a
-        // gradient-corrected one.
-        let cell = 4 * if gradients { 48 } else { 32 };
-        let largest = (cell * points) as u64;
+        // What the run asks of the budget, one request at a time: the largest
+        // is the gradient's wave of block tables, first derivatives under a
+        // local functional and second derivatives beside them under a
+        // gradient-corrected one. It is the same on the grid the run builds
+        // and on the planner's point count: both have more than a wave of
+        // blocks.
+        let basis = BasisSet::build("6-31G", &molecule(open)).unwrap();
+        let largest = wave(&basis, points, gradients);
+        assert_eq!(largest, wave(&basis, POINT_BOUND, gradients), "{name}");
         assert!(largest >= MemoryBudget::THRESHOLD, "{name}");
-        assert!(
-            largest > quadrature_workspace_bytes(points).unwrap(),
-            "{name}"
-        );
-        assert!(largest >= table(4, points, true), "{name}");
         let ctx = Ctx::new().with_memory_limit(bytes);
 
         if prop == "optimize" {
             // An optimization moves the atoms, and the weight cutoff drops a
-            // different handful of points at each geometry, so its largest
-            // table is not the first geometry's and is not known before the
-            // run. No geometry builds more points than the planner counts:
-            // under a ceiling equal to the plan, a caller holding everything
-            // but the table on that count leaves the run enough.
-            let bound = (cell * POINT_BOUND) as u64;
-            assert!(largest < bound && bound < bytes, "{name}");
-            ctx.memory().reserve(bytes - bound).unwrap();
+            // different handful of points at each geometry; the wave does not
+            // follow them. Under a ceiling equal to the plan, a caller holding
+            // everything but the wave leaves the run exactly enough: an
+            // optimization differentiates before any population exists.
+            assert!(largest < bytes, "{name}");
+            ctx.memory().reserve(bytes - largest).unwrap();
             let result = qemicore_workflow::execute(&ctx, &spec).unwrap();
             completed(&name, prop, &result);
-            assert_eq!(ctx.memory().used(), bytes - bound, "{name}");
-            // One byte under the first geometry's table, the first gradient
-            // refuses that table by name. Nothing else is charged yet: an
-            // optimization differentiates before any population exists.
-            ctx.memory().reserve(bound - largest + 1).unwrap();
+            assert_eq!(ctx.memory().used(), bytes - largest, "{name}");
+            // One byte more, and the first gradient refuses its wave by name.
+            ctx.memory().reserve(1).unwrap();
             let refused = qemicore_workflow::execute(&ctx, &spec).unwrap();
             assert_eq!(refusal(&refused), (largest, largest - 1), "{name}");
             assert!(refused.gradient.is_none(), "{name}");
@@ -352,7 +364,7 @@ fn the_plan_exceeds_the_largest_table_by_what_a_caller_may_hold() {
 
         // A gradient is taken at one geometry, after the single point, whose
         // atomic populations stay charged to the result being assembled: 64
-        // bytes an atom and 4,096. A caller holding everything but the table
+        // bytes an atom and 4,096. A caller holding everything but the wave
         // and those leaves the run exactly enough.
         let need = largest + 64 * 2 + 4_096;
         assert!(need < bytes, "{name}");
@@ -360,9 +372,8 @@ fn the_plan_exceeds_the_largest_table_by_what_a_caller_may_hold() {
         let result = qemicore_workflow::execute(&ctx, &spec).unwrap();
         completed(&name, prop, &result);
         assert_eq!(ctx.memory().used(), bytes - need, "{name}");
-        // One byte more, and the gradient refuses its largest table by name,
-        // after an SCF the ceiling carried: a direct run plans nothing at
-        // entry.
+        // One byte more, and the gradient refuses its wave by name, after an
+        // SCF the ceiling carried: a direct run plans nothing at entry.
         ctx.memory().reserve(1).unwrap();
         let refused = qemicore_workflow::execute(&ctx, &spec).unwrap();
         assert_eq!(refusal(&refused), (largest, largest - 1), "{name}");
@@ -373,7 +384,7 @@ fn the_plan_exceeds_the_largest_table_by_what_a_caller_may_hold() {
 }
 
 #[test]
-fn frequencies_after_the_single_point_need_their_largest_table_and_no_more() {
+fn frequencies_after_the_single_point_need_a_gradient_wave_and_no_more() {
     // Finite-difference frequencies, a reaction path and a band share one
     // path: the reported single point first, then analytic gradients at
     // other geometries while its table is still alive. The plan adds that
@@ -400,17 +411,17 @@ fn frequencies_after_the_single_point_need_their_largest_table_and_no_more() {
             "{name}"
         );
 
-        // What the run asks of the budget is one table at a time, and the
-        // largest is a gradient's last, on the grid of the geometry it is
-        // taken at: the largest grid among the Hessian's displaced
-        // geometries (each Cartesian coordinate moved by the default
-        // 5e-3 Bohr either way), which keep a few more or fewer of the
-        // points deep in the other atom's cell than the reported one does.
-        // The populations of the single point stay charged, 64 bytes an atom
-        // and 4,096, and a caller holding everything but the table and those
+        // What the run asks of the budget is one request at a time, and the
+        // largest is a gradient's wave of block tables. The Hessian's
+        // displaced geometries (each Cartesian coordinate moved by the
+        // default 5e-3 Bohr either way) keep a few more or fewer of the
+        // points deep in the other atom's cell than the reported one does,
+        // and the wave is the same on the largest of their grids. The
+        // populations of the single point stay charged, 64 bytes an atom and
+        // 4,096, and a caller holding everything but the wave and those
         // leaves the run exactly enough.
         let points = displaced_grid_points(open, settings);
-        let largest = (4 * if gradients { 48 } else { 32 } * points) as u64;
+        let largest = wave(&basis, points, gradients);
         let need = largest + 64 * 2 + 4_096;
         assert!(need < bytes, "{name}");
         let ctx = Ctx::new().with_memory_limit(bytes);
@@ -422,8 +433,7 @@ fn frequencies_after_the_single_point_need_their_largest_table_and_no_more() {
         assert!(modes.len() == 1 && modes[0] > 0.0, "{name}: {modes:?}");
         assert_eq!(ctx.memory().used(), bytes - need, "{name}");
         // One byte more, and the first gradient the Hessian takes refuses
-        // its largest table by name, after a single point the ceiling
-        // carried.
+        // its wave by name, after a single point the ceiling carried.
         ctx.memory().reserve(1).unwrap();
         let refused = qemicore_workflow::execute(&ctx, &spec).unwrap();
         assert_eq!(refusal(&refused), (largest, largest - 1), "{name}");

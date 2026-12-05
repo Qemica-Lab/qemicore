@@ -415,6 +415,7 @@ impl Walk {
             change,
             self.trust,
             accepted.rejected,
+            accepted.evaluations,
             updated,
         );
         self.molecule = accepted.molecule;

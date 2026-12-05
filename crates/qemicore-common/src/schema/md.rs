@@ -54,6 +54,40 @@ pub struct MdSpec {
     /// the series. Written back only when true; `ir` implies it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dipoles: Option<bool>,
+    /// Start from these velocities, one per atom, in bohr per atomic unit of
+    /// time, instead of drawing them at `temperature_k`: a continuation.
+    /// They are used unchanged — no rigid motion is removed and nothing is
+    /// rescaled. Written back when given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub velocities: Option<Vec<[f64; 3]>>,
+    /// Report the positions and velocities the trajectory ended with
+    /// (`md.final_state`), which a continuation starts from. Written back
+    /// only when true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_state: Option<bool>,
+    /// How the SCF of each step starts: `"guess"` (the job's configured
+    /// guess at every step, the default) or `"previous"` (the occupied
+    /// orbitals the step before converged to, re-orthonormalized in the new
+    /// geometry's metric). Analytic RHF and UHF gradients only. Written back
+    /// only when `"previous"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scf_start: Option<String>,
+    /// Where the decorrelated sample (`md.samples`) starts: `"fraction"`
+    /// (the first fifth of the stored frames is discarded, the default) or
+    /// `"auto"` (the start that leaves the most statistically independent
+    /// frames, never fewer than the default's; `md.samples.discarded` says
+    /// which). Changes only the sample, not the trajectory. Written back
+    /// only when `"auto"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equilibration: Option<String>,
+    /// Bond lengths held fixed along the trajectory: `"h-bonds"` holds every
+    /// bond between a hydrogen and a heavier atom at its starting length
+    /// (RATTLE), which removes the fastest vibrations and allows a time
+    /// step several times longer. `md.constraints` lists the pairs.
+    /// `"nve"` and `"bussi"` only. Absent or `"none"`, nothing is held.
+    /// Written back only when `"h-bonds"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub constraints: Option<String>,
     /// The infrared spectrum of the dipole series. Absent, not computed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ir: Option<MdInfraredSpec>,
@@ -222,6 +256,10 @@ pub struct MdSamples {
     pub mean_potential: f64,
     /// Its blocking standard error, Hartree.
     pub standard_error: f64,
+    /// Stored frames discarded from the start as equilibration, when
+    /// `task.md.equilibration = "auto"` chose it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discarded: Option<usize>,
 }
 
 /// What a finished run says about its own reliability.
@@ -277,6 +315,10 @@ pub struct MdResult {
     pub degrees_of_freedom: usize,
     /// Masses used, unified atomic mass units.
     pub masses_u: Vec<f64>,
+    /// The pairs of atoms (indices in input order) whose distance was held
+    /// at its starting value, when `task.md.constraints` asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub constraints: Option<Vec<[usize; 2]>>,
     /// Gradient evaluations made.
     pub evaluations: usize,
     /// The force error each evaluation claimed, Hartree/Bohr: the SCF
@@ -300,4 +342,39 @@ pub struct MdResult {
     /// The infrared spectrum, when `task.md.ir` asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub infrared: Option<Box<MdInfrared>>,
+    /// What the SCFs of the trajectory cost, when `task.md.scf_start` is
+    /// `"previous"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scf: Option<MdScf>,
+    /// Where the trajectory ended, when `task.md.final_state` asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_state: Option<MdFinalState>,
+}
+
+/// The state a trajectory ended in (`task.md.final_state`): what a
+/// continuation starts from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct MdFinalState {
+    /// Positions after the last step, bohr, in the input's atom order.
+    pub positions: Vec<[f64; 3]>,
+    /// Velocities after the last step, bohr per atomic unit of time.
+    pub velocities: Vec<[f64; 3]>,
+    /// Simulated time of the last step, fs.
+    pub time_fs: f64,
+}
+
+/// The SCFs of a trajectory whose steps start from the previous step's
+/// orbitals (`task.md.scf_start = "previous"`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct MdScf {
+    /// `"previous"`.
+    pub start: String,
+    /// SCF iterations of the first evaluation, started from the job's guess.
+    pub first_iterations: u32,
+    /// SCF iterations summed over every later evaluation.
+    pub later_iterations: u64,
+    /// Later evaluations.
+    pub later_evaluations: usize,
 }

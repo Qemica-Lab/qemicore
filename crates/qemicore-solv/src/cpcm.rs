@@ -108,7 +108,7 @@ use rayon::prelude::*;
 use crate::cavity::{self, Cavity, CavitySettings, smeared_coulomb, smeared_coulomb_slope};
 use crate::krylov::{self, KrylovSettings, SolveStats, Solver, SurfaceOperators};
 use crate::linear::Cholesky;
-use crate::potential::{Held, PointPotentials, bytes_of};
+use crate::potential::{Held, PotentialStorage, Potentials, bytes_of};
 
 /// Which conductor-like scaling relates the conductor charges to a dielectric.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -618,7 +618,7 @@ pub struct Solvation {
 #[derive(Debug)]
 pub struct Cpcm {
     field: ReactionField,
-    potentials: PointPotentials,
+    potentials: Potentials,
     nuclear: Vec<f64>,
     solute_charge: f64,
 }
@@ -651,8 +651,8 @@ pub fn run(
         basis,
         engine,
         cavity,
-        settings.epsilon,
-        settings.screening,
+        (settings.epsilon, settings.screening),
+        PotentialStorage::Stored,
     )
 }
 
@@ -677,7 +677,15 @@ pub fn on_cavity(
 ) -> Result<Cpcm> {
     let ctx = ctx.child(screening.name());
     screening.factor(epsilon)?;
-    assemble(&ctx, mol, basis, engine, cavity, epsilon, screening)
+    assemble(
+        &ctx,
+        mol,
+        basis,
+        engine,
+        cavity,
+        (epsilon, screening),
+        PotentialStorage::Stored,
+    )
 }
 
 /// Prepare the reaction field of `mol` in `basis` with the surface solver
@@ -701,8 +709,49 @@ pub fn run_with_solver(
     settings: Settings,
     solver: Solver,
 ) -> Result<Cpcm> {
+    run_with_storage(
+        ctx,
+        mol,
+        basis,
+        engine,
+        settings,
+        solver,
+        PotentialStorage::Stored,
+    )
+}
+
+/// [`run_with_solver`] with the potential integrals stored or not
+/// ([`PotentialStorage`]).
+///
+/// With the dense solver and a stored table this is [`run`], call for call.
+///
+/// # Errors
+/// As [`run_with_solver`].
+pub fn run_with_storage(
+    ctx: &Ctx,
+    mol: &Molecule,
+    basis: &BasisSet,
+    engine: &dyn IntegralEngine,
+    settings: Settings,
+    solver: Solver,
+    storage: PotentialStorage,
+) -> Result<Cpcm> {
     if solver == Solver::Dense {
-        return run(ctx, mol, basis, engine, settings);
+        if storage == PotentialStorage::Stored {
+            return run(ctx, mol, basis, engine, settings);
+        }
+        let ctx = ctx.child(settings.screening.name());
+        settings.screening.factor(settings.epsilon)?;
+        let cavity = cavity::run(&ctx, mol, settings.cavity)?;
+        return assemble(
+            &ctx,
+            mol,
+            basis,
+            engine,
+            cavity,
+            (settings.epsilon, settings.screening),
+            storage,
+        );
     }
     let ctx = ctx.child(settings.screening.name());
     settings.screening.factor(settings.epsilon)?;
@@ -721,6 +770,7 @@ pub fn run_with_solver(
         cavity,
         (settings.epsilon, settings.screening),
         solver,
+        storage,
     )
 }
 
@@ -742,6 +792,36 @@ pub fn on_cavity_with_solver(
     screening: Screening,
     solver: Solver,
 ) -> Result<Cpcm> {
+    on_cavity_with_storage(
+        ctx,
+        mol,
+        basis,
+        engine,
+        cavity,
+        (epsilon, screening),
+        solver,
+        PotentialStorage::Stored,
+    )
+}
+
+/// [`on_cavity_with_solver`] with the potential integrals stored or not.
+///
+/// # Errors
+/// As [`on_cavity_with_solver`].
+#[allow(
+    clippy::too_many_arguments,
+    reason = "on_cavity_with_solver's arguments plus the storage"
+)]
+pub fn on_cavity_with_storage(
+    ctx: &Ctx,
+    mol: &Molecule,
+    basis: &BasisSet,
+    engine: &dyn IntegralEngine,
+    cavity: Cavity,
+    (epsilon, screening): (f64, Screening),
+    solver: Solver,
+    storage: PotentialStorage,
+) -> Result<Cpcm> {
     let ctx = ctx.child(screening.name());
     screening.factor(epsilon)?;
     assemble_with(
@@ -752,6 +832,7 @@ pub fn on_cavity_with_solver(
         cavity,
         (epsilon, screening),
         solver,
+        storage,
     )
 }
 
@@ -763,6 +844,7 @@ fn assemble_with(
     cavity: Cavity,
     (epsilon, screening): (f64, Screening),
     solver: Solver,
+    storage: PotentialStorage,
 ) -> Result<Cpcm> {
     let n = cavity.len();
     let dense = match solver {
@@ -771,16 +853,24 @@ fn assemble_with(
         Solver::Krylov(_) => false,
     };
     if dense {
-        return assemble(ctx, mol, basis, engine, cavity, epsilon, screening);
+        return assemble(
+            ctx,
+            mol,
+            basis,
+            engine,
+            cavity,
+            (epsilon, screening),
+            storage,
+        );
     }
     let surface = match solver {
         Solver::Krylov(settings) | Solver::Automatic(settings) => settings.workspace_bytes(n)?,
         Solver::Dense => 0,
     };
-    let table = PointPotentials::table_bytes(basis.n_functions(), n)?;
+    let table = Potentials::bytes(storage, basis, n)?;
     ctx.memory().check(surface.saturating_add(table))?;
     let field = ReactionField::with_solver(ctx, cavity, epsilon, screening, solver)?;
-    let potentials = PointPotentials::build(ctx, basis, engine, field.cavity.positions())?;
+    let potentials = Potentials::build(ctx, basis, engine, field.cavity.positions(), storage)?;
     let nuclear = nuclear_potential(mol, field.cavity.positions());
     Ok(Cpcm {
         field,
@@ -815,16 +905,16 @@ fn assemble(
     basis: &BasisSet,
     engine: &dyn IntegralEngine,
     cavity: Cavity,
-    epsilon: f64,
-    screening: Screening,
+    (epsilon, screening): (f64, Screening),
+    storage: PotentialStorage,
 ) -> Result<Cpcm> {
     // Both tables are quoted before either is built, so a job that cannot
     // hold the second is refused before it pays for the first.
     let surface = bytes_of(cavity.len(), cavity.len())?;
-    let table = PointPotentials::table_bytes(basis.n_functions(), cavity.len())?;
+    let table = Potentials::bytes(storage, basis, cavity.len())?;
     ctx.memory().check(surface.saturating_add(table))?;
     let field = ReactionField::new(ctx, cavity, epsilon, screening)?;
-    let potentials = PointPotentials::build(ctx, basis, engine, field.cavity.positions())?;
+    let potentials = Potentials::build(ctx, basis, engine, field.cavity.positions(), storage)?;
 
     let nuclear = field
         .cavity
@@ -1171,7 +1261,7 @@ impl FockContribution for Cpcm {
         // F = −Σ_k q_k A_k: the electron's charge turns the potential of the
         // surface charges into an energy.
         let weights: Vec<f64> = charges.iter().map(|q| -q).collect();
-        let fock = self.potentials.contract_weights(&weights);
+        let fock = self.potentials.contract_weights(&weights)?;
         Ok(Evaluated {
             energy,
             fock: Some(Contribution::Restricted(fock)),

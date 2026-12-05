@@ -83,6 +83,11 @@ fn refuse_environment(present: bool) -> Result<()> {
 #[allow(clippy::too_many_lines)] // One line per result field: the destructuring is the point.
 pub(super) fn payload_hash(ctx: &Ctx, value: &CalcResult) -> Result<String> {
     let CalcResult {
+        // Attached after the job proper returned (see the cache audit's
+        // projection): never on a stored payload.
+        basis_adaptation: _,
+        // Likewise attached by the entry point that chose the basis set.
+        basis_selection: _,
         cache_audit: _,
         run,
         counterpoise,

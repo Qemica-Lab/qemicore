@@ -786,17 +786,18 @@ fn sample(
             });
         }
         State::Stabilizer(tableau) => {
-            // A tableau has no sampler: each shot measures the named qubits
-            // on a copy, all shots drawing from the one stream in order.
+            // Each shot is what measuring the named qubits on a copy reads,
+            // all shots drawing from the one stream in order. The sampler
+            // works the measurements out once and evaluates them a shot
+            // (2026-12-03; a copy a shot was a sweep of the tableau a
+            // qubit, 31 s for a thousand shots of a thousand qubits): the
+            // same outcomes from the same draws.
+            let sampler = tableau.shot_sampler(qubits)?;
             let mut rng = SplitMix64::new(stream);
             let mut outcome = Vec::with_capacity(qubits.len());
             for _ in 0..shots {
                 ctx.check_cancelled()?;
-                let mut copy = tableau.clone();
-                outcome.clear();
-                for &qubit in qubits {
-                    outcome.push(copy.measure(qubit, &mut rng)?.outcome);
-                }
+                sampler.shot(&mut rng, &mut outcome);
                 record(&mut outcome.iter().copied());
             }
         }

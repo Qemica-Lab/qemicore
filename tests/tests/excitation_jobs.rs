@@ -1714,6 +1714,63 @@ fn a_plan_prices_the_storage_and_declines_to_price_the_time() {
     assert_eq!(tight.memory().used(), 0);
 }
 
+/// **A Kohn–Sham linear-response job is planned at what it holds, and runs
+/// there.** Its SCF and every product of its solve run the blocked
+/// quadrature, which builds no table of basis values: over what the
+/// Hartree–Fock job of the same shape is planned at, the plan carries at
+/// most the larger of one quadrature's scratch and one kernel response's,
+/// and not a reference's table, which the single point of the level is
+/// still priced with. Until 2026-12-02 it carried the table: 2.33 GB for caffeine in
+/// def2-SVP, where it is 0.33 GB now and the run holds a third of a
+/// gigabyte.
+#[test]
+fn a_kohn_sham_response_job_is_planned_at_what_it_holds_and_runs_there() {
+    let mol = molecule(&water(r#""method":"RHF""#, "", ""));
+    let basis = BasisSet::build("STO-3G", &mol).expect("basis");
+    for fock in ["dense", "direct"] {
+        let engine = format!(r#"{GRID},"fock":"{fock}""#);
+        for approximation in ["tda", "full"] {
+            let excitations = format!(r#""approximation":"{approximation}""#);
+            let spec = water(
+                r#""method":"RHF","functional":"B3LYP""#,
+                &excitations,
+                &engine,
+            );
+            let plan = workflow::plan(&spec, u64::MAX).expect("plan");
+            let hartree_fock = workflow::plan(
+                &water(
+                    r#""method":"RHF""#,
+                    &excitations,
+                    &format!(r#""fock":"{fock}""#),
+                ),
+                u64::MAX,
+            )
+            .expect("plan");
+            let stage = qemicore_dft::xc::scf_workspace_bytes(&basis, true, true)
+                .expect("bytes")
+                .max(
+                    qemicore_dft::xc::response_workspace_bytes(&basis, true, true).expect("bytes"),
+                );
+            // The stages of a plan are not all alive together, so the
+            // difference is the stage at most, and never a table.
+            let added = plan.memory.required_bytes - hartree_fock.memory.required_bytes;
+            assert!(
+                added > 0 && added <= stage,
+                "{fock} {approximation}: {added} against {stage}"
+            );
+            let ctx = Ctx::new().with_memory_limit(plan.memory.required_bytes);
+            let fitted = workflow::execute(&ctx, &spec).expect("runs under its plan");
+            assert!(
+                fitted.error.is_none(),
+                "{fock} {approximation}: {:?}",
+                fitted.error
+            );
+            assert_eq!(block(&fitted).states.len(), 3, "{fock} {approximation}");
+            assert_eq!(ctx.memory().used(), 0);
+        }
+    }
+}
+
 /// A cancelled context stops an excitation job with `CANCELLED`, not with
 /// states.
 #[test]

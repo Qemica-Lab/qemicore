@@ -62,8 +62,64 @@ impl ProgressSink for JsonlProgress {
     }
 }
 
+/// The allocator of the static Linux binary.
+///
+/// musl's allocator takes one lock for every allocation, and the numerics
+/// allocate from every thread of the pool: on 14 cores the static binary ran
+/// 1.2 to 4.2 times slower than a glibc build of the same source. An
+/// allocator changes where memory comes from and never an arithmetic result;
+/// the energies and properties of the measured jobs are the same bits with
+/// it. Other targets keep the system allocator.
+#[cfg(all(target_os = "linux", target_env = "musl"))]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+/// Take `--threads <N>` out of `args` and size the thread pool with it.
+///
+/// It is a flag of the process, not of a command: every command computes on
+/// the one pool, and the pool is built before any of them parses its own
+/// arguments.
+fn take_threads(args: &mut Vec<String>) -> Result<(), QError> {
+    let Some(at) = args.iter().position(|arg| arg == "--threads") else {
+        return Ok(());
+    };
+    let count = args
+        .get(at + 1)
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|&count| count > 0)
+        .ok_or_else(|| QError::InvalidInput {
+            field: "argv".into(),
+            message: format!(
+                "--threads needs a positive integer; got {:?}",
+                args.get(at + 1).map_or("nothing", String::as_str)
+            ),
+        })?;
+    args.drain(at..=at + 1);
+    qemicore::workflow::threads::limit(count)
+}
+
+/// Stack of the thread every command runs on: 64 MiB, as a served job's
+/// (`serve::JOB_STACK_BYTES`). The process's own main thread has what the
+/// platform gives it — 8 MiB on Linux and macOS, 1 MiB on Windows, where
+/// `capsule refresh` overflowed it in the first release build —
+/// and `RUST_MIN_STACK` does not reach it.
+const MAIN_STACK_BYTES: usize = 64 << 20;
+
 fn main() -> std::process::ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    std::thread::Builder::new()
+        .name("main".into())
+        .stack_size(MAIN_STACK_BYTES)
+        .spawn(dispatch)
+        .expect("qemicore: cannot start the command thread")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+fn dispatch() -> std::process::ExitCode {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if let Err(error) = take_threads(&mut args) {
+        return exit_for(&error);
+    }
     match args.first().map(String::as_str) {
         Some("run") => cmd_run(&args[1..]),
         Some("model-run") => cmd_model_run(&args[1..]),
@@ -91,6 +147,7 @@ fn main() -> std::process::ExitCode {
         Some("capsule") => replay::cmd_capsule(&args[1..]),
         Some("sbom") => replay::cmd_sbom(&args[1..]),
         Some("answer-species") => cmd_answer_species(&args[1..]),
+        Some("trajectory") => cmd_trajectory(&args[1..]),
         Some("serve") => serve::cmd_serve(&args[1..]),
         Some("worker") => cmd_worker(&args[1..]),
         Some("submit") => scheduler::cmd_submit(&args[1..]),
@@ -234,13 +291,14 @@ and --cosmo for method.continuum.conductor.export_cosmo.
                             the run id, the canonical spec, the level and its
                             rationale, the basis size, and whether the
                             two-electron representation fits the ceiling
-  qemicore worker [--listen <host:port>] [--cancel-file <path>]
+  qemicore worker [--listen <host:port>] [--memory-gib <N>] [--cancel-file <path>]
                             serve the Fock-build tiles of a job naming this
                             address in engine.workers, until cancelled;
                             prints `listening on ADDR` (default
                             127.0.0.1:0, a free port). The session token is
                             read from QEMICORE_DIST_TOKEN, as the
-                            coordinator's is
+                            coordinator's is. --memory-gib is the ceiling of
+                            its budgeted allocations (none without it)
   qemicore serve [--max-seconds <S>] [--max-session-seconds <S>] [--max-jobs <N>]
                  [--max-jobs-per-minute <N>] [--max-requests-per-minute <N>]
                  [--max-concurrent-calls <N>] [--memory-gib <N>] [--call-memory-gib <N>]
@@ -279,6 +337,8 @@ and --cosmo for method.continuum.conductor.export_cosmo.
                             --check byte-compares a committed copy
   qemicore answer-species --db <file.qdb> --run <id> --label <name> [--role <r>] [--coefficient <n>]
                             a species record for a rate/equilibrium/pka/redox job's `answer` block
+  qemicore trajectory --request <job.json> --result <result.json> [--extxyz <file>] [--continue <job.json>] [--steps <n>]
+                            the frames of an MD result as extended XYZ, and the job that continues it
   qemicore query --db <file.qdb> [--max-error <E>] [--level <L>] [--method <M>]
                  [--basis <B>] [--formula <F>] [--experiment <K>]
                  [--status <ok|warn|fail>] [--dominant <kind>]
@@ -306,7 +366,12 @@ cycles) and stage
 enter/leave edges to that stream; --stream summary is the default and is
 byte-identical to the stream before those existed.
 
-{quantum_notes}SIGINT or SIGTERM cancels gracefully and still writes a result (exit 130);
+{quantum_notes}--threads <N>, on any command, is the number of threads it computes on.
+Without it that is RAYON_NUM_THREADS, or else every CPU the process may use
+(the cores a batch scheduler confines it to). The count never changes a
+result.
+
+SIGINT or SIGTERM cancels gracefully and still writes a result (exit 130);
 a second one exits at once. --cancel-file is the portable equivalent, and
 the only route on Windows, where termination cannot be caught.",
         version = env!("CARGO_PKG_VERSION"),
@@ -2349,6 +2414,99 @@ fn cmd_manual(args: &[String]) -> std::process::ExitCode {
     }
 }
 
+/// `trajectory --request <job.json> --result <result.json> [--extxyz <file>]
+/// [--continue <job.json>] [--steps <n>]`: what is done with a finished MD
+/// job's result.
+///
+/// `--extxyz` writes the stored frames as extended XYZ with energies and
+/// forces (`qemicore_workflow::md::extxyz`). `--continue` writes the job
+/// that carries the trajectory on from `md.final_state`
+/// (`qemicore_workflow::md::continuation`), with `--steps` further steps.
+/// The request supplies what a result does not carry: the elements and the
+/// job to continue.
+fn cmd_trajectory(args: &[String]) -> std::process::ExitCode {
+    const TAKES: &str = "trajectory takes --request, --result, --extxyz, --continue and --steps";
+    let mut request: Option<PathBuf> = None;
+    let mut result: Option<PathBuf> = None;
+    let mut extxyz: Option<PathBuf> = None;
+    let mut next: Option<PathBuf> = None;
+    let mut steps: Option<usize> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let flag = args[i].clone();
+        let path = |i: &mut usize| flag_value(args, i, &flag).map(PathBuf::from);
+        let parsed = match flag.as_str() {
+            "--request" => path(&mut i).map(|v| request = Some(v)),
+            "--result" => path(&mut i).map(|v| result = Some(v)),
+            "--extxyz" => path(&mut i).map(|v| extxyz = Some(v)),
+            "--continue" => path(&mut i).map(|v| next = Some(v)),
+            "--steps" => flag_value(args, &mut i, "--steps").and_then(|v| {
+                v.parse::<usize>()
+                    .map(|n| steps = Some(n))
+                    .map_err(|_| QError::InvalidInput {
+                        field: "--steps".into(),
+                        message: "--steps needs a whole number of steps".into(),
+                    })
+            }),
+            other => Err(QError::InvalidInput {
+                field: "argv".into(),
+                message: format!("unexpected argument {other:?}; {TAKES}"),
+            }),
+        };
+        if let Err(error) = parsed {
+            return exit_for(&error);
+        }
+        i += 1;
+    }
+    let (Some(request), Some(result)) = (request, result) else {
+        return exit_for(&QError::InvalidInput {
+            field: "argv".into(),
+            message: "trajectory needs --request <job.json> and --result <result.json>".into(),
+        });
+    };
+    if extxyz.is_none() && next.is_none() {
+        return exit_for(&QError::InvalidInput {
+            field: "argv".into(),
+            message: "trajectory writes nothing without --extxyz <file> or --continue <job.json>"
+                .into(),
+        });
+    }
+    if steps.is_some() && next.is_none() {
+        return exit_for(&QError::InvalidInput {
+            field: "--steps".into(),
+            message: "--steps is the length of the continuation; give --continue <job.json>".into(),
+        });
+    }
+    let read = |path: &Path| {
+        std::fs::read_to_string(path).map_err(|e| QError::io(path.display().to_string(), &e))
+    };
+    let outcome = (|| -> Result<Vec<PathBuf>, QError> {
+        let spec = JobSpec::from_json(&read(&request)?)?;
+        let result = CalcResult::from_json(&read(&result)?)?;
+        let mut written = Vec::new();
+        if let Some(path) = extxyz {
+            let text = qemicore::workflow::md::extxyz(&spec, &result)?;
+            write_atomic(&path, text.as_bytes())?;
+            written.push(path);
+        }
+        if let Some(path) = next {
+            let job = qemicore::workflow::md::continuation(&spec, &result, steps)?;
+            write_atomic(&path, job.to_json()?.as_bytes())?;
+            written.push(path);
+        }
+        Ok(written)
+    })();
+    match outcome {
+        Ok(written) => {
+            for path in written {
+                println!("{}", path.display());
+            }
+            std::process::ExitCode::SUCCESS
+        }
+        Err(error) => exit_for(&error),
+    }
+}
+
 /// `answer-species --db <file> --run <id> --label <name> [--role <role>]
 /// [--coefficient <n>]`: one species record of an answer job's `answer`
 /// block, filled from a stored frequency result.
@@ -2575,18 +2733,21 @@ fn parse_tag<T: serde::de::DeserializeOwned>(flag: &str, text: &str) -> Result<T
     )
 }
 
-/// `qemicore worker [--listen ADDR] [--cancel-file <path>]`: serve the
-/// tiles of distributed Fock builds until cancelled. The session token is
-/// read from `QEMICORE_DIST_TOKEN`, never from the command line, so it does
-/// not show in a process listing.
+/// `qemicore worker [--listen ADDR] [--memory-gib N] [--cancel-file <path>]`:
+/// serve the tiles of distributed Fock builds until cancelled. The session
+/// token is read from `QEMICORE_DIST_TOKEN`, never from the command line, so
+/// it does not show in a process listing. Without `--memory-gib` the worker's
+/// budget has no ceiling; a batch script gives it the run's
+/// (`qemicore submit --memory-gib`).
 fn cmd_worker(args: &[String]) -> std::process::ExitCode {
     let mut listen = "127.0.0.1:0".to_string();
     let mut cancel_file = None;
+    let mut memory_gib = None;
     let mut i = 0;
     while i < args.len() {
         let flag = args[i].as_str();
         let value = match flag {
-            "--listen" | "--cancel-file" => match flag_value(args, &mut i, flag) {
+            "--listen" | "--cancel-file" | "--memory-gib" => match flag_value(args, &mut i, flag) {
                 Ok(value) => value.to_owned(),
                 Err(error) => return exit_for(&error),
             },
@@ -2597,14 +2758,20 @@ fn cmd_worker(args: &[String]) -> std::process::ExitCode {
                 });
             }
         };
-        if flag == "--listen" {
-            listen = value;
-        } else {
-            cancel_file = Some(PathBuf::from(value));
+        match flag {
+            "--listen" => listen = value,
+            "--memory-gib" => match memory_ceiling(&value) {
+                Ok(gib) => memory_gib = Some(gib),
+                Err(error) => return exit_for(&error),
+            },
+            _ => cancel_file = Some(PathBuf::from(value)),
         }
         i += 1;
     }
-    let ctx = Ctx::new();
+    let ctx = match memory_gib {
+        Some(gib) => Ctx::new().with_memory_limit(gib.saturating_mul(1 << 30)),
+        None => Ctx::new(),
+    };
     let _watcher = match cancel::watch(&ctx, cancel_file) {
         Ok(guard) => guard,
         Err(error) => return exit_for(&error),

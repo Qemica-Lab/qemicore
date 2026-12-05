@@ -438,3 +438,71 @@ fn detected_operations_feed_the_existing_mesh_and_reproducibility_contract() {
         assert_eq!(result, expected);
     }
 }
+
+/// α-quartz, P3₂21: three Si on `(x, 0, 0)` and six O on a general position,
+/// with every coordinate rounded to `digits` decimals as a structure file
+/// writes it.
+fn quartz(digits: i32) -> Crystal {
+    let round = |v: f64| {
+        let scale = 10_f64.powi(digits);
+        (v.rem_euclid(1.0) * scale).round() / scale
+    };
+    let (a, c) = (9.289_894, 10.214_703);
+    let (xs, x, y, z, t) = (0.4697, 0.4135, 0.2669, 0.1191, 2.0 / 3.0);
+    let silicon = [[xs, 0.0, 0.0], [0.0, xs, t], [-xs, -xs, 2.0 * t]];
+    let oxygen = [
+        [x, y, z],
+        [-y, x - y, z + t],
+        [y - x, -x, z + 2.0 * t],
+        [y, x, 4.0 * t - z],
+        [x - y, -y, -z],
+        [-x, y - x, 2.0 * t - z],
+    ];
+    let sites = silicon
+        .iter()
+        .map(|f| (14, f))
+        .chain(oxygen.iter().map(|f| (8, f)))
+        .map(|(z, f)| Site {
+            z,
+            fractional: f.map(round),
+        })
+        .collect();
+    let half = a / 2.0;
+    crystal(
+        [
+            [half, -half * 3_f64.sqrt(), 0.0],
+            [half, half * 3_f64.sqrt(), 0.0],
+            [0.0, 0.0, c],
+        ],
+        sites,
+        [true; 3],
+    )
+}
+
+#[test]
+fn screw_translations_read_from_rounded_coordinates_still_close() {
+    // A third written to ten digits is 3e-11 from the third two screw
+    // operations compose to. The operations each carry the sites onto sites
+    // within the tolerance, and the group they form is the crystal's.
+    for digits in [16, 10, 8] {
+        let detection = spacegroup::detect(
+            &Ctx::new(),
+            &quartz(digits),
+            Length::bohr(1e-6),
+            SearchLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(detection.operations().len(), 6, "{digits} digits");
+    }
+    // Coordinates rounded past the site tolerance carry no screw axis: the
+    // operations found are the ones the stored sites obey, never a group
+    // completed by symmetrising them.
+    let coarse = spacegroup::detect(
+        &Ctx::new(),
+        &quartz(4),
+        Length::bohr(1e-6),
+        SearchLimits::default(),
+    )
+    .unwrap();
+    assert!(coarse.operations().len() < 6);
+}

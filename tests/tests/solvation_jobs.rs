@@ -49,7 +49,7 @@ use qemicore_mol::Molecule;
 use qemicore_scf::driver::trace_product;
 use qemicore_scf::fock::{Density, FockContribution};
 use qemicore_scf::stability::{StabilityMode, StabilitySettings};
-use qemicore_scf::{ScfSettings, rhf, uhf};
+use qemicore_scf::{ScfSettings, rhf};
 use qemicore_solv::cavity::CavitySettings;
 use qemicore_solv::cpcm::{self, Screening, Settings};
 use qemicore_solv::sum::Sum;
@@ -164,6 +164,31 @@ fn water_cpcm() -> &'static CalcResult {
     RESULT.get_or_init(|| run(&water(WATER_CPCM)))
 }
 
+/// The two fields of a closed-shell continuum job by the call the job makes:
+/// the gas phase from the configured guess, and the field in `term` started
+/// from its orbitals, on one preparation of the integrals
+/// (`guided::rhf_after_reference`). `(gas, solvated)`.
+fn paired_rhf(
+    ctx: &Ctx,
+    mol: &Molecule,
+    basis: &BasisSet,
+    gas_term: Option<&dyn FockContribution>,
+    term: &dyn FockContribution,
+) -> (rhf::RhfResult, rhf::RhfResult) {
+    let (gas, solvated) = qemicore_scf::guess::guided::rhf_after_reference(
+        ctx,
+        &ctx.child("gas-phase"),
+        mol,
+        basis,
+        &MdEngine::new(),
+        scf(),
+        gas_term,
+        Some(term),
+    )
+    .expect("the two fields");
+    (gas, solvated.result)
+}
+
 /// Solvated and gas-phase RHF by direct calls, and the reaction field's
 /// report on the solvated density.
 fn direct_rhf(
@@ -174,12 +199,327 @@ fn direct_rhf(
     let (ctx, engine) = (Ctx::new(), MdEngine::new());
     let basis = BasisSet::build(basis_name, mol).expect("basis");
     let term = cpcm::run(&ctx, mol, &basis, &engine, settings).expect("cpcm");
-    let solvated = rhf::run_with(&ctx, mol, &basis, &engine, scf(), Some(&term)).expect("solvated");
-    let gas = rhf::run_with(&ctx, mol, &basis, &engine, scf(), None).expect("gas");
+    let (gas, solvated) = paired_rhf(&ctx, mol, &basis, None, &term);
     let report = term
         .report(&ctx, &Density::Restricted(&solvated.density))
         .expect("report");
     (solvated, gas, report)
+}
+
+/// **MP2 in a continuum is the PTE scheme, by an independent sum.** The job's
+/// reference is the Hartree–Fock job's to the bit, and its correlation energy
+/// is the closed-shell MP2 sum over the orbitals and orbital energies of a
+/// field converged in the continuum by direct calls — written out here from
+/// the four-index integrals, not through the engine's MP2. The reaction field
+/// is the reference's: nothing of the correlated density enters it.
+#[test]
+fn mp2_in_a_continuum_is_the_correlation_energy_of_the_solvated_orbitals() {
+    use qemicore_ints::{Derivative, IntegralEngine};
+    let result = run(&water(&WATER_CPCM.replace("\"RHF\"", "\"MP2\"")));
+    let reference = water_cpcm();
+    assert_eq!(
+        result.energy.scf.to_bits(),
+        reference.energy.total.to_bits()
+    );
+    let block = result.solvation.as_ref().expect("a solvation block");
+    assert_eq!(block.energy_reported, ReportedEnergy::SolvatedCorrelated);
+    assert_eq!(
+        reference.solvation.as_ref().expect("block").energy_reported,
+        ReportedEnergy::Solvated
+    );
+    // The block's energies stay the reference's.
+    assert_eq!(
+        block.energy_solvated.to_bits(),
+        reference.energy.total.to_bits()
+    );
+    assert_eq!(result.plan.level, "MP2+C-PCM/6-31G");
+
+    let geom = xyz(&WATER_BOHR);
+    let mol = molecule(&geom, 0, 1);
+    let (solvated, gas, _) = direct_rhf(&mol, "6-31G", continuum(Screening::Cpcm, 3));
+    let basis = BasisSet::build("6-31G", &mol).expect("basis");
+    let eri = MdEngine::new()
+        .eri_dense(
+            &Ctx::new(),
+            &basis,
+            qemicore_ints::Screening::default(),
+            Derivative::Value,
+        )
+        .expect("two-electron integrals");
+    let by_hand = closed_shell_mp2(&eri, &solvated);
+    let correlation = result.energy.total - result.energy.scf;
+    assert!(
+        (correlation - by_hand).abs() < 1e-10,
+        "the job's correlation energy {correlation} against the sum {by_hand}"
+    );
+    let stated = result.energy.correlation.expect("the correlation energy");
+    assert!(
+        (stated - by_hand).abs() < 1e-10,
+        "{stated} against {by_hand}"
+    );
+    // The field changes the correlation energy: it is not the gas-phase one.
+    let in_gas = closed_shell_mp2(&eri, &gas);
+    assert!(
+        (by_hand - in_gas).abs() > 1e-4,
+        "{by_hand} against the gas {in_gas}"
+    );
+    eprintln!(
+        "water MP2/6-31G: E_corr {by_hand:.10} in C-PCM, {in_gas:.10} in the gas phase; \
+         ΔE(MP2, PTE) {:.6} against ΔG_el(HF) {:.6} Eh",
+        result.energy.total - (gas.energy_total + in_gas),
+        solvated.energy_total - gas.energy_total
+    );
+}
+
+/// **Coupled cluster in a continuum is solved in the reference's field.**
+/// CCSD builds its own Fock operator from a one-electron Hamiltonian; in a
+/// solvent that Hamiltonian carries the reaction field of the converged
+/// reference, held fixed (the PTE scheme). Four facts hold it to that:
+///
+/// - the reference energy the method recomputes is the SCF's — it would be
+///   off by the reaction-field energy, millihartrees, in the gas-phase
+///   Hamiltonian;
+/// - the MP2 energy the method reports on its way is the MP2 sum written
+///   out here on the solvated orbitals, which no coupled-cluster code enters;
+/// - the correlation energy is that of the library's CCSD called directly on
+///   a solvated field converged by direct calls, with the term's potential
+///   added to the core Hamiltonian;
+/// - `(T)` runs, which it refuses on a reference that is not canonical for
+///   the operator it is given.
+#[test]
+fn coupled_cluster_in_a_continuum_is_solved_in_the_reference_field() {
+    use qemicore_ints::{Derivative, IntegralEngine};
+    let reference = water_cpcm();
+    let job = |method: &str| {
+        run(&water(
+            &WATER_CPCM.replace("\"RHF\"", &format!("\"{method}\"")),
+        ))
+    };
+    let singles_doubles = job("CCSD");
+    let block = singles_doubles
+        .solvation
+        .as_ref()
+        .expect("a solvation block");
+    assert_eq!(block.energy_reported, ReportedEnergy::SolvatedCorrelated);
+    assert_eq!(
+        singles_doubles.energy.scf.to_bits(),
+        reference.energy.total.to_bits()
+    );
+    assert_eq!(singles_doubles.plan.level, "CCSD+C-PCM/6-31G");
+    let info = singles_doubles
+        .coupled_cluster
+        .as_ref()
+        .expect("coupled cluster");
+    assert!(
+        info.reference_energy_deviation < 1e-9,
+        "the reference energy is off by {:e}",
+        info.reference_energy_deviation
+    );
+
+    let geom = xyz(&WATER_BOHR);
+    let mol = molecule(&geom, 0, 1);
+    let (ctx, engine) = (Ctx::new(), MdEngine::new());
+    let basis = BasisSet::build("6-31G", &mol).expect("basis");
+    let settings = continuum(Screening::Cpcm, 3);
+    let term = cpcm::run(&ctx, &mol, &basis, &engine, settings).expect("cpcm");
+    let (_, solvated) = paired_rhf(&ctx, &mol, &basis, None, &term);
+    let eri = engine
+        .eri_dense(
+            &ctx,
+            &basis,
+            qemicore_ints::Screening::default(),
+            Derivative::Value,
+        )
+        .expect("two-electron integrals");
+    let by_hand = closed_shell_mp2(&eri, &solvated);
+    let on_the_way = info
+        .mp2_correlation
+        .expect("the MP2 energy of the first iteration");
+    assert!(
+        (on_the_way - by_hand).abs() < 1e-9,
+        "the method's MP2 {on_the_way} against the sum on the solvated orbitals {by_hand}"
+    );
+
+    let direct = ccsd_in_the_field(&mol, &basis, &term, &solvated, &eri);
+    let stated = singles_doubles
+        .energy
+        .correlation
+        .expect("the correlation energy");
+    assert!(
+        (stated - direct).abs() < 1e-8,
+        "the job's {stated} against the direct {direct}"
+    );
+    assert!((singles_doubles.energy.total - (singles_doubles.energy.scf + stated)).abs() < 1e-10);
+
+    // (T) on the same reference: a canonical one for the operator, and lower.
+    let with_triples = job("CCSD(T)");
+    let triples = with_triples
+        .coupled_cluster
+        .as_ref()
+        .and_then(|info| info.triples_correction)
+        .expect("the triples correction");
+    assert!(triples < -1e-5, "{triples}");
+    assert!(with_triples.energy.total < singles_doubles.energy.total);
+    eprintln!(
+        "water CCSD/6-31G in C-PCM: E_corr {stated:.10}, MP2 on the way {on_the_way:.10}, (T) \
+         {triples:.10}; reference energy off by {:e}",
+        info.reference_energy_deviation
+    );
+}
+
+/// The library's CCSD correlation energy on a field converged in the
+/// continuum by direct calls, with the term's potential at that density in
+/// the core Hamiltonian.
+fn ccsd_in_the_field(
+    mol: &Molecule,
+    basis: &BasisSet,
+    term: &cpcm::Cpcm,
+    solvated: &rhf::RhfResult,
+    eri: &[f64],
+) -> f64 {
+    use qemicore_corr::cc::{self, CcsdSettings, ccsd};
+    use qemicore_ints::{Derivative, IntegralEngine, OneElectronOperator};
+    let (ctx, engine) = (Ctx::new(), MdEngine::new());
+    let one = |operator| {
+        engine
+            .one_electron(&ctx, mol, basis, operator, Derivative::Value)
+            .expect("one-electron integrals")
+    };
+    let field = term
+        .evaluate(&ctx, &Density::Restricted(&solvated.density))
+        .expect("the field")
+        .fock
+        .expect("a potential");
+    let core = one(OneElectronOperator::Kinetic)
+        .axpy(1.0, &one(OneElectronOperator::NuclearAttraction))
+        .expect("core")
+        .axpy(1.0, field.alpha())
+        .expect("core in the field");
+    let overlap = one(OneElectronOperator::Overlap);
+    ccsd::run(
+        &ctx,
+        &cc::Reference {
+            core_hamiltonian: &core,
+            overlap: &overlap,
+            eri,
+            coefficients: &solvated.coefficients,
+            alpha: solvated.n_occupied,
+            beta: solvated.n_occupied,
+        },
+        CcsdSettings::default(),
+    )
+    .expect("CCSD")
+    .correlation
+}
+
+/// **What coupled cluster in a continuum does not run** is refused naming
+/// the solvent: a derivative, the excited states, a truncation to frozen
+/// natural orbitals and the focal-point composite, each of which re-runs
+/// stages that carry no field.
+#[test]
+fn coupled_cluster_in_a_continuum_refuses_what_carries_no_field() {
+    const HYDROGEN: &str = r#""mol":{"geom":"H 0 0 0\nH 0 0 0.74"}"#;
+    const SOLVATED: &str = r#""basis":"STO-3G","solvent":"cpcm","dielectric":78.39"#;
+    let ctx = Ctx::new();
+    for (name, method, rest, phrase) in [
+        (
+            "a gradient",
+            r#""method":"CCSD""#,
+            r#","task":{"prop":"gradient"}"#,
+            "task.prop",
+        ),
+        (
+            "the excited states",
+            r#""method":"CCSD""#,
+            r#","task":{"prop":"excitations","excitations":{"roots":1}}"#,
+            "task.prop",
+        ),
+        (
+            "a truncation",
+            r#""method":"CCSD","fno_threshold":1e-4"#,
+            "",
+            "method.fno_threshold",
+        ),
+        (
+            "the focal-point composite",
+            r#""method":"CCSD(T)","focal_point":{"basis":"STO-3G"}"#,
+            "",
+            "method.focal_point",
+        ),
+        (
+            "a pair-natural-orbital gradient",
+            r#""method":"PNO-CCSD""#,
+            r#","engine":{"fock":"df"},"task":{"prop":"gradient"}"#,
+            "task.prop",
+        ),
+    ] {
+        let document = format!(r#"{{{HYDROGEN},"method":{{{method},{SOLVATED}}}{rest}}}"#);
+        let spec = JobSpec::from_json(&document).expect("spec");
+        let error = refusal(&ctx, &spec);
+        assert_eq!(error.code(), "UNSUPPORTED", "{name}: {error}");
+        let said = error.to_string();
+        assert!(said.contains("a solvent model"), "{name}: {said}");
+        assert!(said.contains(phrase), "{name}: {said}");
+    }
+}
+
+/// `Σ_ijab (ia|jb)[2(ia|jb) − (ib|ja)] / (ε_i + ε_j − ε_a − ε_b)` over every
+/// occupied and virtual orbital of `scf`, from the atomic-orbital integrals.
+fn closed_shell_mp2(eri: &[f64], scf: &rhf::RhfResult) -> f64 {
+    let c = &scf.coefficients;
+    let (n, o) = (c.rows(), scf.n_occupied);
+    let v = c.cols() - o;
+    let at = |p: usize, q: usize, r: usize, s: usize| eri[((p * n + q) * n + r) * n + s];
+    // (ia|λσ), then (ia|jb).
+    let mut half = vec![0.0; o * v * n * n];
+    for i in 0..o {
+        for a in 0..v {
+            for mu in 0..n {
+                for nu in 0..n {
+                    let weight = c.get(mu, i) * c.get(nu, o + a);
+                    if weight == 0.0 {
+                        continue;
+                    }
+                    for lambda in 0..n {
+                        for sigma in 0..n {
+                            half[((i * v + a) * n + lambda) * n + sigma] +=
+                                weight * at(mu, nu, lambda, sigma);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut full = vec![0.0; o * v * o * v];
+    for ia in 0..o * v {
+        for j in 0..o {
+            for b in 0..v {
+                let mut sum = 0.0;
+                for lambda in 0..n {
+                    for sigma in 0..n {
+                        sum += c.get(lambda, j)
+                            * c.get(sigma, o + b)
+                            * half[(ia * n + lambda) * n + sigma];
+                    }
+                }
+                full[ia * o * v + j * v + b] = sum;
+            }
+        }
+    }
+    let e = &scf.orbital_energies;
+    let mut energy = 0.0;
+    for i in 0..o {
+        for a in 0..v {
+            for j in 0..o {
+                for b in 0..v {
+                    let iajb = full[(i * v + a) * o * v + j * v + b];
+                    let ibja = full[(i * v + b) * o * v + j * v + a];
+                    energy += iajb * (2.0 * iajb - ibja) / (e[i] + e[j] - e[o + a] - e[o + b]);
+                }
+            }
+        }
+    }
+    energy
 }
 
 /// The block of a job against a direct calculation, bit for bit.
@@ -358,7 +698,9 @@ fn cosmo_is_the_direct_calculation_and_stabilises_slightly_less() {
 
 /// **Vacuum.** A dielectric constant of 1 is no continuum at all: the
 /// energy is the gas-phase job's to the bit, the free energy is exactly zero
-/// and so is the reaction field, for both models.
+/// and so is the reaction field, for both models. The field "in the
+/// continuum" starts from the gas phase's orbitals, which are its own, and
+/// is done in the iterations it takes to say so.
 #[test]
 fn a_unit_dielectric_constant_is_the_gas_phase_job_to_the_bit() {
     let gas = run(&water(r#""method":{"method":"RHF","basis":"STO-3G"}"#));
@@ -368,8 +710,14 @@ fn a_unit_dielectric_constant_is_the_gas_phase_job_to_the_bit() {
         )));
         assert_eq!(vacuum.energy.total.to_bits(), gas.energy.total.to_bits());
         assert_eq!(vacuum.energy.scf.to_bits(), gas.energy.scf.to_bits());
-        assert_eq!(vacuum.diag.iterations, gas.diag.iterations);
+        assert!(
+            vacuum.diag.iterations <= 2 && vacuum.diag.iterations < gas.diag.iterations,
+            "{} against {}",
+            vacuum.diag.iterations,
+            gas.diag.iterations
+        );
         let block = vacuum.solvation.as_ref().expect("block");
+        assert_eq!(block.gas_iterations, gas.diag.iterations);
         assert_eq!(block.free_energy_electrostatic.to_bits(), 0.0_f64.to_bits());
         assert_eq!(block.energy_gas.to_bits(), gas.energy.total.to_bits());
         assert_eq!(block.reaction_field_energy.abs().to_bits(), 0);
@@ -446,10 +794,11 @@ fn a_kohn_sham_job_in_solvent_sums_the_two_terms() {
     let xc = XcContribution::new(&ctx, &mol, &basis, Box::new(Pbe), grid).expect("xc");
     let settings = continuum(Screening::Cpcm, 3);
     let field = cpcm::run(&ctx, &mol, &basis, &engine, settings).expect("cpcm");
-    let both = Sum::new(vec![&xc, &field]).expect("sum");
-    let solvated =
-        rhf::run_with(&ctx, &mol, &basis, &engine, scf(), Some(&both)).expect("solvated");
-    let gas = rhf::run_with(&ctx, &mol, &basis, &engine, scf(), Some(&xc)).expect("gas");
+    // The functional's warm-up is the sum's, as the job builds it.
+    let both = Sum::new(vec![&xc, &field])
+        .expect("sum")
+        .forwarding_warmup();
+    let (gas, solvated) = paired_rhf(&ctx, &mol, &basis, Some(&xc), &both);
     let report = field
         .report(&ctx, &Density::Restricted(&solvated.density))
         .expect("report");
@@ -584,9 +933,18 @@ fn an_open_shell_radical_is_solvated_unrestricted() {
     let basis = BasisSet::build("STO-3G", &mol).expect("basis");
     let settings = continuum(Screening::Cpcm, 2);
     let term = cpcm::run(&ctx, &mol, &basis, &engine, settings).expect("cpcm");
-    let solvated =
-        uhf::run_with(&ctx, &mol, &basis, &engine, scf(), Some(&term)).expect("solvated");
-    let gas = uhf::run_with(&ctx, &mol, &basis, &engine, scf(), None).expect("gas");
+    let (gas, solvated) = qemicore_scf::guess::guided::uhf_after_reference(
+        &ctx,
+        &ctx.child("gas-phase"),
+        &mol,
+        &basis,
+        &engine,
+        scf(),
+        None,
+        Some(&term),
+    )
+    .expect("the two fields");
+    let solvated = solvated.result;
     let report = term
         .report(
             &ctx,
@@ -616,6 +974,252 @@ fn an_open_shell_radical_is_solvated_unrestricted() {
         result.energy.total.to_bits()
     );
     assert_eq!(implied.plan.rationale, "open-shell HF resolved to UHF");
+}
+
+/// Hydroxyl, in Bohr: the radical of the unrestricted test below.
+const HYDROXYL_BOHR: [(&str, [f64; 3]); 2] = [("O", [0.0, 0.0, 0.0]), ("H", [0.0, 0.0, 1.8324])];
+
+/// A hydroxyl job at 6-31G in C-PCM: the method, and whatever blocks follow.
+fn hydroxyl_cpcm(method: &str, rest: &str) -> CalcResult {
+    run(&job(
+        &xyz(&HYDROXYL_BOHR),
+        0,
+        2,
+        &format!(
+            r#""method":{{"method":"{method}","basis":"6-31G","solvent":"cpcm","dielectric":78.39}}{rest}"#
+        ),
+    ))
+}
+
+fn cluster_deviation(result: &CalcResult) -> f64 {
+    result
+        .coupled_cluster
+        .as_ref()
+        .expect("coupled cluster")
+        .reference_energy_deviation
+}
+
+/// **A restricted open-shell reference in a continuum.** The ROHF driver
+/// takes the reaction field into its two spin operators. Three facts that
+/// need no reference: a closed shell has no open shell and reaches the RHF
+/// energy in the same field; the determinant with one set of orbitals is a
+/// constrained unrestricted one, so its energy is above the UHF one, by the
+/// spin polarisation and no more; and the gas-phase energy the solvation
+/// block is taken against is the gas-phase ROHF job's.
+#[test]
+fn a_restricted_open_shell_reference_is_solvated() {
+    let closed = run(&water(&WATER_CPCM.replace("\"RHF\"", "\"ROHF\"")));
+    assert!(
+        (closed.energy.total - water_cpcm().energy.total).abs() < 1e-9,
+        "ROHF {} against RHF {} on a closed shell",
+        closed.energy.total,
+        water_cpcm().energy.total
+    );
+
+    let restricted = hydroxyl_cpcm("ROHF", "");
+    assert_eq!(restricted.plan.level, "ROHF+C-PCM/6-31G");
+    let unrestricted = hydroxyl_cpcm("UHF", "");
+    let above = restricted.energy.total - unrestricted.energy.total;
+    assert!(
+        above > 1e-5 && above < 5e-3,
+        "ROHF {} against UHF {}",
+        restricted.energy.total,
+        unrestricted.energy.total
+    );
+    let block = restricted.solvation.as_ref().expect("a solvation block");
+    assert_eq!(block.energy_reported, ReportedEnergy::Solvated);
+    let gas = run(&job(
+        &xyz(&HYDROXYL_BOHR),
+        0,
+        2,
+        r#""method":{"method":"ROHF","basis":"6-31G"},"engine":{"stability":{"mode":"off"}}"#,
+    ));
+    assert!(
+        (block.energy_gas - gas.energy.total).abs() < 1e-8,
+        "the block's gas-phase energy {} against the gas-phase job's {}",
+        block.energy_gas,
+        gas.energy.total
+    );
+    assert!(
+        (block.free_energy_electrostatic - (restricted.energy.total - gas.energy.total)).abs()
+            < 1e-8,
+        "{}",
+        block.free_energy_electrostatic
+    );
+    assert!(block.free_energy_electrostatic < 0.0 && block.free_energy_electrostatic > -0.02);
+
+    // With a functional the same driver sums the two terms (ROKS).
+    let functional = r#""method":{"method":"REF","basis":"6-31G","functional":"PBE","solvent":"cpcm","dielectric":78.39}"#;
+    let hydroxyl = |reference: &str| {
+        run(&job(
+            &xyz(&HYDROXYL_BOHR),
+            0,
+            2,
+            &functional.replace("REF", reference),
+        ))
+    };
+    let (roks, uks) = (hydroxyl("ROHF"), hydroxyl("UHF"));
+    assert_eq!(roks.plan.level, "PBE+C-PCM/6-31G");
+    let above = roks.energy.total - uks.energy.total;
+    assert!(above > 1e-6 && above < 5e-3, "ROKS above UKS by {above}");
+}
+
+/// **Coupled cluster on an open shell in a continuum.** The unrestricted
+/// equations take the same field into the Hamiltonian the two spins share,
+/// on the UHF determinant and on the ROHF one in semicanonical orbitals:
+///
+/// - the reference energy each recomputes is its SCF's, which the gas-phase
+///   Hamiltonian would miss by the reaction-field energy;
+/// - the MP2 energy the UHF-referenced method reports on its way is the
+///   energy of the MP2 job in the same field, which reads the solvated
+///   orbital energies and never a Hamiltonian;
+/// - CCSD is nearly invariant to the determinant it starts from, so the two
+///   references give one total energy to tens of microhartree, while the
+///   field moves either by millihartrees;
+/// - `(T)` runs on both, the semicanonical one needing spin operators
+///   diagonal in each block of the Hamiltonian it is given.
+#[test]
+fn open_shell_coupled_cluster_in_a_continuum_is_solved_in_the_reference_field() {
+    let unrestricted = hydroxyl_cpcm("UHF", "");
+    let on_uhf = hydroxyl_cpcm("CCSD", "");
+    assert_eq!(on_uhf.plan.level, "CCSD+C-PCM/6-31G");
+    assert_eq!(
+        on_uhf
+            .solvation
+            .as_ref()
+            .expect("a solvation block")
+            .energy_reported,
+        ReportedEnergy::SolvatedCorrelated
+    );
+    assert_eq!(
+        on_uhf.energy.scf.to_bits(),
+        unrestricted.energy.total.to_bits()
+    );
+    assert!(cluster_deviation(&on_uhf) < 1e-9);
+    let second_order = hydroxyl_cpcm("MP2", "")
+        .energy
+        .correlation
+        .expect("the MP2 correlation energy");
+    let on_the_way = on_uhf
+        .coupled_cluster
+        .as_ref()
+        .and_then(|info| info.mp2_correlation)
+        .expect("the MP2 energy of the first iteration");
+    assert!(
+        (on_the_way - second_order).abs() < 1e-9,
+        "the method's MP2 {on_the_way} against the MP2 job's {second_order}"
+    );
+
+    let restricted = hydroxyl_cpcm("ROHF", "");
+    let on_rohf = hydroxyl_cpcm("ROHF-CCSD", "");
+    assert_eq!(
+        on_rohf.energy.scf.to_bits(),
+        restricted.energy.total.to_bits()
+    );
+    assert!(cluster_deviation(&on_rohf) < 1e-9);
+    assert!(
+        (on_rohf.energy.total - on_uhf.energy.total).abs() < 2e-5,
+        "CCSD on ROHF {} against CCSD on UHF {}",
+        on_rohf.energy.total,
+        on_uhf.energy.total
+    );
+    let gas = run(&job(
+        &xyz(&HYDROXYL_BOHR),
+        0,
+        2,
+        r#""method":{"method":"CCSD","basis":"6-31G"}"#,
+    ));
+    let shift = on_uhf.energy.total - gas.energy.total;
+    assert!(
+        shift < -1e-3 && shift > -0.02,
+        "the field moves CCSD by {shift}"
+    );
+
+    for method in ["CCSD(T)", "ROHF-CCSD(T)"] {
+        let with_triples = hydroxyl_cpcm(method, "");
+        let triples = with_triples
+            .coupled_cluster
+            .as_ref()
+            .and_then(|info| info.triples_correction)
+            .expect("(T)");
+        assert!(
+            triples < 0.0 && triples > -0.01,
+            "{method}: (T) = {triples}"
+        );
+        assert!(cluster_deviation(&with_triples) < 1e-9);
+    }
+}
+
+/// **The factorised routes carry the same field.** From Cholesky vectors at
+/// a tight threshold the job is the dense job: the closed shell, where the
+/// route takes the solvated orbital energies as its mean field; the UHF
+/// determinant, likewise; and the ROHF one, whose spin operators are built
+/// from the vectors and the Hamiltonian with the field in it.
+#[test]
+fn coupled_cluster_from_cholesky_vectors_in_a_continuum_is_the_dense_job() {
+    const VECTORS: &str = r#","engine":{"cholesky_threshold":1e-10}"#;
+    let closed = |rest: &str| {
+        run(&water(&format!(
+            "{}{rest}",
+            WATER_CPCM.replace("\"RHF\"", "\"CCSD(T)\"")
+        )))
+    };
+    let (dense, factorised) = (closed(""), closed(VECTORS));
+    assert!(cluster_deviation(&factorised) < 1e-7);
+    assert!(
+        (dense.energy.total - factorised.energy.total).abs() < 1e-8,
+        "water CCSD(T): dense {} against Cholesky {}",
+        dense.energy.total,
+        factorised.energy.total
+    );
+    for method in ["CCSD", "ROHF-CCSD(T)"] {
+        let (dense, factorised) = (hydroxyl_cpcm(method, ""), hydroxyl_cpcm(method, VECTORS));
+        assert_eq!(
+            factorised
+                .solvation
+                .as_ref()
+                .expect("a solvation block")
+                .energy_reported,
+            ReportedEnergy::SolvatedCorrelated
+        );
+        assert!(
+            (dense.energy.total - factorised.energy.total).abs() < 1e-8,
+            "hydroxyl {method}: dense {} against Cholesky {}",
+            dense.energy.total,
+            factorised.energy.total
+        );
+    }
+}
+
+/// **The density-fitted and pair-natural-orbital routes carry it too.** A
+/// fit changes the correlation energy by its own error, in the solvent as in
+/// the gas phase, so what is held is the shift the solvent makes: on the
+/// density-fitted route, and on PNO-CCSD(T) at its default thresholds, it is
+/// the dense CCSD(T) job's shift to microhartrees.
+#[test]
+fn fitted_and_pair_natural_coupled_cluster_shift_as_the_dense_job_does() {
+    const SOLVENT: &str = r#","solvent":"cpcm","dielectric":78.39"#;
+    const FITTED: &str = r#","engine":{"fock":"df"}"#;
+    let energy = |method: &str, solvent: &str, engine: &str| {
+        run(&water(&format!(
+            r#""method":{{"method":"{method}","basis":"cc-pVDZ"{solvent}}}{engine}"#
+        )))
+        .energy
+        .total
+    };
+    let shift =
+        |method: &str, engine: &str| energy(method, SOLVENT, engine) - energy(method, "", engine);
+    let dense = shift("CCSD(T)", "");
+    assert!(dense < -1e-3 && dense > -0.02, "{dense}");
+    for (name, found) in [
+        ("density-fitted CCSD(T)", shift("CCSD(T)", FITTED)),
+        ("PNO-CCSD(T)", shift("PNO-CCSD(T)", FITTED)),
+    ] {
+        assert!(
+            (found - dense).abs() < 5e-6,
+            "{name}: the solvent shifts it by {found}, the dense CCSD(T) by {dense}"
+        );
+    }
 }
 
 /// **Other Fock builds, and the second-order solver.** The reaction field
@@ -810,19 +1414,45 @@ fn refused_properties_and_methods() -> Vec<(String, String, &'static str)> {
         ),
         "IR intensities",
     ));
-    for (method, phrase) in [
-        ("MP2", "MP2"),
-        ("CCSD", "CCSD"),
-        ("CCSD(T)", "CCSD(T)"),
-        ("ROHF", "ROHF"),
-        ("X2C-RHF", "X2C"),
-    ] {
-        cases.push((
-            method.to_owned(),
-            in_cpcm(&format!(r#","method":"{method}""#), ""),
-            phrase,
-        ));
-    }
+    // MP2 runs as a single-point energy (the PTE scheme); its derivatives
+    // do not.
+    cases.push((
+        "an MP2 gradient".to_owned(),
+        in_cpcm(r#","method":"MP2""#, r#","task":{"prop":"gradient"}"#),
+        "MP2 and task.prop",
+    ));
+    // Coupled cluster runs too, on every route; a derivative, the excited
+    // states, frozen natural orbitals and the focal-point composite do not.
+    cases.push((
+        "a CCSD gradient".to_owned(),
+        in_cpcm(r#","method":"CCSD""#, r#","task":{"prop":"gradient"}"#),
+        "CCSD",
+    ));
+    cases.push((
+        "CCSD(T) in frozen natural orbitals".to_owned(),
+        in_cpcm(r#","method":"CCSD(T)","fno_threshold":1e-4"#, ""),
+        "method.fno_threshold",
+    ));
+    cases.push((
+        "the focal-point composite".to_owned(),
+        in_cpcm(
+            r#","method":"CCSD(T)","focal_point":{"basis":"STO-3G"}"#,
+            "",
+        ),
+        "focal_point",
+    ));
+    // A restricted open-shell reference converges its energy in the field;
+    // its gradient is the gas-phase operator's.
+    cases.push((
+        "an ROHF gradient".to_owned(),
+        in_cpcm(r#","method":"ROHF""#, r#","task":{"prop":"gradient"}"#),
+        "ROHF and task.prop",
+    ));
+    cases.push((
+        "X2C-RHF".to_owned(),
+        in_cpcm(r#","method":"X2C-RHF""#, ""),
+        "X2C",
+    ));
     cases.push((
         "an ECP method".to_owned(),
         in_cpcm(r#","method":"ECP-RHF""#, "").replace("STO-3G", "LANL2DZ"),
@@ -941,7 +1571,7 @@ fn every_unsupported_combination_is_refused_naming_the_model() {
     // Hessian of that gradient was, which brought in the intensities and
     // the Kohn-Sham Hessian it refused until Kohn-Sham gradients in a
     // continuum were wired.
-    assert_eq!(cases.len(), 27);
+    assert_eq!(cases.len(), 28);
     for (name, body, phrase) in &cases {
         let document = format!(r#"{{"mol":{{"geom":"H 0 0 0\nH 0 0 0.74"}},{body}}}"#);
         let spec = match JobSpec::from_json(&document) {
@@ -1323,6 +1953,170 @@ fn the_plan_prices_the_continuum_and_predicts_no_time() {
     assert_eq!(refusal(&ctx, &spec).code(), "CANCELLED");
 }
 
+/// **Without the table.** `method.continuum.potentials = "direct"` is the
+/// stored job to rounding, under another run id, planned without the table;
+/// and `"stored"` by name is the job that never named it.
+#[test]
+fn a_job_without_the_potential_table_is_the_stored_job_to_rounding() {
+    const DIRECT: &str = r#""method":{"method":"RHF","basis":"6-31G","solvent":"cpcm","dielectric":78.39,"cavity":{"frequency":3},"continuum":{"potentials":"direct"}}"#;
+    const NAMED: &str = r#""method":{"method":"RHF","basis":"6-31G","solvent":"cpcm","dielectric":78.39,"cavity":{"frequency":3},"continuum":{"potentials":"stored"}}"#;
+    let stored = water_cpcm();
+    let spec = water(DIRECT);
+    let direct = run(&spec);
+    let (a, b) = (
+        stored.solvation.as_ref().expect("block"),
+        direct.solvation.as_ref().expect("block"),
+    );
+    assert!(
+        (stored.energy.total - direct.energy.total).abs() < 1e-10,
+        "{} stored, {} direct",
+        stored.energy.total,
+        direct.energy.total
+    );
+    assert!((a.free_energy_electrostatic - b.free_energy_electrostatic).abs() < 1e-10);
+    assert!((a.reaction_field_energy - b.reaction_field_energy).abs() < 1e-10);
+    // The gas phase carries no reaction field: the same field, to the bit.
+    assert_eq!(a.energy_gas.to_bits(), b.energy_gas.to_bits());
+    assert_eq!(a.surface_elements, b.surface_elements);
+    assert_eq!(stored.diag.iterations, direct.diag.iterations);
+
+    // The request chose, and the identity records it.
+    assert_ne!(stored.run.id, direct.run.id);
+    let plan = workflow::plan(&spec, u64::MAX).expect("plan");
+    assert_eq!(plan.run_id, direct.run.id);
+    let written = plan.spec.method.continuum.as_ref().expect("the block");
+    assert_eq!(written.potentials.as_deref(), Some("direct"));
+    // The default by name is the job that never named it.
+    let named = workflow::plan(&water(NAMED), u64::MAX).expect("plan");
+    assert_eq!(named.run_id, stored.run.id);
+    assert!(named.spec.method.continuum.is_none());
+
+    // Planned without the table: the surface matrix stays, and the table of
+    // K n(n+1)/2 integrals gives way to one contraction's matrices and
+    // per-element outputs.
+    let with_table = workflow::plan(&water(WATER_CPCM), u64::MAX).expect("plan");
+    let (elements, functions) = (a.surface_elements as u64, plan.basis.functions as u64);
+    let table = 8 * elements * (functions * (functions + 1) / 2);
+    let contraction = 24 * functions * functions + 24 * elements;
+    assert!(contraction < table);
+    assert_eq!(
+        with_table.memory.required_bytes - plan.memory.required_bytes,
+        table - contraction
+    );
+    // And it runs at that plan.
+    let exact = Ctx::new().with_memory_limit(plan.memory.required_bytes);
+    let at_plan = workflow::execute(&exact, &spec).expect("runs");
+    assert_ne!(at_plan.status, Status::Fail, "{:?}", at_plan.error);
+    assert_eq!(
+        at_plan.energy.total.to_bits(),
+        direct.energy.total.to_bits()
+    );
+    assert_eq!(exact.memory().used(), 0);
+
+    // SMD on both of its solvers, and a Kohn-Sham job, the same way.
+    for (stored, direct) in [
+        (
+            r#""method":{"method":"RHF","basis":"STO-3G","solvent":"smd","smd_solvent":"water"}"#,
+            r#""method":{"method":"RHF","basis":"STO-3G","solvent":"smd","smd_solvent":"water","continuum":{"potentials":"direct"}}"#,
+        ),
+        (
+            r#""method":{"method":"RHF","basis":"STO-3G","solvent":"smd","smd_solvent":"water","smd_electrostatics":"cpcm"}"#,
+            r#""method":{"method":"RHF","basis":"STO-3G","solvent":"smd","smd_solvent":"water","smd_electrostatics":"cpcm","continuum":{"potentials":"direct"}}"#,
+        ),
+        (
+            r#""method":{"method":"RHF","functional":"PBE","basis":"STO-3G","solvent":"cosmo","dielectric":78.39,"cavity":{"frequency":2}}"#,
+            r#""method":{"method":"RHF","functional":"PBE","basis":"STO-3G","solvent":"cosmo","dielectric":78.39,"cavity":{"frequency":2},"continuum":{"potentials":"direct"}}"#,
+        ),
+    ] {
+        let (stored, direct) = (run(&water(stored)), run(&water(direct)));
+        assert!(
+            (stored.energy.total - direct.energy.total).abs() < 1e-9,
+            "{}: {} stored, {} direct",
+            direct.plan.level,
+            stored.energy.total,
+            direct.energy.total
+        );
+        assert_ne!(stored.run.id, direct.run.id);
+    }
+}
+
+/// **What reads the table is refused beside `potentials = "direct"`**, by
+/// name, and so is a value that is neither route.
+#[test]
+fn the_unstored_table_is_refused_beside_what_reads_it() {
+    let ctx = Ctx::new();
+    for (rest, code, needle) in [
+        (
+            r#""method":{"method":"RHF","basis":"STO-3G","solvent":"cpcm","dielectric":78.39,"continuum":{"potentials":"sparse"}}"#,
+            "INVALID_INPUT",
+            "method.continuum.potentials",
+        ),
+        (
+            r#""method":{"method":"RHF","basis":"STO-3G","solvent":"cpcm","dielectric":78.39,"continuum":{"potentials":"direct"}},"task":{"prop":"gradient"}"#,
+            "UNSUPPORTED",
+            "potentials = \"direct\" with task.prop",
+        ),
+        (
+            r#""method":{"method":"RHF","basis":"STO-3G","solvent":"cpcm","dielectric":78.39,"continuum":{"potentials":"direct","certificate":{}}}"#,
+            "UNSUPPORTED",
+            "method.continuum.certificate",
+        ),
+        (
+            r#""method":{"method":"RHF","basis":"STO-3G","solvent":"cpcm","dielectric":78.39,"continuum":{"potentials":"direct","outlying":"renormalise"}}"#,
+            "UNSUPPORTED",
+            "method.continuum.outlying",
+        ),
+        (
+            r#""method":{"method":"RHF","basis":"STO-3G","solvent":"smd","smd_solvent":"water","smd_radii":"smd18","continuum":{"potentials":"direct"}}"#,
+            "UNSUPPORTED",
+            "smd18",
+        ),
+        (
+            r#""method":{"method":"RHF","basis":"STO-3G","continuum":{"potentials":"direct","sccs":{}}}"#,
+            "INVALID_INPUT",
+            "potentials",
+        ),
+    ] {
+        let error = refusal(&ctx, &water(rest));
+        assert_eq!(error.code(), code, "{rest}: {error}");
+        assert!(error.to_string().contains(needle), "{rest}: {error}");
+    }
+}
+
+/// **The two fields are a pair.** The gas phase is converged first and the
+/// continuum's field from its orbitals: the gas-phase numbers are the
+/// gas-phase job's to the bit, the continuum's field takes fewer iterations
+/// than it does from the guess, and its energy is that field's to the
+/// convergence of the two.
+#[test]
+fn the_continuums_field_starts_from_the_gas_phase() {
+    let result = water_cpcm();
+    let block = result.solvation.as_ref().expect("block");
+    let geom = xyz(&WATER_BOHR);
+    let mol = molecule(&geom, 0, 1);
+    let (ctx, engine) = (Ctx::new(), MdEngine::new());
+    let basis = BasisSet::build("6-31G", &mol).expect("basis");
+    let settings = continuum(Screening::Cpcm, 3);
+    let term = cpcm::run(&ctx, &mol, &basis, &engine, settings).expect("cpcm");
+    // Each field alone, from the configured guess: the job before the pair.
+    let alone = rhf::run_with(&ctx, &mol, &basis, &engine, scf(), Some(&term)).expect("solvated");
+    let gas = rhf::run_with(&ctx, &mol, &basis, &engine, scf(), None).expect("gas");
+    assert_eq!(block.energy_gas.to_bits(), gas.energy_total.to_bits());
+    assert_eq!(block.gas_iterations, gas.iterations);
+    assert!(
+        (result.energy.total - alone.energy_total).abs() < 1e-9,
+        "{} from the gas phase, {} from the guess",
+        result.energy.total,
+        alone.energy_total
+    );
+    assert!(
+        result.diag.iterations < alone.iterations,
+        "{} iterations from the gas phase, {} from the guess",
+        result.diag.iterations,
+        alone.iterations
+    );
+}
+
 /// **The capabilities document** carries the environment block, built from
 /// the constants the models enforce.
 #[test]
@@ -1471,8 +2265,26 @@ fn direct_gradient(
     let (ctx, engine) = (Ctx::new(), MdEngine::new());
     let basis = BasisSet::build("STO-3G", mol).expect("basis");
     let term = cpcm::run(&ctx, mol, &basis, &engine, continuum(Screening::Cpcm, 2)).expect("cpcm");
+    // The reported energy is the field's that follows the gas phase; the
+    // gradient is taken on a field the gradient converges for itself, from
+    // the configured guess (as an optimization's is at every geometry), the
+    // same state to the convergence threshold.
+    let reported = qemicore_scf::guess::guided::rhf_after_reference(
+        &ctx,
+        &ctx.child("gas-phase"),
+        mol,
+        &basis,
+        &engine,
+        settings,
+        None,
+        Some(&term),
+    )
+    .expect("the two fields")
+    .1
+    .result;
     let reference =
         rhf::run_with(&ctx, mol, &basis, &engine, settings, Some(&term)).expect("solvated");
+    assert!((reported.energy_total - reference.energy_total).abs() < 1e-9);
     let found = qemicore_solv::gradient::run(
         &ctx,
         mol,
@@ -1481,7 +2293,7 @@ fn direct_gradient(
         qemicore_solv::gradient::Reference::Restricted(&reference),
     )
     .expect("gradient");
-    (reference.energy_total, found)
+    (reported.energy_total, found)
 }
 
 /// **A gradient in a continuum is the library's, and the derivative of the
@@ -1587,31 +2399,23 @@ fn an_optimisation_in_a_continuum_converges() {
 }
 
 /// **What the environment gradient does not cover is refused by name**: a
-/// numerical gradient and a density-fitted reference. (A Kohn–Sham gradient
-/// in a continuum is wired: `solvation_gradient_jobs.rs`.)
+/// numerical gradient. (A Kohn–Sham gradient in a continuum is wired:
+/// `solvation_gradient_jobs.rs`; a density-fitted reference is
+/// differentiated as the fitted energy: `environment_carried_scf_jobs.rs`.)
 #[test]
-fn numerical_and_fitted_environment_gradients_are_refused() {
-    for (rest, phrase) in [
-        (
-            r#""method":{"method":"RHF","basis":"STO-3G","solvent":"cpcm","dielectric":78.39},"task":{"prop":"gradient","step":0.001}"#,
-            "numerical gradient",
-        ),
-        (
-            r#""method":{"method":"RHF","basis":"STO-3G","solvent":"cpcm","dielectric":78.39},"task":{"prop":"optimize"},"engine":{"fock":"df"}"#,
-            "density-fitted reference",
-        ),
-    ] {
-        let spec = water(rest);
-        let error = refusal(&Ctx::new(), &spec);
-        assert_eq!(error.code(), "UNSUPPORTED", "{rest}: {error}");
-        let text = error.to_string();
-        assert!(text.contains(phrase), "{text}");
-        assert!(text.contains("C-PCM"), "{text}");
-        assert_eq!(
-            workflow::plan(&spec, u64::MAX)
-                .expect_err(phrase)
-                .to_string(),
-            text
-        );
-    }
+fn numerical_environment_gradients_are_refused() {
+    let rest = r#""method":{"method":"RHF","basis":"STO-3G","solvent":"cpcm","dielectric":78.39},"task":{"prop":"gradient","step":0.001}"#;
+    let phrase = "numerical gradient";
+    let spec = water(rest);
+    let error = refusal(&Ctx::new(), &spec);
+    assert_eq!(error.code(), "UNSUPPORTED", "{rest}: {error}");
+    let text = error.to_string();
+    assert!(text.contains(phrase), "{text}");
+    assert!(text.contains("C-PCM"), "{text}");
+    assert_eq!(
+        workflow::plan(&spec, u64::MAX)
+            .expect_err(phrase)
+            .to_string(),
+        text
+    );
 }

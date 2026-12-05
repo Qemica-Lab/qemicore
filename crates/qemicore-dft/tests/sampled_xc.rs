@@ -235,16 +235,25 @@ fn close(got: &XcValue, want: &XcValue, label: &str) {
     }
 }
 
+/// Every element of `got` within a rounding-size fraction of the largest
+/// magnitude in `want`.
+fn close_elements(got: &[f64], want: &[f64], label: &str) {
+    assert_eq!(got.len(), want.len(), "{label}: length");
+    let scale = want.iter().fold(f64::MIN_POSITIVE, |m, x| m.max(x.abs()));
+    for (x, y) in got.iter().zip(want) {
+        assert!((x - y).abs() <= 1e-12 * scale, "{label}: {x:e} vs {y:e}");
+    }
+}
+
 /// The native integrator against the sampled one over the same Gaussian
 /// basis and grid.
 ///
-/// The response kernel walks the same table in both and keeps every bit.
-/// The energy and potential do not: the native SCF route integrates through
-/// blocked GEMMs over screened, on-the-fly basis values (`xc/blocked.rs`),
-/// while the sampled integrator keeps the point loop over its table, so the
-/// two agree to rounding instead.
+/// Neither the energy and potential nor the response kernel keep every bit:
+/// the native integrator takes all three through blocked GEMMs over screened,
+/// on-the-fly basis values (`xc/blocked.rs`), while the sampled integrator
+/// keeps the point loop over its table, so the two agree to rounding instead.
 #[test]
-fn native_gaussian_lda_gga_hybrid_consumers_agree_and_responses_keep_every_bit() {
+fn native_gaussian_lda_gga_hybrid_consumers_agree_to_rounding() {
     use qemicore_mol::{Atom, Molecule, Point};
     let ctx = Ctx::new();
     let mol = Molecule::new(
@@ -292,26 +301,14 @@ fn native_gaussian_lda_gga_hybrid_consumers_agree_and_responses_keep_every_bit()
             (native_response.alpha(), sampled_response.alpha()),
             (native_response.beta(), sampled_response.beta()),
         ] {
-            assert_eq!(
-                x.as_slice().iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
-                y.as_slice().iter().map(|x| x.to_bits()).collect::<Vec<_>>()
-            );
+            close_elements(x.as_slice(), y.as_slice(), "open response");
         }
         let native_closed = native.response_closed(&ctx, &a, &b).unwrap();
         let sampled_closed = sampled.response_closed(&ctx, &a, &b).unwrap();
-        assert_eq!(
-            native_closed
-                .alpha()
-                .as_slice()
-                .iter()
-                .map(|x| x.to_bits())
-                .collect::<Vec<_>>(),
-            sampled_closed
-                .alpha()
-                .as_slice()
-                .iter()
-                .map(|x| x.to_bits())
-                .collect::<Vec<_>>()
+        close_elements(
+            native_closed.alpha().as_slice(),
+            sampled_closed.alpha().as_slice(),
+            "closed response",
         );
     }
     assert_eq!(ctx.memory().used(), 0);

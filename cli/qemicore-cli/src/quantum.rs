@@ -172,6 +172,7 @@ pub(crate) const USAGE: &str =
                  [--unitary exact|trotter|walk] [--order <K>] [--steps <N>]
                  [--sampling analytic|guaranteed|<N>] [--seed <N>]
                  [--overlap-floor <P>] [--gap <G>] [--prior-energy <E> --prior-radius <R>]
+                 [--qasm <out.qasm>] [--qir <out.ll>] [--qir-version 1|2]
                             the ground energy by an early-fault-tolerant method:
                             <M> is krylov, statistical-phase-estimation,
                             gaussian-filter, robust-phase-estimation, qcels
@@ -196,7 +197,14 @@ pub(crate) const USAGE: &str =
                             result holds the energy, the
                             error with what it rests on, depth and repetitions,
                             the assumptions repeated, and exact diagonalisation
-                            beside it
+                            beside it. --qasm and --qir write the method's
+                            circuit with --unitary trotter or walk: the
+                            Hadamard test of one application of its unitary at
+                            the evolution time the method chose, ancilla
+                            measured, without the preparation of the initial
+                            state; deeper circuits repeat the controlled block.
+                            The exact unitary is an oracle and the methods that
+                            apply no unitary have none: both are refused
   qemicore cost --model <M> --output <result.json> [--parameters <model.json>]
                  hubbard: --side <L> --hopping <t> --interaction <u> --precision <E>
                    --scheme plaquette|so-ffft|so-ffft-plus|qubitization
@@ -1932,50 +1940,43 @@ fn parse_solve(args: &[String]) -> Result<Plan, QError> {
     let mut hamiltonian = HamiltonianFlags::default();
     let mut state = StateFlags::default();
     let mut flags = SolveFlags::default();
+    let (mut qasm, mut qir): (Option<PathBuf>, Option<PathBuf>) = (None, None);
+    let mut qir_version: Option<u64> = None;
     let mut described = false;
 
     let mut i = 0;
     while i < args.len() {
         let flag = args[i].as_str();
         if !common.take(args, &mut i, flag)? {
-            described = true;
-            if !hamiltonian.take(args, &mut i, flag)? && !state.take(args, &mut i, flag)? {
-                flags.take(args, &mut i, flag)?;
+            match flag {
+                "--qasm" => qasm = Some(flag_value(args, &mut i, flag)?.into()),
+                "--qir" => qir = Some(flag_value(args, &mut i, flag)?.into()),
+                _ => {
+                    described = true;
+                    if flag == "--qir-version" {
+                        qir_version = Some(unsigned(flag, flag_value(args, &mut i, flag)?)?);
+                    } else if !hamiltonian.take(args, &mut i, flag)?
+                        && !state.take(args, &mut i, flag)?
+                    {
+                        flags.take(args, &mut i, flag)?;
+                    }
+                }
             }
         }
         i += 1;
     }
+    // The method's circuit, lifted out of a successful result.
+    let (export, artifacts) = circuit_exports(
+        qasm,
+        qir,
+        &["/data/circuit/exports/qasm3"],
+        &["/data/circuit/exports/qir"],
+    );
     if common.request.is_some() {
-        return request_plan(common, described, Vec::new())?
+        return request_plan(common, described, artifacts)?
             .ok_or_else(|| argv("--request was given and could not be read as one"));
     }
-    state.check()?;
-    let named = usize::from(state.given())
-        + usize::from(flags.basis.is_some())
-        + usize::from(flags.amplitudes.is_some());
-    if named != 1 {
-        return Err(argv(
-            "exactly one initial state is needed: --state or --state-file, --initial-basis, or \
-             --initial-amplitudes (or give a whole request with --request)",
-        ));
-    }
-    if !flags.method.contains_key("kind") {
-        return Err(argv(
-            "--method is required: krylov, statistical-phase-estimation, gaussian-filter, \
-             robust-phase-estimation, qcels, odmd, subspace-expansion or \
-             sample-based-diagonalisation",
-        ));
-    }
-    if !flags.unitary.contains_key("kind") && !flags.unitary.is_empty() {
-        return Err(argv(
-            "--order and --steps describe a product formula; name it with --unitary trotter",
-        ));
-    }
-    if flags.prior.len() == 1 {
-        return Err(argv(
-            "--prior-energy and --prior-radius are one prior; give both",
-        ));
-    }
+    check_solve_flags(&state, &flags)?;
     let (path, format) = hamiltonian.named()?;
     let inputs: Vec<PathBuf> = std::iter::once(path.clone())
         .chain(state.file.clone())
@@ -2020,14 +2021,81 @@ fn parse_solve(args: &[String]) -> Result<Plan, QError> {
             fields.insert("unitary".into(), Value::Object(unitary));
         }
         fields.insert("assumptions".into(), Value::Object(assumptions));
-        Ok(document(&Value::Object(fields)))
+        if !export.is_empty() {
+            fields.insert("export".into(), export.into());
+        }
+        Ok(document(&with_qir_version(
+            Value::Object(fields),
+            qir_version,
+        )))
     };
     Ok(Plan {
         common,
         inputs,
         build: Box::new(build),
-        artifacts: Vec::new(),
+        artifacts,
     })
+}
+
+/// What the flags of `qemicore solve` must say between them before a request
+/// is built: one initial state, a method, and whole pairs.
+fn check_solve_flags(state: &StateFlags, flags: &SolveFlags) -> Result<(), QError> {
+    state.check()?;
+    let named = usize::from(state.given())
+        + usize::from(flags.basis.is_some())
+        + usize::from(flags.amplitudes.is_some());
+    if named != 1 {
+        return Err(argv(
+            "exactly one initial state is needed: --state or --state-file, --initial-basis, or \
+             --initial-amplitudes (or give a whole request with --request)",
+        ));
+    }
+    if !flags.method.contains_key("kind") {
+        return Err(argv(
+            "--method is required: krylov, statistical-phase-estimation, gaussian-filter, \
+             robust-phase-estimation, qcels, odmd, subspace-expansion or \
+             sample-based-diagonalisation",
+        ));
+    }
+    if !flags.unitary.contains_key("kind") && !flags.unitary.is_empty() {
+        return Err(argv(
+            "--order and --steps describe a product formula; name it with --unitary trotter",
+        ));
+    }
+    if flags.prior.len() == 1 {
+        return Err(argv(
+            "--prior-energy and --prior-radius are one prior; give both",
+        ));
+    }
+    Ok(())
+}
+
+/// The `export` member and the artifacts of `--qasm` and `--qir`: each file
+/// asked for names its format in the request and where its text is in the
+/// result.
+fn circuit_exports(
+    qasm: Option<PathBuf>,
+    qir: Option<PathBuf>,
+    qasm_pointers: &'static [&'static str],
+    qir_pointers: &'static [&'static str],
+) -> (Vec<&'static str>, Vec<Artifact>) {
+    let mut export = Vec::new();
+    let mut artifacts = Vec::new();
+    let wanted = [
+        (qasm, "qasm3", qasm_pointers, "OpenQASM 3 export"),
+        (qir, "qir", qir_pointers, "QIR export"),
+    ];
+    for (path, name, pointers, what) in wanted {
+        if let Some(path) = path {
+            export.push(name);
+            artifacts.push(Artifact {
+                path,
+                pointers,
+                what,
+            });
+        }
+    }
+    (export, artifacts)
 }
 
 /// `qemicore solve`: the ground energy by an early-fault-tolerant method.

@@ -16,7 +16,7 @@
     "phase": 0
   },
   "theory": {
-    "algorithm": "One set of spatial orbitals, some singly occupied. Each cycle builds the UHF-like F_alpha and F_beta from the two spin densities, assembles a single effective Fock operator block by block in the MO basis, transforms it back to the AO basis as S C F_MO C^T S, and diagonalizes it through the same orthogonalize-and-diagonalize path the other flavours use. Orbitals are partitioned into closed (doubly occupied, index < n_beta), open (singly occupied, n_beta <= index < n_alpha) and virtual spaces. Stationarity is measured as the commutator of the effective operator with the total density. The second-order path and the stability analysis are built from F_alpha and F_beta rather than from the effective operator, because the energy's curvature is convention-independent and the effective operator's diagonal blocks are not. The real orbital Hessian also includes mixed shared-rotation curvature terms: projecting independent-spin UHF excitation blocks alone is not exact when opposing spin gradients remain nonzero. The imaginary-rotation Hessian used by the complex stability class carries the same terms with the spin-difference block reversed; it lacked them until a finite-difference Hessian of the complex-orbital energy exposed the omission (tests/tests/x2c_ecp_stability_jobs.rs). With soft_modes.modes above zero (opt-in), once a plain Steihaug-Toint Newton step of the rescue is truncated (its CG budget spent inside the radius), later steps of that rescue are deflated: the lowest soft_modes.modes orbital-Hessian eigenpairs are refreshed by the stability Davidson solve, warm-started from the previous step (fresh after a rejected step or an unconverged refresh), the Newton equations are solved exactly in that subspace (a mode below minus the stability threshold is descended along to the trust radius instead), and deflated preconditioned CG solves the complement with directions H-conjugate to the subspace; the soft part keeps its own radius, learned from rejected steps. Runs whose rescue never truncates a step are unchanged.",
+    "algorithm": "One set of spatial orbitals, some singly occupied. Each cycle builds the UHF-like F_alpha and F_beta from the two spin densities, assembles a single effective Fock operator block by block in the MO basis, transforms it back to the AO basis as S C F_MO C^T S, and diagonalizes it through the same orthogonalize-and-diagonalize path the other flavours use. The iterations use the averaged diagonal blocks whatever the convention, since the stationary point and the three spaces do not depend on that choice and the averaged blocks keep the spaces in the order occupation-by-index needs; under Davidson the converged open and virtual orbitals are then rotated within their spaces to diagonalize their F_alpha blocks, which gives Davidson's canonical orbitals and energies (davidson_canonical). Orbitals are partitioned into closed (doubly occupied, index < n_beta), open (singly occupied, n_beta <= index < n_alpha) and virtual spaces. Stationarity is measured as the commutator of the effective operator with the total density. The second-order path and the stability analysis are built from F_alpha and F_beta rather than from the effective operator, because the energy's curvature is convention-independent and the effective operator's diagonal blocks are not. The real orbital Hessian also includes mixed shared-rotation curvature terms: projecting independent-spin UHF excitation blocks alone is not exact when opposing spin gradients remain nonzero. The imaginary-rotation Hessian used by the complex stability class carries the same terms with the spin-difference block reversed; it lacked them until a finite-difference Hessian of the complex-orbital energy exposed the omission (tests/tests/x2c_ecp_stability_jobs.rs). With soft_modes.modes above zero (opt-in), once a plain Steihaug-Toint Newton step of the rescue is truncated (its CG budget spent inside the radius), later steps of that rescue are deflated: the lowest soft_modes.modes orbital-Hessian eigenpairs are refreshed by the stability Davidson solve, warm-started from the previous step (fresh after a rejected step or an unconverged refresh), the Newton equations are solved exactly in that subspace (a mode below minus the stability threshold is descended along to the trust radius instead), and deflated preconditioned CG solves the complement with directions H-conjugate to the subspace; the soft part keeps its own radius, learned from rejected steps. Runs whose rescue never truncates a step are unchanged. With a Fock contribution (run_with_contribution; an exchange-correlation term makes it restricted open-shell Kohn-Sham) the exact exchange of F_alpha and F_beta is scaled by the term's fraction and the term's energy and two spin potentials are added before the operators are combined; the second-order step and the stability analysis, built on the Hartree-Fock kernel, are then not used, and a stalled DIIS takes up a level shift of 0.3 Eh instead.",
     "equations": [
       {
         "latex": "F^{\\alpha} = H^{\\mathrm{core}} + J(P^{\\alpha}+P^{\\beta}) - K(P^{\\alpha}),\\qquad F^{\\beta} = H^{\\mathrm{core}} + J(P^{\\alpha}+P^{\\beta}) - K(P^{\\beta})",
@@ -27,8 +27,8 @@
         "cites": "roothaan1960"
       },
       {
-        "latex": "F^{\\mathrm{eff}}_{\\mathrm{cc}} = F^{\\mathrm{eff}}_{\\mathrm{vv}} = \\tfrac{1}{2}(F^{\\alpha}+F^{\\beta})\\ \\text{(Roothaan)},\\qquad F^{\\mathrm{eff}}_{\\mathrm{cc}} = F^{\\beta},\\ F^{\\mathrm{eff}}_{\\mathrm{vv}} = F^{\\alpha}\\ \\text{(Davidson)}",
-        "cites": "davidson1973"
+        "latex": "F^{\\mathrm{eff}}_{\\mathrm{cc}} = F^{\\mathrm{eff}}_{\\mathrm{oo}} = F^{\\mathrm{eff}}_{\\mathrm{vv}} = \\tfrac{1}{2}(F^{\\alpha}+F^{\\beta})\\ \\text{(Roothaan)},\\qquad F^{\\mathrm{eff}}_{\\mathrm{cc}} = \\tfrac{1}{2}(F^{\\alpha}+F^{\\beta}),\\ F^{\\mathrm{eff}}_{\\mathrm{oo}} = F^{\\mathrm{eff}}_{\\mathrm{vv}} = F^{\\alpha}\\ \\text{(Davidson)}",
+        "cites": "gamess_rohf"
       },
       {
         "latex": "F^{\\mathrm{eff}}_{\\mathrm{AO}} = S\\,C\\,F^{\\mathrm{eff}}_{\\mathrm{MO}}\\,C^{\\mathsf{T}} S",
@@ -50,7 +50,7 @@
     {
       "key": "davidson1973",
       "reference": "E. R. Davidson, \"Spin-restricted open-shell self-consistent field theory\" (1973).",
-      "covers": "The alternative diagonal-block choice implemented as Convention::Davidson, and the fact that the conventions differ only in those blocks."
+      "covers": "That the diagonal blocks of the effective operator are a free choice and that conventions differ only there, and the choice implemented as Convention::Davidson, with its coefficients as tabulated in gamess_rohf."
     },
     {
       "key": "pople1954",
@@ -71,6 +71,11 @@
       "key": "kahl2017deflated",
       "reference": "K. Kahl and H. Rittich, \"The Deflated Conjugate Gradient Method: Convergence, Perturbation and Accuracy\", arXiv:1209.1963v4 (2017).",
       "covers": "The deflated CG splitting x = (I - pi_A(S)) x_hat + V (V^T A V)^-1 V^T b, convergence set by the effective condition number of the deflated operator, and its robustness to perturbed deflation vectors; the iteration implemented (directions A-conjugate to V, p = z + beta p - V (V^T A V)^-1 (AV)^T z) is the formulation of Y. Saad, M. Yeung, J. Erhel and F. Guyomarc'h, SIAM J. Sci. Comput. 21(5), 1909-1926 (2000), as reviewed and cited there."
+    },
+    {
+      "key": "gamess_rohf",
+      "reference": "GAMESS documentation, \"Further information: High spin open shell SCF (ROHF)\" (discussion attributed to J. A. Montgomery), read at https://open.spec.org/hpc96/docs/RelatedPublications/gamess/refs.html on 2026-11-30.",
+      "covers": "The block form of the ROHF Fock matrix in the MO basis (closed-open F_beta, open-virtual F_alpha, closed-virtual the average) and the table of published canonicalization coefficients for the diagonal blocks: Guest and Saunders (average on all three), Roothaan single matrix, Davidson (closed average, open F_alpha, virtual F_alpha), Binkley-Pople-Dobosh, McWeeny-Diercksen, Faegri-Manne. Convention::Roothaan is its Guest-Saunders row and Convention::Davidson its Davidson row."
     }
   ],
   "parameters": [
@@ -80,7 +85,7 @@
       "default": "Roothaan",
       "units": "enum (Roothaan | Davidson)",
       "allowed_range": "Roothaan or Davidson",
-      "effect": "The converged energy is identical in both - which is exactly why swapping them is a genuine test of the coupling blocks rather than a preference - while the orbital energies change. Any reader treating ROHF orbital energies as ionization potentials is reading a convention-dependent number.",
+      "effect": "The converged energy is identical in both - which is exactly why swapping them is a genuine test of the coupling blocks rather than a preference - while the orbital energies change. Any reader treating ROHF orbital energies as ionization potentials is reading a convention-dependent number. Roothaan is the average on all three diagonal blocks (PySCF's Roothaan effective Fock; the Guest-Saunders row of the GAMESS table). Davidson is the average on the closed block and F_alpha on the open and virtual blocks, the Davidson row of that table.",
       "code": {
         "file": "crates/qemicore-scf/src/rohf.rs",
         "literal": "#[default]\n    Roothaan,"
@@ -246,7 +251,7 @@
   "conventions": {
     "units": "Atomic units throughout: Hartree and Bohr. <S^2> is exact by construction and is not reported as a measured quantity, unlike UHF's.",
     "signs": "Energies negative for bound states. The spin density P_alpha - P_beta is the excess of spin-up density and integrates to the number of unpaired electrons.",
-    "orbital_phase_and_ordering": "One set of spatial orbitals, ordered by ascending eigenvalue of the effective operator. Occupation follows the index: closed below n_beta, open in [n_beta, n_alpha), virtual above. The orbital energies are convention-dependent - they change between Roothaan and Davidson while the total energy does not - so they must not be read as ionization potentials the way Koopmans' theorem allows for RHF. That caveat is easy to forget and produces confidently wrong spectroscopy.",
+    "orbital_phase_and_ordering": "One set of spatial orbitals. Occupation follows the index: closed below n_beta, open in [n_beta, n_alpha), virtual above. Under Roothaan they ascend in the eigenvalue of the effective operator across all three spaces. Under Davidson they ascend within each space, and an open level (an eigenvalue of the F_alpha block) may lie below a closed one. The orbital energies are convention-dependent - they change between Roothaan and Davidson while the total energy does not - so they must not be read as ionization potentials the way Koopmans' theorem allows for RHF. That caveat is easy to forget and produces confidently wrong spectroscopy.",
     "normalization": "AO normalization is carried by the contraction coefficients. Each spin density satisfies Tr(P^sigma S) = n_sigma with no factor of two; the closed-shell agreement test with RHF is what pins that.",
     "frozen_core": "There is no frozen core. The closed/open/virtual partition is an occupation partition, not a correlation-space partition, and must not be read as one."
   },
@@ -264,6 +269,7 @@
       "Systems small enough for a dense nbf^4 ERI array, roughly 100 basis functions."
     ],
     "limitations": [
+      "Until 2026-11-30 Convention::Davidson built closed F_beta, open (F_alpha + F_beta)/2, virtual F_alpha, which is none of the sets in the GAMESS table of canonicalization coefficients. It now builds the set tabulated there under Davidson's name: closed (F_alpha + F_beta)/2, open F_alpha, virtual F_alpha. Energies, gradients and every observable are the same; the orbital energies of a davidson result, and the orbitals within each space, are not, and a result stored before the correction under engine.rohf_convention = \"davidson\" keeps its run id with the old orbital energies. Convention::Roothaan is unchanged. GAMESS's 'Roothaan single matrix', Binkley-Pople-Dobosh, McWeeny-Diercksen and Faegri-Manne sets are not offered. The Davidson blocks are applied after convergence rather than iterated on: with F_alpha on the open block an open level can fall below a closed one, and iterating on that operator filled the wrong orbitals (one test case failed to converge and two converged spin densities that disagreed with the shared orbitals when it was tried).",
       "Variationally above UHF: it is a constrained UHF, so its energy is never lower. Comparing the two is comparing ansatze, not accuracy.",
       "Orbital energies are convention-dependent and carry no Koopmans interpretation.",
       "No electron correlation.",
@@ -301,7 +307,8 @@
       "tests/tests/golden_open_shell.rs: first_row_atoms_rohf (B, C, N, O, F in their Hund's-rule ground states) and all_three_methods_coincide_on_closed_shells.",
       "tests/tests/scf_robustness.rs: uhf_matches_rohf_on_open_p_shell_atoms.",
       "tests/tests/x2c_ecp_stability_jobs.rs: restricted_open_hessians_match_finite_differences_element_by_element applies the real and imaginary restricted-open Hessian operators to every unit rotation and compares each element, to 2e-7, with a Richardson-extrapolated finite-difference Hessian of a brute-force complex two-component determinant energy, with Fock matrices built by four-index contraction: at the converged ordinary LiH+/STO-3G reference, where only the spin-difference term of the shared-rotation correction is nonzero (3.2e-3), and at the same orbitals turned away from stationarity, where all three terms act (3.5e-2, 9.3e-2 and 4.8e-1). The same test pins the ordinary ROHF stability report (real, complex and spin-flip) to that brute-force Hessian; without the imaginary correction the complex eigenvalue of this reference would be off by 1.2e-6.",
-      "crates/qemicore-scf/tests/stability_search.rs: the real, complex and spin-flip classes of ROHF hydroxyl, methyl, amidogen, triplet O2, triplet carbon and ethynyl in STO-3G (dense, density-fitted and integral-direct) and of hydroxyl and triplet methylene in cc-pVDZ (dense and fitted) held to the lowest eigenvalue of the densely built orbital Hessian within 1e-7 Ha, the driver's own report included; the supplied spin-rotation generator is a unit entry per open orbital, its curvature summed over the dense spectrum is below 1e-7 Ha in magnitude, and the solver's spin-flip eigenvalue is not above it."
+      "crates/qemicore-scf/tests/stability_search.rs: the real, complex and spin-flip classes of ROHF hydroxyl, methyl, amidogen, triplet O2, triplet carbon and ethynyl in STO-3G (dense, density-fitted and integral-direct) and of hydroxyl and triplet methylene in cc-pVDZ (dense and fitted) held to the lowest eigenvalue of the densely built orbital Hessian within 1e-7 Ha, the driver's own report included; the supplied spin-rotation generator is a unit entry per open orbital, its curvature summed over the dense spectrum is below 1e-7 Ha in magnitude, and the solver's spin-flip eigenvalue is not above it.",
+      "crates/qemicore-scf/src/rohf.rs: the_gradient_with_a_term_is_the_derivative_of_its_energy holds gradient_with_term on a reference converged with a quarter of the exchange to two re-converged energy steps along every coordinate (2e-6 Eh/Bohr), shows it differs from the Hartree-Fock gradient, and that a term keeping all the exchange reproduces the Hartree-Fock gradient to 1e-12. tests/tests/roks_jobs.rs: ROKS gradients against PySCF dft.ROKS (grid response on) for triplet O2/PBE, NH2/B3LYP-G and CH3/PBE0 to 2e-5 Eh/Bohr, against central differences of the ROKS energy for a GGA, a hybrid and r2SCAN, the closed-shell limit against the RKS gradient, and an optimisation whose reported geometry has forces under its threshold by central differences."
     ],
     "benchmark_sets": {
       "not_yet": "None are wired up. No open-shell reference set is in CI, so ROHF's accuracy claim rests on internal identities (the closed-shell collapse, the one-electron limit, the variational ordering, convention independence) rather than on published energies."
@@ -320,7 +327,7 @@
         {
           "kind": "within",
           "file": "crates/qemicore-scf/src/rohf.rs",
-          "function": "iterate_operators",
+          "function": "iterate_operators_with",
           "literal": "soscf::Rohf::new"
         },
         {
@@ -330,6 +337,42 @@
         }
       ],
       "statement": "The second-order path and the stability analysis are built from F_alpha and F_beta, never from the effective Fock operator, because the effective operator's diagonal blocks are convention-dependent."
+    },
+    {
+      "field": "theory.algorithm",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/rohf.rs",
+          "function": "iterate_operators_with",
+          "literal": "FockContribution::exact_exchange"
+        }
+      ],
+      "statement": "With a Fock contribution the exact exchange of the two spin operators is scaled by the term's fraction, and the term's energy and spin potentials are added before the operators are combined into the effective one."
+    },
+    {
+      "field": "theory.algorithm",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/grad/analytic/restricted_open.rs",
+          "function": "assemble",
+          "literal": "FockContribution::exact_exchange"
+        }
+      ],
+      "statement": "The analytic gradient of a reference converged with a Fock contribution is assembled on the operators that reference diagonalises: the exact exchange scaled by the term's fraction in the spin operators behind the shared multiplier and in the two-electron derivative, with the term's potentials added to those operators and its energy to the reference check; the term's own explicit geometry dependence is left to the caller."
+    },
+    {
+      "field": "parameters.convention",
+      "statement": "The iterations run on the averaged diagonal blocks for every convention; Davidson's blocks canonicalize the open and virtual spaces at convergence.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/rohf.rs",
+          "function": "davidson_canonical",
+          "literal": "for space in [occ.beta..occ.alpha, occ.alpha..orbitals] {"
+        }
+      ]
     }
   ]
 }

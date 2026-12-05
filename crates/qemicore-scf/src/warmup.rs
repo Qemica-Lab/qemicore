@@ -101,15 +101,26 @@ pub(crate) struct Stages<'a> {
 impl<'a> Stages<'a> {
     /// The stages for `contribution`: none (straight to [`Plan::Final`]) when
     /// warm-up is off, there is no term, or the term offers no warm-up.
+    ///
+    /// A `carried` start is already near the solution, which is what the
+    /// prelude and the uncorrected stage are for: it begins with a refresh,
+    /// the term's own Fock matrix and the correction at the starting density,
+    /// and iterates the corrected stage from there. Measured on a displaced
+    /// SCF of caffeine (B3LYP/def2-SVP), where the functional on its own grid
+    /// costs three times the cheaper evaluation: the full warm-up from the
+    /// carried orbitals took seventeen iterations of which four were the
+    /// functional's own, and the functional alone fourteen, all its own.
     pub(crate) fn new(
         contribution: Option<&'a dyn FockContribution>,
         enabled: bool,
+        carried: bool,
         target: f64,
     ) -> Self {
         let warmup = contribution
             .filter(|_| enabled)
             .and_then(FockContribution::warmup);
         let plan = match &warmup {
+            Some(w) if carried && w.approximate.is_some() => Plan::Refresh,
             Some(w) if w.prelude.is_some() => Plan::Prelude,
             Some(w) if w.approximate.is_some() => Plan::Approximate,
             _ => Plan::Final,
@@ -315,7 +326,7 @@ mod tests {
     #[test]
     fn the_stages_run_prelude_approximate_then_corrected_refreshes() {
         let term = zero(Some(0.5));
-        let mut stages = Stages::new(Some(&term), true, 1e-8);
+        let mut stages = Stages::new(Some(&term), true, false, 1e-8);
         assert_eq!(stages.plan(), Plan::Prelude);
         assert!(!stages.record(1.0));
         // The prelude's end restarts the history; the approximate stage's
@@ -346,7 +357,7 @@ mod tests {
     #[test]
     fn a_stage_that_cannot_reach_its_threshold_hands_over_at_the_cap() {
         let term = zero(None);
-        let mut stages = Stages::new(Some(&term), true, 1e-8);
+        let mut stages = Stages::new(Some(&term), true, false, 1e-8);
         assert_eq!(stages.plan(), Plan::Approximate);
         for _ in 1..STAGE_ITERATIONS {
             stages.record(1.0);
@@ -372,7 +383,7 @@ mod tests {
             prelude: Some(0.5),
             budget: Some(4),
         };
-        let mut stages = Stages::new(Some(&term), true, 1e-8);
+        let mut stages = Stages::new(Some(&term), true, false, 1e-8);
         assert!(!stages.record(1.0));
         assert!(stages.record(0.4));
         assert_eq!(stages.plan(), Plan::Approximate);
@@ -390,7 +401,7 @@ mod tests {
         assert_eq!(stages.plan(), Plan::Final);
 
         let unbounded = zero(None);
-        let mut stages = Stages::new(Some(&unbounded), true, 1e-8);
+        let mut stages = Stages::new(Some(&unbounded), true, false, 1e-8);
         for _ in 0..200 {
             stages.record(1e-3);
             assert_ne!(stages.plan(), Plan::Final);
@@ -400,9 +411,12 @@ mod tests {
     #[test]
     fn no_term_no_offer_or_disabled_is_the_plain_iteration() {
         let term = zero(None);
-        assert_eq!(Stages::new(None, true, 1e-8).plan(), Plan::Final);
-        assert_eq!(Stages::new(Some(&term), false, 1e-8).plan(), Plan::Final);
-        let mut plain = Stages::new(None, true, 1e-8);
+        assert_eq!(Stages::new(None, true, false, 1e-8).plan(), Plan::Final);
+        assert_eq!(
+            Stages::new(Some(&term), false, false, 1e-8).plan(),
+            Plan::Final
+        );
+        let mut plain = Stages::new(None, true, false, 1e-8);
         assert!(!plain.record(1e-3));
         assert_eq!(plain.plan(), Plan::Final);
     }
@@ -410,7 +424,7 @@ mod tests {
     #[test]
     fn a_refresh_freezes_exact_minus_approximate() {
         let term = zero(None);
-        let mut stages = Stages::new(Some(&term), true, 1e-8);
+        let mut stages = Stages::new(Some(&term), true, false, 1e-8);
         let matrix = |v: f64| Matrix::from_col_major(1, 1, vec![v]).unwrap();
         let exact = Evaluated {
             energy: -2.0,
@@ -429,5 +443,27 @@ mod tests {
         let fock = fock.unwrap();
         assert!((fock.alpha().get(0, 0) - 2.0).abs() < 1e-15);
         assert!((fock.beta().get(0, 0) - 2.5).abs() < 1e-15);
+    }
+    #[test]
+    fn a_carried_start_begins_at_the_corrected_stage() {
+        // No prelude and no uncorrected stage: the first iteration is a
+        // refresh, the term's own Fock matrix, and the corrected stage follows.
+        let term = zero(Some(0.5));
+        let mut stages = Stages::new(Some(&term), true, true, 1e-8);
+        assert_eq!(stages.plan(), Plan::Refresh);
+        assert!(stages.plan().exact());
+        assert!(!stages.record(1e-4));
+        assert_eq!(stages.plan(), Plan::Corrected);
+        // Most of what the frozen correction can reach, then a refresh again.
+        assert!(!stages.record(1e-5));
+        assert_eq!(stages.plan(), Plan::Corrected);
+        assert!(!stages.record(5e-7));
+        assert_eq!(stages.plan(), Plan::Refresh);
+        // Off, or with no term, a carried start is the plain iteration.
+        assert_eq!(
+            Stages::new(Some(&term), false, true, 1e-8).plan(),
+            Plan::Final
+        );
+        assert_eq!(Stages::new(None, true, true, 1e-8).plan(), Plan::Final);
     }
 }

@@ -66,10 +66,12 @@
 //!
 //! With `climb = true` the network also climbs to it (`climb`): every
 //! target not met under the contract has the species of its governing
-//! energy re-run as single points with `task.target` set to their share of
-//! the tolerance ([`crate::contract::climb::SPLIT_RULE`]), and the network
-//! is evaluated again on the new energies. Without it nothing is re-run, and
-//! the per-species tolerance is the caller's to act on.
+//! energy — and of every target it shares species with — re-run as single
+//! points at one level of the contract's ladder, whose claim is taken once
+//! ([`crate::contract::climb::ONE_LEVEL_RULE`],
+//! [`crate::contract::climb::SHARED_SPECIES_RULE`]), and the network is
+//! evaluated again on the new energies. Without it nothing is re-run, and
+//! the tolerance is the caller's to act on.
 
 use std::collections::{BTreeMap, BTreeSet};
 

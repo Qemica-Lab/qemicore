@@ -727,7 +727,10 @@ fn correlation_bytes(atoms: &Atoms) -> Option<u64> {
 /// table of Bloch-function values of each quadrature
 /// ([`xc::table_bytes`]) at an upper bound on its points — atoms × radial
 /// shells × points of the full angular rule, before pruning and the
-/// partition remove any — and the transformed MP2 tensors at the full
+/// partition remove any — when the ceiling holds the job with them, and one
+/// batch of those values ([`xc::DIRECT_BYTES`]) when it does not, since the
+/// engine then recomputes them at every evaluation instead of refusing — and
+/// the transformed MP2 tensors at the full
 /// auxiliary rank, with [`SCRATCH_ALLOWANCE_BYTES`] for the engine's small
 /// reservations. An admission estimate, not a forecast of resident memory.
 fn admission(ctx: &Ctx, crystal: &Crystal, resolved: &Resolved) -> Result<Need> {
@@ -828,14 +831,14 @@ fn admission(ctx: &Ctx, crystal: &Crystal, resolved: &Resolved) -> Result<Need> 
     } else {
         correlation
     };
-    let required = fitted_bytes
+    let fixed = fitted_bytes
         .saturating_mul(2)
         .saturating_add(SCRATCH_ALLOWANCE_BYTES)
         .saturating_add(fit_work)
         .saturating_add(one_electron)
         .saturating_add(second_channel)
-        .saturating_add(tables)
         .saturating_add(correlation);
+    let required = with_tables(ctx, fixed, tables);
     ctx.memory().check(required)?;
     Ok(Need {
         atoms,
@@ -844,6 +847,20 @@ fn admission(ctx: &Ctx, crystal: &Crystal, resolved: &Resolved) -> Result<Need> 
         grid_points,
         required_bytes: required,
     })
+}
+
+/// The job's bytes with its tables of Bloch-function values. The tables are
+/// held when the ceiling has room for them and recomputed a batch of points
+/// at a time when it has not (`xc::sample_admitted`): the same numbers, more
+/// time. So they are counted whole when the job fits with them, and as one
+/// batch otherwise.
+fn with_tables(ctx: &Ctx, fixed: u64, tables: u64) -> u64 {
+    let stored = fixed.saturating_add(tables);
+    if ctx.memory().check(stored).is_ok() {
+        stored
+    } else {
+        fixed.saturating_add(tables.min(xc::DIRECT_BYTES as u64))
+    }
 }
 
 fn info(resolved: &Resolved) -> PlanInfo {
@@ -1068,7 +1085,7 @@ pub(crate) fn plan(ctx: &Ctx, spec: &JobSpec) -> Result<PlanDocument> {
         },
         cost: CostEstimate::NotYet {
             not_yet: format!(
-                "No calibrated timing model of the Gaussian periodic engine. {scaling} Here N_k = {}, N = {} orbital and N_aux = {} auxiliary functions per cell, N_occ = {}.{quadrature}{correlation} The memory figure counts twice the fitted tensors, the fit's reciprocal workspace, the one-electron matrices, the quadrature tables and the MP2 tensors; it is an admission estimate and not a forecast of resident memory.",
+                "No calibrated timing model of the Gaussian periodic engine. {scaling} Here N_k = {}, N = {} orbital and N_aux = {} auxiliary functions per cell, N_occ = {}.{quadrature}{correlation} The memory figure counts twice the fitted tensors, the fit's reciprocal workspace, the one-electron matrices, the quadrature tables (one batch of them when the ceiling cannot hold them whole: the engine then recomputes the values at every evaluation, to the same numbers) and the MP2 tensors; it is an admission estimate and not a forecast of resident memory.",
                 a.kpoints, a.functions, a.auxiliary_functions, a.occupied
             ),
         },
@@ -1871,7 +1888,7 @@ pub(crate) fn capabilities() -> Value {
             "budget": "the lattice-sum estimate (heuristic), the Ewald bound (bound) and the measured quadrature term; the auxiliary-basis, k-mesh, basis-set and method errors are omitted, so no total is reported"
         },
         "plan": {
-            "memory": "twice fitting::formal_bytes_for of the k-pairs the fit holds (every pair, N_k² of them, for Hartree-Fock, a hybrid and MP2; the N_k diagonal pairs for a pure functional), the fit's reciprocal workspace at an upper bound on its vectors, the one-electron matrices (twice for an unrestricted job, for the second channel's matrices), the quadrature tables at an upper bound on their points, and the MP2 tensors",
+            "memory": "twice fitting::formal_bytes_for of the k-pairs the fit holds (every pair, N_k² of them, for Hartree-Fock, a hybrid and MP2; the N_k diagonal pairs for a pure functional), the fit's reciprocal workspace at an upper bound on its vectors, the one-electron matrices (twice for an unrestricted job, for the second channel's matrices), the quadrature tables at an upper bound on their points when the ceiling holds the job with them and one batch of their values (xc::DIRECT_BYTES) when it does not, and the MP2 tensors",
             "cost": "explicit unknown",
             "scratch_allowance_bytes": SCRATCH_ALLOWANCE_BYTES
         },

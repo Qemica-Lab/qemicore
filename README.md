@@ -135,7 +135,7 @@ Further entry points, each described in the manual:
 | `circuit`, `simulate`, `prepare`, `estimate`, `solve`, `cost`, `embed`, `convert` | quantum documents: compile, simulate, prepare states, estimate, interchange |
 | `record`, `replay`, `capsule`, `sbom` | bitwise replay of a recorded run, and a CycloneDX SBOM |
 | `serve` | the same operations over MCP, on stdio or localhost HTTP, with per-session guardrails |
-| `submit`, `jobs` | SLURM/PBS script generation and status (tested on text fixtures, not on a cluster) |
+| `submit`, `jobs` | Slurm, PBS Pro and Torque script generation, job arrays, and queue status (Slurm run on a one-node test cluster; PBS and Torque on text fixtures only) |
 
 The `--request`/`--output` calling convention, the JSONL stream and the
 published code list are also the contract a desktop front end uses to drive the
@@ -207,7 +207,7 @@ names the reason.
 | **Downfolding for solids**: Wannier functions with disentanglement, interpolation, cRPA interactions, DMFT with exact-diagonalisation or quantum Krylov impurity solvers, quantum defect embedding on Γ-only cells | graphene's screened on-site U is not reproduced within tolerance |
 | **Resource estimation** (`task.prop = "resource"`): λ, query counts, Toffoli and logical-qubit counts for single/double factorization and THC, surface-code distance, physical qubits and runtime, magic-state factory scenarios, qLDPC memories; active spaces by window, natural orbitals, AVAS or entropy; plane-wave, Bloch-orbital and Hubbard cost models | closed-shell references for most routes; physical costs are model figures, not hardware-certified; first-quantized and Bloch encodings are costed, not built |
 | **Quantum stack**: program IR (block encodings, qubitization, Trotter, QPE) lowered to logical circuits; statevector (30 qubits), stabilizer (4096 qubits) and MPS simulators; sum-of-Slaters and MPS state preparation; native DMRG (12 orbitals through the CLI); grouped-Pauli and shadow estimation; Krylov and sample-based diagonalisation; OpenQASM 3, QIR and FCIDUMP | no QSP/QSVT; no noisy simulation; rotation synthesis reaches a few 1e-3; no device run |
-| **Accuracy contract**: `task.target` chooses the level and reports each rung's measured error; `task.budget` caps it by a cost model; the top rung's error model was calibrated against W4-11 | intervals are measured on benchmark sets and no job-level coverage is certified; a target below what the ladder reaches returns `TARGET_UNREACHABLE` |
+| **Accuracy contract**: `task.target` chooses the level and reports each rung's measured error; `task.budget` caps it by a cost model; the second-order ladder's top rung and, above it for closed shells, a CCSD(T) focal-point composite (about 2.5 kcal/mol at nominal 90% for molecules of hydrogen to neon, about 10 with a second-row element) carry held-out error models against W4-11 | intervals are measured on benchmark sets and no job-level coverage is certified; a target below what the ladder reaches returns `TARGET_UNREACHABLE` |
 | **Interfaces**: TOML and JSON jobs; XYZ, Z-matrix, PDB, SDF, mol2 input; SQLite campaigns and result store; MCP server; typed Python API and ASE calculator; readers for Gaussian, ORCA and PySCF input decks and for VASP, Quantum ESPRESSO and Wannier90 files | several foreign formats are not verified against a real third-party file; Postgres backend absent |
 
 ## Validation
@@ -337,6 +337,16 @@ reproduces the measurement.
 
 Results are bitwise identical across thread counts on every path; that
 constraint rules out multithreaded BLAS and is part of the cost.
+
+## Installing on an HPC cluster
+
+One statically linked executable, with no MPI, BLAS, Python or environment
+module to load. System requirements, the three ways to install it (release
+archive, container build, build on the cluster), which binary to pick, and
+how to submit to Slurm, PBS Pro or Torque are in the manual:
+[Running on a cluster](doc/manual/03-running.md#running-on-a-cluster), from
+[System requirements](doc/manual/03-running.md#system-requirements) and
+[Installing on a cluster](doc/manual/03-running.md#installing-on-a-cluster).
 
 ## Build and test
 

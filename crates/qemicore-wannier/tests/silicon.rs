@@ -362,6 +362,9 @@ fn eight_disentangled_functions_are_atom_centred_hybrids_that_keep_the_frozen_ba
     // The stated tolerance of this mesh and cutoff inside the frozen window.
     assert!(inside.value.unwrap() < 0.025 && inside_rms.value.unwrap() < 0.012);
     assert!(downfolded.error("screening.model").unwrap().value.is_none());
+    // No interaction was paired with the one-body part, so nothing is
+    // counted twice and the term is absent.
+    assert!(downfolded.error("one_body.double_counting").is_none());
 
     // Windows the band counts cannot support are refused by name.
     let refused = |windows: Windows| -> String {

@@ -74,8 +74,12 @@ pub struct Candidate {
 /// (`RHF/cc-pVDZ`, `MP2/cc-pVDZ`, `B3LYP/6-31G*`).
 #[must_use]
 pub fn ladder_level(level: &str) -> Option<Rung> {
+    // Not the composite: its key is its coupled-cluster part's
+    // (`CCSD(T)/cc-pVDZ`), and a rung trained on that plain level would be
+    // given the composite's error.
     LADDER
         .iter()
+        .filter(|rung| !super::is_composite(rung))
         .find(|rung| key(rung) == level.trim())
         .copied()
 }

@@ -835,9 +835,11 @@ fn unsupported_combinations_and_misplaced_controls_are_refused() {
             r#","task":{"molden":true},"engine":{"cholesky_threshold":1e-6}"#,
             "task.molden",
         ),
+        // In a continuum the method runs (`solvation_jobs.rs`); its
+        // derivative there is refused naming the solvent.
         (
             r#","solvent":"cpcm","dielectric":78.39"#,
-            CHOLESKY,
+            r#","task":{"prop":"gradient"},"engine":{"cholesky_threshold":1e-6}"#,
             "solvent",
         ),
         // Each is refused in its own words on the dense route too: the

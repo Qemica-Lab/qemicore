@@ -113,6 +113,7 @@ use qemicore_corr::cc::eom::{self, EomSettings};
 use qemicore_corr::cc::factorized::{self as cc_factorized, Dimensions, Origin};
 use qemicore_corr::cc::{self, CcsdResult};
 use qemicore_dft::contribution::XcContribution;
+use qemicore_dft::grid::GridSettings;
 use qemicore_dft::tddft::spectrum::{self, Broadening, LineShape};
 use qemicore_dft::tddft::{self, casida, tda};
 use qemicore_ints::{Axis, Derivative, IntegralEngine, OneElectronOperator};
@@ -461,7 +462,7 @@ pub(crate) fn validate_request(spec: &JobSpec) -> Result<()> {
     refuse_other_integrals(spec, family)?;
     refuse_other_spaces(spec, family)?;
     refuse_other_kernels(spec)?;
-    refuse_reference_analyses(spec)?;
+    refuse_reference_analyses(spec, family)?;
     refuse_factorised(&controls(family, spec)?)
 }
 
@@ -806,8 +807,11 @@ fn refuse_other_spaces(spec: &JobSpec, family: Family) -> Result<()> {
 /// Everything a job can ask for that is computed from the ground-state
 /// reference: its density, its orbitals, fragments of it, or an active
 /// space in it.
-fn refuse_reference_analyses(spec: &JobSpec) -> Result<()> {
+fn refuse_reference_analyses(spec: &JobSpec, family: Family) -> Result<()> {
     let task = &spec.task;
+    // On an excitation job task.irreps labels the excited states
+    // ([`StateSymmetry`]), of either family.
+    let _ = family;
     let asked = [
         ("task.counterpoise", task.counterpoise.is_some()),
         ("task.split_calibration", task.split_calibration.is_some()),
@@ -817,7 +821,6 @@ fn refuse_reference_analyses(spec: &JobSpec) -> Result<()> {
         ("task.sparsity", task.sparsity.is_some()),
         ("task.dynamics", task.dynamics.is_some()),
         ("task.localize", task.localize.is_some()),
-        ("task.irreps", task.irreps),
         ("task.bond_orders", task.bond_orders),
         ("task.charges", task.charges.is_some()),
         ("task.resp", task.resp.is_some()),
@@ -1506,7 +1509,141 @@ fn wavelength(energy_ev: f64) -> Option<f64> {
     (energy_ev > 0.0 && nanometres.is_finite()).then_some(nanometres)
 }
 
-fn response_state(state: &tddft::State, spin: tddft::Spin) -> ExcitedStateInfo {
+/// The irrep of every reference orbital, for labelling the states built on
+/// them: in an abelian group the spatial part of a state transforms as the
+/// product of the irreps of any orbital pair that carries it.
+pub(crate) struct StateSymmetry {
+    /// The abelian group's name.
+    group: String,
+    /// Its irreps, in the character table's order.
+    irreps: &'static [qemicore_mol::symmetry::Irrep],
+    /// The irrep of each orbital as an index into `irreps`; `None` for an
+    /// orbital the labelling could not place (`"?"`).
+    orbitals: Vec<Option<usize>>,
+}
+
+impl StateSymmetry {
+    /// Label the columns of `coefficients` — the orbitals the response's
+    /// amplitudes are indexed by, which are not the SCF's own columns inside
+    /// a degenerate set.
+    fn of(
+        ctx: &Ctx,
+        mol: &Molecule,
+        basis: &BasisSet,
+        coefficients: &Matrix<f64>,
+        grid: GridSettings,
+    ) -> Result<Self> {
+        let symmetry = qemicore_mol::symmetry::detect_with_ctx(ctx, mol)?;
+        let labels = crate::irreps::label(ctx, mol, basis, coefficients, &symmetry, grid)?;
+        let irreps = symmetry.irreps();
+        let orbitals = labels
+            .labels
+            .iter()
+            .map(|label| irreps.iter().position(|irrep| irrep.label == label))
+            .collect();
+        Ok(Self {
+            group: symmetry.abelian.label().to_owned(),
+            irreps,
+            orbitals,
+        })
+    }
+
+    /// The irrep two orbitals' product transforms as: characters multiply.
+    fn product(&self, left: usize, right: usize) -> Option<usize> {
+        self.product_of(&[left, right])
+    }
+
+    /// The irrep a product of orbitals transforms as: characters multiply.
+    /// `None` when one of them carries no label.
+    fn product_of(&self, orbitals: &[usize]) -> Option<usize> {
+        let mut found = vec![1_i8; self.irreps.first()?.characters.len()];
+        for orbital in orbitals {
+            let characters = self.irreps[self.orbitals.get(*orbital).copied()??].characters;
+            for (held, character) in found.iter_mut().zip(characters) {
+                *held *= character;
+            }
+        }
+        self.irreps
+            .iter()
+            .position(|irrep| irrep.characters == found.as_slice())
+    }
+
+    /// The label of an EOM-CCSD state from the amplitudes that carry it:
+    /// the common irrep of its singles `i → a` (the product of the two
+    /// orbitals') and of its doubles `ij → ab` (of the four), over every
+    /// listed amplitude above [`EOM_LABEL_AMPLITUDE`]. `"?"` when an orbital
+    /// has no label, when the amplitudes disagree — the canonical orbitals
+    /// of a degenerate set are not symmetry-adapted — or when none is large
+    /// enough to read.
+    fn label_eom(&self, state: &eom::ExcitedState) -> String {
+        let singles = state
+            .largest_singles
+            .iter()
+            .filter(|single| single.amplitude.abs() > EOM_LABEL_AMPLITUDE)
+            .map(|single| self.product_of(&[single.occupied, single.virtual_orbital]));
+        let doubles = state
+            .largest_doubles
+            .iter()
+            .filter(|double| double.amplitude.abs() > EOM_LABEL_AMPLITUDE)
+            .map(|double| {
+                self.product_of(&[
+                    double.occupied[0],
+                    double.occupied[1],
+                    double.virtual_orbitals[0],
+                    double.virtual_orbitals[1],
+                ])
+            });
+        let mut found = None;
+        for irrep in singles.chain(doubles) {
+            let Some(irrep) = irrep else {
+                return "?".to_owned();
+            };
+            match found {
+                None => found = Some(irrep),
+                Some(first) if first == irrep => {}
+                Some(_) => return "?".to_owned(),
+            }
+        }
+        found.map_or_else(
+            || "?".to_owned(),
+            |irrep| self.irreps[irrep].label.to_owned(),
+        )
+    }
+
+    /// The label of a state from the orbital pairs that carry it: their
+    /// common product irrep, or `"?"` when a pair has an unlabelled orbital
+    /// or the pairs disagree.
+    fn label(&self, pairs: &[tddft::Contribution]) -> String {
+        let mut found = None;
+        for pair in pairs {
+            let Some(irrep) = self.product(pair.occupied, pair.virtual_orbital) else {
+                return "?".to_owned();
+            };
+            match found {
+                None => found = Some(irrep),
+                Some(first) if first == irrep => {}
+                Some(_) => return "?".to_owned(),
+            }
+        }
+        found.map_or_else(
+            || "?".to_owned(),
+            |irrep| self.irreps[irrep].label.to_owned(),
+        )
+    }
+}
+
+/// The amplitude, of a right eigenvector normalised to one, above which an
+/// EOM-CCSD singles or doubles amplitude is read for the state's symmetry
+/// ([`StateSymmetry::label_eom`]): well above what a converged eigenvector
+/// leaves in the blocks symmetry forbids, well below any amplitude that
+/// carries the state.
+const EOM_LABEL_AMPLITUDE: f64 = 1e-3;
+
+fn response_state(
+    state: &tddft::State,
+    spin: tddft::Spin,
+    symmetry: Option<&StateSymmetry>,
+) -> ExcitedStateInfo {
     let allowed = !state.spin_forbidden;
     ExcitedStateInfo {
         spin: spin.name().to_owned(),
@@ -1514,6 +1651,7 @@ fn response_state(state: &tddft::State, spin: tddft::Spin) -> ExcitedStateInfo {
         energy_ev: state.energy_ev(),
         wavelength_nm: wavelength(state.energy_ev()),
         spin_forbidden: state.spin_forbidden,
+        symmetry: symmetry.map(|labels| labels.label(&state.contributions)),
         oscillator_strength: allowed.then_some(state.oscillator_strength),
         transition_dipole: allowed.then_some(state.transition_dipole),
         transition_moments: None,
@@ -1590,18 +1728,22 @@ pub(crate) fn response(
     xc: Option<&XcContribution>,
     resolved: &Controls,
     solvent: Option<Solvent<'_>>,
+    irreps: Option<GridSettings>,
     warnings: &mut Vec<Warning>,
 ) -> Result<ExcitationsInfo> {
     let stage = ctx.stage(PROPERTY);
     let scoped = stage.ctx();
     if let Some(solvent) = solvent {
         return solvated_response(
-            scoped, mol, basis, engine, settings, scf, xc, resolved, solvent, warnings,
+            scoped, mol, basis, engine, settings, scf, xc, resolved, solvent, irreps, warnings,
         );
     }
     let molecular = tddft::Molecular::new(scoped, mol, basis, engine, settings, scf, xc)?;
     let interaction = molecular.interaction(scoped)?;
     let reference = molecular.reference(scoped, scf, &interaction)?;
+    let symmetry = irreps
+        .map(|grid| StateSymmetry::of(scoped, mol, basis, reference.coefficients(), grid))
+        .transpose()?;
 
     let mut method = None;
     let mut solves = Vec::new();
@@ -1663,7 +1805,7 @@ pub(crate) fn response(
             solved
                 .states
                 .iter()
-                .map(|state| response_state(state, spin)),
+                .map(|state| response_state(state, spin, symmetry.as_ref())),
         );
     }
     ascending(&mut states);
@@ -1682,6 +1824,7 @@ pub(crate) fn response(
         roots: resolved.roots,
         approximation: Some(resolved.approximation.name().to_owned()),
         integrals: integrals_name(settings).to_owned(),
+        symmetry_group: symmetry.map(|labels| labels.group),
         occupied: reference.occupied(),
         virtuals: reference.virtuals(),
         frozen_core: None,
@@ -1735,6 +1878,7 @@ fn solvated_response(
     xc: Option<&XcContribution>,
     resolved: &Controls,
     solvent: Solvent<'_>,
+    irreps: Option<GridSettings>,
     warnings: &mut Vec<Warning>,
 ) -> Result<ExcitationsInfo> {
     use qemicore_common::schema::result::{ExcitationSolventInfo, ExcitedStateSolvent};
@@ -1751,6 +1895,9 @@ fn solvated_response(
         .with_environment(scoped, solvent.ground)?;
     let interaction = molecular.interaction(scoped)?;
     let reference = molecular.reference(scoped, scf, &interaction)?;
+    let symmetry = irreps
+        .map(|grid| StateSymmetry::of(scoped, mol, basis, reference.coefficients(), grid))
+        .transpose()?;
     let neq = nonequilibrium::run(
         scoped,
         mol,
@@ -1830,7 +1977,7 @@ fn solvated_response(
         }
         budget.omitted.extend(zeroth.budget.omitted.iter().cloned());
         for (state, terms) in zeroth.states.iter().zip(&solved.states) {
-            let mut info = response_state(state, spin);
+            let mut info = response_state(state, spin, symmetry.as_ref());
             info.budget = Some(terms.budget.clone());
             info.solvent = Some(ExcitedStateSolvent {
                 optical: terms.optical,
@@ -1866,6 +2013,7 @@ fn solvated_response(
         roots: resolved.roots,
         approximation: Some(resolved.approximation.name().to_owned()),
         integrals: integrals_name(settings).to_owned(),
+        symmetry_group: symmetry.map(|labels| labels.group),
         occupied: reference.occupied(),
         virtuals: reference.virtuals(),
         frozen_core: None,
@@ -1923,7 +2071,7 @@ pub(crate) fn position_integrals(
     })
 }
 
-fn eom_state(state: &eom::ExcitedState) -> ExcitedStateInfo {
+fn eom_state(state: &eom::ExcitedState, symmetry: Option<&StateSymmetry>) -> ExcitedStateInfo {
     let forbidden = state.spin == eom::Spin::Triplet;
     ExcitedStateInfo {
         spin: state.spin.label().to_owned(),
@@ -1931,6 +2079,7 @@ fn eom_state(state: &eom::ExcitedState) -> ExcitedStateInfo {
         energy_ev: state.excitation_energy_ev,
         wavelength_nm: wavelength(state.excitation_energy_ev),
         spin_forbidden: forbidden,
+        symmetry: symmetry.map(|labels| labels.label_eom(state)),
         oscillator_strength: state
             .transition
             .map(|transition| transition.oscillator_strength),
@@ -2016,6 +2165,7 @@ pub(crate) fn eom(
     determinant: &cc::Reference<'_>,
     ground: &CcsdResult,
     resolved: &Controls,
+    irreps: Option<GridSettings>,
     warnings: &mut Vec<Warning>,
 ) -> Result<ExcitationsInfo> {
     let stage = ctx.stage(PROPERTY);
@@ -2026,8 +2176,12 @@ pub(crate) fn eom(
         .singlets()
         .then(|| position_integrals(scoped, engine, mol, basis))
         .transpose()?;
+    // The amplitudes are indexed by the reference's own columns.
+    let symmetry = irreps
+        .map(|grid| StateSymmetry::of(scoped, mol, basis, determinant.coefficients, grid))
+        .transpose()?;
     let solved = eom::run(scoped, determinant, ground, position.as_ref(), &settings)?;
-    eom_block(&solved, &settings, resolved, "dense", warnings)
+    eom_block(&solved, &settings, resolved, "dense", symmetry, warnings)
 }
 
 /// The double-excitation warnings of an EOM-CCSD result, and the block it
@@ -2037,6 +2191,7 @@ fn eom_block(
     settings: &EomSettings,
     resolved: &Controls,
     integrals: &str,
+    symmetry: Option<StateSymmetry>,
     warnings: &mut Vec<Warning>,
 ) -> Result<ExcitationsInfo> {
     for (index, state) in solved.states.iter().enumerate() {
@@ -2073,6 +2228,12 @@ fn eom_block(
         roots: resolved.roots,
         approximation: None,
         integrals: integrals.to_owned(),
+        states: solved
+            .states
+            .iter()
+            .map(|state| eom_state(state, symmetry.as_ref()))
+            .collect(),
+        symmetry_group: symmetry.map(|labels| labels.group),
         occupied: solved.active_occupied,
         virtuals: solved.virtuals,
         frozen_core: Some(solved.frozen_core),
@@ -2090,7 +2251,6 @@ fn eom_block(
                 exhaustive: None,
             })
             .collect(),
-        states: solved.states.iter().map(eom_state).collect(),
         sum_rule: None,
         eom: Some(EomGroundInfo {
             amplitude_residual: solved.amplitude_residual,
@@ -2129,11 +2289,15 @@ pub const FACTORISED_NOT_COMPUTED: &str = "triplet states, and oscillator streng
 /// Everything [`eom::factorized::run`] returns, unchanged — roots that do not
 /// converge are a numerical failure carrying the history, never states — and
 /// [`QError::Internal`] for a request the door refuses.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn eom_factorised(
     ctx: &Ctx,
+    mol: &Molecule,
+    basis: &BasisSet,
     determinant: &cc_factorized::Reference<'_>,
     ground: &CcsdResult,
     resolved: &Controls,
+    irreps: Option<GridSettings>,
     warnings: &mut Vec<Warning>,
 ) -> Result<ExcitationsInfo> {
     if resolved.spins.triplets() || resolved.spectrum.is_some() {
@@ -2147,12 +2311,22 @@ pub(crate) fn eom_factorised(
     let stage = ctx.stage(PROPERTY);
     let scoped = stage.ctx();
     let settings = resolved.eom_settings();
+    let symmetry = irreps
+        .map(|grid| StateSymmetry::of(scoped, mol, basis, determinant.coefficients, grid))
+        .transpose()?;
     let solved = eom::factorized::run(scoped, determinant, ground, &settings)?;
     let integrals = match determinant.factors.origin {
         Origin::Cholesky { .. } => "cholesky",
         Origin::DensityFitting { .. } => "df",
     };
-    let mut block = eom_block(&solved.eom, &settings, resolved, integrals, warnings)?;
+    let mut block = eom_block(
+        &solved.eom,
+        &settings,
+        resolved,
+        integrals,
+        symmetry,
+        warnings,
+    )?;
     let term = solved
         .eom
         .states

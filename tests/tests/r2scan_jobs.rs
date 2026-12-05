@@ -487,7 +487,6 @@ fn what_the_family_cannot_answer_is_refused_by_name_from_every_entry_point() {
             "task.target",
         ),
         ("r2SCAN", "X2C-RKS", "", "X2C"),
-        ("r2SCANh", "ROHF", "", "ROHF"),
     ] {
         for error in refusals(&family(H2, name, method, extra)) {
             let text = error.to_string();

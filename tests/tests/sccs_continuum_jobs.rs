@@ -24,8 +24,8 @@ use qemicore::workflow::environment as door;
 use qemicore_basis::BasisSet;
 use qemicore_ints::MdEngine;
 use qemicore_mol::Molecule;
+use qemicore_scf::ScfSettings;
 use qemicore_scf::stability::{StabilityMode, StabilitySettings};
-use qemicore_scf::{ScfSettings, rhf};
 use qemicore_solv::sccs::molecular::{self, Settings};
 
 /// Water at the geometry of the plane-wave test, in Bohr.
@@ -134,8 +134,20 @@ fn an_sccs_energy_job_is_the_direct_library_call() {
         ..Settings::water()
     };
     let term = molecular::run(&ctx, &mol, &basis, settings).unwrap();
-    let solvated = rhf::run_with(&ctx, &mol, &basis, &engine, scf(), Some(&term)).unwrap();
-    let gas = rhf::run_with(&ctx, &mol, &basis, &engine, scf(), None).unwrap();
+    // The two fields as the job converges them: the gas phase first, the
+    // continuum's from its orbitals, on one preparation.
+    let (gas, solvated) = qemicore_scf::guess::guided::rhf_after_reference(
+        &ctx,
+        &ctx.child("gas-phase"),
+        &mol,
+        &basis,
+        &engine,
+        scf(),
+        None,
+        Some(&term),
+    )
+    .expect("the two fields");
+    let solvated = solvated.result;
     let report = term.report(&ctx, &solvated.density).unwrap();
 
     assert_eq!(

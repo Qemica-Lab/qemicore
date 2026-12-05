@@ -18,6 +18,7 @@ pub(in crate::ecp) fn validate(spec: &JobSpec) -> Result<()> {
             || o.linear_bends.is_some()
             || o.reset_interval.is_some()
             || o.follow.is_some()
+            || o.scf_start.is_some()
             || o.recompute_hessian.is_some()
             || o.max_cycles.is_some_and(|n| n > 256)
             || o.constraints.as_ref().is_some_and(|rows| {

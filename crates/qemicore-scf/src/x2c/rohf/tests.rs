@@ -121,8 +121,7 @@ fn verify(ctx: &Ctx, basis: &BasisSet, state: &Rohf<'_>) {
             let effective = match (space(i), space(j)) {
                 (0, 1) | (1, 0) => b,
                 (1, 2) | (2, 1) => a,
-                (0, 0) if state.convention == Convention::Davidson => b,
-                (2, 2) if state.convention == Convention::Davidson => a,
+                (1, 1) | (2, 2) if state.convention == Convention::Davidson => a,
                 _ => 0.5 * (a + b),
             };
             assert!(

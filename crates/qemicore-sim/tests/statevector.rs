@@ -187,25 +187,26 @@ fn every_gate_matches_its_pauli_sum_on_every_operand_placement() {
     }
 }
 
-/// The same on fourteen qubits — four grains of the parallel kernel — with
-/// operands on both sides of the grain boundary at qubit 12.
+/// The same on sixteen qubits — four tasks of the parallel sweep — with
+/// operands on both sides of the task boundary at qubit 14.
 #[test]
 fn gates_match_their_pauli_sums_across_grain_boundaries() {
     let mut rng = SplitMix64::new(2);
-    let n = 14;
-    let cases: [(Gate, &[usize]); 12] = [
+    let n = 16;
+    let cases: [(Gate, &[usize]); 13] = [
         (Gate::H, &[0]),
-        (Gate::Ry(0.7), &[11]),
-        (Gate::Sx, &[12]),
-        (Gate::Rz(-0.4), &[13]),
-        (Gate::Cx, &[13, 2]),
-        (Gate::Cx, &[2, 13]),
-        (Gate::Cy, &[12, 13]),
-        (Gate::Cz, &[5, 11]),
-        (Gate::Swap, &[1, 12]),
-        (Gate::Ccx, &[13, 3, 12]),
-        (Gate::Ccx, &[4, 13, 0]),
-        (Gate::Ccz, &[12, 11, 13]),
+        (Gate::Ry(0.7), &[13]),
+        (Gate::Sx, &[14]),
+        (Gate::Rz(-0.4), &[15]),
+        (Gate::Cx, &[15, 2]),
+        (Gate::Cx, &[2, 15]),
+        (Gate::Cy, &[14, 15]),
+        (Gate::Cz, &[5, 13]),
+        (Gate::Swap, &[1, 14]),
+        (Gate::Swap, &[15, 14]),
+        (Gate::Ccx, &[15, 3, 14]),
+        (Gate::Ccx, &[4, 15, 0]),
+        (Gate::Ccz, &[14, 13, 15]),
     ];
     for (gate, operands) in cases {
         let state = random_state(&mut rng, n);
@@ -678,6 +679,57 @@ fn teleportation_delivers_the_state_on_every_branch() {
     assert_eq!(branches, [true; 4], "forty seeds reach all four outcomes");
 }
 
+/// The sampler with the whole table of running sums, as it was: the
+/// reference of the one that keeps a sum a stretch.
+fn sample_from_the_whole_table(state: &Statevector, shots: usize, seed: u64) -> Vec<usize> {
+    let mut cumulative = Vec::with_capacity(state.amplitudes().len());
+    let mut running = 0.0;
+    for z in state.amplitudes() {
+        running += z.norm_sqr();
+        cumulative.push(running);
+    }
+    let mut rng = SplitMix64::new(seed);
+    let last = cumulative.len() - 1;
+    (0..shots)
+        .map(|_| {
+            let r = rng.next_f64() * running;
+            cumulative.partition_point(|&c| c <= r).min(last)
+        })
+        .collect()
+}
+
+#[test]
+fn sampling_keeps_a_sum_a_stretch_and_draws_the_whole_tables_indices() {
+    let ctx = Ctx::new();
+    let mut rng = SplitMix64::new(11);
+    // Seven qubits is two stretches, eleven thirty-two; one qubit less than
+    // a stretch; and a state whose weight sits in a few amplitudes, so that
+    // whole stretches add nothing and draws land on their edges.
+    for qubits in [1, 5, 7, 11] {
+        let state = random_state(&mut rng, qubits);
+        for seed in [0, 3] {
+            assert_eq!(
+                state.sample(&ctx, 20_000, seed).unwrap(),
+                sample_from_the_whole_table(&state, 20_000, seed),
+                "{qubits} qubits, seed {seed}"
+            );
+        }
+    }
+    let mut sparse = vec![Complex::ZERO; 1 << 9];
+    for index in [0, 63, 64, 200, 511] {
+        sparse[index] = Complex::real(0.2_f64.sqrt());
+    }
+    let state = Statevector::from_amplitudes(9, sparse).unwrap();
+    let found = state.sample(&ctx, 20_000, 9).unwrap();
+    assert_eq!(found, sample_from_the_whole_table(&state, 20_000, 9));
+    assert!(found.iter().all(|i| [0, 63, 64, 200, 511].contains(i)));
+    // The last amplitudes empty: no draw passes the last one that has weight.
+    let mut front = vec![Complex::ZERO; 1 << 8];
+    front[3] = Complex::ONE;
+    let state = Statevector::from_amplitudes(8, front).unwrap();
+    assert_eq!(state.sample(&ctx, 100, 1).unwrap(), vec![3; 100]);
+}
+
 #[test]
 fn sampling_draws_from_the_born_distribution_and_is_reproducible() {
     let ctx = Ctx::new();
@@ -744,7 +796,7 @@ fn threaded_circuit(n: usize) -> Circuit {
 #[test]
 fn results_are_bitwise_identical_at_every_thread_count() {
     let ctx = Ctx::new();
-    let n = 16;
+    let n = 17;
     assert!(n >= statevector::PARALLEL_THRESHOLD_QUBITS);
     let circuit = threaded_circuit(n);
     let observable = string(&[(0, Pauli::X), (9, Pauli::Y), (15, Pauli::Z)]);
@@ -752,6 +804,7 @@ fn results_are_bitwise_identical_at_every_thread_count() {
         let options = Options {
             seed: Some(12),
             parallel_threshold_qubits: if threads.is_some() { 0 } else { usize::MAX },
+            ..Options::default()
         };
         let body = || {
             let out = statevector::run(&ctx, &circuit, &options).unwrap();
@@ -783,7 +836,9 @@ fn results_are_bitwise_identical_at_every_thread_count() {
         let parallel = run(Some(threads));
         assert!(parallel == serial, "{threads} threads differ from serial");
     }
-    // And the default options take the parallel path at this size.
+    // And the default options take the parallel path at this size, a run of
+    // gates at a time.
+    assert!(n > statevector::LOCAL_QUBITS);
     let default = statevector::run(
         &ctx,
         &circuit,
@@ -794,6 +849,151 @@ fn results_are_bitwise_identical_at_every_thread_count() {
     )
     .unwrap();
     assert_eq!(default.clbits, serial.1);
+    let default_bits: Vec<(u64, u64)> = default
+        .state
+        .amplitudes()
+        .iter()
+        .map(|z| (z.re.to_bits(), z.im.to_bits()))
+        .collect();
+    assert_eq!(default_bits, serial.0);
+}
+
+/// A circuit of every gate on operands drawn at random, with measurement,
+/// reset and feed-forward scattered through it.
+fn scattered_circuit(n: usize, gates: usize, seed: u64) -> Circuit {
+    let mut rng = SplitMix64::new(seed);
+    let mut pick =
+        |below: usize| usize::try_from(rng.next_u64() % u64::try_from(below).unwrap()).unwrap();
+    let mut c = Circuit::new(n, 2).unwrap();
+    for q in 0..n {
+        c.gate(Gate::Ry(0.3 + 0.21 * q as f64), &[q]).unwrap();
+    }
+    for step in 0..gates {
+        let angle = 0.05 + 0.013 * step as f64;
+        let gate = match pick(20) {
+            0 => Gate::H,
+            1 => Gate::X,
+            2 => Gate::Y,
+            3 => Gate::Z,
+            4 => Gate::S,
+            5 => Gate::Sdg,
+            6 => Gate::Sx,
+            7 => Gate::Sxdg,
+            8 => Gate::T,
+            9 => Gate::Tdg,
+            10 => Gate::Rx(angle),
+            11 => Gate::Ry(angle),
+            12 => Gate::Rz(angle),
+            13 => Gate::Phase(angle),
+            14 => Gate::Cx,
+            15 => Gate::Cy,
+            16 => Gate::Cz,
+            17 => Gate::Swap,
+            18 => Gate::Ccx,
+            _ => Gate::Ccz,
+        };
+        let mut operands: Vec<usize> = Vec::new();
+        while operands.len() < gate.arity() {
+            let q = pick(n);
+            if !operands.contains(&q) {
+                operands.push(q);
+            }
+        }
+        match step % 37 {
+            11 => {
+                c.measure(operands[0], step % 2).unwrap();
+            }
+            23 => {
+                c.reset(operands[0]).unwrap();
+            }
+            29 => {
+                c.gate_if(step % 2, gate, &operands).unwrap();
+            }
+            _ => {
+                c.gate(gate, &operands).unwrap();
+            }
+        }
+    }
+    c.add_global_phase(0.25).unwrap();
+    c
+}
+
+/// Runs of gates applied a group at a time write the bits that one sweep a
+/// gate writes: at every group size, with the pieces of a group as short as
+/// four amplitudes and as long as half the register, serially and on three
+/// threads, and against `apply_gate` called once a gate.
+#[test]
+fn grouped_runs_are_bitwise_identical_to_one_sweep_a_gate() {
+    let ctx = Ctx::new();
+    let n = 11;
+    let bits = |state: &Statevector| -> Vec<(u64, u64)> {
+        state
+            .amplitudes()
+            .iter()
+            .map(|z| (z.re.to_bits(), z.im.to_bits()))
+            .collect()
+    };
+    for seed in [5, 6] {
+        let circuit = scattered_circuit(n, 600, seed);
+        let run = |local_qubits: usize, parallel: bool| {
+            let options = Options {
+                seed: Some(40 + seed),
+                parallel_threshold_qubits: if parallel { 0 } else { usize::MAX },
+                local_qubits,
+            };
+            let body = || statevector::run(&ctx, &circuit, &options).unwrap();
+            let out = if parallel {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(3)
+                    .build()
+                    .unwrap()
+                    .install(body)
+            } else {
+                body()
+            };
+            (bits(&out.state), out.clbits, out.measurements, out.resets)
+        };
+        let reference = run(0, false);
+        assert!(reference.2 > 0 && reference.3 > 0);
+        for local_qubits in 3..n {
+            for parallel in [false, true] {
+                assert!(
+                    run(local_qubits, parallel) == reference,
+                    "groups of {local_qubits} qubits, parallel {parallel}, seed {seed}"
+                );
+            }
+        }
+        // A group size that does not group, and the register size itself.
+        for local_qubits in [1, 2, n, n + 5] {
+            assert_eq!(run(local_qubits, true), reference);
+        }
+    }
+    // The gates alone, against the public one-gate entry point.
+    let mut unitary = Circuit::new(n, 0).unwrap();
+    let mut by_gate = Statevector::zero(&ctx, n).unwrap();
+    for instruction in scattered_circuit(n, 400, 9).instructions() {
+        if let qemicore_qir::circuit::Instruction::Gate {
+            gate,
+            qubits,
+            condition: None,
+        } = instruction
+        {
+            unitary.gate(*gate, qubits).unwrap();
+            by_gate.apply_gate(*gate, qubits).unwrap();
+        }
+    }
+    for local_qubits in [3, 6, 10] {
+        let out = statevector::run(
+            &ctx,
+            &unitary,
+            &Options {
+                local_qubits,
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(bits(&out.state), bits(&by_gate));
+    }
 }
 
 #[test]
@@ -817,10 +1017,22 @@ fn the_ceiling_the_budget_and_cancellation_are_enforced() {
     let ten = Circuit::new(10, 0).unwrap();
     assert!(statevector::run(&small, &ten, &Options::default()).is_ok());
     assert_eq!(small.memory().used(), 0);
-    // Sampling's cumulative table is admitted too.
+    // Sampling's kept running sums are admitted too: eight bytes for every
+    // 64 amplitudes, 32 KiB for eighteen qubits, under what the budget
+    // counts (the whole table of 2 MiB until 2026-12-03, which this budget
+    // refused), and 1 MiB for twenty-three, which it refuses when held.
     let state = Statevector::zero(&ctx, 18).unwrap();
-    let err = state.sample(&small, 10, 0).unwrap_err();
-    assert!(matches!(err, QError::MemoryExceeded { .. }), "{err}");
+    assert_eq!(state.sample(&small, 10, 0).unwrap(), vec![0; 10]);
+    assert_eq!(small.memory().used(), 0);
+    let state = Statevector::zero(&ctx, 23).unwrap();
+    assert_eq!(state.sample(&small, 10, 0).unwrap(), vec![0; 10]);
+    let smaller = Ctx::new().with_memory_limit((1 << 20) - 1);
+    let err = state.sample(&smaller, 10, 0).unwrap_err();
+    assert!(
+        matches!(err, QError::MemoryExceeded { requested_bytes, .. } if requested_bytes == 1 << 20),
+        "{err}"
+    );
+    drop(state);
 
     let cancelled = Ctx::new();
     cancelled.cancel_token().cancel();

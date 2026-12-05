@@ -15,7 +15,7 @@
     "phase": 2
   },
   "theory": {
-    "algorithm": "The lowest bands of a Hermitian operator known only through its action. A search space of orthonormal vectors starts as the trial bands; each cycle diagonalises the projected matrix with the tensor layer's Hermitian eigensolver, forms Ritz vectors and residuals r = H x - theta x, and extends the space by the preconditioned residual of every band whose residual norm is still above the tolerance. New directions are orthogonalised against the whole space twice by Gram-Schmidt and dropped if they vanish. When the space would exceed its ceiling it is collapsed to its lowest Ritz vectors, keeping as many as leave room for the new directions. Convergence is declared on unpreconditioned residual norms only. Trial bands come from a counter-based generator keyed by seed, stream, band and plane-wave index.",
+    "algorithm": "The lowest bands of a Hermitian operator known only through its action. A search space of orthonormal vectors starts as the trial bands; each cycle diagonalises the projected matrix with the tensor layer's Hermitian eigensolver, forms Ritz vectors and residuals r = H x - theta x, and extends the space by the preconditioned residual of every band whose residual norm is still above the tolerance. New directions are orthogonalised against the whole space twice by Gram-Schmidt and dropped if they vanish. When the space would exceed its ceiling it is collapsed to its lowest Ritz vectors, keeping as many as leave room for the new directions; a caller that feeds nothing back into a self-consistent cycle (the band-structure driver) may ask for a collapse onto the wanted bands and as many above them again as half the ceiling holds, after which several cycles pass before the next collapse. Convergence is declared on unpreconditioned residual norms only. Trial bands come from a counter-based generator keyed by seed, stream, band and plane-wave index.",
     "equations": [
       {
         "latex": "r_b=Hx_b-\\theta_bx_b,\\qquad t_b=K_br_b,\\qquad \\text{converged when }\\lVert r_b\\rVert<\\epsilon\\ \\forall b",
@@ -139,7 +139,7 @@
     ]
   },
   "scaling": {
-    "formal_time": "Per cycle: one operator application per open band, O(m^2 N_pw) for the projected matrix and recombination with m the search-space size, and O(m^3) Jacobi sweeps.",
+    "formal_time": "Per cycle: one operator application per open band, O(m N_b N_pw) for the Ritz vectors and their images with m the search-space size and N_b the bands, O(m N_open N_pw) for the rows the new directions add to the projected matrix (the earlier rows are kept; a collapse rebuilds it), and O(m^3) Jacobi sweeps. The rows, the Ritz vectors in ranges of plane waves, the residuals and the first two orthogonalisation sweeps of each new direction run on separate threads, each the serial loop it would be alone.",
     "formal_memory": "Up to subspace_factor x bands vectors and their images, each of N_pw complex numbers.",
     "measured": [
       "Unoptimised debug build, 2026-10-13: the Jacobi eigensolver takes 19 ms at dimension 30, 0.18 s at 60 and 1.6 s at 120.",
@@ -170,20 +170,20 @@
         {
           "kind": "within",
           "file": "crates/qemicore-pw/src/davidson.rs",
-          "function": "run",
+          "function": "solve",
           "literal": "hermitian::eigh(ctx, &projected)?"
         }
       ]
     },
     {
       "field": "theory.algorithm",
-      "statement": "A full search space is collapsed to its lowest Ritz vectors, keeping room for the new directions.",
+      "statement": "A full search space is collapsed to its lowest Ritz vectors, keeping room for the new directions, or on request half the ceiling of them at most and never fewer than the wanted bands.",
       "evidence": [
         {
           "kind": "within",
           "file": "crates/qemicore-pw/src/davidson.rs",
-          "function": "run",
-          "literal": "let keep = (ceiling - open.len().min(ceiling - bands)).min(dimension);"
+          "function": "solve",
+          "literal": "let room = ceiling - open.len().min(ceiling - bands);"
         }
       ]
     },
@@ -194,7 +194,7 @@
         {
           "kind": "within",
           "file": "crates/qemicore-pw/src/davidson.rs",
-          "function": "run",
+          "function": "solve",
           "literal": ".filter(|&b| residuals[b] >= controls.tolerance)"
         }
       ]
@@ -206,7 +206,7 @@
         {
           "kind": "within",
           "file": "crates/qemicore-pw/src/davidson.rs",
-          "function": "run",
+          "function": "solve",
           "literal": "let scale = 1.0 / (1.5 * band_kinetic.max(1e-2));"
         }
       ]

@@ -191,6 +191,8 @@ impl Adopted {
 /// there is none.
 #[derive(Debug)]
 pub(super) struct Models {
+    /// The bundle's file, for the reasons recorded on its terms.
+    file: &'static str,
     adopted: BTreeMap<(&'static str, Class), std::result::Result<Adopted, String>>,
 }
 
@@ -206,7 +208,7 @@ pub(super) struct SetIdentity<'a> {
 
 /// The W4-11 set as this build identifies it without holding it: the file and
 /// hash the vendored geometry envelope was derived from.
-fn vendored_set() -> Result<SetIdentity<'static>> {
+pub(super) fn vendored_set() -> Result<SetIdentity<'static>> {
     let population = super::envelope::population(super::envelope::W4_11).ok_or_else(|| {
         invalid(format!(
             "{} does not validate or holds no {} population, so the set {FILE} must have been \
@@ -257,34 +259,70 @@ pub(super) fn load(
     atomization: &Calibration,
     hydrogenation: &Calibration,
 ) -> Result<Models> {
-    let ctx = Ctx::new();
-    let bundle = ClassBundle::from_json(
-        &ctx,
+    load_bundle(
         json,
-        &[
-            (ATOMIZATION_FILE, atomization),
-            (HYDROGENATION_FILE, hydrogenation),
-        ],
-    )?;
-    derived_from(&bundle, set)?;
-    composable(bundle.coverage())?;
-    let reference = super::reference_rung();
-    let level = Calibration::key(reference.method, reference.basis);
+        set,
+        &Source {
+            file: FILE,
+            calibrations: &[
+                (ATOMIZATION_FILE, atomization),
+                (HYDROGENATION_FILE, hydrogenation),
+            ],
+            quantities: &[HYDROGENATION, ATOMIZATION],
+            rung: super::reference_rung(),
+            whose: "the reference rung",
+            dataset: None,
+        },
+    )
+}
+
+/// What a bundle is replayed from and held to: its file, the calibrations it
+/// names, the quantities it must hold and the rung it must measure.
+pub(super) struct Source<'a> {
+    /// The bundle's file, relative to the workspace root.
+    pub file: &'static str,
+    /// The calibration files it names, with their contents.
+    pub calibrations: &'a [(&'a str, &'a Calibration)],
+    /// The quantities it must hold a model of.
+    pub quantities: &'a [&'static str],
+    /// The rung whose residuals it must be.
+    pub rung: &'a super::Rung,
+    /// That rung in a refusal's words.
+    pub whose: &'a str,
+    /// The calibration file recorded on every term as its dataset, when the
+    /// bundle's terms name one of their own. `None` leaves the record to
+    /// [`super::unverified_contract_term`], as the reference rung's always
+    /// was.
+    pub dataset: Option<&'static str>,
+}
+
+/// [`load`] for any rung's bundle: replayed from `source.calibrations`, held
+/// to `set`, to the ladder's coverage and to `source.rung`.
+///
+/// # Errors
+/// As [`load`].
+pub(super) fn load_bundle(json: &str, set: SetIdentity<'_>, source: &Source<'_>) -> Result<Models> {
+    let ctx = Ctx::new();
+    let file = source.file;
+    let bundle = ClassBundle::from_json(&ctx, json, source.calibrations)?;
+    derived_from(&bundle, set, file)?;
+    composable(bundle.coverage(), file)?;
+    let level = Calibration::key(source.rung.method, source.rung.basis);
     let mut adopted = BTreeMap::new();
-    for quantity in [HYDROGENATION, ATOMIZATION] {
+    for &quantity in source.quantities {
         let record = bundle
             .quantities()
             .get(quantity)
-            .ok_or_else(|| invalid(format!("{FILE} holds no {quantity} model")))?;
+            .ok_or_else(|| invalid(format!("{file} holds no {quantity} model")))?;
         if record.model != level {
             return Err(invalid(format!(
-                "{FILE} measures {} and the reference rung is {level}",
-                record.model
+                "{file} measures {} and {} is {level}",
+                record.model, source.whose
             )));
         }
         for class in Class::ALL {
             let outcome = match bundle.adopt(quantity, class) {
-                Ok(adoption) => Ok(adopt(&adoption)?),
+                Ok(adoption) => Ok(adopt(&adoption, file, source.dataset)?),
                 // No model for the class and none pooled: kept as the reason.
                 Err(refusal @ QError::InvalidInput { .. }) => Err(refusal.to_string()),
                 Err(other) => return Err(other),
@@ -294,22 +332,26 @@ pub(super) fn load(
     }
     if bundle.engine() != env!("CARGO_PKG_VERSION") {
         return Err(invalid(format!(
-            "{FILE} was derived from residuals of engine {}, not this build's",
+            "{file} was derived from residuals of engine {}, not this build's",
             bundle.engine()
         )));
     }
-    Ok(Models { adopted })
+    Ok(Models { file, adopted })
 }
 
 /// Refuse a bundle whose labels were derived from another set than `set`:
 /// another file, or other bytes under the same name.
-fn derived_from(bundle: &ClassBundle, set: SetIdentity<'_>) -> Result<()> {
+fn derived_from(bundle: &ClassBundle, set: SetIdentity<'_>, file: &str) -> Result<()> {
     let recorded = bundle.provenance();
     if recorded.population_file != set.file || recorded.population_blake3 != set.blake3 {
         return Err(invalid(format!(
-            "{FILE} was derived from {} with BLAKE3 {}, and this build's set is {} with BLAKE3 \
-             {}; its labels are another set's. Re-run `calibrate --set w4-11-classes`",
-            recorded.population_file, recorded.population_blake3, set.file, set.blake3
+            "{file} was derived from {} with BLAKE3 {}, and this build's set is {} with BLAKE3 \
+             {}; its labels are another set's. Re-run `{}`",
+            recorded.population_file,
+            recorded.population_blake3,
+            set.file,
+            set.blake3,
+            recorded.command
         )));
     }
     Ok(())
@@ -318,7 +360,7 @@ fn derived_from(bundle: &ClassBundle, set: SetIdentity<'_>) -> Result<()> {
 /// Refuse a nominal coverage that is not, bit for bit, the coverage of every
 /// band the reference figure is added to. A sum of a 90% band and an 80%
 /// figure is a claim at neither level.
-fn composable(coverage: f64) -> Result<()> {
+pub(super) fn composable(coverage: f64, file: &str) -> Result<()> {
     let reference = super::reference_rung();
     for rung in super::LADDER.iter().filter(|rung| *rung != reference) {
         let Some(band) = super::calibration_for(rung).model(rung.model_method(), rung.basis) else {
@@ -326,7 +368,7 @@ fn composable(coverage: f64) -> Result<()> {
         };
         if band.coverage.to_bits() != coverage.to_bits() {
             return Err(invalid(format!(
-                "{FILE} holds models at nominal coverage {coverage}, and the band of {}/{} \
+                "{file} holds models at nominal coverage {coverage}, and the band of {}/{} \
                  they would be added to is at {}; the two are composed and must be at one level",
                 rung.model_method(),
                 rung.basis,
@@ -339,7 +381,7 @@ fn composable(coverage: f64) -> Result<()> {
 
 /// A replayed adoption as a benchmark term, with the artifact's counts and a
 /// source that says which population it is and how it was fitted.
-fn adopt(adoption: &Adoption) -> Result<Adopted> {
+fn adopt(adoption: &Adoption, file: &str, dataset: Option<&str>) -> Result<Adopted> {
     let mut term = adoption.estimate.energy_term(TermKind::Method, None)?;
     let evidence = &adoption.evidence;
     let fitted = adoption.estimate.prediction();
@@ -347,6 +389,9 @@ fn adopt(adoption: &Adoption) -> Result<Adopted> {
         location: "contract::classes".into(),
         message: "a recorded estimate produced a term without provenance".into(),
     })?;
+    if let Some(dataset) = dataset {
+        info.dataset = Some(dataset.to_owned());
+    }
     info.split_artifact = Some(SplitArtifactInfo {
         source_plan_hash: evidence.source_plan_hash.clone(),
         training_count: evidence.training,
@@ -355,7 +400,7 @@ fn adopt(adoption: &Adoption) -> Result<Adopted> {
         covered_count: evidence.covered,
     });
     term.source = Some(format!(
-        "held-out {} model of {} residuals against {} ({FILE}; class by {RULE}, partition \
+        "held-out {} model of {} residuals against {} ({file}; class by {RULE}, partition \
          {PARTITION}): {} observations, of which {} fit the bias, {} in {} formula groups set the \
          half-width and {} were left untouched, {} of them inside. {} The reference is a \
          published coupled-cluster benchmark, not experiment.",
@@ -389,7 +434,7 @@ impl Models {
         match self.adopted.get(&(quantity, class)) {
             Some(Ok(adopted)) => Ok(adopted),
             Some(Err(reason)) => Err(invalid(reason.clone())),
-            None => Err(invalid(format!("{FILE} holds no {quantity} model"))),
+            None => Err(invalid(format!("{} holds no {quantity} model", self.file))),
         }
     }
 
@@ -516,8 +561,12 @@ pub(super) fn describe(class: Option<SpinClass>) -> String {
 pub(super) fn record(class: Option<SpinClass>, term: &mut ErrorTerm) {
     let own = models()
         .ok()
-        .and_then(|models| models.find(term, requested(class)))
-        .map(|adopted| reason(adopted, class));
+        .and_then(|models| {
+            models
+                .find(term, requested(class))
+                .map(|adopted| (models, adopted))
+        })
+        .map(|(models, adopted)| reason(adopted, class, models.file));
     let outside =
         own.is_none() && class == Some(SpinClass::OpenShell) && on_closed_shells_only(term);
     let Some(info) = term.calibration.as_mut() else {
@@ -544,7 +593,7 @@ pub(super) fn on_closed_shells_only(term: &ErrorTerm) -> bool {
 /// The sentence recorded on a term: how the class was decided, whose model
 /// was applied and why when it is not the class's own, and what the label
 /// does not establish.
-fn reason(adopted: &Adopted, class: Option<SpinClass>) -> String {
+fn reason(adopted: &Adopted, class: Option<SpinClass>, file: &str) -> String {
     let decided = match class {
         Some(SpinClass::ClosedShell) => {
             "the job is closed-shell: mol.mult is 1, read from the specification before \
@@ -557,7 +606,7 @@ fn reason(adopted: &Adopted, class: Option<SpinClass>) -> String {
         None => "no job specification was in hand, so no spin class was decided",
     };
     let mut reason = format!(
-        "{MARKER} ({RULE}, {FILE}): {decided}; the held-out {} model is applied",
+        "{MARKER} ({RULE}, {file}): {decided}; the held-out {} model is applied",
         adopted.used.label()
     );
     if let Some(fallback) = &adopted.fallback {
@@ -612,6 +661,8 @@ pub fn capabilities() -> serde_json::Value {
         "lower_rungs": "same-sample bands against the reference rung over closed-shell reactions, widths unchanged; out_of_domain for an open-shell job, with the reason",
         "no_job_in_hand": "pooled model",
         "unsupported_class": "the pooled model with the reason on the term; a refusal when the pooled population has no model either",
+        "composite": super::rows::capabilities(),
+        "reference_rows": super::rows::reference_capabilities(),
         "composed_quantity": {HYDROGENATION: quantity(HYDROGENATION)},
         "also_reported_quantity": {ATOMIZATION: quantity(ATOMIZATION)},
         "also_reported_quantity_is": "never composed into a claim; the wider of the two for closed-shell and pooled substrates, the narrower for open-shell ones, so not a worst case",

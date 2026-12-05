@@ -57,6 +57,15 @@
 //!   the cell term `1/(D_eff Ω_sc)` that complete screening leaves out and
 //!   the term were it screened by the head at the shortest wavevectors
 //!   instead, and states the plasma eigenvalues, `D`, `D_eff` and `k_TF`;
+//! - `one_body.double_counting`, when interactions were supplied: no number,
+//!   [`Basis::Heuristic`]. The one-body part is interpolated from Kohn–Sham
+//!   eigenvalues, which already hold the Hartree and exchange–correlation
+//!   mean field of the model's own electrons, and it is paired with the
+//!   interaction as it stands: that mean field is not subtracted (there is no
+//!   double-counting correction and no constrained-GW one-body term), so a
+//!   solver that treats the interaction counts it twice. For one band this is
+//!   a shift of the chemical potential; for several orbitals it changes the
+//!   level splittings of `H(0)`. Its size is not evaluated;
 //! - `screening.model`: no number. For bare interactions it says that the
 //!   difference to a screened interaction was not evaluated. For screened
 //!   ones it names what no term above covers: the static limit and the RPA
@@ -768,6 +777,15 @@ pub fn run(ctx: &Ctx, inputs: &Inputs<'_>) -> Result<Model> {
         }
     }
     let uncovered = screening_terms(inputs.interactions, &mut errors);
+    if inputs.interactions.is_some() {
+        errors.push(ErrorTerm {
+            name: "one_body.double_counting",
+            value: None,
+            unit: "Ha",
+            basis: Basis::Heuristic,
+            detail: "the one-body part is interpolated from Kohn-Sham eigenvalues, which already hold the Hartree and exchange-correlation mean field of the model's own electrons; that mean field is not subtracted (no double-counting correction, no constrained-GW one-body term) and its size was not evaluated. For one band it is a shift of the chemical potential; for several orbitals it changes the level splittings of H(0)".into(),
+        });
+    }
     errors.push(ErrorTerm {
         name: "screening.model",
         value: None,

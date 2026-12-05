@@ -24,6 +24,33 @@ use qemicore_solv::cpcm::{self, Screening};
 use qemicore_solv::{nonequilibrium, solvents};
 use serde_json::{Value, json};
 
+/// The field in the continuum as a job converges it: after the gas phase's,
+/// from its orbitals, on one preparation of the integrals
+/// (`guided::rhf_after_reference`). The gas phase's term is the functional's,
+/// or none.
+fn after_gas(
+    ctx: &Ctx,
+    mol: &Molecule,
+    basis: &BasisSet,
+    settings: qemicore_scf::ScfSettings,
+    gas_term: Option<&dyn qemicore_scf::fock::FockContribution>,
+    term: &dyn qemicore_scf::fock::FockContribution,
+) -> rhf::RhfResult {
+    qemicore_scf::guess::guided::rhf_after_reference(
+        ctx,
+        &ctx.child("gas-phase"),
+        mol,
+        basis,
+        &MdEngine::new(),
+        settings,
+        gas_term,
+        Some(term),
+    )
+    .expect("the two fields")
+    .1
+    .result
+}
+
 const WATER: &str =
     "O 0.000000 0.000000 0.117320\nH 0.000000 0.757200 -0.469282\nH 0.000000 -0.757200 -0.469282";
 
@@ -125,7 +152,7 @@ fn a_cis_job_in_cpcm_is_the_direct_library_call() {
         },
     };
     let ground = cpcm::run(&ctx, &mol, &basis, &engine, settings.ground_state()).expect("cpcm");
-    let scf = rhf::run_with(&ctx, &mol, &basis, &engine, resolved.scf, Some(&ground)).expect("scf");
+    let scf = after_gas(&ctx, &mol, &basis, resolved.scf, None, &ground);
     assert_eq!(result.energy.total.to_bits(), scf.energy_total.to_bits());
     let molecular = Molecular::new(&ctx, &mol, &basis, &engine, resolved.scf, &scf, None)
         .expect("molecular")

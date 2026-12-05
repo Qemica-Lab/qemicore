@@ -71,7 +71,8 @@ pub struct OrbitalSet<'a> {
     pub coefficients: &'a Matrix<f64>,
     /// Orbital energies, in Hartree, ascending.
     pub energies: &'a [f64],
-    /// Occupation of each orbital: `2`, `1` or `0`.
+    /// Occupation of each orbital: `2`, `1` or `0`, or a natural occupation
+    /// number for the one set of a multireference job.
     pub occupations: &'a [f64],
 }
 

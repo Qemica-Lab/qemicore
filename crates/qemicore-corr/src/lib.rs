@@ -15,6 +15,7 @@
 
 pub mod active;
 pub mod ao2mo;
+pub mod basis_natural;
 pub mod bse;
 pub mod casci;
 pub mod casscf;

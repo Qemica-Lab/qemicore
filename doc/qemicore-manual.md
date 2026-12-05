@@ -44,7 +44,7 @@ their heading, and measurements keep the date they were taken.
 |---|---|---|
 | 1 | [Orientation](manual/01-orientation.md) | what Qemicore is, the conventions every chapter relies on, the crate layering, what is absent or partial |
 | 2 | [What the engine computes](manual/02-capabilities.md) | the `method.method` table and what is said per method, functionals, dispersion, basis sets, environment models, properties reported |
-| 3 | [Running a job](manual/03-running.md) | the command surface, the input format, `result.json`, statuses and error codes, progress, cancellation, memory limits, the run id, the Python package |
+| 3 | [Running a job](manual/03-running.md) | the command surface, the input format, `result.json`, statuses and error codes, progress, cancellation, memory limits, installing and running on a cluster, the run id, the Python package |
 | 4 | [The other commands](manual/04-commands.md) | quantum documents (`circuit`, `simulate`, `estimate`, `solve`, …), replay and the time capsule, workflow graphs, the agent surface, campaigns and the result store |
 
 ### Structures and basis

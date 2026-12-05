@@ -301,6 +301,55 @@ fn with_every_worker_gone_the_coordinator_finishes_alone() {
     assert_eq!(jk.live_workers(), 0);
 }
 
+/// A worker that is started with the run and binds its port a moment later
+/// is waited for; one that never listens is an error once the connect
+/// timeout has passed, and not before.
+#[test]
+fn a_worker_not_yet_listening_is_waited_for_within_the_connect_timeout() {
+    let token = SessionToken::generate().expect("token");
+    // A port nobody listens on: bound once to learn it, then released.
+    let address = TcpListener::bind("127.0.0.1:0")
+        .expect("bind")
+        .local_addr()
+        .expect("address");
+    let cluster = Cluster {
+        workers: vec![address],
+        token: token.clone(),
+        timeouts: qemicore_dist::Timeouts {
+            connect: Duration::from_millis(600),
+            ..quick()
+        },
+    };
+    let started = Instant::now();
+    let err = Session::connect(&Ctx::new(), &cluster).expect_err("nobody listening");
+    assert!(matches!(err, QError::Io { .. }), "{err}");
+    assert!(
+        started.elapsed() >= Duration::from_millis(400),
+        "gave up after {:?}",
+        started.elapsed()
+    );
+
+    let ctx = Ctx::new();
+    let late = {
+        let (ctx, token) = (ctx.clone(), token.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            let listener = TcpListener::bind(address).expect("bind late");
+            let options = qemicore_dist::WorkerOptions { token, fault: None };
+            let _ = qemicore_dist::serve(&listener, &options, &ctx);
+        })
+    };
+    let cluster = Cluster {
+        timeouts: quick(),
+        ..cluster
+    };
+    let session = Session::connect(&Ctx::new(), &cluster).expect("the late worker");
+    assert_eq!(session.live(), 1);
+    drop(session);
+    ctx.cancel_token().cancel();
+    late.join().expect("worker thread");
+}
+
 #[test]
 fn a_wrong_token_is_refused_by_name() {
     let token = SessionToken::generate().expect("token");

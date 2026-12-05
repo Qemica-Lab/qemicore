@@ -223,18 +223,22 @@ fn assert_closes(ctx: &Ctx, cases: &[(&str, String, &str)]) {
 /// **A missed target and a memory ceiling close too.** These arise only from
 /// a run: the warning the contract raises when a run's own terms push the top
 /// of the ladder past the target, and the refusal a dense array meets under a
-/// ceiling the fitted tensor fits.
+/// ceiling the fitted tensor fits. For H2, a closed shell, the top is the
+/// coupled-cluster composite, and the remedy that pins it pins the whole job
+/// the rung writes: its focal-point correction, frozen core and fit.
 #[test]
 fn a_missed_target_and_a_memory_ceiling_close_too() {
-    use qemicore::workflow::contract::{SpinClass, effective_error_for, reference_rung};
+    use qemicore::common::schema::error_term::TermKind;
+    use qemicore::workflow::contract::{COMPOSITE, JobClass, Row, SpinClass, effective_error_in};
     let ctx = Ctx::new();
-    let top = reference_rung();
+    let top = &COMPOSITE;
     let pinned = format!(
-        r#"{{"mol":{{"geom":"{H2}"}},"method":{{"method":"{}","basis":"{}"}}}}"#,
-        top.method, top.basis
+        r#"{{"mol":{{"geom":"{H2}"}},"method":{{"method":"CCSD(T)","basis":"cc-pVDZ","focal_point":{{"basis":"cc-pV[TQ]Z"}},"frozen_core":"conventional"}},"engine":{{"fock":"df"}}}}"#
     );
     let spec = JobSpec::from_json(&pinned).expect("spec");
     let result = workflow::execute(&ctx, &spec).expect("execute");
+    // The composite was measured fitted: its factorisation terms are inside
+    // its interval and are not a run's own.
     let own: f64 = result
         .unc
         .terms
@@ -242,14 +246,18 @@ fn a_missed_target_and_a_memory_ceiling_close_too() {
         .filter(|t| {
             !matches!(
                 t.kind,
-                qemicore::common::schema::error_term::TermKind::Method
-                    | qemicore::common::schema::error_term::TermKind::Basis
+                TermKind::Method | TermKind::Basis | TermKind::Factorization
             )
         })
         .map(|t| t.minus.max(t.plus))
         .sum();
-    // The claim the contract selects on is the job's class's: H2 is a singlet.
-    let target = effective_error_for(top, Some(SpinClass::ClosedShell)) + 0.5 * own;
+    // The claim the contract selects on is the job's class's: H2 is a
+    // singlet of the first row.
+    let class = JobClass {
+        spin: Some(SpinClass::ClosedShell),
+        row: Some(Row::FirstRow),
+    };
+    let target = effective_error_in(top, class) + 0.5 * own;
     let missed = format!(r#"{{"mol":{{"geom":"{H2}"}},"task":{{"target":"{target:.12} Ha"}}}}"#);
     let (code, remediations, warnings) = outcome(&ctx, &missed);
     assert_eq!(code, None);

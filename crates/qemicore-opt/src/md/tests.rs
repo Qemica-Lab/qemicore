@@ -564,8 +564,69 @@ fn samples_are_spaced_by_the_statistical_inefficiency() {
     assert!(blocking(&noise[..10]).is_err());
     let bad = SampleSettings {
         discard_fraction: 1.0,
+        ..SampleSettings::default()
     };
     assert!(samples(&out, &bad).is_err());
+    // The chosen start is never worth fewer effective samples than the
+    // default's, which is one of its candidates.
+    let chosen = samples(
+        &out,
+        &SampleSettings {
+            automatic: true,
+            ..SampleSettings::default()
+        },
+    )
+    .expect("samples");
+    assert!(chosen.potential.effective_samples() >= drawn.potential.effective_samples());
+    assert!(chosen.discarded <= out.frames.len() / 2 || chosen.discarded == drawn.discarded);
+    assert_eq!(drawn.discarded, 801);
+}
+
+/// A relaxation followed by stationary correlated noise: the chosen start is
+/// past the relaxation and not far into the stationary part, and the mean of
+/// the rest is the stationary mean where the default rule's is biased.
+#[test]
+fn the_equilibrated_part_is_found_behind_a_relaxation() {
+    let mut normal = thermostat::Normal::new(11);
+    let n = 8000;
+    let mut noise = 0.0;
+    // AR(1) noise of unit variance and correlation time 10, on a decay of
+    // amplitude 20 and time 600: at the default's start (1600) the decay is
+    // still 1.4, well above the error of the mean.
+    let series: Vec<f64> = (0..n)
+        .map(|t| {
+            noise = 0.9 * noise + (1.0_f64 - 0.81).sqrt() * normal.next();
+            20.0 * (-(t as f64) / 600.0).exp() + noise
+        })
+        .collect();
+    let default_start = n / 5;
+    let start = samples::equilibration(&series, default_start).expect("a start");
+    assert!(start > 1800, "the relaxation is not over at {start}");
+    assert!(start <= n / 2, "{start}");
+    let chosen = blocking(&series[start..]).expect("blocking");
+    let default = blocking(&series[default_start..]).expect("blocking");
+    assert!(chosen.effective_samples() >= default.effective_samples());
+    assert!(
+        chosen.mean.abs() < default.mean.abs(),
+        "{} against {}",
+        chosen.mean,
+        default.mean
+    );
+    assert!(chosen.mean.abs() < 4.0 * chosen.standard_error + 0.05);
+    // A stationary series loses little: the start stays in the first half
+    // and the effective samples are at least the default's.
+    let flat: Vec<f64> = (0..4096).map(|_| normal.next()).collect();
+    let start = samples::equilibration(&flat, 820).expect("a start");
+    assert!(start <= 2048);
+    assert!(
+        blocking(&flat[start..])
+            .expect("blocking")
+            .effective_samples()
+            >= blocking(&flat[820..])
+                .expect("blocking")
+                .effective_samples()
+    );
+    assert!(samples::equilibration(&flat[..10], 2).is_err());
 }
 
 #[test]
@@ -794,4 +855,187 @@ fn a_loose_source_mid_run_is_flagged() {
             .any(|t| t.magnitude().to_bits() == out.diagnostics.force_work_bound.to_bits())
     );
     assert!((out.diagnostics.max_gradient_error - 1e-2).abs() < 1e-15);
+}
+
+/// A bent triatomic: two stiff bonds from atom 0 (period near 10 fs at the
+/// masses of [`bent_masses`]) and one soft spring between the outer atoms.
+fn bent_surface() -> impl Fn(&Ctx, &Molecule) -> Result<Evaluation> {
+    move |_: &Ctx, mol: &Molecule| {
+        let p: Vec<[f64; 3]> = mol
+            .atoms
+            .iter()
+            .map(|a| [a.position.x, a.position.y, a.position.z])
+            .collect();
+        let mut energy = 0.0;
+        let mut gradient = vec![[0.0; 3]; 3];
+        for (i, j, k, r0) in [(0, 1, 0.4, 1.8), (0, 2, 0.4, 1.8), (1, 2, 0.02, 2.9)] {
+            let d = [p[i][0] - p[j][0], p[i][1] - p[j][1], p[i][2] - p[j][2]];
+            let r = norm(d);
+            energy += k * (r - r0).powi(2);
+            for axis in 0..3 {
+                let g = 2.0 * k * (r - r0) * d[axis] / r;
+                gradient[i][axis] += g;
+                gradient[j][axis] -= g;
+            }
+        }
+        Ok(Evaluation::exact(energy, gradient))
+    }
+}
+
+fn bent() -> Molecule {
+    helium(&[[0.0, 0.0, 0.0], [1.45, 1.1, 0.0], [-1.45, 1.1, 0.0]])
+}
+
+fn bent_settings(dt_fs: f64, steps: usize, held: &[[usize; 2]]) -> Settings {
+    Settings {
+        steps,
+        dt_fs,
+        temperature_k: 300.0,
+        seed: Some(9),
+        stride: 1,
+        masses_u: Some(vec![16.0, 1.0, 1.0]),
+        constraints: held.to_vec(),
+        ..Settings::default()
+    }
+}
+
+fn bond(frame: &Frame, i: usize, j: usize) -> f64 {
+    let (a, b) = (frame.positions[i], frame.positions[j]);
+    norm([a[0] - b[0], a[1] - b[1], a[2] - b[2]])
+}
+
+#[test]
+fn held_bonds_keep_their_length_and_the_energy_stays_conserved() {
+    let ctx = Ctx::new();
+    let held = [[0, 1], [0, 2]];
+    let out = run(
+        &ctx,
+        &bent(),
+        None,
+        &bent_settings(0.5, 2000, &held),
+        &bent_surface(),
+    )
+    .expect("run");
+    // 9 coordinates, 6 rigid motions, 2 held lengths.
+    assert_eq!(out.degrees_of_freedom, 1);
+    let start = [bond(&out.frames[0], 0, 1), bond(&out.frames[0], 0, 2)];
+    for frame in &out.frames {
+        assert!((bond(frame, 0, 1) - start[0]).abs() < 1e-10);
+        assert!((bond(frame, 0, 2) - start[1]).abs() < 1e-10);
+    }
+    // The free coordinate moves: this is not a frozen molecule.
+    let spread = out
+        .frames
+        .iter()
+        .map(|f| bond(f, 1, 2))
+        .fold((f64::MAX, f64::MIN), |(lo, hi), r| (lo.min(r), hi.max(r)));
+    assert!(spread.1 - spread.0 > 0.01, "{spread:?}");
+    // The first temperature is the target on the reduced count.
+    assert!((out.frames[0].temperature_k - 300.0).abs() < 1e-9);
+    assert!(
+        out.diagnostics.max_deviation < 1e-6,
+        "{}",
+        out.diagnostics.max_deviation
+    );
+    // The end state continues unchanged: its velocities already satisfy the
+    // constraints, so the projection of given velocities moves nothing.
+    let last = out.frames.last().expect("a frame");
+    let end = helium(&last.positions);
+    let more = run_from(
+        &ctx,
+        &end,
+        Some(&out.final_velocities),
+        None,
+        &bent_settings(0.5, 1, &held),
+        &bent_surface(),
+    )
+    .expect("continuation");
+    assert!((more.frames[0].kinetic - last.kinetic).abs() < 1e-12);
+}
+
+/// The point of holding the stiff bonds: a step the free molecule cannot
+/// take is stable once they are held.
+#[test]
+fn held_bonds_allow_a_longer_step() {
+    let ctx = Ctx::new();
+    // 400 fs each.
+    let excursion = |dt_fs: f64, steps: usize, held: &[[usize; 2]]| {
+        run(
+            &ctx,
+            &bent(),
+            None,
+            &bent_settings(dt_fs, steps, held),
+            &bent_surface(),
+        )
+        .map(|out| out.diagnostics.max_deviation)
+    };
+    let held = [[0, 1], [0, 2]];
+    let free_short = excursion(0.5, 800, &[]).expect("free, 0.5 fs");
+    let held_long = excursion(2.5, 160, &held).expect("held, 2.5 fs");
+    // Five times the step, the same excursion of the conserved energy.
+    assert!(
+        held_long < 2.0 * free_short,
+        "{held_long} against {free_short}"
+    );
+    match excursion(2.5, 160, &[]) {
+        Ok(free_long) => assert!(
+            free_long > 20.0 * held_long,
+            "{free_long} against {held_long}"
+        ),
+        Err(error) => assert!(error.to_string().contains("time step"), "{error}"),
+    }
+}
+
+#[test]
+fn constraints_are_refused_where_they_cannot_be_held() {
+    let ctx = Ctx::new();
+    let refusal = |settings: Settings| {
+        run(&ctx, &bent(), None, &settings, &bent_surface())
+            .expect_err("refused")
+            .to_string()
+    };
+    let langevin = Settings {
+        thermostat: Thermostat::Langevin {
+            friction_per_fs: 0.01,
+        },
+        ..bent_settings(0.5, 10, &[[0, 1]])
+    };
+    assert!(refusal(langevin).contains("Langevin"));
+    assert!(refusal(bent_settings(0.5, 10, &[[0, 3]])).contains("pair 0"));
+    assert!(refusal(bent_settings(0.5, 10, &[[1, 1]])).contains("pair 0"));
+    assert!(refusal(bent_settings(0.5, 10, &[[0, 1], [1, 0]])).contains("twice"));
+}
+
+#[test]
+fn bonds_to_hydrogen_are_found_from_the_structure() {
+    let at = |z: u32, p: [f64; 3]| Atom {
+        z,
+        position: Point {
+            x: p[0],
+            y: p[1],
+            z: p[2],
+        },
+    };
+    // Methanol-like: C, O, three H on C, one on O.
+    let mut methanol = bent();
+    methanol.atoms = vec![
+        at(6, [0.0, 0.0, 0.0]),
+        at(8, [2.7, 0.0, 0.0]),
+        at(1, [-0.7, 1.9, 0.0]),
+        at(1, [-0.7, -0.95, 1.65]),
+        at(1, [-0.7, -0.95, -1.65]),
+        at(1, [3.3, 1.7, 0.0]),
+    ];
+    assert_eq!(
+        constraints::hydrogen_bonds(&methanol).expect("bonds"),
+        vec![[0, 2], [0, 3], [0, 4], [1, 5]]
+    );
+    // H₂ has no heavier partner.
+    let mut hydrogen = bent();
+    hydrogen.atoms = vec![at(1, [0.0, 0.0, 0.0]), at(1, [1.4, 0.0, 0.0])];
+    assert!(
+        constraints::hydrogen_bonds(&hydrogen)
+            .expect("bonds")
+            .is_empty()
+    );
 }

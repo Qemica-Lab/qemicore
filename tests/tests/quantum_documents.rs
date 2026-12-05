@@ -23,11 +23,11 @@ fn document(task: &Value) -> (Value, i32) {
     (parsed, execution.exit_code)
 }
 
-/// Seventeen qubits — past the statevector backend's parallel threshold of
-/// sixteen, so the rayon path is the one under test — with rotations,
+/// Eighteen qubits — past the statevector backend's parallel threshold of
+/// seventeen, so the rayon path is the one under test — with rotations,
 /// entanglers, a mid-circuit measurement, a conditioned gate and a reset.
 fn wide_circuit() -> String {
-    let qubits = 17;
+    let qubits = 18;
     assert!(qubits > qemicore::sim::statevector::PARALLEL_THRESHOLD_QUBITS);
     let mut text =
         format!("OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[{qubits}] q;\nbit[3] c;\n");
@@ -67,9 +67,9 @@ fn requests() -> Vec<(&'static str, Value)> {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let labels = format!("0.5 * {}Z\n-1.25 * Z{}\n", "I".repeat(16), "X".repeat(16));
+    let labels = format!("0.5 * {}Z\n-1.25 * Z{}\n", "I".repeat(17), "X".repeat(17));
     let observables = json!([{"name": "mixed", "operator":
-        {"format": "qiskit_labels", "qubits": 17, "text": labels}}]);
+        {"format": "qiskit_labels", "qubits": 18, "text": labels}}]);
     vec![
         (
             "statevector",

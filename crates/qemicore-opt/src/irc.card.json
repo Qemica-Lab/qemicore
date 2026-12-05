@@ -17,7 +17,7 @@
     "phase": 2
   },
   "theory": {
-    "algorithm": "The steepest-descent path in mass-weighted Cartesian coordinates, followed downhill from a saddle in both directions along its transition vector. The first step in each direction is a displacement along that vector, because the gradient at a saddle is zero and names no direction. Every step after it is a Gonzalez-Schlegel step: half an arclength downhill along the gradient to a pivot point, then the constrained minimum of the energy on the sphere of that same half-radius about the pivot. The Hessian is computed at the saddle and carried along the path by Bofill updates, with optional periodic native finite-difference replacement before continuing steps. A direction stops when the mass-weighted gradient norm falls below a threshold, or when it runs out of steps; both trajectories are retained. Separately opt-in Hessian retention saves the supplied starting matrix and actual rebuilds, with no extra evaluations or path changes. Optional complete coverage implies retention and fills all missing Hessians, including endpoints, after both paths finish without changing propagation; existing samples are reused. Optional endpoint_opt then calls the existing unconstrained qemicore_opt::rfo optimizer independently from each saved endpoint. Its model-Hessian/BFGS refinements are separate outputs, never replacements for paths, original endpoint barriers or connectivity. After both refinements, optional endpoint_verify builds fresh native Hessians at converged refined geometries and applies the existing rigid-mode-projected vibration analysis. Unconverged refinements are skipped; imaginary modes are reported separately, without altering paths or refinement results.",
+    "algorithm": "The steepest-descent path in mass-weighted Cartesian coordinates, followed downhill from a saddle in both directions along its transition vector. The first step in each direction is a displacement along that vector, because the gradient at a saddle is zero and names no direction. Every step after it is a Gonzalez-Schlegel step: half an arclength downhill along the gradient to a pivot point, then the minimum of the energy on the sphere of that same half-radius about the pivot, found as the method prescribes. The predictor is the constrained minimum of the quadratic model at the step's start (its gradient and the carried Hessian); the corrector, on by default, repeats the solve about the point reached, with the gradient evaluated there and a Bofill-updated Hessian, until a solve moves the point by less than tolerance times the arclength, at which the true gradient lies along the radius from the pivot. Each corrector iteration taken costs one gradient, its geometry is not a path point, and a step that did not reach the tolerance within max_iterations is counted, keeping the last evaluated point. With the corrector absent (Settings::corrector = None) the step is the predictor alone, which is the method's point only where the surface is quadratic and the Hessian exact. The Hessian is computed at the saddle and carried along the path by Bofill updates, with optional periodic native finite-difference replacement before continuing steps. A direction stops when the mass-weighted gradient norm falls below a threshold, or when it runs out of steps; both trajectories are retained. Separately opt-in Hessian retention saves the supplied starting matrix and actual rebuilds, with no extra evaluations or path changes. Optional complete coverage implies retention and fills all missing Hessians, including endpoints, after both paths finish without changing propagation; existing samples are reused. Optional endpoint_opt then calls the existing unconstrained qemicore_opt::rfo optimizer independently from each saved endpoint. Its model-Hessian/BFGS refinements are separate outputs, never replacements for paths, original endpoint barriers or connectivity. After both refinements, optional endpoint_verify builds fresh native Hessians at converged refined geometries and applies the existing rigid-mode-projected vibration analysis. Unconverged refinements are skipped; imaginary modes are reported separately, without altering paths or refinement results.",
     "equations": [
       {
         "latex": "\\frac{d\\mathbf{q}}{ds} = -\\frac{\\tilde{\\mathbf{g}}}{|\\tilde{\\mathbf{g}}|}, \\quad \\mathbf{q} = \\sqrt{m}\\,\\mathbf{x}, \\quad \\tilde{g}_i = \\frac{g_i}{\\sqrt{m_i}}",
@@ -32,7 +32,7 @@
         "cites": "gonzalez1990"
       }
     ],
-    "equation_source": "The path definition is Fukui's and the predictor-corrector is Gonzalez and Schlegel's; both are written here from those standard forms rather than transcribed. The third equation is this implementation's own rearrangement and is the reason no inner optimizer is needed: written that way, the sphere constraint becomes a single scalar equation in lambda whose left side falls monotonically from infinity to zero over lambda greater than minus the lowest curvature, so one eigendecomposition and a bisection replace a constrained minimization. The alternative - iterating the secular equation - has a pole between every pair of eigenvalues and needs bracketing to stay in the right interval."
+    "equation_source": "The path definition is Fukui's and the pivot-and-sphere construction is Gonzalez and Schlegel's; both are written here from those standard forms rather than transcribed. The third equation is this implementation's own rearrangement of one constrained solve on a quadratic model: written that way, the sphere constraint becomes a single scalar equation in lambda whose left side falls monotonically from infinity to zero over lambda greater than minus the lowest curvature, so one eigendecomposition and a bisection solve it. That solve is exact for the model, not for the surface: taken once per step it is the predictor, and Gonzalez and Schlegel's iterations of it with re-evaluated gradients are the corrector, on by default. The alternative - iterating the secular equation - has a pole between every pair of eigenvalues and needs bracketing to stay in the right interval."
   },
   "citations": [
     {
@@ -43,7 +43,7 @@
     {
       "key": "gonzalez1990",
       "reference": "C. Gonzalez and H. B. Schlegel, \"Reaction path following in mass-weighted internal coordinates\", J. Phys. Chem. 94, 5523 (1990).",
-      "covers": "The predictor-corrector: a half-step to a pivot followed by a constrained minimization on a hypersphere about it. Only the construction is taken; the closed form used to solve the constraint is derived here."
+      "covers": "The pivot-and-sphere step: a half-step to a pivot followed by a constrained minimization on a hypersphere about it, iterated with re-evaluated gradients until the gradient is along the radius - the predictor and the default corrector here. The closed form used for each solve is derived here."
     },
     {
       "key": "bofill1994",
@@ -106,10 +106,22 @@
       "default": "100",
       "units": "count",
       "allowed_range": "at least one",
-      "effect": "Reaching it is reported rather than hidden: `reached_basin` is false for that direction, an IRC_INCOMPLETE warning fires, and the endpoint is somewhere on the way to a basin rather than in one - which makes the connectivity a guess and the barrier from that side a lower bound.",
+      "effect": "Reaching it is reported rather than hidden: `reached_basin` is false for that direction (it turns true only once the gradient has been above the threshold and fallen back under it, so a point beside the saddle is never an arrival), an IRC_INCOMPLETE warning fires, and the endpoint is somewhere on the way to a basin rather than in one - which makes the connectivity a guess and the barrier from that side a lower bound.",
       "code": {
         "file": "crates/qemicore-opt/src/irc.rs",
         "literal": "pub const MAX_STEPS: usize = 100;"
+      }
+    },
+    {
+      "name": "corrector",
+      "summary": "Gonzalez-Schlegel corrector iterations on each step's sphere.",
+      "default": "Some(Corrector::default())",
+      "units": "iterations per path step, and a fraction of the arclength",
+      "allowed_range": "absent (predictor alone), or at least one iteration with a tolerance in (0, 1); Corrector::default() is 8 iterations and 1e-3 of the arclength",
+      "effect": "Present, each step's constrained solve is repeated about the point reached with its own gradient until it moves the point by less than tolerance times the arclength, so the true gradient is along the radius from the pivot; each iteration taken adds one gradient. Absent, each step is the predictor alone: one constrained minimum on the quadratic model at the step's start, one gradient, the default until 2026-11-30. It is identity-bearing, and the gradients spent and the steps left above the tolerance are reported per direction.",
+      "code": {
+        "file": "crates/qemicore-opt/src/irc.rs",
+        "literal": "corrector: Some(Corrector::default()),"
       }
     },
     {
@@ -158,7 +170,7 @@
   },
   "error_term": {
     "budget_terms": [],
-    "no_budget_term": "No term reaches the section 14.1 budget. The endpoints are structures rather than energies, and the barrier is a difference of two energies this module did not compute - so an interval about it belongs to the method and basis that produced them, which report their own. The error this module DOES introduce is in the path: a finite arclength makes the endpoint approximate, and a Gonzalez-Schlegel step is second-order accurate in that arclength. That error is not bounded here and is not an energy; what is reported instead is the arclength itself, so a caller can halve it and see whether the endpoint moves - which the module's own tests do.",
+    "no_budget_term": "No term reaches the section 14.1 budget. The endpoints are structures rather than energies, and the barrier is a difference of two energies this module did not compute - so an interval about it belongs to the method and basis that produced them, which report their own. The error this module DOES introduce is in the path: a finite arclength makes the endpoint approximate. A Gonzalez-Schlegel step is second-order accurate in that arclength, which holds here with the corrector, the default; the predictor step alone adds the error of the quadratic model and its carried Hessian. That error is not bounded here and is not an energy; what is reported instead is the arclength itself, so a caller can halve it and see whether the endpoint moves - which the module's own tests do.",
     "estimation": "Reported instead are the arclength, the step count, the path length travelled and whether each direction reached its threshold or its ceiling. The last is the one that matters: a direction that ran out of steps has an endpoint on the way to a basin rather than in one, which makes the connectivity a guess and the barrier from that side a lower bound, and an IRC_INCOMPLETE warning says so."
   },
   "validity": {
@@ -168,6 +180,7 @@
       "Any method whose energy and gradient this engine can produce, since the path takes a closure."
     ],
     "limitations": [
+      "Until 2026-11-30 the path step was the predictor of Gonzalez and Schlegel's method alone - one constrained minimum on the local quadratic model per step, with no corrector iterations - and was described as the method. The corrector is now the default, so a default path is not the one computed before and costs more gradients (typically two or three more a step where the path bends); the predictor-only path remains available with the corrector absent, and every result from before that date is one. A corrector that runs out of iterations above its tolerance leaves the last evaluated point, counted per direction and warned about by the job.",
       "The original path endpoints remain near minima, not at them. Optional endpoint_opt performs separate native RFO refinements without changing trajectory points. Convergence alone is not a minimum-character check; optional endpoint_verify checks converged refinements with fresh native Hessians, without proving global minimality. Constrained refinement still requires separate jobs. Refinement and verification do not repair incomplete paths or re-establish connectivity.",
       "Trajectories retain geometry, energy, full Cartesian energy gradient, outward accumulated length and projected gradient norm at the saddle and every evaluated iterate, including endpoints. Hessian retention alone covers the start and actual periodic rebuilds. Optional completion fills every missing sample including endpoints after both paths finish. Reaction-path Hamiltonian couplings and variational transition-state theory are not provided.",
       "Bofill updates remain the default and can drift. Optional periodic recomputation reduces reliance on them at additional native gradient cost; retaining matrices is a separate option and does not improve the path by itself.",
@@ -183,7 +196,7 @@
     ]
   },
   "scaling": {
-    "formal_time": "6N gradient evaluations for the Hessian at the saddle, then one shared saddle evaluation and one gradient per step in each direction, plus one eigendecomposition of a 3N matrix per continuing step. Each optional refresh adds 6N gradients. Retention alone adds O(K N^2) matrix copying/serialization and no gradient evaluations, for K retained Hessians. Complete coverage adds 6N gradients per missing point after propagation and reuses existing samples. Optional refinement adds two RFO optimizations: an initial endpoint evaluation and accepted/rejected trial gradients plus dense eigensolves. Optional verification adds a fresh 6N-gradient Hessian and dense vibration analysis per converged refined branch; unconverged branches cost no verification gradients. Refinement and verification costs are separate from IRC step/Hessian counts.",
+    "formal_time": "6N gradient evaluations for the Hessian at the saddle, then one shared saddle evaluation and one gradient per step in each direction, plus one eigendecomposition of a 3N matrix per continuing step. The corrector, on by default, adds one gradient and one eigendecomposition per iteration taken, at most max_iterations per step (measured on H3 at UHF/STO-3G: 14 gradients over five steps a branch at a tolerance of 1e-6). Each optional refresh adds 6N gradients. Retention alone adds O(K N^2) matrix copying/serialization and no gradient evaluations, for K retained Hessians. Complete coverage adds 6N gradients per missing point after propagation and reuses existing samples. Optional refinement adds two RFO optimizations: an initial endpoint evaluation and accepted/rejected trial gradients plus dense eigensolves. Optional verification adds a fresh 6N-gradient Hessian and dense vibration analysis per converged refined branch; unconverged branches cost no verification gradients. Refinement and verification costs are separate from IRC step/Hessian counts.",
     "formal_memory": "O(N^2 + S N) for dense workspace and retained trajectories, plus O(K N^2) for K optional retained Hessians; with complete coverage K equals S. Optional refinement adds dense optimizer workspace and O(C + N) retained endpoint results/cycle histories, for cycle ceiling C. Verification admits additional O(N^2) dense workspace, with a further conservative reservation inside the vibration solver. Conservative admission includes both branch capacities, vector growth for both histories, shared starting copy and JSON row metadata; size overflow, exhausted memory and cancellation are refused. Reservations last through the solver call; returned output is caller-owned.",
     "measured": [
       "H + H2 -> H2 + H at UHF/STO-3G from the converged saddle: 16 steps in each direction, both reaching the gradient threshold, total path length 75.2 sqrt(m_e) a0 per side. Under a second on this machine.",
@@ -192,6 +205,7 @@
   },
   "validation": {
     "tests": [
+      "crates/qemicore-opt/src/irc.rs: the_corrector_puts_the_gradient_along_the_radius walks a double well whose valley bends (a cubic coupling of the two stretches) and checks, independently of the solver, that every corrected point lies on the sphere about its pivot to 1e-9 with less than 1e-5 of its true gradient across the radius, while the predictor alone lands on the sphere and leaves more than 1e-2 across. corrector_evaluations_are_counted_and_an_unmet_tolerance_is_reported pins one extra gradient per corrected step, none of them a path point, and the unconverged count. a_straight_path_needs_no_correction pins the identical path at no extra gradient on the separable well. tests/tests/irc.rs: the_corrector_is_the_default_and_identity_bearing pins the canonical form, the defaults, the predictor-only spelling and the refusals, and the_corrector_puts_the_gradient_along_the_radius_and_is_reported runs H3 at UHF/STO-3G with and without it (predictor: 0.02 to 0.59 of the gradient across the radius; corrector: at most 3e-6, for 14 gradients a branch).",
       "crates/qemicore-opt/src/irc.rs: refinement_verification_uses_fresh_final_geometries_and_preserves_results pins fresh stencil geometries, exact added cost and unchanged path/refinement results. verification_skips_unconverged_refinements_and_reports_negative_curvature covers skipped checks, positive/negative character and zero cycles. verification_validates_and_admits_before_callbacks and verification_failure_releases_completed_forward_check cover validation, memory and failure cleanup after a successful branch.",
       "tests/tests/irc.rs: refinement_verification_matches_independent_native_frequencies checks independent native Hessians/modes at refined geometries, unchanged results, warnings, JSON and reports. refinement_verification_identity_and_thread_repeatability checks canonical false/true, displacement identity, malformed input, skipped unconverged checks and 1/2/4-thread character results. The standalone CLI executes verification with no external executables on PATH.",
       "crates/qemicore-opt/src/irc.rs: endpoint_refinement_preserves_paths_and_matches_separate_optimization pins unchanged path/completion callbacks and data, exact separate RFO calls/results, and downhill refinement. refinement_admission_refuses_invalid_settings_before_callbacks and refinement_failure_releases_a_completed_forward_result cover budget/overflow validation and cancellation/invalid gradients after a completed branch.",
@@ -220,6 +234,7 @@
     ]
   },
   "reference_deviations": [
+    "The corrector starts from the predictor's point (the constrained minimum of the quadratic model at the step's start) rather than from the paper's straight continuation through the pivot, and updates the Hessian by Bofill rather than BFGS; its convergence test is the length of the next correction against a fraction of the arclength. The converged point is the same constrained minimum.",
     "Gonzalez and Schlegel work in mass-weighted internal coordinates; this works in mass-weighted Cartesians, with the same trade the minimizer records - fewer moving parts, more steps on a floppy system.",
     "Retained trajectories with full Cartesian gradients and optional complete Hessian coverage are not a reaction-path Hamiltonian: path couplings and variational TST are absent.",
     "Periodic native recomputation is optional; Bofill-only propagation remains the default. No external chemistry engine or runtime data source is required."
@@ -335,12 +350,12 @@
     },
     {
       "field": "theory.equation_source",
-      "statement": "The sphere constraint is solved by bisection on a scalar equation rather than by an inner optimizer.",
+      "statement": "Each constrained solve on the quadratic model is a bisection on a scalar equation.",
       "evidence": [
         {
           "kind": "within",
           "file": "crates/qemicore-opt/src/irc.rs",
-          "function": "gonzalez_schlegel",
+          "function": "constrained_minimum",
           "literal": "for _ in 0..BISECTIONS {"
         }
       ]
@@ -354,6 +369,36 @@
           "file": "crates/qemicore-workflow/src/execute.rs",
           "function": "reaction_path",
           "literal": "IRC_ENDPOINTS_COINCIDE"
+        }
+      ]
+    },
+    {
+      "field": "parameters.corrector",
+      "statement": "A corrector iteration ends the step's iterations when its displacement is below the tolerance times the arclength, before any gradient is spent on it.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/irc.rs",
+          "function": "correct",
+          "literal": "if norm(&correction) <= corrector.tolerance * arclength {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The corrector runs on every step unless the settings carry none, and the default settings carry one.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/irc.rs",
+          "function": "advance",
+          "literal": "if let Some(corrector) = settings.corrector"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-opt/src/irc.rs",
+          "function": "default",
+          "literal": "corrector: Some(Corrector::default()),"
         }
       ]
     }

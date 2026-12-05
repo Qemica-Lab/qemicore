@@ -25,6 +25,33 @@ use qemicore_solv::sasa;
 use qemicore_solv::smd::{self, Solvent};
 use serde_json::json;
 
+/// The field in the continuum as a job converges it: after the gas phase's,
+/// from its orbitals, on one preparation of the integrals
+/// (`guided::rhf_after_reference`). The gas phase's term is the functional's,
+/// or none.
+fn after_gas(
+    ctx: &Ctx,
+    mol: &Molecule,
+    basis: &BasisSet,
+    settings: qemicore_scf::ScfSettings,
+    gas_term: Option<&dyn qemicore_scf::fock::FockContribution>,
+    term: &dyn qemicore_scf::fock::FockContribution,
+) -> rhf::RhfResult {
+    qemicore_scf::guess::guided::rhf_after_reference(
+        ctx,
+        &ctx.child("gas-phase"),
+        mol,
+        basis,
+        &MdEngine::new(),
+        settings,
+        gas_term,
+        Some(term),
+    )
+    .expect("the two fields")
+    .1
+    .result
+}
+
 type Atoms = Vec<(&'static str, [f64; 3])>;
 
 /// BH3 off its symmetric form (Bohr), so that no component vanishes by
@@ -173,6 +200,11 @@ fn a_fallback_gradient_job_is_the_direct_library_call() {
     settings.frequency = 2;
     settings.areas.slices = workflow::environment::SMD_GRADIENT_SLICES;
     let model = fallback_model(&mol, &basis, settings);
+    // The reported energy is the field's that follows the gas phase; the
+    // gradient is taken on a field the gradient converges for itself, from
+    // the configured guess (as an optimization's is at every geometry), the
+    // same state to the convergence threshold.
+    let reported = after_gas(&Ctx::new(), &mol, &basis, resolved.scf, None, &model);
     let reference = rhf::run_with(
         &Ctx::new(),
         &mol,
@@ -192,8 +224,9 @@ fn a_fallback_gradient_job_is_the_direct_library_call() {
     .expect("gradient");
     assert_eq!(
         result.energy.total.to_bits(),
-        reference.energy_total.to_bits()
+        reported.energy_total.to_bits()
     );
+    assert!((reported.energy_total - reference.energy_total).abs() < 1e-9);
     let rows = &result.gradient.as_ref().expect("gradient").components;
     assert_eq!(rows.len(), direct.total.len());
     for (row, want) in rows.iter().zip(&direct.total) {

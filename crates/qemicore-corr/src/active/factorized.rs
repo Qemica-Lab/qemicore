@@ -7,6 +7,7 @@
 use qemicore_common::ctx::Ctx;
 use qemicore_common::{QError, Result};
 use qemicore_tensor::dense::Matrix;
+use rayon::prelude::*;
 
 use super::{ActiveSpace, NaturalOrbitals};
 
@@ -163,9 +164,21 @@ pub fn natural_orbitals(
     })
 }
 
+/// Occupied partners `j` whose `(ia|jb)` blocks one wave of
+/// [`correlation_outside`] holds.
+pub const OUTSIDE_WAVE: usize = 16;
+
 /// MP2 correlation outside a canonical window, streaming factor contractions.
 /// For rotated selections, pass the canonical window of the same size, as the
 /// dense diagnostic does. This is a heuristic, not a truncation bound.
+///
+/// For an occupied `i`, the blocks `V_j[a, b] = Σ_L W^L_ia W^L_jb` of a wave
+/// of [`OUTSIDE_WAVE`] partners are formed a partner a thread, each element
+/// the sum over the factors in their order, and the pair energies are then
+/// added in the order `j, a, b`: the result is the element-by-element sweep's
+/// to the bit, at every thread count (2026-12-03; that sweep walked every
+/// factor for every `(i, a, j, b)` twice, serially, and is what still runs
+/// when the budget has no room for a wave of blocks, which is not required).
 ///
 /// # Errors
 /// Refuses inconsistent dimensions, invalid spaces or nonnegative/non-finite
@@ -186,6 +199,105 @@ pub fn correlation_outside(
             "invalid canonical orbital energies or occupied count",
         ));
     }
+    let virtuals = n - occupied;
+    let wave = OUTSIDE_WAVE.min(occupied);
+    let block = virtuals * virtuals;
+    // One row of every factor for `i`, and a wave of blocks.
+    let workspace = vectors
+        .len()
+        .checked_mul(virtuals)
+        .and_then(|left| wave.checked_mul(block)?.checked_add(left))
+        .and_then(|values| values.checked_mul(8))
+        .and_then(|bytes| u64::try_from(bytes).ok());
+    let held = match workspace {
+        Some(bytes) if block > 0 && wave > 0 => {
+            qemicore_tensor::workspace::Reservation::new(ctx, bytes).ok()
+        }
+        _ => None,
+    };
+    if held.is_none() {
+        return outside_by_elements(ctx, vectors, energies, occupied, space);
+    }
+    let mut active = vec![false; n];
+    for &orbital in &space.active {
+        active[orbital] = true;
+    }
+    let mut left = vec![0.0; vectors.len() * virtuals];
+    let mut blocks = vec![0.0; wave * block];
+    let mut total = 0.0;
+    let mut inside = 0.0;
+    for i in 0..occupied {
+        ctx.check_cancelled()?;
+        for (vector, row) in vectors.iter().zip(left.chunks_exact_mut(virtuals)) {
+            for (a, slot) in row.iter_mut().enumerate() {
+                *slot = vector.get(i, occupied + a);
+            }
+        }
+        for first in (0..occupied).step_by(wave) {
+            let count = wave.min(occupied - first);
+            blocks[..count * block]
+                .par_chunks_mut(block)
+                .enumerate()
+                .try_for_each(|(offset, values)| -> Result<()> {
+                    ctx.check_cancelled()?;
+                    let j = first + offset;
+                    values.fill(0.0);
+                    let mut right = vec![0.0; virtuals];
+                    for (vector, row) in vectors.iter().zip(left.chunks_exact(virtuals)) {
+                        for (b, slot) in right.iter_mut().enumerate() {
+                            *slot = vector.get(j, occupied + b);
+                        }
+                        for (line, &w_ia) in values.chunks_exact_mut(virtuals).zip(row) {
+                            for (value, &w_jb) in line.iter_mut().zip(&right) {
+                                *value += w_ia * w_jb;
+                            }
+                        }
+                    }
+                    Ok(())
+                })?;
+            for (offset, values) in blocks[..count * block].chunks_exact(block).enumerate() {
+                ctx.check_cancelled()?;
+                let j = first + offset;
+                for a in 0..virtuals {
+                    for b in 0..virtuals {
+                        let denominator = energies[i] + energies[j]
+                            - energies[occupied + a]
+                            - energies[occupied + b];
+                        if !denominator.is_finite() || denominator >= 0.0 {
+                            return Err(QError::Numeric {
+                                operation: "correlation_outside".into(),
+                                message: "the reference is not a finite, gapped ground state"
+                                    .into(),
+                            });
+                        }
+                        // (ia|jb) and (ib|ja), the latter the transposed element.
+                        let direct = values[a * virtuals + b];
+                        let term = super::finite_outside(
+                            direct * (2.0 * direct - values[b * virtuals + a]) / denominator,
+                        )?;
+                        total = super::finite_outside(total + term)?;
+                        if active[i] && active[j] && active[occupied + a] && active[occupied + b] {
+                            inside = super::finite_outside(inside + term)?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ctx.check_cancelled()?;
+    super::finite_outside(total - inside)
+}
+
+/// [`correlation_outside`] an element at a time, with no workspace: what it
+/// is under a budget with no room for a wave of blocks, and its reference.
+fn outside_by_elements(
+    ctx: &Ctx,
+    vectors: &[Matrix<f64>],
+    energies: &[f64],
+    occupied: usize,
+    space: &ActiveSpace,
+) -> Result<f64> {
+    let n = energies.len();
     let mut total = 0.0;
     let mut inside = 0.0;
     for i in 0..occupied {
@@ -328,5 +440,61 @@ mod tests {
             0,
             "a refusal must not leak a reservation"
         );
+    }
+    #[test]
+    fn the_blocked_outside_correlation_is_the_element_sweep_to_the_bit() {
+        // 5 occupied and 19 virtual orbitals with 7 factors: more partners
+        // than a thread count, fewer than a wave; and 40 occupied, so that a
+        // wave is full and the last one short.
+        for (occupied, virtuals) in [(5usize, 19usize), (40, 3)] {
+            let n = occupied + virtuals;
+            let mut state = 0x2545_f491_4f6c_dd1d_u64;
+            let mut next = || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+            };
+            let vectors: Vec<Matrix<f64>> = (0..7)
+                .map(|_| {
+                    let mut w = Matrix::zeros(n, n);
+                    for p in 0..n {
+                        for q in 0..=p {
+                            let value = next();
+                            w.set(p, q, value);
+                            w.set(q, p, value);
+                        }
+                    }
+                    w
+                })
+                .collect();
+            let energies: Vec<f64> = (0..n)
+                .map(|p| if p < occupied { -2.0 } else { 1.0 } + 0.01 * p as f64)
+                .collect();
+            let space = super::super::window(occupied, n, 4, 4).expect("window");
+            let ctx = Ctx::new();
+            let reference =
+                outside_by_elements(&ctx, &vectors, &energies, occupied, &space).expect("sweep");
+            assert!(reference.abs() > 1e-6);
+            let blocked =
+                correlation_outside(&ctx, &vectors, &energies, occupied, &space).expect("blocks");
+            assert_eq!(blocked.to_bits(), reference.to_bits());
+            assert_eq!(ctx.memory().used(), 0);
+            for threads in [1, 3] {
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .expect("pool");
+                let found = pool
+                    .install(|| correlation_outside(&ctx, &vectors, &energies, occupied, &space))
+                    .expect("blocks");
+                assert_eq!(found.to_bits(), reference.to_bits());
+            }
+            // No room for a wave: the sweep itself, and nothing refused.
+            let tight = Ctx::new().with_memory_limit(64);
+            let found = correlation_outside(&tight, &vectors, &energies, occupied, &space)
+                .expect("no workspace is required");
+            assert_eq!(found.to_bits(), reference.to_bits());
+        }
     }
 }

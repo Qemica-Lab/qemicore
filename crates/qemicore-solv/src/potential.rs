@@ -24,8 +24,10 @@
 //! [`PointPotentials`] keeps the packed lower triangle of every `A_k`:
 //! `K · n(n+1)/2` numbers, reserved against the context's memory budget for
 //! as long as the table lives. The points are evaluated in parallel, each
-//! writing its own row, so the table is the same bits at any thread count;
-//! the contractions that read it are serial sums in index order.
+//! writing its own row, so the table is the same bits at any thread count.
+//! The contractions that read it are shared over the pool by output — a
+//! point's potential, a stretch of the matrix's triangle — and each output's
+//! sum runs in index order on one thread, so they are too.
 
 use qemicore_basis::BasisSet;
 use qemicore_common::ctx::{Ctx, MemoryBudget};
@@ -226,13 +228,17 @@ impl PointPotentials {
             out.resize(self.points, 0.0);
             return Ok(out);
         }
-        for row in self.data.chunks_exact(self.pairs) {
-            let mut sum = 0.0;
-            for (a, p) in row.iter().zip(&packed) {
-                sum += a * p;
-            }
-            out.push(sum);
-        }
+        // A point a task: each sum is its own, in the triangle's order.
+        self.data
+            .par_chunks_exact(self.pairs)
+            .map(|row| {
+                let mut sum = 0.0;
+                for (a, p) in row.iter().zip(&packed) {
+                    sum += a * p;
+                }
+                sum
+            })
+            .collect_into_vec(&mut out);
         Ok(out)
     }
 
@@ -241,11 +247,20 @@ impl PointPotentials {
         debug_assert_eq!(weights.len(), self.points);
         let mut packed = vec![0.0; self.pairs];
         if self.pairs > 0 {
-            for (row, weight) in self.data.chunks_exact(self.pairs).zip(weights) {
-                for (sum, a) in packed.iter_mut().zip(row) {
-                    *sum += weight * a;
-                }
-            }
+            // A stretch of the triangle a task, each entry taking the points
+            // in order: the sums the one-thread sweep over the points forms.
+            packed
+                .par_chunks_mut(WEIGHTED_STRETCH)
+                .enumerate()
+                .for_each(|(index, stretch)| {
+                    let start = index * WEIGHTED_STRETCH;
+                    for (row, weight) in self.data.chunks_exact(self.pairs).zip(weights) {
+                        let values = &row[start..start + stretch.len()];
+                        for (sum, a) in stretch.iter_mut().zip(values) {
+                            *sum += weight * a;
+                        }
+                    }
+                });
         }
         let n = self.nbf;
         let mut out = Matrix::zeros(n, n);
@@ -260,6 +275,130 @@ impl PointPotentials {
         out
     }
 }
+
+/// Whether a continuum keeps the potential integrals of its surface
+/// elements or evaluates them at each use.
+///
+/// The table is `K · n(n+1)/2` numbers for `K` elements and `n` functions,
+/// and it is what a reaction field's memory grows by: 0.46 GB for caffeine in
+/// def2-SVP (1877 elements, 246 functions), 27 GB for four of them. Without
+/// it the two contractions an SCF iteration makes — the electrons' potential
+/// at the elements and the surface charges' potential as a matrix — are each
+/// one pass of [`qemicore_ints::site_potential`] over the elements, which
+/// hold nothing between iterations.
+///
+/// The two are the same integrals summed in different orders, so their
+/// results agree to rounding and not to the bit: the choice is a request's
+/// to make and to record, never the budget's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PotentialStorage {
+    /// One table, built before the first iteration.
+    #[default]
+    Stored,
+    /// No table: the integrals are evaluated in each contraction.
+    Direct,
+}
+
+/// The elements and the basis of an unstored set of potential integrals.
+pub(crate) struct DirectPotentials {
+    ctx: Ctx,
+    basis: BasisSet,
+    points: Vec<[f64; 3]>,
+}
+
+impl std::fmt::Debug for DirectPotentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DirectPotentials")
+            .field("scope", &self.ctx.scope())
+            .field("functions", &self.basis.n_functions())
+            .field("points", &self.points.len())
+            .finish()
+    }
+}
+
+/// `A_k` at a continuum's elements, stored or not ([`PotentialStorage`]).
+#[derive(Debug)]
+pub(crate) enum Potentials {
+    Stored(PointPotentials),
+    Direct(DirectPotentials),
+}
+
+impl Potentials {
+    /// Bytes [`Self::build`] holds, or checks the budget for at each use.
+    pub(crate) fn bytes(storage: PotentialStorage, basis: &BasisSet, points: usize) -> Result<u64> {
+        match storage {
+            PotentialStorage::Stored => PointPotentials::table_bytes(basis.n_functions(), points),
+            PotentialStorage::Direct => {
+                qemicore_ints::site_potential::workspace_bytes(basis, points, 0)
+            }
+        }
+    }
+
+    /// The table of [`PointPotentials::build`], or the record of what to
+    /// evaluate in its place.
+    ///
+    /// # Errors
+    /// As [`PointPotentials::build`] when stored; none otherwise.
+    pub(crate) fn build(
+        ctx: &Ctx,
+        basis: &BasisSet,
+        engine: &dyn IntegralEngine,
+        points: &[[f64; 3]],
+        storage: PotentialStorage,
+    ) -> Result<Self> {
+        Ok(match storage {
+            PotentialStorage::Stored => {
+                Self::Stored(PointPotentials::build(ctx, basis, engine, points)?)
+            }
+            PotentialStorage::Direct => Self::Direct(DirectPotentials {
+                ctx: ctx.clone(),
+                basis: basis.clone(),
+                points: points.to_vec(),
+            }),
+        })
+    }
+
+    /// `Σ_μν P_μν A_k,μν` for every point.
+    ///
+    /// # Errors
+    /// As [`PointPotentials::contract_density`], or
+    /// [`qemicore_ints::site_potential::potentials`] when unstored.
+    pub(crate) fn contract_density(&self, density: &Matrix<f64>) -> Result<Vec<f64>> {
+        match self {
+            Self::Stored(table) => table.contract_density(density),
+            Self::Direct(direct) => qemicore_ints::site_potential::potentials(
+                &direct.ctx,
+                &direct.basis,
+                density,
+                &direct.points,
+                qemicore_ints::site_potential::Kernel::Point,
+            ),
+        }
+    }
+
+    /// `Σ_k w_k A_k` as a full symmetric matrix.
+    ///
+    /// # Errors
+    /// None when stored; as
+    /// [`qemicore_ints::site_potential::weighted_matrix`] otherwise.
+    pub(crate) fn contract_weights(&self, weights: &[f64]) -> Result<Matrix<f64>> {
+        match self {
+            Self::Stored(table) => Ok(table.contract_weights(weights)),
+            Self::Direct(direct) => qemicore_ints::site_potential::weighted_matrix(
+                &direct.ctx,
+                &direct.basis,
+                &direct.points,
+                qemicore_ints::site_potential::Kernel::Point,
+                weights,
+            ),
+        }
+    }
+}
+
+/// Entries of the packed triangle one task of
+/// [`PointPotentials::contract_weights`] sums: a performance constant, since
+/// every entry's sum is its own.
+const WEIGHTED_STRETCH: usize = 1024;
 
 /// Points evaluated per parallel batch by [`accumulate`].
 ///

@@ -346,9 +346,12 @@ pub struct ModelDmft {
     pub double_occupancy: f64,
     /// `⟨n↑ + n↓⟩` of the impurity.
     pub occupation: f64,
-    /// Kinetic energy per site, as half the impurity's hybridisation energy.
+    /// Kinetic energy per site, measured from `mean_level`, as half the
+    /// impurity's hybridisation energy.
     pub kinetic_energy: f64,
-    /// `kinetic_energy + U · double_occupancy`.
+    /// `kinetic_energy + U · double_occupancy + mean_level · occupation`: the
+    /// energy per site of the band as given. Results written before
+    /// 2026-11-30 left the last term out; it is zero when `mean_level` is.
     pub energy_per_site: f64,
     /// `max_n |G_imp − G_loc|`: how far the discrete bath is from the
     /// self-consistent hybridisation.
@@ -377,7 +380,8 @@ pub struct ModelDmft {
     pub lattice_kinetic_energy: Option<f64>,
     /// The stated uncertainty of `energy_per_site`: the last energy change
     /// carried to the fixed point, the discrete bath's kinetic energy against
-    /// the lattice's, and the truncation of the lattice's Matsubara sum,
+    /// the lattice's, the truncation of the lattice's Matsubara sum, and
+    /// `|mean_level|` times the impurity's occupation against the lattice's,
     /// added linearly. Measured, not a bound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub energy_uncertainty: Option<f64>,

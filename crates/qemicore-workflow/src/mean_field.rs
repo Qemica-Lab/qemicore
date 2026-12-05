@@ -1182,7 +1182,12 @@ pub(crate) fn validate_request(spec: &JobSpec) -> Result<()> {
     };
     refuse_combinations(spec, functional, seminumerical, screened)?;
     refuse_other_hamiltonians(spec, &subject, supplied)?;
-    refuse_other_methods(spec, &subject)?;
+    // A meta-GGA with a quadrature floor is an ordinary exchange-correlation
+    // term: the restricted open-shell driver takes it as it takes PBE.
+    // B97M-D4 carries a dispersion correction, which no restricted
+    // open-shell energy takes ([`crate::dispersion`]).
+    let restricted_open = meta.is_some_and(|named| named != Named::B97mD4) && !supplied;
+    refuse_other_methods(spec, &subject, restricted_open)?;
     refuse_other_properties(spec, functional, &subject, supplied)?;
     if supplied {
         refuse_other_integrals(spec, functional, seminumerical, screened)?;
@@ -1355,16 +1360,24 @@ fn refuse_other_hamiltonians(spec: &JobSpec, subject: &str, supplied: bool) -> R
 }
 
 /// Anything but a Hartree–Fock or Kohn–Sham determinant the route can run.
-fn refuse_other_methods(spec: &JobSpec, subject: &str) -> Result<()> {
+/// `restricted_open` says whether the route is the ordinary
+/// exchange-correlation term, which the restricted open-shell driver takes
+/// ([`crate::roks`]).
+fn refuse_other_methods(spec: &JobSpec, subject: &str, restricted_open: bool) -> Result<()> {
     let method = spec.method.method.to_ascii_uppercase();
     if matches!(method.as_str(), "HF" | "RHF" | "UHF") {
+        return Ok(());
+    }
+    if method == "ROHF" && restricted_open {
         return Ok(());
     }
     if method == "ROHF" {
         return Err(refuse(
             format!("{subject} on a restricted open-shell reference (method.method = \"ROHF\")"),
-            "the restricted open-shell driver takes neither a functional nor these routes; run \
-             the open shell as UHF",
+            "these routes carry no restricted open-shell reference: restricted open-shell \
+             Kohn-Sham runs for the functionals of the ordinary exchange-correlation term \
+             (SVWN, PBE, PBE0, B3LYP, BLYP, and the meta-GGAs SCAN, r2SCAN and its \
+             hybrids). Run the open shell as UHF",
         ));
     }
     Err(refuse(
@@ -3036,7 +3049,8 @@ pub(crate) fn capabilities() -> serde_json::Value {
                     "engine.hessian_response = analytic, engine.ir_response = analytic, engine.raman_*: each needs the response kernel",
                     "engine.response", "task.target, task.budget",
                     "X2C, ECP, retained-interaction and non-plane-wave periodic jobs",
-                    "a solvent model, external point charges", "ROHF",
+                    "a solvent model, external point charges",
+                    "ROHF (restricted open-shell Kohn-Sham) for a property other than the energy, its gradient and an optimisation",
                     "engine.exchange, engine.screening"
                 ],
                 "plane_wave": "also runs in a PW-DFT cell job with cell.plane_wave.allow_functional_mismatch; see plane_wave",
@@ -3544,7 +3558,7 @@ mod tests {
                 "X2C",
             ),
             (
-                r#""method":{"method":"ROHF","functional":"SCAN"}"#.to_owned(),
+                r#""method":{"method":"ROHF","functional":"wB97M-V"}"#.to_owned(),
                 "ROHF",
             ),
             (

@@ -1091,8 +1091,264 @@ fn a_non_stationary_start_warns() {
     );
 }
 
+/// A short step does not end the path beside the saddle.
+///
+/// One step off a saddle the gradient is small because the saddle is
+/// stationary. The follower used to compare it with the basin threshold at
+/// once, stop, and report `reached_basin` on both sides: a path of three points
+/// a few µEh below the saddle, read as two minima. A direction now arrives only
+/// after its gradient has been above the threshold, so the same step walks on
+/// until it is in a well or out of steps.
+#[test]
+fn a_short_step_does_not_stop_beside_the_saddle() {
+    let reference = irc(SADDLE);
+    let wells = block(&reference);
+    let short = run(&serde_json::json!({
+        "mol":{"geom":SADDLE,"mult":2},
+        "method":{"method":"UHF","basis":"STO-3G"},
+        "task":{"prop":"irc"},
+        "engine":{"irc":{"arclength":0.5,"max_steps":400}}
+    })
+    .to_string());
+    assert_eq!(short.status, Status::Ok, "{:?}", short.error);
+    let path = block(&short);
+    for (end, well) in [
+        (&path.forward, &wells.forward),
+        (&path.reverse, &wells.reverse),
+    ] {
+        assert!(end.steps > 1, "stopped after one step: {} steps", end.steps);
+        assert!(
+            end.reached_basin,
+            "a tenth of the default step still reaches the well"
+        );
+        // The same well as the default step finds, not the saddle region. Two
+        // step lengths stop at slightly different points of a flat exit valley.
+        assert!(
+            (end.energy - well.energy).abs() < 1e-3,
+            "end {} against the well at {}",
+            end.energy,
+            well.energy
+        );
+        assert!(
+            path.transition_energy - end.energy > 1e-3,
+            "the end is below the saddle"
+        );
+    }
+}
+
 /// The arclength is inside an IRC job's identity, because it decides which path
 /// is walked and not merely how finely a fixed one is sampled.
+/// For each step after the first of one direction: the fraction of the
+/// point's gradient that lies across the radius from the step's pivot (a
+/// half-step down the previous point's gradient). Zero is Gonzalez and
+/// Schlegel's condition. Collinear `H3` moves along `z` with equal masses, so
+/// the mass-weighted vectors are the Cartesian ones up to one factor.
+fn across_radius(end: &qemicore_common::schema::result::IrcEndpoint, arclength: f64) -> Vec<f64> {
+    let root = (qemicore_mol::element::mass(1).unwrap()
+        * qemicore_common::units::ELECTRON_MASSES_PER_U)
+        .sqrt();
+    let length = |v: [f64; 3]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let points = end.trajectory.as_ref().unwrap();
+    points[1..]
+        .windows(2)
+        .map(|pair| {
+            let position = |i: usize| [0, 1, 2].map(|a| root * pair[i].geometry[a][2]);
+            let gradient =
+                |i: usize| [0, 1, 2].map(|a| pair[i].gradient.as_ref().unwrap()[a][2] / root);
+            let (start, downhill) = (position(0), gradient(0));
+            let (arrived, there) = (position(1), gradient(1));
+            let scale = 0.5 * arclength / length(downhill);
+            let radius = [0, 1, 2].map(|a| arrived[a] - (start[a] - scale * downhill[a]));
+            assert!(
+                (length(radius) - 0.5 * arclength).abs() < 1e-6 * arclength,
+                "a step must land on its sphere: {} vs {}",
+                length(radius),
+                0.5 * arclength
+            );
+            let along: f64 = (0..3).map(|a| there[a] * radius[a]).sum::<f64>() / length(radius);
+            let across = [0, 1, 2].map(|a| there[a] - along * radius[a] / length(radius));
+            length(across) / length(there)
+        })
+        .collect()
+}
+
+/// A six-step `H3` path job, with `engine.irc.corrector` when one is given.
+fn corrector_spec(corrector: Option<serde_json::Value>) -> JobSpec {
+    let mut irc = serde_json::json!({"max_steps": 6, "gradient_threshold": 1e-12});
+    if let Some(c) = corrector {
+        irc["corrector"] = c;
+    }
+    JobSpec::from_json(
+        &serde_json::json!({
+            "mol":{"geom":SADDLE,"mult":2},
+            "method":{"method":"UHF","basis":"STO-3G"},
+            "task":{"prop":"irc"},
+            "engine":{"irc":irc}
+        })
+        .to_string(),
+    )
+    .unwrap()
+}
+
+/// Gonzalez and Schlegel's corrector is the default: a job without the block
+/// and one with an empty block resolve to the same controls and identity,
+/// written out; either control is identity-bearing; a zero budget is the
+/// predictor alone, a different path with its own identity; and the block is
+/// refused where it cannot apply.
+#[test]
+fn the_corrector_is_the_default_and_identity_bearing() {
+    let spec = corrector_spec;
+    let resolve = |spec: &JobSpec| qemicore_workflow::settings::resolve(spec).unwrap();
+
+    let plain = resolve(&spec(None));
+    assert_eq!(
+        plain.irc.unwrap().corrector,
+        Some(qemicore_opt::irc::Corrector::default())
+    );
+    let written = serde_json::to_value(&plain.spec).unwrap()["engine"]["irc"]["corrector"].clone();
+    assert_eq!(
+        written,
+        serde_json::json!({"max_iterations": 8, "tolerance": 1e-3})
+    );
+    let id = plain.spec.content_hash().unwrap();
+    assert_eq!(resolve(&plain.spec).spec.content_hash().unwrap(), id);
+    for same in [
+        serde_json::json!({}),
+        serde_json::json!({"max_iterations": 8, "tolerance": 1e-3}),
+    ] {
+        assert_eq!(resolve(&spec(Some(same))).spec.content_hash().unwrap(), id);
+    }
+    for other in [
+        serde_json::json!({"max_iterations": 9}),
+        serde_json::json!({"tolerance": 1e-4}),
+    ] {
+        assert_ne!(resolve(&spec(Some(other))).spec.content_hash().unwrap(), id);
+    }
+
+    let predictor = resolve(&spec(Some(serde_json::json!({"max_iterations": 0}))));
+    assert!(predictor.irc.unwrap().corrector.is_none());
+    let written =
+        serde_json::to_value(&predictor.spec).unwrap()["engine"]["irc"]["corrector"].clone();
+    assert_eq!(written, serde_json::json!({"max_iterations": 0}));
+    let predictor_id = predictor.spec.content_hash().unwrap();
+    assert_ne!(predictor_id, id);
+    assert_eq!(
+        resolve(&predictor.spec).spec.content_hash().unwrap(),
+        predictor_id
+    );
+
+    for bad in [
+        serde_json::json!({"tolerance": 0.0}),
+        serde_json::json!({"tolerance": 1.0}),
+    ] {
+        assert!(qemicore_workflow::settings::resolve(&spec(Some(bad))).is_err());
+    }
+    assert!(
+        JobSpec::from_json(
+            &serde_json::json!({
+                "mol":{"geom":SADDLE,"mult":2},
+                "method":{"method":"UHF","basis":"STO-3G"},
+                "task":{"prop":"irc"},
+                "engine":{"irc":{"corrector":{"iterations": 3}}}
+            })
+            .to_string()
+        )
+        .is_err()
+    );
+    let mut elsewhere = spec(Some(serde_json::json!({})));
+    elsewhere.task.prop = "energy".into();
+    assert!(qemicore_workflow::settings::resolve(&elsewhere).is_err());
+}
+
+/// On the real surface the corrector does what defines it: the gradient at
+/// each point lies along the radius from that step's pivot, where the
+/// predictor alone leaves it across. The result and the report say what was
+/// spent; a predictor-only result carries none of the corrector's fields and
+/// reads like one written before there was a corrector; and the default job
+/// is a corrected path.
+#[test]
+fn the_corrector_puts_the_gradient_along_the_radius_and_is_reported() {
+    let spec = corrector_spec;
+    let predicted = qemicore_workflow::execute(
+        &Ctx::new(),
+        &spec(Some(serde_json::json!({"max_iterations": 0}))),
+    )
+    .unwrap();
+    let default = qemicore_workflow::execute(&Ctx::new(), &spec(None)).unwrap();
+    let controls = block(&default).corrector.as_ref().expect("on by default");
+    assert_eq!(controls.max_iterations, 8);
+    assert_eq!(controls.tolerance.to_bits(), 1e-3_f64.to_bits());
+    assert!(
+        !default
+            .warnings
+            .iter()
+            .any(|w| w.code == "IRC_CORRECTOR_UNCONVERGED")
+    );
+    for end in [&block(&default).forward, &block(&default).reverse] {
+        assert_eq!(end.corrector_unconverged, Some(0));
+        assert!(end.corrector_evaluations.unwrap() >= 1);
+        let across = across_radius(end, block(&default).arclength);
+        assert!(across.iter().all(|a| *a < 2e-2), "{across:?}");
+    }
+    let corrected = qemicore_workflow::execute(
+        &Ctx::new(),
+        &spec(Some(
+            serde_json::json!({"max_iterations": 20, "tolerance": 1e-6}),
+        )),
+    )
+    .unwrap();
+    let document = serde_json::to_value(&predicted).unwrap();
+    assert!(document["irc"].get("corrector").is_none());
+    for direction in ["forward", "reverse"] {
+        for field in ["corrector_evaluations", "corrector_unconverged"] {
+            assert!(document["irc"][direction].get(field).is_none());
+        }
+    }
+    let legacy: CalcResult = serde_json::from_value(document).unwrap();
+    assert_eq!(legacy.irc, predicted.irc);
+    assert!(
+        qemicore_common::report::markdown::render(&predicted)
+            .unwrap()
+            .contains("Gonzalez-Schlegel predictor, no corrector iterations")
+    );
+
+    let path = block(&corrected);
+    let settings = path.corrector.as_ref().expect("resolved corrector");
+    assert_eq!(settings.max_iterations, 20);
+    assert_eq!(settings.tolerance.to_bits(), 1e-6_f64.to_bits());
+    let report = qemicore_common::report::markdown::render(&corrected).unwrap();
+    assert!(report.contains(
+        "Gonzalez-Schlegel corrector: up to `20` iterations per path step, ending below `1e-6` \
+         of the arclength. Corrector gradients beyond the one per step: `28`; steps that did \
+         not reach the tolerance: `0`. Corrector geometries are not trajectory points."
+    ));
+    let restored: CalcResult =
+        serde_json::from_value(serde_json::to_value(&corrected).unwrap()).unwrap();
+    assert_eq!(restored.irc, corrected.irc);
+    let arclength = path.arclength;
+    for (plain, fixed) in [
+        (&block(&predicted).forward, &path.forward),
+        (&block(&predicted).reverse, &path.reverse),
+    ] {
+        assert_eq!(fixed.steps, 6);
+        assert_eq!(fixed.trajectory.as_ref().unwrap().len(), 7);
+        assert_eq!(fixed.corrector_unconverged, Some(0));
+        let spent = fixed.corrector_evaluations.expect("counted");
+        let before = across_radius(plain, arclength);
+        let after = across_radius(fixed, arclength);
+        // Measured 2026-11-30: 14 corrector gradients a branch; the predictor
+        // leaves 0.02 to 0.59 of the gradient across the radius, the
+        // corrector at most 3e-6.
+        let worst = |v: &[f64]| v.iter().copied().fold(0.0_f64, f64::max);
+        assert!(spent >= 1, "a bending path needs corrections");
+        assert!(worst(&after) < 1e-4, "{after:?}");
+        assert!(
+            worst(&before) > 10.0 * worst(&after),
+            "{before:?} {after:?}"
+        );
+    }
+}
+
 #[test]
 fn the_path_settings_are_inside_the_identity() {
     let id = |extra: &str, prop: &str| {

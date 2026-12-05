@@ -83,13 +83,10 @@ fn paired_form(
 ) -> Result<(Vec<State>, Outcome)> {
     let reference = operator.reference();
     let spin = operator.spin();
-    let solved = davidson::paired(
-        ctx,
-        reference.differences(),
-        controls,
-        &mut |amplitudes| operator.plus(ctx, amplitudes),
-        &mut |amplitudes| operator.minus(ctx, amplitudes),
-    )?
+    let solved = davidson::paired(ctx, reference.differences(), controls, &mut |vectors| {
+        let (plus, minus) = operator.both_many(ctx, vectors)?;
+        Ok(vec![plus, minus])
+    })?
     .map_err(|breach| unstable(spin, breach))?;
     let states = (0..solved.energies.len())
         .map(|k| {
@@ -124,10 +121,18 @@ fn hermitian_form(
         controls,
         Reading::Squared,
         Some(0.0),
-        &mut |amplitudes| {
-            let scaled: Vec<f64> = amplitudes.iter().zip(&roots).map(|(x, r)| x * r).collect();
-            let image = operator.plus(ctx, &scaled)?;
-            Ok(image.iter().zip(&roots).map(|(x, r)| x * r).collect())
+        &mut |vectors| {
+            let scaled: Vec<Vec<f64>> = vectors
+                .iter()
+                .map(|amplitudes| amplitudes.iter().zip(&roots).map(|(x, r)| x * r).collect())
+                .collect();
+            let images = operator.plus_many(ctx, &scaled)?;
+            Ok(vec![
+                images
+                    .iter()
+                    .map(|image| image.iter().zip(&roots).map(|(x, r)| x * r).collect())
+                    .collect(),
+            ])
         },
     )?
     .map_err(|value| unstable(spin, Breach::Plus(value)))?;

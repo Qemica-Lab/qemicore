@@ -1114,7 +1114,7 @@ pub(crate) fn capabilities() -> serde_json::Value {
             "frequencies_block": "absent: the harmonic wavenumbers are in the block; harmonic thermochemistry, infrared and Raman intensities belong to a frequencies job"
         },
         "unsupported": [
-            "a level with no analytic gradient (MP2, coupled cluster, multireference, fitted ROHF, ROKS), or task.step",
+            "a level with no analytic gradient (MP2, coupled cluster, multireference, fitted ROHF), ROKS, or task.step",
             "linear polyatomic molecules", "exactly degenerate modes (symmetric and spherical tops)",
             "a non-stationary geometry", "a single atom", "a basis-set ladder",
             "cells, retained interactions, ECP and X2C routes",

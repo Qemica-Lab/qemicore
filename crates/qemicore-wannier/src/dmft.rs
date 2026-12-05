@@ -43,7 +43,7 @@
 //!
 //! # The energy uncertainty
 //!
-//! [`Dmft::energy_uncertainty`] is the linear sum of three measured parts
+//! [`Dmft::energy_uncertainty`] is the linear sum of four measured parts
 //! ([`EnergyUncertainty`]), none of them a bound:
 //!
 //! - **convergence**: the last energy change carried to the fixed point of a
@@ -60,7 +60,12 @@
 //! - **truncation**: the change of `E_kin^lattice` when only the first half
 //!   of the frequencies is summed, tail still added — the error of the
 //!   truncated sum and, at the fictitious `β`, of the Matsubara sum standing
-//!   for the zero-temperature integral.
+//!   for the zero-temperature integral;
+//! - **occupation**: `|ε̄| |⟨n⟩_imp − n^lattice|`, the error the term `ε̄ ⟨n⟩`
+//!   takes from a discrete bath, with
+//!   `n^lattice = 1 + (4/β) Σ_n Re G_loc(iω_n)` (both spins) and the tail
+//!   `Re G_loc ≈ −a/ω_n²` beyond the grid summed in closed form, `a` read
+//!   from the last frequency. Zero for a band whose mean level is zero.
 //!
 //! # The bath fit
 //!
@@ -84,11 +89,24 @@
 //! fictitious `β` and is a Matsubara estimate, not a derivative on the real
 //! axis; the impurity double occupancy; the kinetic energy per site as half
 //! the impurity's hybridisation energy `⟨Σ_lσ V_l (d†a + a†d)⟩ = 2·2T Σ_n Δ G`
-//! — the lattice kinetic energy `2T Σ_n Σ_k ε_k G_k` when the bath reproduces
-//! the self-consistent `Δ`, by the identity `Σ_k ε_k G_k = Δ G_loc`; the half
-//! is the bond shared by two sites — and the energy per site
-//! `E_kin + U ⟨n↑n↓⟩`. The mismatch `max_n |G_imp − G_loc|` measures how far
-//! the discrete bath is from that, and is reported.
+//! — the lattice kinetic energy `2T Σ_n Σ_k (ε_k − ε̄) G_k`, measured from the
+//! mean level, when the bath reproduces the self-consistent `Δ`, by the
+//! identity `Σ_k (ε_k − ε̄) G_k = Δ G_loc` (from `Σ_k ε_k G_k = ζ G_loc − 1`
+//! and `Δ = ζ − ε̄ − G_loc⁻¹`); the half is the bond shared by two sites — and
+//! the energy per site `E_kin + U ⟨n↑n↓⟩`.
+//!
+//! **The energy per site** is that of the lattice as given,
+//! `E_kin + U ⟨n↑n↓⟩ + ε̄ ⟨n⟩`: the kinetic energy about the mean level, the
+//! interaction, and the mean level times the impurity's occupation. On the
+//! Bethe lattice and on any band whose mean level is zero the last term
+//! vanishes. (Until 2026-11-30 it was left out and the energy was the one
+//! measured from the on-site level, which differs for
+//! [`Lattice::from_tight_binding`] of a real band or a supplied level list
+//! with `ε̄ ≠ 0`; this paragraph also gave the identity above as
+//! `Σ_k ε_k G_k = Δ G_loc`, which holds only for `ε̄ = 0`.)
+//!
+//! The mismatch `max_n |G_imp − G_loc|` measures how far the discrete bath is
+//! from the self-consistent one, and is reported.
 
 use qemicore_common::{Result, ctx::Ctx};
 use qemicore_tensor::{complex::Complex, linalg::eigh};
@@ -550,14 +568,17 @@ pub struct Dmft {
     pub double_occupancy: f64,
     /// `⟨n↑ + n↓⟩` of the impurity.
     pub occupation: f64,
-    /// Kinetic energy per site, as half the impurity's hybridisation energy.
+    /// Kinetic energy per site, measured from the mean level `ε̄`, as half the
+    /// impurity's hybridisation energy.
     pub kinetic_energy: f64,
     /// Kinetic energy per site from the lattice side,
     /// `(4/β) Σ_n Re[Δ_new G_loc]` with the `−var/ω²` tail summed in closed
     /// form: what the kinetic energy is for the self-energy found, whatever
     /// the bath.
     pub lattice_kinetic_energy: f64,
-    /// `kinetic_energy + U · double_occupancy`.
+    /// `kinetic_energy + U · double_occupancy + ε̄ · occupation`, with `ε̄`
+    /// the mean level of the density of states: the energy per site of the
+    /// lattice as given.
     pub energy_per_site: f64,
     /// The stated uncertainty of [`Dmft::energy_per_site`]: the sum of the
     /// parts in [`Dmft::uncertainty`].
@@ -592,14 +613,37 @@ pub struct EnergyUncertainty {
     /// only the first half of the frequencies (tail still added): an
     /// estimate of the error of the truncated, tail-corrected sum.
     pub truncation: f64,
+    /// `|ε̄| |⟨n⟩_imp − n^lattice|`: what the term `ε̄ ⟨n⟩` of the energy takes
+    /// from the impurity's occupation differing from the lattice's for the
+    /// same self-energy. Zero for a band whose mean level is zero, and absent
+    /// from results written before the term was.
+    #[serde(default)]
+    pub occupation: f64,
 }
 
 impl EnergyUncertainty {
     /// The parts added linearly.
     #[must_use]
     pub fn total(&self) -> f64 {
-        self.convergence + self.discretisation + self.truncation
+        self.convergence + self.discretisation + self.truncation + self.occupation
     }
+}
+
+/// The lattice occupation per site, both spins, from the first `count`
+/// frequencies: `1 + (4/β) Σ_{n<N} Re G_loc(iω_n) − a (β/π²) ψ′(N + ½)`, the
+/// last term being `(4/β) Σ_{n≥N}` of the tail `Re G_loc ≈ −a/ω_n²`, with `a`
+/// read from the last frequency kept.
+fn lattice_occupation(green: &[Complex], frequencies: &[f64], beta: f64, count: usize) -> f64 {
+    let count = count.min(green.len()).min(frequencies.len());
+    if count == 0 {
+        return 1.0;
+    }
+    let sum = green.iter().take(count).fold(0.0, |s, g| s + g.re);
+    let last = frequencies[count - 1];
+    let a = -green[count - 1].re * last * last;
+    let tail =
+        -a * beta / (std::f64::consts::PI * std::f64::consts::PI) * trigamma(count as f64 + 0.5);
+    1.0 + 4.0 / beta * sum + tail
 }
 
 /// `ψ′(x)`, the trigamma function, for `x > 0`: the recurrence
@@ -891,7 +935,14 @@ pub fn run_with(
             .as_ref()
             .map_or(f64::INFINITY, |p| max_difference(p, &delta_bath));
         let kinetic = 0.5 * solution.hybridisation_energy;
-        let energy = kinetic + settings.u * solution.double_occupancy;
+        // The on-site level's own term, `ε̄ ⟨n⟩`: nothing for a band centred
+        // on zero, where the sum is the energy it was before the term.
+        let level = if mean == 0.0 {
+            0.0
+        } else {
+            mean * solution.occupation
+        };
+        let energy = kinetic + settings.u * solution.double_occupancy + level;
         let energy_change = previous_energy.map_or(f64::INFINITY, |e: f64| (energy - e).abs());
         history.push(change);
         bath_history.push(bath_change);
@@ -927,6 +978,13 @@ pub fn run_with(
                 convergence: energy_change * (1.0 - settings.mixing) / settings.mixing,
                 discretisation: (kinetic - lattice_kinetic).abs(),
                 truncation: (lattice_kinetic - half).abs(),
+                occupation: if mean == 0.0 {
+                    0.0
+                } else {
+                    let lattice =
+                        lattice_occupation(&g_loc, &frequencies, settings.beta, frequencies.len());
+                    mean.abs() * (solution.occupation - lattice).abs()
+                },
             };
             return Ok(Dmft {
                 converged,

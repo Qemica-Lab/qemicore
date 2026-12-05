@@ -49,14 +49,35 @@
 //! `examples/gate_throughput.rs`; nothing here claims a speed-up from vector
 //! instructions.
 //!
-//! At and above [`PARALLEL_THRESHOLD_QUBITS`] the blocks are handed to rayon.
-//! Every block is written by exactly one task and no task reads another's
-//! block, so the amplitudes are bitwise identical at every thread count.
+//! At and above [`PARALLEL_THRESHOLD_QUBITS`] the blocks are handed to rayon,
+//! one parallel region a gate whatever its target. Every block is written by
+//! exactly one task and no task reads another's block, so the amplitudes are
+//! bitwise identical at every thread count.
 //! Reductions — a measurement probability, an expectation value, an inner
 //! product — are summed in grains of a fixed size whose partial sums are
 //! collected into an indexed buffer and folded serially, so they
 //! too are bitwise independent of the thread count and of whether the
 //! parallel path was taken.
+//!
+//! # Runs of gates, a cache-sized group at a time
+//!
+//! One sweep of the whole register a gate is limited by memory traffic, not
+//! arithmetic, once the register outgrows the cache, and threads then add
+//! little. [`evolve`] therefore queues consecutive gates on a register of
+//! more than [`Options::local_qubits`] qubits and applies the queue as a
+//! run: the register is cut into *groups* of at most `2^local_qubits`
+//! amplitudes, each group is brought through every gate of the run while it
+//! is in cache, and separate groups go to separate threads. A group is the
+//! low qubits — one contiguous piece of memory — together with up to four
+//! higher qubits that the run's gates pair amplitudes across, for which it
+//! holds one piece for every setting; a diagonal gate pairs nothing and
+//! never needs its target in the group. A gate that does not fit beside the
+//! queue, a measurement, a reset and the end of the circuit apply the queue
+//! first. Gates are neither merged nor reordered: each amplitude meets the
+//! same updates in the same order with the same arithmetic as it does one
+//! sweep at a time, so the result is the same to the bit, and
+//! `local_qubits: 0` is the same computation done one sweep a gate.
+//! [`Statevector::apply_gate`] always sweeps once.
 //!
 //! # Limits
 //!
@@ -76,17 +97,47 @@ use crate::rng::SplitMix64;
 pub const MAX_QUBITS: usize = 30;
 
 /// Registers of at least this many qubits apply gates through rayon.
-pub const PARALLEL_THRESHOLD_QUBITS: usize = 16;
+pub const PARALLEL_THRESHOLD_QUBITS: usize = 17;
 
 /// Largest deviation of a squared norm from one that
 /// [`Statevector::from_amplitudes`] accepts.
 pub const NORM_TOLERANCE: f64 = 1e-10;
 
-/// Amplitudes per parallel task and per partial sum.
+/// Amplitudes per partial sum of a reduction.
 ///
 /// A constant, never derived from the thread count: the grain decides the
 /// order in which a reduction adds, so it must not depend on the machine.
 const GRAIN: usize = 1 << 12;
+
+/// Amplitudes between two kept running sums of [`Statevector::sample`].
+///
+/// A constant: the sums are the serial running sum whatever the stretch, so
+/// it decides the table's size and a shot's walk and never a sampled index.
+const SAMPLE_GRAIN: usize = 64;
+
+/// Amplitudes per parallel task of a gate sweep.
+///
+/// A gate writes every amplitude from that amplitude's own pair, so this
+/// grain decides only how the work is cut and never a bit of the result.
+const APPLY_GRAIN: usize = 1 << 14;
+
+/// Qubits of a cache-sized group: [`evolve`] applies a run of consecutive
+/// gates to `2^LOCAL_QUBITS` amplitudes at a time (1 MiB) on registers larger
+/// than that.
+pub const LOCAL_QUBITS: usize = 16;
+
+/// Most qubits above the contiguous part of a group that one run of gates
+/// may mix: a group is at most `2^MAX_HIGH_QUBITS` separate pieces. Longer
+/// runs with more and shorter pieces were measured slower.
+const MAX_HIGH_QUBITS: usize = 4;
+
+/// Smallest contiguous piece of a group, in qubits; a `local_qubits` below
+/// this plus one turns grouping off.
+const MIN_LOW_QUBITS: usize = 2;
+
+/// Most kernel applications queued before a run is applied, so that a
+/// cancellation is never further away than this many sweeps of one group.
+const MAX_RUN_STEPS: usize = 1 << 12;
 
 /// How a run is seeded and scheduled.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +148,11 @@ pub struct Options {
     /// `usize::MAX` forces the serial path and `0` the parallel one; the
     /// amplitudes are bitwise the same either way.
     pub parallel_threshold_qubits: usize,
+    /// Registers of more than this many qubits apply runs of consecutive
+    /// gates group by group, `2^local_qubits` amplitudes at a time, instead
+    /// of sweeping the whole register once a gate. `0` sweeps once a gate at
+    /// every size; the amplitudes are bitwise the same either way.
+    pub local_qubits: usize,
 }
 
 impl Default for Options {
@@ -104,6 +160,7 @@ impl Default for Options {
         Self {
             seed: None,
             parallel_threshold_qubits: PARALLEL_THRESHOLD_QUBITS,
+            local_qubits: LOCAL_QUBITS,
         }
     }
 }
@@ -317,6 +374,29 @@ fn controlled_pairs<O: PairOp>(
     }
 }
 
+/// Apply `op` to qubit `target` of `amplitudes`, a run of whole blocks of
+/// `2^(target+1)` amplitudes that starts at amplitude index `offset`, under
+/// `controls`, on the calling thread.
+#[inline]
+fn serial_sweep<O: PairOp>(
+    amplitudes: &mut [Complex],
+    offset: usize,
+    target: usize,
+    controls: usize,
+    op: &O,
+) {
+    if controls == 0 {
+        blocks(amplitudes, target, op);
+        return;
+    }
+    let half = 1usize << target;
+    let block = half << 1;
+    for (b, chunk) in amplitudes.chunks_exact_mut(block).enumerate() {
+        let (lo, hi) = chunk.split_at_mut(half);
+        controlled_pairs(lo, hi, offset + b * block, controls, op);
+    }
+}
+
 /// Apply `op` to qubit `target` of the whole array, under `controls`.
 ///
 /// Every amplitude is written by exactly one task and with the same
@@ -331,42 +411,80 @@ fn sweep<O: PairOp>(
 ) {
     let half = 1usize << target;
     let block = half << 1;
-    match (parallel, controls == 0, block <= GRAIN) {
-        (false, true, _) => blocks(amplitudes, target, op),
-        (true, true, true) => amplitudes
-            .par_chunks_mut(GRAIN)
-            .for_each(|grain| blocks(grain, target, op)),
-        (false, false, _) => {
-            for (b, chunk) in amplitudes.chunks_exact_mut(block).enumerate() {
+    if !parallel {
+        serial_sweep(amplitudes, 0, target, controls, op);
+    } else if block <= APPLY_GRAIN {
+        // Many whole blocks per task.
+        amplitudes
+            .par_chunks_mut(APPLY_GRAIN)
+            .enumerate()
+            .for_each(|(g, grain)| serial_sweep(grain, g * APPLY_GRAIN, target, controls, op));
+    } else {
+        // A block is larger than a task: the blocks are one parallel loop and
+        // each block's two halves, cut into matching grains, a nested one, so
+        // a gate is one parallel region whatever its target.
+        amplitudes
+            .par_chunks_mut(block)
+            .enumerate()
+            .for_each(|(b, chunk)| {
                 let (lo, hi) = chunk.split_at_mut(half);
-                controlled_pairs(lo, hi, b * block, controls, op);
-            }
-        }
-        (true, false, true) => {
-            // Many whole blocks per task.
-            amplitudes
-                .par_chunks_mut(GRAIN)
-                .enumerate()
-                .for_each(|(g, grain)| {
-                    for (b, chunk) in grain.chunks_exact_mut(block).enumerate() {
-                        let (lo, hi) = chunk.split_at_mut(half);
-                        controlled_pairs(lo, hi, g * GRAIN + b * block, controls, op);
-                    }
-                });
-        }
-        (true, _, false) => {
-            // A block is larger than a task: split each block's two halves
-            // into matching grains instead.
-            for (b, chunk) in amplitudes.chunks_exact_mut(block).enumerate() {
-                let (lo, hi) = chunk.split_at_mut(half);
-                lo.par_chunks_mut(GRAIN)
-                    .zip(hi.par_chunks_mut(GRAIN))
+                lo.par_chunks_mut(APPLY_GRAIN)
+                    .zip(hi.par_chunks_mut(APPLY_GRAIN))
                     .enumerate()
                     .for_each(|(g, (l, h))| {
-                        controlled_pairs(l, h, b * block + g * GRAIN, controls, op);
+                        controlled_pairs(l, h, b * block + g * APPLY_GRAIN, controls, op);
                     });
-            }
+            });
+    }
+}
+
+/// Exchange the quarter of `lo` and `hi` that `Swap` exchanges.
+///
+/// `lo` and `hi` are matching runs of the two halves of a block of the
+/// higher operand, each a whole number of blocks of `2^(low+1)` amplitudes:
+/// the amplitudes with the higher bit clear and the lower set change places
+/// with those with the higher set and the lower clear.
+#[inline]
+fn exchange_quarters(lo: &mut [Complex], hi: &mut [Complex], low: usize) {
+    let quarter = 1usize << low;
+    for (l, h) in lo
+        .chunks_exact_mut(quarter << 1)
+        .zip(hi.chunks_exact_mut(quarter << 1))
+    {
+        let (_, set) = l.split_at_mut(quarter);
+        let (clear, _) = h.split_at_mut(quarter);
+        set.swap_with_slice(clear);
+    }
+}
+
+/// `Swap` of qubits `a` and `b` in one sweep.
+///
+/// A permutation of the amplitudes with no arithmetic, so it leaves exactly
+/// the bits the three controlled exchanges of [`lower`] leave.
+fn exchange(amplitudes: &mut [Complex], a: usize, b: usize, parallel: bool) {
+    let (low, high) = (a.min(b), a.max(b));
+    let half = 1usize << high;
+    let block = half << 1;
+    let whole = |chunk: &mut [Complex]| {
+        for pair in chunk.chunks_exact_mut(block) {
+            let (lo, hi) = pair.split_at_mut(half);
+            exchange_quarters(lo, hi, low);
         }
+    };
+    if !parallel {
+        whole(amplitudes);
+    } else if block <= APPLY_GRAIN {
+        amplitudes.par_chunks_mut(APPLY_GRAIN).for_each(whole);
+    } else {
+        // `2^(low+1)` divides the grain or is a multiple of it, and both
+        // divide a half.
+        let grain = APPLY_GRAIN.max(2 << low);
+        amplitudes.par_chunks_mut(block).for_each(|pair| {
+            let (lo, hi) = pair.split_at_mut(half);
+            lo.par_chunks_mut(grain)
+                .zip(hi.par_chunks_mut(grain))
+                .for_each(|(l, h)| exchange_quarters(l, h, low));
+        });
     }
 }
 
@@ -385,6 +503,203 @@ fn apply_kernel(
         }
         Kernel::Phase(d1) => sweep(amplitudes, target, controls, &Phase(d1), parallel),
         Kernel::Flip => sweep(amplitudes, target, controls, &Flip, parallel),
+    }
+}
+
+/// Multiply by `factor` the amplitudes of `piece` whose control bits are all
+/// set. `piece` starts at amplitude index `offset`, which its power-of-two
+/// length divides.
+#[inline]
+fn scale_runs(piece: &mut [Complex], offset: usize, controls: usize, factor: Complex) {
+    if controls == 0 {
+        for z in piece.iter_mut() {
+            *z = factor * *z;
+        }
+        return;
+    }
+    let run = (1usize << controls.trailing_zeros()).min(piece.len());
+    for (r, chunk) in piece.chunks_exact_mut(run).enumerate() {
+        if (offset + r * run) & controls == controls {
+            for z in chunk.iter_mut() {
+                *z = factor * *z;
+            }
+        }
+    }
+}
+
+/// A contiguous piece of the register and the amplitude index it starts at.
+type Piece<'a> = (usize, &'a mut [Complex]);
+
+/// A run of consecutive kernel applications, applied group by group.
+///
+/// A *group* is the set of amplitudes that the run's applications can mix
+/// with one another: `2^k` contiguous pieces of `2^low` amplitudes, one for
+/// every setting of the `k` qubits of `mixing` at or above `low`, with every
+/// other qubit above `low` fixed. Each group is brought through the whole run
+/// before the next is touched, so a run costs one pass over memory instead of
+/// one a gate, and separate groups go to separate threads. Each amplitude
+/// still meets the same applications in the same order with the same
+/// arithmetic as it does one sweep at a time, so the bits are the same.
+struct Run {
+    steps: Vec<Application>,
+    /// Targets of the applications that pair two amplitudes (a dense matrix
+    /// or an exchange). A diagonal's target is not here: it pairs nothing.
+    mixing: usize,
+    /// Qubits a group may span.
+    local: usize,
+}
+
+impl Run {
+    const fn new(local: usize) -> Self {
+        Self {
+            steps: Vec::new(),
+            mixing: 0,
+            local,
+        }
+    }
+
+    /// The largest contiguous piece, in qubits, with which a group holding
+    /// every qubit of `mixing` spans at most `local` qubits; `None` when
+    /// there is none of at least `local - MAX_HIGH_QUBITS` qubits.
+    fn low_for(&self, mixing: usize) -> Option<usize> {
+        let floor = self
+            .local
+            .saturating_sub(MAX_HIGH_QUBITS)
+            .max(MIN_LOW_QUBITS);
+        (floor..=self.local)
+            .rev()
+            .find(|&low| low + (mixing >> low).count_ones() as usize <= self.local)
+    }
+
+    /// Whether `step` can join the run without the group outgrowing `local`.
+    fn admits(&self, step: &Application) -> bool {
+        self.steps.len() < MAX_RUN_STEPS && self.low_for(self.mixing | mixes(step)).is_some()
+    }
+
+    fn push(&mut self, step: Application) {
+        self.mixing |= mixes(&step);
+        self.steps.push(step);
+    }
+
+    /// Apply the queued steps to `amplitudes`, a register of `qubits` qubits,
+    /// and empty the queue.
+    fn flush(&mut self, amplitudes: &mut [Complex], qubits: usize, parallel: bool) {
+        match self.steps.as_slice() {
+            [] => {}
+            [(target, controls, kernel)] => {
+                apply_kernel(amplitudes, *target, *controls, kernel, parallel);
+            }
+            _ => {
+                // One application always fits, so a queue of several does.
+                let low = self.low_for(self.mixing).unwrap_or(MIN_LOW_QUBITS);
+                self.descend(vec![(0, amplitudes)], qubits, low, parallel);
+            }
+        }
+        self.steps.clear();
+        self.mixing = 0;
+    }
+
+    /// Split `pieces`, each of `2^bits` amplitudes, down to groups of pieces
+    /// of `2^low` and run the steps on every group.
+    ///
+    /// A qubit the run mixes doubles the pieces of the group; any other
+    /// halves the group into two that share nothing and may run apart.
+    fn descend(&self, pieces: Vec<Piece<'_>>, bits: usize, low: usize, parallel: bool) {
+        if bits == low {
+            self.apply(pieces, low);
+            return;
+        }
+        let half = 1usize << (bits - 1);
+        let mut clear = Vec::with_capacity(pieces.len() * 2);
+        let mut set = Vec::with_capacity(pieces.len());
+        for (offset, piece) in pieces {
+            let (lo, hi) = piece.split_at_mut(half);
+            clear.push((offset, lo));
+            set.push((offset + half, hi));
+        }
+        if self.mixing & half != 0 {
+            // Clear pieces first: the qubit split last is the top bit of a
+            // piece's position in the group.
+            clear.append(&mut set);
+            self.descend(clear, bits - 1, low, parallel);
+        } else if parallel {
+            rayon::join(
+                || self.descend(clear, bits - 1, low, parallel),
+                || self.descend(set, bits - 1, low, parallel),
+            );
+        } else {
+            self.descend(clear, bits - 1, low, parallel);
+            self.descend(set, bits - 1, low, parallel);
+        }
+    }
+
+    /// Run every step on one group.
+    fn apply(&self, mut group: Vec<Piece<'_>>, low: usize) {
+        for &(target, controls, kernel) in &self.steps {
+            match kernel {
+                Kernel::Matrix(m) => self.mix(&mut group, low, target, controls, &Dense(m)),
+                Kernel::Flip => self.mix(&mut group, low, target, controls, &Flip),
+                Kernel::Diagonal(d0, d1) if target < low => {
+                    for (offset, piece) in &mut group {
+                        serial_sweep(piece, *offset, target, controls, &Diagonal(d0, d1));
+                    }
+                }
+                Kernel::Phase(d1) if target < low => {
+                    for (offset, piece) in &mut group {
+                        serial_sweep(piece, *offset, target, controls, &Phase(d1));
+                    }
+                }
+                // The target bit is one value over a whole piece, which is
+                // then scaled by the entry of the diagonal for that value.
+                Kernel::Diagonal(d0, d1) => {
+                    for (offset, piece) in &mut group {
+                        let factor = if (*offset >> target) & 1 == 1 { d1 } else { d0 };
+                        scale_runs(piece, *offset, controls, factor);
+                    }
+                }
+                Kernel::Phase(d1) => {
+                    for (offset, piece) in &mut group {
+                        if (*offset >> target) & 1 == 1 {
+                            scale_runs(piece, *offset, controls, d1);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// One pairing application on one group.
+    fn mix<O: PairOp>(
+        &self,
+        group: &mut [Piece<'_>],
+        low: usize,
+        target: usize,
+        controls: usize,
+        op: &O,
+    ) {
+        if target < low {
+            for (offset, piece) in group.iter_mut() {
+                serial_sweep(piece, *offset, target, controls, op);
+            }
+            return;
+        }
+        // The pieces that differ in the target are `stride` apart in the
+        // group: one position bit for every mixed qubit above it.
+        let stride = 1usize << (self.mixing >> (target + 1)).count_ones();
+        for pairs in group.chunks_exact_mut(stride << 1) {
+            let (clear, set) = pairs.split_at_mut(stride);
+            for ((offset, lo), (_, hi)) in clear.iter_mut().zip(set.iter_mut()) {
+                controlled_pairs(lo, hi, *offset, controls, op);
+            }
+        }
+    }
+}
+
+/// The target of `step` as a mask if the step pairs amplitudes, else zero.
+const fn mixes(step: &Application) -> usize {
+    match step.2 {
+        Kernel::Matrix(_) | Kernel::Flip => 1 << step.0,
+        Kernel::Diagonal(..) | Kernel::Phase(_) => 0,
     }
 }
 
@@ -787,6 +1102,10 @@ impl Statevector {
     /// the register, a repeated operand or a non-finite angle.
     pub fn apply_gate(&mut self, gate: Gate, qubits: &[usize]) -> Result<()> {
         validate(gate, qubits, self.qubits)?;
+        if let (Gate::Swap, &[a, b]) = (gate, qubits) {
+            exchange(&mut self.amplitudes, a, b, self.parallel);
+            return Ok(());
+        }
         for &(target, controls, kernel) in lower(gate, qubits)?.applications() {
             apply_kernel(
                 &mut self.amplitudes,
@@ -795,6 +1114,19 @@ impl Statevector {
                 &kernel,
                 self.parallel,
             );
+        }
+        Ok(())
+    }
+
+    /// Queue one gate on `run`, applying what is queued first when the gate
+    /// does not fit beside it.
+    fn queue_gate(&mut self, run: &mut Run, gate: Gate, qubits: &[usize]) -> Result<()> {
+        validate(gate, qubits, self.qubits)?;
+        for &step in lower(gate, qubits)?.applications() {
+            if !run.admits(&step) {
+                run.flush(&mut self.amplitudes, self.qubits, self.parallel);
+            }
+            run.push(step);
         }
         Ok(())
     }
@@ -954,14 +1286,24 @@ impl Statevector {
     /// [`QError::Cancelled`].
     pub fn sample(&self, ctx: &Ctx, shots: usize, seed: u64) -> Result<Vec<usize>> {
         ctx.check_cancelled()?;
-        let table = bytes_of(self.amplitudes.len(), size_of::<f64>());
+        // The running sum of the probabilities, kept at the end of every
+        // stretch of `SAMPLE_GRAIN` amplitudes: an eighth of a byte an
+        // amplitude where the whole table (until 2026-12-03) was eight, half
+        // of what the state itself holds. A shot finds its stretch in the
+        // kept sums and walks it, adding from the sum kept before it, which
+        // is the addition the whole table made: the same index for every
+        // draw, to the bit.
+        let stretches = self.amplitudes.len().div_ceil(SAMPLE_GRAIN);
+        let table = bytes_of(stretches, size_of::<f64>());
         let _memory = Reservation::new(ctx, table)?;
         admit(ctx, bytes_of(shots, size_of::<usize>()))?;
-        let mut cumulative = Vec::with_capacity(self.amplitudes.len());
+        let mut ends = Vec::with_capacity(stretches);
         let mut running = 0.0;
-        for z in &self.amplitudes {
-            running += z.norm_sqr();
-            cumulative.push(running);
+        for stretch in self.amplitudes.chunks(SAMPLE_GRAIN) {
+            for z in stretch {
+                running += z.norm_sqr();
+            }
+            ends.push(running);
         }
         if !(running > 0.0 && running.is_finite()) {
             return Err(QError::Numeric {
@@ -970,14 +1312,29 @@ impl Statevector {
             });
         }
         let mut rng = SplitMix64::new(seed);
-        let last = cumulative.len() - 1;
+        let last = self.amplitudes.len() - 1;
         let mut out = Vec::with_capacity(shots);
         for shot in 0..shots {
             if shot.is_multiple_of(GRAIN) {
                 ctx.check_cancelled()?;
             }
             let r = rng.next_f64() * running;
-            out.push(cumulative.partition_point(|&c| c <= r).min(last));
+            // Every sum of a stretch that ends at or below the draw is at or
+            // below it; the first stretch that ends above holds the index.
+            let stretch = ends.partition_point(|&c| c <= r);
+            let mut index = stretch * SAMPLE_GRAIN;
+            if stretch < stretches {
+                let mut sum = if stretch == 0 { 0.0 } else { ends[stretch - 1] };
+                let end = (index + SAMPLE_GRAIN).min(self.amplitudes.len());
+                for z in &self.amplitudes[index..end] {
+                    sum += z.norm_sqr();
+                    if sum > r {
+                        break;
+                    }
+                    index += 1;
+                }
+            }
+            out.push(index.min(last));
         }
         Ok(out)
     }
@@ -1021,6 +1378,10 @@ pub fn evolve(
     let mut rng = SplitMix64::new(options.seed.unwrap_or_else(|| ctx.seed()));
     let mut clbits = vec![false; circuit.clbits()];
     let (mut measurements, mut resets) = (0, 0);
+    // Gates are queued and applied a run at a time on a register larger than
+    // a group; anything that reads the state applies the queue first.
+    let grouped = options.local_qubits > MIN_LOW_QUBITS && state.qubits > options.local_qubits;
+    let mut queued = Run::new(options.local_qubits);
     for instruction in circuit.instructions() {
         ctx.check_cancelled()?;
         match instruction {
@@ -1030,19 +1391,26 @@ pub fn evolve(
                 condition,
             } => {
                 if condition.is_none_or(|c| clbits[c]) {
-                    state.apply_gate(*gate, qubits)?;
+                    if grouped {
+                        state.queue_gate(&mut queued, *gate, qubits)?;
+                    } else {
+                        state.apply_gate(*gate, qubits)?;
+                    }
                 }
             }
             Instruction::Measure { qubit, clbit } => {
+                queued.flush(&mut state.amplitudes, state.qubits, state.parallel);
                 clbits[*clbit] = state.measure(*qubit, &mut rng)?;
                 measurements += 1;
             }
             Instruction::Reset { qubit } => {
+                queued.flush(&mut state.amplitudes, state.qubits, state.parallel);
                 state.reset(*qubit, &mut rng)?;
                 resets += 1;
             }
         }
     }
+    queued.flush(&mut state.amplitudes, state.qubits, state.parallel);
     state.apply_global_phase(circuit.global_phase())?;
     Ok(Output {
         state,

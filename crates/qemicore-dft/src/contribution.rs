@@ -440,12 +440,22 @@ impl qemicore_scf::fock::FockResponse for XcIntegrator {
         reference: [&Matrix<f64>; 2],
         direction: [&Matrix<f64>; 2],
     ) -> Result<Contribution> {
-        Ok(
-            match XcIntegrator::response(self, ctx, reference, direction)? {
-                XcPotential::Same(matrix) => Contribution::Restricted(matrix),
-                XcPotential::PerSpin { alpha, beta } => Contribution::Unrestricted { alpha, beta },
-            },
-        )
+        // A closed shell hands the same matrix for both spins of the
+        // reference and of the direction. One spin is then the whole of it:
+        // `response_closed` samples and assembles one channel where the open
+        // route does two, and its potential is the open route's alpha — and
+        // beta — bit for bit.
+        let potential = if std::ptr::eq(reference[0], reference[1])
+            && std::ptr::eq(direction[0], direction[1])
+        {
+            XcIntegrator::response_closed(self, ctx, reference[0], direction[0])?
+        } else {
+            XcIntegrator::response(self, ctx, reference, direction)?
+        };
+        Ok(match potential {
+            XcPotential::Same(matrix) => Contribution::Restricted(matrix),
+            XcPotential::PerSpin { alpha, beta } => Contribution::Unrestricted { alpha, beta },
+        })
     }
 }
 

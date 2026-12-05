@@ -42,6 +42,7 @@ the in-house `qemicore-common` / `qemicore-tensor` / `qemicore-mol` /
   - [The Hermite Coulomb integrals $R$](#the-hermite-coulomb-integrals-r)
   - [Overlap and kinetic energy](#overlap-and-kinetic-energy)
   - [Nuclear attraction](#nuclear-attraction)
+  - [Potentials at many sites (`site_potential.rs`)](#potentials-at-many-sites-site_potentialrs)
   - [Normalization](#normalization)
   - [Two-electron integrals](#two-electron-integrals)
   - [`PairData` and E-table hoisting](#pairdata-and-e-table-hoisting)
@@ -87,7 +88,7 @@ listed so the map is complete; each is described with the method that uses it.
 | `cholesky.rs` | implemented | Cholesky decomposition of the two-electron integrals |
 | `range_separated.rs`, `f12.rs` | implemented | ERIs over the `erf`/`erfc`-attenuated Coulomb operators; integrals over the F12 correlation factor (research track) |
 | `gradient.rs`, `autodiff.rs` | implemented | derivative integrals contracted into nuclear gradients; forward-mode (dual-number) reference derivatives for small systems |
-| `magnetic.rs`, `esp.rs`, `site_potential.rs`, `operator.rs` | implemented | one-electron operators for magnetic properties, hyperfine and spin–orbit coupling; the electrostatic potential at points; potentials of external charges; the adapter to the shared one-body interface |
+| `magnetic.rs`, `esp.rs`, `site_potential.rs`, `operator.rs` | implemented | one-electron operators for magnetic properties, hyperfine and spin–orbit coupling; the electrostatic potential at points; potentials of external charges and the density's potential and field at sites, contracted in the Hermite basis (below); the adapter to the shared one-body interface |
 | `one_electron.rs` | placeholder | 3-line module doc; the work lives in the backends |
 | `backend/libcint.rs`, `backend/native/rys.rs` | stub | one-line `TODO` each |
 | `relativistic/x2c.rs` | native library foundation | SF-X2C-1e matrix decoupling and bounded point/Gaussian nuclear S/T/V/W assembly; connected to bounded RHF/UHF/ROHF/RKS/UKS energy jobs, without general heavy-element accuracy validation |
@@ -435,6 +436,44 @@ primitive pair and nucleus, as on the ERI path. It used to be allocated afresh
 **per primitive pair per nucleus** — $n_a\,n_b\,N_{\text{atoms}}$ arrays of
 $(t_{\max}+1)^4$ per shell pair; the source records the hoist as "the same
 allocator-on-the-hot-path mistake the ERI path already fixed".
+
+### Potentials at many sites (`site_potential.rs`)
+
+The environment models ask two things of the integrals
+$A_k = \langle\mu|\,1/|r - C_k|\,|\nu\rangle$ at many sites $C_k$ (and of their
+Gaussian-charge counterparts, the same recurrence at a reduced exponent): the
+density's potential at every site, $\mathrm{Tr}(P A_k)$, and the matrix of a set of
+weighted sites, $\sum_k w_k A_k$. Neither needs a block of integrals per site, and
+since 2026-12-03 neither forms one:
+
+- `potentials`: a shell pair's density block is taken to the raw Cartesian
+  components once and folded with the $E$ tables into one Hermite coefficient per
+  $tuv$, $g_{tuv} = \sum_{mn} D_{mn} E_t E_u E_v$, which does not depend on the
+  site. A site then costs each overlapping primitive pair its $R$ table and one dot
+  product over the simplex $t+u+v \le l_i + l_j$.
+- `weighted_matrix`: the sites' $R$ tables are summed with their weights first,
+  $S_{tuv} = \sum_k w_k R_{tuv}(k)$, and the component pairs are expanded against
+  that one table.
+- `potentials_and_fields` and `weighted_field_matrix`: the site derivative is a
+  shift in the same table, $\partial/\partial C_x = -R_{t+1,u,v}$, so the gradient of
+  the potential with respect to the site, and
+  $\sum_k [\,w_k A_k + v_k\cdot\partial A_k/\partial C_k\,]$, come from the table at one
+  order more. The second is the adjoint of the first, which the tests assert.
+
+A primitive pair is not evaluated when a bound on everything it could add is below
+`1e-20`: Cramér's bound on the Hermite functions,
+$|R_{tuv}| \le 1.3\,(2p)^{n/2}\sqrt{n!}$ with $n = t+u+v$, times the largest
+coefficient the pair multiplies it by. The pairs dropped are the ones whose two
+primitives do not overlap. The order of summation is another one than the block
+route's, so every consumer's numbers moved at `1e-12` of themselves when the
+contraction came in; the block route (`site_blocks`) is kept in the tests as the
+oracle, and the results are the same at any thread count to the bit. `gradient`,
+the nuclear gradient of a set of charges, still works through the derivative
+blocks.
+
+What it bought, on the SCCS continuum of caffeine in def2-SVP (367,991 sites an
+SCF iteration): 238 s an iteration to 41 s, 73% of which is now the $R$
+recurrence itself.
 
 ### Normalization
 

@@ -61,6 +61,15 @@ fn stable_run(run: &RunInfo) -> StableRun<'_> {
 macro_rules! project {
     ($result:expr, $visit:ident) => {
         let CalcResult {
+            // Attached by the entry point that adapted the basis set, after
+            // the job proper — the same job rewritten to run in the adapted
+            // set — returned. That job is what is stored and replayed, and
+            // it never carries the report.
+            basis_adaptation: _,
+            // Likewise attached by the entry point that chose the basis set
+            // (`method.basis = "auto"`), after the job naming the chosen set
+            // returned.
+            basis_selection: _,
             cache_audit: _,
             counterpoise,
             ecp,

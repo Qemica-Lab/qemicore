@@ -34,7 +34,7 @@
 
 use qemicore_common::ctx::Ctx;
 use qemicore_common::{QError, Result};
-use qemicore_estim::hadamard_test::{Evolution, Readout, Unitary};
+use qemicore_estim::hadamard_test::{Engine, Evolution, Quadrature, Readout, Unitary, Word};
 use qemicore_estim::sample_diagonalisation as sample_diagnostics;
 use qemicore_estim::solver::{self, Assurance, Overlap, Solution, System};
 use qemicore_estim::subspace::{self, Solved};
@@ -47,11 +47,12 @@ use qemicore_ops::Complex;
 use qemicore_sim::statevector::Statevector;
 use serde::{Deserialize, Serialize};
 
+use super::compile::{ExportsDoc, exported};
 use super::estimate::{Allocation, Commutation};
 use super::prepare::{self, StateDoc};
 use super::{
-    LoadedOperator, OperatorSource, OperatorSummary, SystemState, default_order, default_steps,
-    invalid, load_operator, resolve_operator,
+    CircuitFormat, LoadedOperator, OperatorSource, OperatorSummary, SystemState, default_order,
+    default_steps, invalid, load_operator, resolve_operator,
 };
 
 // ───────────────────────────── the request ─────────────────────────────
@@ -606,6 +607,18 @@ pub struct Solve {
     /// The caller's assumptions, repeated on the result.
     #[serde(default)]
     pub assumptions: Assumptions,
+    /// The formats to write the method's circuit in: the Hadamard test of
+    /// one application of its base unitary. Resolved to sorted order without
+    /// repeats; refused for the `exact` unitary, which is an oracle and has
+    /// no circuit, and for a method that applies no unitary. Left out of a
+    /// request that asks for none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub export: Vec<CircuitFormat>,
+    /// The QIR version of a `qir` export, as on the compile verb: `1` or
+    /// `2`, resolved to `1` when `qir` is exported and refused when it is
+    /// not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qir_version: Option<u8>,
 }
 
 // ───────────────────────────── resolution ─────────────────────────────
@@ -749,6 +762,42 @@ fn resolve_unitary(method: &Method, unitary: &mut Option<SolveUnitary>) -> Resul
         }
     }
     Ok(())
+}
+
+/// The `export` and `qir_version` of a request whose unitary is resolved: a
+/// circuit is written only where the method runs one.
+fn resolve_export(solve: &mut Solve) -> Result<()> {
+    solve.export.sort_unstable();
+    solve.export.dedup();
+    super::resolve_qir_version(
+        &mut solve.qir_version,
+        solve.export.contains(&CircuitFormat::Qir),
+        "solve.qir_version",
+    )?;
+    if solve.export.is_empty() {
+        return Ok(());
+    }
+    match solve.unitary {
+        Some(SolveUnitary::Trotter { .. } | SolveUnitary::Walk {}) => Ok(()),
+        Some(SolveUnitary::Exact {}) => Err(invalid(
+            "solve.export",
+            format!(
+                "the `exact` unitary applies e^(-iHt) by diagonalisation: an oracle with no \
+                 circuit to write. Ask for `unitary: {{kind: trotter}}` to run the method `{}` \
+                 on a product formula and export its circuit",
+                solve.method.name()
+            ),
+        )),
+        None => Err(invalid(
+            "solve.export",
+            format!(
+                "the method `{}` applies no unitary: its circuits are the preparation of the \
+                 state followed by measurements, which the prepare verb (`circuit`, `export`) \
+                 and the measurement-programs verb write",
+                solve.method.name()
+            ),
+        )),
+    }
 }
 
 /// The `counts` of a request: each a string of 0 and 1 seen at least
@@ -1005,6 +1054,7 @@ pub(super) fn resolve_solve(solve: &mut Solve) -> Result<()> {
         resolve_operator(&mut solve.hamiltonian, "solve.hamiltonian")?;
     }
     resolve_unitary(&solve.method, &mut solve.unitary)?;
+    resolve_export(solve)?;
     if solve.sampling == Sampling::Guaranteed
         && matches!(
             solve.method,
@@ -1651,6 +1701,45 @@ pub struct SqdTermDoc {
     pub coefficient: f64,
 }
 
+/// The circuit a method's quantum computer would run, at its shallowest:
+/// the Hadamard test of one application of the base unitary.
+///
+/// Every circuit of a time-signal or Krylov method is this one with the
+/// block of the controlled unitary repeated — `solution.cost.max_depth`
+/// times in the deepest — and, for the imaginary part, `S†` on the ancilla
+/// before its closing `H`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SolveCircuitDoc {
+    /// `hadamard_test`.
+    pub kind: &'static str,
+    /// The part of `⟨ψ|U|ψ⟩` the circuit reads: `real`.
+    pub quadrature: &'static str,
+    /// Controlled applications of the base unitary in the circuit: one.
+    pub power: u64,
+    /// The base unitary: `trotter` or `walk`.
+    pub unitary: &'static str,
+    /// Evolution time of the one application, as the method chose it;
+    /// `null` for the walk operator.
+    pub evolution_time: Option<f64>,
+    /// Width of the circuit: the system, the registers of the unitary and
+    /// the ancilla.
+    pub qubits: usize,
+    /// Classical bits: one, the ancilla's outcome (`0` reads `+1`).
+    pub clbits: usize,
+    /// The system register is qubits `0 .. system_qubits`.
+    pub system_qubits: usize,
+    /// The ancilla that controls the unitary and is measured.
+    pub ancilla: usize,
+    /// Whether the circuit prepares the initial state on the system
+    /// register: `false`. It is to be run after a preparation of that state
+    /// (the prepare verb writes one for a state specification).
+    pub prepares_initial_state: bool,
+    /// Instructions of the circuit, not optimized.
+    pub instructions: usize,
+    /// The circuit as text.
+    pub exports: ExportsDoc,
+}
+
 /// What a solve produced.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SolveData {
@@ -1683,6 +1772,10 @@ pub struct SolveData {
     pub classical: Option<ClassicalDoc>,
     /// What the method reports beyond the common shape.
     pub detail: DetailDoc,
+    /// The method's circuit, when the request asked for an export; left out
+    /// otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub circuit: Option<SolveCircuitDoc>,
 }
 
 // ───────────────────────────── execution ─────────────────────────────
@@ -2724,11 +2817,95 @@ fn solve_from_counts(ctx: &Ctx, request: &Solve, fermion: &prepare::Fermion) -> 
         },
         classical: None,
         detail,
+        circuit: None,
     })
 }
 
 /// Run a resolved solve request.
-pub(super) fn solve(ctx: &Ctx, request: &Solve) -> Result<SolveData> {
+/// The base unitary a circuit-mode method ran: the request's realisation at
+/// the evolution time the method used.
+fn base_unitary(request: &Solve, detail: &DetailDoc) -> Result<Unitary> {
+    let (order, steps) = match request.unitary {
+        Some(SolveUnitary::Walk {}) => return Ok(Unitary::Walk),
+        Some(SolveUnitary::Trotter { order, steps }) => (order, steps),
+        Some(SolveUnitary::Exact {}) | None => {
+            return Err(internal(
+                "a circuit export reached a method without a circuit",
+            ));
+        }
+    };
+    let time = match (&request.method, detail) {
+        (
+            Method::Krylov {
+                step: Some(step), ..
+            },
+            _,
+        ) => *step,
+        (
+            _,
+            DetailDoc::StatisticalPhaseEstimation { tau, .. }
+            | DetailDoc::GaussianFilter { tau, .. }
+            | DetailDoc::RobustPhaseEstimation { tau, .. }
+            | DetailDoc::Qcels { tau, .. },
+        ) => *tau,
+        (_, DetailDoc::Odmd { time_step, .. }) => *time_step,
+        _ => {
+            return Err(internal(
+                "a circuit export found no evolution time on the method's result",
+            ));
+        }
+    };
+    Ok(Unitary::Trotter { time, order, steps })
+}
+
+/// The Hadamard test of one application of the method's base unitary, in
+/// the formats the request names.
+fn circuit_doc(
+    ctx: &Ctx,
+    system: &System,
+    request: &Solve,
+    detail: &DetailDoc,
+) -> Result<SolveCircuitDoc> {
+    let unitary = base_unitary(request, detail)?;
+    let engine = Engine::new(ctx, system, unitary)?;
+    let circuit = engine.circuit(&Word::power(1), Quadrature::Real)?;
+    let ancilla = engine
+        .ancilla()
+        .ok_or_else(|| internal("a circuit-mode engine has no ancilla"))?;
+    let exports = exported(
+        ctx,
+        &circuit,
+        &request.export,
+        super::qir_version(request.qir_version),
+        "lowered",
+    )?;
+    Ok(SolveCircuitDoc {
+        kind: "hadamard_test",
+        quadrature: "real",
+        power: 1,
+        unitary: match unitary {
+            Unitary::Walk => "walk",
+            _ => "trotter",
+        },
+        evolution_time: match unitary {
+            Unitary::Walk => None,
+            other => Some(other.time()),
+        },
+        qubits: circuit.qubits(),
+        clbits: circuit.clbits(),
+        system_qubits: system.qubits(),
+        ancilla,
+        prepares_initial_state: false,
+        instructions: circuit.len(),
+        exports,
+    })
+}
+
+/// Run a resolved solve.
+///
+/// The second value is the refusal of an export that was asked for: the data
+/// is whole, and the format that could not hold the circuit says why.
+pub(super) fn solve(ctx: &Ctx, request: &Solve) -> Result<(SolveData, Option<QError>)> {
     ctx.check_cancelled()?;
     if request
         .method
@@ -2737,7 +2914,7 @@ pub(super) fn solve(ctx: &Ctx, request: &Solve) -> Result<SolveData> {
     {
         let fermion = prepare::load_fermion(ctx, &request.hamiltonian)?;
         if fermion.doc.qubits > measure::MAX_QUBITS {
-            return solve_from_counts(ctx, request, &fermion);
+            return solve_from_counts(ctx, request, &fermion).map(|data| (data, None));
         }
     }
     let (operator, state, state_doc) = load(ctx, request)?;
@@ -2745,8 +2922,15 @@ pub(super) fn solve(ctx: &Ctx, request: &Solve) -> Result<SolveData> {
     // The spectrum is the classical default and the exact-evolution oracle;
     // above its ceiling a system is built without one, and a request for the
     // oracle is refused by the module that would have applied it.
+    // Above it, a request for the oracle is given the spectrum of the
+    // particle-number sector its state lies in, when there is one to hold
+    // (2026-12-03: such a request was refused, so no result that existed
+    // moves); every other request above the ceiling is built as it was,
+    // without a spectrum and without its cost.
     let system = if qubits <= exact::MAX_EXACT_QUBITS {
         System::with_spectrum(ctx, &operator.sum, &state)?
+    } else if matches!(request.unitary, Some(SolveUnitary::Exact {})) {
+        System::with_sector_spectrum(ctx, &operator.sum, &state)?
     } else {
         System::new(&operator.sum, &state)?
     };
@@ -2762,7 +2946,15 @@ pub(super) fn solve(ctx: &Ctx, request: &Solve) -> Result<SolveData> {
         // default is read here, as the other methods read it in theirs.
         solution.classical = system.classical()?;
     }
-    Ok(SolveData {
+    let circuit = if request.export.is_empty() {
+        None
+    } else {
+        Some(circuit_doc(ctx, &system, request, &detail)?)
+    };
+    let failure = circuit
+        .as_ref()
+        .and_then(|doc| doc.exports.qir_refusal.clone());
+    let data = SolveData {
         hamiltonian: operator.summary,
         initial_state: match request.initial_state {
             SystemState::Basis(_) => "basis",
@@ -2793,7 +2985,9 @@ pub(super) fn solve(ctx: &Ctx, request: &Solve) -> Result<SolveData> {
             overlap: classical.overlap,
         }),
         detail,
-    })
+        circuit,
+    };
+    Ok((data, failure))
 }
 
 /// The capability entries of the two methods that fit the time signal.
@@ -2941,7 +3135,18 @@ pub(super) fn capabilities() -> serde_json::Value {
         },
         "unitary": {"exact": {"what": "exact evolution by diagonalisation: an oracle, not a \
                                        circuit",
-                              "max_qubits": exact::MAX_EXACT_QUBITS},
+                              "max_qubits": exact::MAX_EXACT_QUBITS,
+                              "sector": {"what": "above max_qubits, the block of the \
+                                                  particle-number sector the initial state \
+                                                  lies in (set qubits of even and of odd \
+                                                  index: N_alpha and N_beta of a \
+                                                  Jordan-Wigner dump), when the Hamiltonian \
+                                                  conserves it; refused otherwise",
+                                         "max_states": exact::MAX_SECTOR_DIMENSION,
+                                         "classical": "the classical default of such a \
+                                                       result is the sector's: its \
+                                                       dimension, and the sector's lowest \
+                                                       eigenvalue, not the operator's"}},
                     "trotter": {"parameters": ["order", "steps"],
                                 "default_order": default_order(),
                                 "default_steps": default_steps(),
@@ -2960,6 +3165,17 @@ pub(super) fn capabilities() -> serde_json::Value {
                         "a_missing_or_an_unread_one": "refused"},
         "classical_default": {"what": "exact diagonalisation beside every result",
                               "max_qubits": exact::MAX_EXACT_QUBITS},
+        "export": {"formats": ["qasm3", "qir"],
+                   "what": "the Hadamard test of one application of the method's base unitary \
+                            at the evolution time the method chose, real quadrature, with the \
+                            ancilla measured: data.circuit",
+                   "unitary": ["trotter", "walk"],
+                   "refused": "the exact unitary (an oracle) and the methods that apply no \
+                               unitary",
+                   "prepares_initial_state": false,
+                   "deeper_circuits": "repeat the controlled block; solution.cost.max_depth \
+                                       times in the deepest",
+                   "qir_version": [1, 2]},
         "executes_on": "the simulated statevector; no hardware backend",
     });
     document["methods"]["qcels"] = qcels;

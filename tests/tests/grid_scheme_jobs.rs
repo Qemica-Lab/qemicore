@@ -240,9 +240,14 @@ fn a_lebedev_job_is_the_library_call_and_nearer_the_fine_grid() {
             grid.pruned_points_under(LEBEDEV, &mol).expect("points")
                 > grid.pruned_points(&mol).expect("points")
         );
+        // The scheme's job is quoted a reference's table on its points, as
+        // it was; the product grid's single point one evaluation's block
+        // scratch, which is what its SCF holds (2026-12-03).
+        let scratch = qemicore_dft::xc::scf_workspace_bytes(&basis, true, true).expect("bytes");
+        assert!(scratch < bytes(GridScheme::Product), "{name}");
         assert_eq!(
             on_scheme.memory.required_bytes - on_product.memory.required_bytes,
-            bytes(LEBEDEV) - bytes(GridScheme::Product),
+            bytes(LEBEDEV) - scratch,
             "{name}"
         );
     }

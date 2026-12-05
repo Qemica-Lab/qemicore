@@ -45,9 +45,10 @@
 //! derivative is `∂F/∂P` at fixed `ψ` (envelope theorem): through `ρ` and
 //! `∇ρ` at each point (a scalar and a vector potential contracted with
 //! `χ_μχ_ν` and `∇(χ_μχ_ν)` on the grid), through `√ε` in `A`, and through
-//! `φ₀` and `∇φ₀` at each support point — potential integrals at the points,
-//! and field integrals as a central difference of potential integrals at two
-//! displaced sites ([`FIELD_STEP`]). The continuum form of that derivative,
+//! `φ₀` and `∇φ₀` at each support point — potential integrals at the points
+//! and their derivatives with respect to the points, summed with their
+//! weights into one matrix (`site_potential::weighted_field_matrix`). The
+//! continuum form of that derivative,
 //! `−ψ − (1/8π)ε′|∇φ|²` contracted with `χ_μχ_ν`, is not used: on a grid that
 //! resolves the switching layer coarsely it is not the derivative of the
 //! grid energy (for water in STO-3G at 0.5 Bohr it has the wrong sign along
@@ -128,12 +129,6 @@ pub const CYCLE_REDUCTION: f64 = 1e-4;
 /// without a discontinuity the SCF could see. The charge so dropped is of
 /// order 1e-4 electrons for water.
 pub const TAIL_DENSITY: f64 = 1e-7;
-
-/// Displacement in Bohr of the two sites whose potential integrals give,
-/// by a central difference, the field integrals `∇_C ⟨μ|1/|r − C||ν⟩` the
-/// Fock matrix needs (the sites are at least about a Bohr from any nucleus,
-/// so the truncation error is of relative order 1e-7).
-pub const FIELD_STEP: f64 = 1e-3;
 
 /// Finite-difference width `Δ` of the quantum surface, electrons/Bohr³.
 pub const DEFAULT_SURFACE_DELTA: f64 = 1e-4;
@@ -395,6 +390,11 @@ struct Pointwise {
 /// matrix's partial sums are folded in chunk order.
 const CHUNK: usize = 2048;
 
+/// Chunks of grid points whose partial Fock matrices are alive at once in
+/// [`Continuum::grid_matrix`]. A memory constant: the partials are folded in
+/// chunk order whatever their grouping.
+pub const GRID_WAVE: usize = 32;
+
 impl Continuum {
     /// The same molecule, basis and box with other parameters.
     #[must_use]
@@ -622,30 +622,36 @@ impl Continuum {
         let mut vacuum = Vec::new();
         let mut rhs = Vec::new();
         if !p.vacuum() {
-            let points: Vec<[f64; 3]> = support.iter().map(|&j| grid.point(j)).collect();
-            let electrons =
-                site_potential::potentials(ctx, &self.basis, density, &points, Kernel::Point)?;
+            // The shell's sites want the potential and its gradient, the
+            // rest of the support the potential alone: one pass over each,
+            // the shell's taking both from the same tables.
             let shell_points: Vec<[f64; 3]> = shell.iter().map(|&j| grid.point(j)).collect();
-            let ones = vec![1.0; shell_points.len()];
-            let electron_field = site_potential::gradient(
+            let (shell_electrons, electron_field) = site_potential::potentials_and_fields(
                 ctx,
                 &self.basis,
-                self.mol.len(),
                 density,
                 &shell_points,
                 Kernel::Point,
-                &ones,
             )?;
+            let rest: Vec<usize> = support
+                .iter()
+                .copied()
+                .filter(|&j| pw.eps_slope[j] == 0.0)
+                .collect();
+            let rest_points: Vec<[f64; 3]> = rest.iter().map(|&j| grid.point(j)).collect();
+            let rest_electrons =
+                site_potential::potentials(ctx, &self.basis, density, &rest_points, Kernel::Point)?;
             vacuum = vec![0.0; n];
-            for (k, &j) in support.iter().enumerate() {
-                vacuum[j] = self.nuclear_potential(points[k]).0 - electrons[k];
-            }
             vacuum_gradient = vec![[0.0; 3]; n];
             for (k, &j) in shell.iter().enumerate() {
-                let (_, nuclear) = self.nuclear_potential(shell_points[k]);
+                let (value, nuclear) = self.nuclear_potential(shell_points[k]);
+                vacuum[j] = value - shell_electrons[k];
                 for a in 0..3 {
-                    vacuum_gradient[j][a] = nuclear[a] - electron_field.sites[k][a];
+                    vacuum_gradient[j][a] = nuclear[a] - electron_field[k][a];
                 }
+            }
+            for (k, &j) in rest.iter().enumerate() {
+                vacuum[j] = self.nuclear_potential(rest_points[k]).0 - rest_electrons[k];
             }
             let four_pi = 4.0 * std::f64::consts::PI;
             rhs = vec![0.0; n];
@@ -721,8 +727,14 @@ impl Continuum {
         // for water at 0.5 Bohr), and the SCF would then not be stationary.
         let mut scalar = vec![0.0; n];
         let mut vector = vec![[0.0; 3]; n];
+        // The sites whose potential integrals the Fock matrix sums, apart
+        // from those that also carry a field vector: the second kind builds
+        // its Hermite tables one order taller.
         let mut point_sites: Vec<[f64; 3]> = Vec::new();
         let mut point_weights: Vec<f64> = Vec::new();
+        let mut field_sites: Vec<[f64; 3]> = Vec::new();
+        let mut field_weights: Vec<f64> = Vec::new();
+        let mut field_vectors: Vec<[f64; 3]> = Vec::new();
         if let Some(s) = &solution {
             let eighth = 1.0 / (8.0 * std::f64::consts::PI);
             let four_pi = 4.0 * std::f64::consts::PI;
@@ -737,7 +749,6 @@ impl Continuum {
                 scalar[j] -= eighth * d_w * pw.eps_slope[j] / (2.0 * pw.w[j]);
             }
             // Through b_j = ε′(∇ρ·∇φ₀) + 4π(ε − 1)ρ, weighted by (φ₀ + 2ψ)/8π.
-            let delta = FIELD_STEP;
             for &j in &support {
                 let c = eighth * (vacuum[j] + 2.0 * s.reaction[j]);
                 let g = sampled.gradient[j];
@@ -749,30 +760,24 @@ impl Continuum {
                         + four_pi
                             * ((pw.eps_slope[j] * rho + pw.eps[j] - 1.0) * pw.tail[j]
                                 + (pw.eps[j] - 1.0) * rho * pw.tail_slope[j]));
+                // Through ∇φ₀_j = ∇φ_nuc − ∇_C Tr(P A_j): the derivative of
+                // the site integrals along the weight vector.
+                let mut along = [0.0; 3];
                 if pw.eps_slope[j] != 0.0 {
                     for a in 0..3 {
                         vector[j][a] += c * pw.eps_slope[j] * v[a];
                     }
-                    // Through ∇φ₀_j = ∇φ_nuc − ∇_C Tr(P A_j): the directional
-                    // derivative of the site integrals along the weight
-                    // vector, by a central difference of two displaced sites.
-                    let weight = g.map(|x| c * pw.eps_slope[j] * x * dv);
-                    let size =
-                        (weight[0] * weight[0] + weight[1] * weight[1] + weight[2] * weight[2])
-                            .sqrt();
-                    if size > 0.0 {
-                        let point = grid.point(j);
-                        let unit = weight.map(|x| x / size);
-                        point_sites.push(std::array::from_fn(|a| point[a] + delta * unit[a]));
-                        point_weights.push(-size / (2.0 * delta));
-                        point_sites.push(std::array::from_fn(|a| point[a] - delta * unit[a]));
-                        point_weights.push(size / (2.0 * delta));
-                    }
+                    along = g.map(|x| -(c * pw.eps_slope[j] * x * dv));
                 }
                 // Through φ₀_j = φ_nuc − Tr(P A_j) in ⟨b, φ₀⟩.
-                if rhs[j] != 0.0 {
+                let through_potential = -eighth * rhs[j] * dv;
+                if along.iter().any(|x| *x != 0.0) {
+                    field_sites.push(grid.point(j));
+                    field_weights.push(through_potential);
+                    field_vectors.push(along);
+                } else if through_potential != 0.0 {
                     point_sites.push(grid.point(j));
-                    point_weights.push(-eighth * rhs[j] * dv);
+                    point_weights.push(through_potential);
                 }
             }
         }
@@ -799,6 +804,17 @@ impl Continuum {
             )?;
             fock = fock.axpy(1.0, &sites)?;
         }
+        if !field_sites.is_empty() {
+            let sites = site_potential::weighted_field_matrix(
+                ctx,
+                &self.basis,
+                &field_sites,
+                Kernel::Point,
+                &field_weights,
+                &field_vectors,
+            )?;
+            fock = fock.axpy(1.0, &sites)?;
+        }
         Ok((report, Some(fock), source))
     }
 
@@ -811,40 +827,48 @@ impl Continuum {
         let active: Vec<usize> = (0..n)
             .filter(|&j| scalar[j] != 0.0 || vector[j].iter().any(|x| *x != 0.0))
             .collect();
-        let parts: Vec<Vec<f64>> = active
-            .par_chunks(CHUNK)
-            .map(|chunk| -> Result<Vec<f64>> {
-                ctx.check_cancelled()?;
-                let mut acc = vec![0.0; nbf * nbf];
-                let mut at = AtPoint::default();
-                for &j in chunk {
-                    self.orbitals.at(grid.point(j), &mut at);
-                    let v = scalar[j] * dv;
-                    let g = vector[j].map(|x| x * dv);
-                    let m = at.index.len();
-                    for a in 0..m {
-                        let mu = at.index[a];
-                        let va = at.value[a];
-                        let ga = at.gradient[a];
-                        for b in 0..=a {
-                            let nu = at.index[b];
-                            let vb = at.value[b];
-                            let gb = at.gradient[b];
-                            let mut x = v * va * vb;
-                            for c in 0..3 {
-                                x += g[c] * (va * gb[c] + vb * ga[c]);
+        // A wave of chunks at a time, each chunk's partial matrix folded in
+        // chunk order: the sum is the one a single fold over every chunk
+        // gives, and a wave's partials are all that is alive. (Every chunk's
+        // partial was held to the end: 513 matrices for caffeine's box, a
+        // quarter of a gigabyte in def2-SVP and sixteen times that in a
+        // basis four times the size.)
+        let mut sum = vec![0.0; nbf * nbf];
+        for wave in active.chunks(CHUNK * GRID_WAVE) {
+            let parts: Vec<Vec<f64>> = wave
+                .par_chunks(CHUNK)
+                .map(|chunk| -> Result<Vec<f64>> {
+                    ctx.check_cancelled()?;
+                    let mut acc = vec![0.0; nbf * nbf];
+                    let mut at = AtPoint::default();
+                    for &j in chunk {
+                        self.orbitals.at(grid.point(j), &mut at);
+                        let v = scalar[j] * dv;
+                        let g = vector[j].map(|x| x * dv);
+                        let m = at.index.len();
+                        for a in 0..m {
+                            let mu = at.index[a];
+                            let va = at.value[a];
+                            let ga = at.gradient[a];
+                            for b in 0..=a {
+                                let nu = at.index[b];
+                                let vb = at.value[b];
+                                let gb = at.gradient[b];
+                                let mut x = v * va * vb;
+                                for c in 0..3 {
+                                    x += g[c] * (va * gb[c] + vb * ga[c]);
+                                }
+                                acc[mu * nbf + nu] += x;
                             }
-                            acc[mu * nbf + nu] += x;
                         }
                     }
+                    Ok(acc)
+                })
+                .collect::<Result<_>>()?;
+            for part in parts {
+                for (s, x) in sum.iter_mut().zip(part) {
+                    *s += x;
                 }
-                Ok(acc)
-            })
-            .collect::<Result<_>>()?;
-        let mut sum = vec![0.0; nbf * nbf];
-        for part in parts {
-            for (s, x) in sum.iter_mut().zip(part) {
-                *s += x;
             }
         }
         let mut out = Matrix::zeros(nbf, nbf);

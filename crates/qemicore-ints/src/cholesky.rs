@@ -437,20 +437,68 @@ pub fn decompose_direct(
         let nl = basis.shells[l].size();
         let column = &columns[(o * nl + s) * npair..(o * nl + s + 1) * npair];
 
-        let scale = 1.0 / largest.sqrt();
         let start = vectors.len();
         vectors.resize(start + npair, 0.0);
-        for q in 0..npair {
-            let mut value = column[q];
-            for p in 0..pivots.len() {
-                value -= vectors[p * npair + q] * vectors[p * npair + pivot];
-            }
-            let entry = value * scale;
-            vectors[start + q] = entry;
-            diagonal[q] = (diagonal[q] - entry * entry).max(0.0);
-        }
+        let (earlier, entries) = vectors.split_at_mut(start);
+        residual_column(
+            earlier,
+            entries,
+            &mut diagonal,
+            column,
+            pivot,
+            1.0 / largest.sqrt(),
+            DIRECT_STRETCH,
+        );
         pivots.push(pivot);
     }
+}
+
+/// Entries of a residual column of [`decompose_direct`] one thread takes
+/// through every earlier vector before the next entries.
+const DIRECT_STRETCH: usize = 4096;
+
+/// The next vector of [`decompose_direct`] into `entries`, and the diagonal
+/// it leaves: `column` less the products of the `earlier` vectors with their
+/// entries at `pivot`, times `scale`.
+///
+/// Every entry takes the earlier vectors' products in the order of the
+/// vectors, a stretch of entries a thread and a vector at a time within it,
+/// so that a stretch of each vector is read once, contiguously. That is the
+/// arithmetic of the loop that took an entry at a time across all the
+/// vectors (until 2026-12-03: the same vectors to the bit; the strided walk
+/// on one thread was five minutes of a caffeine job in def2-SVP).
+fn residual_column(
+    earlier: &[f64],
+    entries: &mut [f64],
+    diagonal: &mut [f64],
+    column: &[f64],
+    pivot: usize,
+    scale: f64,
+    stretch: usize,
+) {
+    let npair = entries.len();
+    let weights: Vec<f64> = earlier
+        .chunks_exact(npair)
+        .map(|vector| vector[pivot])
+        .collect();
+    entries
+        .par_chunks_mut(stretch)
+        .zip(diagonal.par_chunks_mut(stretch))
+        .enumerate()
+        .for_each(|(index, (values, remaining))| {
+            let first = index * stretch;
+            let end = first + values.len();
+            values.copy_from_slice(&column[first..end]);
+            for (vector, &weight) in earlier.chunks_exact(npair).zip(&weights) {
+                for (value, v) in values.iter_mut().zip(&vector[first..end]) {
+                    *value -= v * weight;
+                }
+            }
+            for (entry, d) in values.iter_mut().zip(remaining) {
+                *entry *= scale;
+                *d = (*d - *entry * *entry).max(0.0);
+            }
+        });
 }
 
 /// The supermatrix diagonal `(μν|μν)` from the diagonal quartet of each shell
@@ -1070,6 +1118,150 @@ mod direct_tests {
         )
         .expect("water");
         BasisSet::build(basis, &mol).expect("basis")
+    }
+
+    /// The decomposition with its residual column taken an entry at a time
+    /// across every earlier vector, on one thread, and no column kept
+    /// between pivots: the loop [`decompose_direct`] was.
+    fn an_entry_at_a_time(basis: &BasisSet, threshold: f64) -> (Vec<f64>, Vec<usize>) {
+        let ctx = Ctx::new();
+        let ns = basis.shells.len();
+        let nbf = basis.n_functions();
+        let npair = nbf * nbf;
+        let offsets = basis.shell_offsets();
+        let bounds = schwarz_bounds(&ctx, basis, ns).expect("bounds");
+        let mut shell_of = Vec::new();
+        for (index, shell) in basis.shells.iter().enumerate() {
+            for local in 0..shell.size() {
+                shell_of.push((index, local));
+            }
+        }
+        let mut diagonal = direct_diagonal(&ctx, basis, &offsets).expect("diagonal");
+        let (mut vectors, mut pivots): (Vec<f64>, Vec<usize>) = (Vec::new(), Vec::new());
+        loop {
+            let (pivot, &largest) =
+                diagonal
+                    .iter()
+                    .enumerate()
+                    .fold(
+                        (0, &diagonal[0]),
+                        |(bi, bv), (i, v)| if v > bv { (i, v) } else { (bi, bv) },
+                    );
+            if largest <= threshold || pivots.len() == npair {
+                return (vectors, pivots);
+            }
+            let (k, o) = shell_of[pivot / nbf];
+            let (l, s) = shell_of[pivot % nbf];
+            let columns = pair_columns(
+                basis,
+                &offsets,
+                &bounds,
+                Screening::default().threshold,
+                k,
+                l,
+            );
+            let nl = basis.shells[l].size();
+            let column = &columns[(o * nl + s) * npair..(o * nl + s + 1) * npair];
+            let scale = 1.0 / largest.sqrt();
+            let start = vectors.len();
+            vectors.resize(start + npair, 0.0);
+            for q in 0..npair {
+                let mut value = column[q];
+                for p in 0..pivots.len() {
+                    value -= vectors[p * npair + q] * vectors[p * npair + pivot];
+                }
+                let entry = value * scale;
+                vectors[start + q] = entry;
+                diagonal[q] = (diagonal[q] - entry * entry).max(0.0);
+            }
+            pivots.push(pivot);
+        }
+    }
+
+    /// **A stretch a thread is an entry at a time, to the bit.** The pivots
+    /// and every vector of the decomposition, at one thread and at several
+    /// (on these bases of at most `24² = 576` pairs a column is one
+    /// stretch); and one residual column cut into stretches of 100 and of 7
+    /// entries, the last one short, against the entry-at-a-time formula.
+    #[test]
+    fn the_shared_residual_column_is_the_serial_one_to_the_bit() {
+        for name in ["STO-3G", "6-31G*", "cc-pVDZ"] {
+            let basis = water(name);
+            let (vectors, pivots) = an_entry_at_a_time(&basis, 1e-8);
+            assert!(!pivots.is_empty());
+            for threads in [1, 3, 8] {
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .expect("pool");
+                let direct = pool
+                    .install(|| decompose_direct(&Ctx::new(), &basis, 1e-8, Screening::default()))
+                    .expect("direct");
+                assert_eq!(direct.pivots, pivots, "{name}, {threads} threads");
+                assert_eq!(direct.vectors.len(), vectors.len());
+                assert!(
+                    direct
+                        .vectors
+                        .iter()
+                        .zip(&vectors)
+                        .all(|(a, b)| a.to_bits() == b.to_bits()),
+                    "{name}, {threads} threads"
+                );
+            }
+        }
+        // One column of 257 entries behind 9 earlier vectors.
+        let (npair, earlier_count, pivot, scale) = (257, 9, 41, 1.7);
+        let mut state = 0x853c_49e6_748f_ea9b_u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+        };
+        let earlier: Vec<f64> = (0..earlier_count * npair).map(|_| next()).collect();
+        let column: Vec<f64> = (0..npair).map(|_| next()).collect();
+        let start: Vec<f64> = (0..npair).map(|_| next().abs() + 1.0).collect();
+        let mut expected = vec![0.0; npair];
+        let mut expected_diagonal = start.clone();
+        for q in 0..npair {
+            let mut value = column[q];
+            for p in 0..earlier_count {
+                value -= earlier[p * npair + q] * earlier[p * npair + pivot];
+            }
+            let entry = value * scale;
+            expected[q] = entry;
+            expected_diagonal[q] = (expected_diagonal[q] - entry * entry).max(0.0);
+        }
+        for stretch in [7, 100, 257, DIRECT_STRETCH] {
+            let mut entries = vec![0.0; npair];
+            let mut diagonal = start.clone();
+            residual_column(
+                &earlier,
+                &mut entries,
+                &mut diagonal,
+                &column,
+                pivot,
+                scale,
+                stretch,
+            );
+            let same =
+                |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits());
+            assert!(same(&entries, &expected), "stretches of {stretch}");
+            assert!(
+                same(&diagonal, &expected_diagonal),
+                "stretches of {stretch}"
+            );
+        }
+        // The first vector has none before it.
+        let mut entries = vec![0.0; npair];
+        let mut diagonal = start.clone();
+        residual_column(&[], &mut entries, &mut diagonal, &column, pivot, scale, 7);
+        assert!(
+            entries
+                .iter()
+                .zip(&column)
+                .all(|(e, c)| e.to_bits() == (c * scale).to_bits())
+        );
     }
 
     /// **The direct decomposition is the dense one, to rounding.**

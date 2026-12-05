@@ -24,7 +24,10 @@ cargo run --release -p calibrate -- --dry-run   # balance + basis preflight only
 cargo run --release -p calibrate -- --set w4-11             # the top rung against W4-11
 cargo run --release -p calibrate -- --set w4-11 --limit 3   # a smoke run: three species, nothing fitted
 cargo run --offline -p calibrate -- --set w4-11-classes     # held-out models per spin class; no species is run
+cargo run --offline -p calibrate -- --set w4-11-rows [--check]   # the closed shells again, per row class; no species is run
 cargo run --offline --release -p calibrate -- --set w4-11-reference-classes   # held-out models per reference class; reruns the set
+cargo run --release -p calibrate -- --set w4-11-composite   # the coupled-cluster composite on the closed-shell species
+cargo run --offline -p calibrate -- --set w4-11-composite-rows [--check]   # its held-out models by row class; no species is run
 calibrate ingest-set my-benchmark.json new-calibration.json # a benchmark/0.1 file you hold; nothing vendored
 ```
 
@@ -304,6 +307,79 @@ H2 and hydride totals enter most hydrogenation energies, a dependence that
 formula groups do not remove. A singlet with strong static correlation is
 closed-shell under this rule. And `coverage_verified` is false in the file
 and in every job that uses it.
+
+
+## Row-class models of the reference rung
+
+```sh
+cargo run --offline -p calibrate -- --set w4-11-rows           # writes data/benchmarks/w4-11-row-classes.json
+cargo run --offline -p calibrate -- --set w4-11-rows --check   # re-derives and compares; writes nothing
+```
+
+No SCF runs and no residual changes. The command reads `w4-11.json` and the
+hydrogenation calibration, and refits the closed-shell residuals per row
+class of the substrate (`qemicore_uq::calibration::closed_row`, rule
+`closed-shell-substrate-heaviest-row/1`), by the partition above. A substrate
+has a label only when its multiplicity is 1: first-row when every element is
+hydrogen to neon, second-row when its heaviest is sodium to argon. The 35
+open-shell substrates are recorded with no label and fit nothing: the
+level's error on them is set by spin contamination in either row (the 26
+first-row ones alone give `±29.1` about `−11.8`), and the nine second-row
+ones are too few to fit. As measured:
+
+| Class | Members | Bias | Half-width at nominal 90% | Held out, inside |
+|---|---|---|---|---|
+| closed-shell first-row | 65 | `−2.64` kcal/mol | `7.65` (41 observations in 31 formula groups) | 11 of 11 |
+| closed-shell second-row | 26 | `−1.31` | `22.07` (15 in 15; the largest score, P₄'s) | 5 of 5 |
+| closed-shell pooled | 91 | `−1.65` | `9.61` (56 in 47) | 16 of 16 |
+
+The pooled row is the spin-class file's closed-shell model again and is not
+what a job with a row class reads. The accuracy contract takes the reference
+rung's own error for a closed-shell job from the first two rows, by the
+job's elements. The key was chosen after the residuals were seen, and the
+file's note says so. `--check`, the tool's own test and
+`tests/tests/contract_spin_class.rs` are the drift guards.
+
+## The coupled-cluster composite
+
+`--set w4-11-composite` measures the accuracy contract's top rung for
+closed-shell jobs: `CCSD(T)/cc-pVDZ` with the MP2 focal-point correction to
+the cc-pV[TQ]Z limit, conventional frozen core, density-fitted. Every
+species is run as the job the contract's rung writes
+(`qemicore_workflow::contract::COMPOSITE`, `Rung::apply_to`), so the
+residuals are of the calculation a `task.target` job runs.
+
+Only closed-shell species are run: the 91 derived hydrogenation energies
+whose substrate has multiplicity one, with H₂ and the hydrides, 102 species
+in all. No atom is run and there is no atomization model. It writes
+`data/benchmarks/w4-11-composite-hydrogenation-calibration.json`, whose
+model key is the coupled-cluster part's (`CCSD(T)/cc-pVDZ`) and whose note
+says it is the composite and not that plain level. The totals are cached in
+`target/w4-11-composite-energies.json` as they land, per engine version;
+`--limit N` is a smoke run that fits nothing. The cc-pVQZ second-order
+calculation of the largest species sets the memory ceiling, 8 GiB. On a
+14-core laptop the run took about half an hour.
+
+`--set w4-11-composite-rows [--check]` runs nothing. It derives
+`data/benchmarks/w4-11-composite-row-classes.json` from that file and the
+set: one held-out model per row class of the substrate's elements and one
+pooled (`qemicore_uq::calibration::row`, rule `substrate-heaviest-row/1`),
+by the partition of the spin-class models above. A substrate is first-row
+when every element is hydrogen to neon and second-row when its heaviest is
+sodium to argon; the label is recomputed from the recorded formula whenever
+the bundle is read. As measured:
+
+| Class | Members | Bias | Half-width at nominal 90% | Held out, inside |
+|---|---|---|---|---|
+| first-row | 65 | `−0.06` kcal/mol | `2.48` (41 observations in 31 formula groups) | 10 of 11 (BN is not) |
+| second-row | 26 | `−0.50` | `9.87` (15 in 15; the largest score, SO₃'s) | 5 of 5 |
+| pooled | 91 | `−0.06` | `3.48` (56 in 47) | 13 of 16 (BN, S₂O, SiF₄) |
+
+The key was chosen after the pooled residuals were seen, and the file's
+note says so. `--check` re-derives the bundle and compares it with the
+vendored file byte for byte, as does the tool's own test. An earlier bundle
+keyed by spin class alone (`w4-11-composite-spin-classes.json`, 2026-11-27)
+was the pooled row above and is no longer written or read.
 
 ## Geometry envelopes
 

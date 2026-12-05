@@ -42,7 +42,10 @@ pub(crate) const ROHF_METHOD: &str = "X2C-ROHF";
 const CONVENTION: &str = "sf-x2c-1e-rhf/1";
 const UHF_CONVENTION: &str = "sf-x2c-1e-uhf/1";
 const ROHF_CONVENTION: &str = "sf-x2c-1e-rohf-roothaan/1";
-const ROHF_DAVIDSON: &str = "sf-x2c-1e-rohf-davidson/1";
+/// Version 2: the Davidson diagonal blocks are the published ones (closed
+/// average, open and virtual `F_α`) since 2026-11-30; version 1 put `F_β`,
+/// the average and `F_α` there.
+const ROHF_DAVIDSON: &str = "sf-x2c-1e-rohf-davidson/2";
 const SPIN_CONVENTION: &str = "two-component-collinear-determinant/1";
 const ROHF_SPIN: &str = "two-component-rohf-spin-identity/1";
 const ROHF_ORBITALS: &str = "effective-fock-not-ionization-energies";
@@ -1365,10 +1368,33 @@ fn valid_rohf(result: &CalcResult, expected: &CachedInput) -> bool {
                 && r.orbital_energy_interpretation == ROHF_ORBITALS
                 && r.effective_orbital_energies.len() == expected.plan.original_functions
                 && r.effective_orbital_energies.iter().all(|e| e.is_finite())
-                && r.effective_orbital_energies
-                    .windows(2)
-                    .all(|w| w[0] <= w[1])
+                && rohf_ordered(
+                    &r.effective_orbital_energies,
+                    expected.plan.convention == ROHF_DAVIDSON,
+                    expected.occupation,
+                )
         })
+}
+
+/// Roothaan's energies ascend across every orbital. Davidson's ascend within
+/// the closed, the open and the virtual space: its open levels are those of
+/// `F_α` and may lie under a closed one.
+fn rohf_ordered(
+    energies: &[f64],
+    davidson: bool,
+    occupation: Option<qemicore_mol::Occupation>,
+) -> bool {
+    let ascending = |values: &[f64]| values.windows(2).all(|w| w[0] <= w[1]);
+    if !davidson {
+        return ascending(energies);
+    }
+    occupation.is_some_and(|o| {
+        o.beta <= o.alpha
+            && o.alpha <= energies.len()
+            && ascending(&energies[..o.beta])
+            && ascending(&energies[o.beta..o.alpha])
+            && ascending(&energies[o.alpha..])
+    })
 }
 
 fn energy_only(result: &CalcResult) -> bool {

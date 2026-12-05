@@ -264,31 +264,37 @@
   "claims": [
     {
       "field": "theory.algorithm",
-      "statement": "Trial-density Coulomb and exchange matrices come from the caller's TwoElectron provider: build_jk or build_j for the symmetric density of A+B, build_exchange_general for the triplet, and build_exchange_antisymmetric for A-B.",
+      "statement": "Trial-density Coulomb and exchange matrices come from the caller's TwoElectron provider, one unsymmetrized transition density a vector: every vector of a call at once through build_general_many where the provider shares a traversal (the integral-direct one), and otherwise build_j of the symmetrized density and build_exchange_general of the transition density, a vector at a time. A+B, A-B and the Tamm-Dancoff A are assembled from that J and that K and its transpose.",
       "evidence": [
         {
           "kind": "within",
           "file": "crates/qemicore-dft/src/tddft/operator.rs",
-          "function": "plus",
-          "literal": "let (j, k) = interaction.build_jk(ctx, &density)?;"
+          "function": "contractions",
+          "literal": "if let Some(pairs) = interaction.build_general_many(ctx, &densities, coulomb, exchange)? {"
         },
         {
           "kind": "within",
           "file": "crates/qemicore-dft/src/tddft/operator.rs",
-          "function": "plus",
-          "literal": "scaled(&interaction.build_j(ctx, &density)?, 2.0)?"
+          "function": "contractions",
+          "literal": "Some(interaction.build_j(ctx, &density)?)"
         },
         {
           "kind": "within",
           "file": "crates/qemicore-dft/src/tddft/operator.rs",
-          "function": "plus",
-          "literal": "&interaction.build_exchange_general(ctx, &density)?,"
+          "function": "contractions",
+          "literal": "Some(interaction.build_exchange_general(ctx, left)?)"
         },
         {
           "kind": "within",
           "file": "crates/qemicore-dft/src/tddft/operator.rs",
-          "function": "minus",
-          "literal": ".build_exchange_antisymmetric(ctx, &density)?;"
+          "function": "images",
+          "literal": "ao = ao.axpy(-fraction, k)?.axpy(-fraction, kt)?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/tddft/operator.rs",
+          "function": "images",
+          "literal": "(Some(k), Some(kt)) => scaled(k, -fraction)?.axpy(fraction, kt)?,"
         }
       ]
     },
@@ -299,8 +305,8 @@
         {
           "kind": "within",
           "file": "crates/qemicore-dft/src/tddft/operator.rs",
-          "function": "plus",
-          "literal": "let response = kernel.response(ctx, [half, half], [&density, beta])?;"
+          "function": "semilocal",
+          "literal": "let response = kernel.response(ctx, [half, half], [density, beta])?;"
         }
       ]
     },
@@ -347,12 +353,18 @@
     },
     {
       "field": "validity.failure_modes",
-      "statement": "Cancellation is checked before every operator application of a solve.",
+      "statement": "Cancellation is checked before every batch of operator applications of a solve, and by the operator before each vector of the batch is assembled.",
       "evidence": [
         {
           "kind": "within",
           "file": "crates/qemicore-dft/src/tddft/davidson.rs",
           "function": "apply_pending",
+          "literal": "ctx.check_cancelled()?;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-dft/src/tddft/operator.rs",
+          "function": "images",
           "literal": "ctx.check_cancelled()?;"
         }
       ]

@@ -748,13 +748,14 @@ const H2: &str = "H 0 0 0\nH 0 0 0.71\n";
 const LI2: &str = "Li 0 0 0\nLi 0 0 2.70\n";
 const LIH: &str = "Li 0 0 0\nH 0 0 1.51\n";
 
-/// The share a climb hands each species of `H2 + Li2 → 2 LiH`, a twentieth
-/// above the cheapest rung's composed error for a closed shell, and the
-/// target `4 ×` that in Hartree.
+/// A tolerance on ΔG° of `H2 + Li2 → 2 LiH` a twentieth above the cheapest
+/// rung's claim for a closed shell, in Hartree, and the target that spells
+/// it. Under the one-level rule the claim is taken once for the relation, so
+/// this is met at the cheapest rung; the split rule needed four times it.
 fn loose() -> (f64, String) {
     use qemicore::workflow::contract::{LADDER, SpinClass, effective_error_for};
-    let share = effective_error_for(&LADDER[0], Some(SpinClass::ClosedShell)) * 1.05;
-    (share, format!("{} Ha", 4.0 * share))
+    let tolerance = effective_error_for(&LADDER[0], Some(SpinClass::ClosedShell)) * 1.05;
+    (tolerance, format!("{tolerance} Ha"))
 }
 
 /// A gas-phase equilibrium whose species are given as structures.
@@ -775,10 +776,16 @@ fn computed_equilibrium(species: &[(&str, &str, i32)], target: &str, climb: bool
 }
 
 /// One gas-phase species by hand: its optimisation, its frequencies and a
-/// single point with `task.target` at the optimised structure, and the
-/// record those give: the thermal corrections of the frequencies job, the
-/// energy, terms and omissions of the single point.
-fn climbed_by_hand(label: &str, geom: &str, coefficient: i32, target: &str) -> (Value, CalcResult) {
+/// single point with `task.target` and `task.level` at the optimised
+/// structure, and the record those give: the thermal corrections of the
+/// frequencies job, the energy, terms and omissions of the single point.
+fn climbed_by_hand(
+    label: &str,
+    geom: &str,
+    coefficient: i32,
+    target: &str,
+    level: &str,
+) -> (Value, CalcResult) {
     let ctx = Ctx::new();
     let ran = |document: &Value| {
         let spec = JobSpec::from_json(&document.to_string()).expect("job");
@@ -801,7 +808,10 @@ fn climbed_by_hand(label: &str, geom: &str, coefficient: i32, target: &str) -> (
         "engine": { "thermo": { "temperature": T, "pressure": ATM } },
         "task": { "prop": "frequencies" },
     }));
-    let single = ran(&json!({ "mol": at, "task": { "prop": "energy", "target": target } }));
+    let single = ran(&json!({
+        "mol": at,
+        "task": { "prop": "energy", "target": target, "level": level },
+    }));
     let thermo = frequencies.thermo.as_ref().expect("thermochemistry");
     let record = json!({
         "label": label,
@@ -822,17 +832,18 @@ fn climbed_by_hand(label: &str, geom: &str, coefficient: i32, target: &str) -> (
 
 /// **A gas-phase answer from structures climbs to its target, and is its
 /// jobs' numbers.** `H2 + Li2 → 2 LiH` from structures at RHF/STO-3G, a
-/// pinned level the contract claims nothing for, with a target on ΔG° four
-/// times a share just above the cheapest rung: the first pass is not met
-/// under the contract, each species is re-run as a single point at the
-/// share, and the climbed equilibrium equals, to the bit, the equilibrium
-/// job over records filled here by hand from the same jobs, whose single
-/// points have the climb's run ids. Afterwards the target is met under the
-/// contract. Without `climb` the job is the job it was: `climb = false` is
-/// not in its document and does not move its run id.
+/// pinned level the contract claims nothing for, with a tolerance on ΔG°
+/// just above the cheapest rung's claim: the first pass is not met under the
+/// contract, one level is chosen for the relation, each species is re-run as
+/// a single point with that level named, and the climbed equilibrium equals,
+/// to the bit, the equilibrium job over records filled here by hand from the
+/// same jobs, whose single points have the climb's run ids. Afterwards the
+/// target is met under the contract, at one level, with its claim taken
+/// once. Without `climb` the job is the job it was: `climb = false` is not
+/// in its document and does not move its run id.
 #[test]
 fn a_gas_phase_answer_from_structures_climbs_to_its_target() {
-    let (share, target) = loose();
+    let (tolerance, target) = loose();
     let species = [("H2", H2, -1), ("Li2", LI2, -1), ("LiH", LIH, 2)];
     let plain = computed_equilibrium(&species, &target, false);
     let mut off = plain.clone();
@@ -848,20 +859,37 @@ fn a_gas_phase_answer_from_structures_climbs_to_its_target() {
     let got = answer(&result);
     let climb = got.climb.as_ref().expect("a climb report");
     assert!(climb.climbed, "{:?}", climb.reason);
+    assert!(
+        climb.rule.contains("taken once for the relation"),
+        "{}",
+        climb.rule
+    );
+    // Every species is held against the relation's tolerance, not a share.
     assert_eq!(
         climb.species_tolerance.to_bits(),
-        (got.target.as_ref().expect("target").tolerance / 4.0).to_bits()
+        got.target.as_ref().expect("target").tolerance.to_bits()
     );
-    assert!((climb.species_tolerance - share).abs() <= 1e-15 * share);
+    assert!((climb.species_tolerance - tolerance).abs() <= 1e-15 * tolerance);
     assert!(!climb.before.met);
     assert_eq!(climb.before.unclaimed, ["H2", "Li2", "LiH"]);
+    let level = climb.level.as_deref().expect("one level");
+    assert_eq!(level, "RHF/6-31G", "the cheapest that claims the tolerance");
+    assert!(climb.abandoned.is_empty());
     let after = climb.after.as_ref().expect("after");
     assert!(after.met && after.unclaimed.is_empty(), "{after:?}");
+    assert_eq!(after.level.as_deref(), Some(level));
+    assert!(after.levels.is_empty());
+    // The claim once: the level's, not four of them.
+    let claimed = after.claimed.expect("a claim");
+    assert!(
+        claimed <= tolerance && claimed > 0.9 * tolerance / 1.05,
+        "{claimed}"
+    );
 
     let text = format!("{} Ha", climb.species_tolerance);
     let mut records = Vec::new();
     for (label, geom, coefficient) in species {
-        let (record, single) = climbed_by_hand(label, geom, coefficient, &text);
+        let (record, single) = climbed_by_hand(label, geom, coefficient, &text, level);
         let climbed = climb
             .species
             .iter()
@@ -873,15 +901,17 @@ fn a_gas_phase_answer_from_structures_climbs_to_its_target() {
             Some(single.run.id.as_str()),
             "{label}"
         );
-        assert_eq!(
-            climbed.level.as_deref(),
-            Some(single.plan.level.as_str()),
-            "{label}"
+        assert_eq!(climbed.level.as_deref(), Some(level), "{label}");
+        assert_eq!(single.plan.level, level, "{label}");
+        assert_eq!(climbed.claim.expect("a claim").to_bits(), claimed.to_bits());
+        assert!(
+            climbed.escalated_from.is_empty(),
+            "a named level never climbs"
         );
-        assert!(climbed.claim.expect("a claim") <= climb.species_tolerance);
-        println!(
-            "{label}: {} for a share of {share:.4e} Eh",
-            single.plan.level
+        assert!(
+            single.plan.rationale.starts_with("named <- task.level"),
+            "{}",
+            single.plan.rationale
         );
         records.push(record);
     }
@@ -904,6 +934,71 @@ fn a_gas_phase_answer_from_structures_climbs_to_its_target() {
         got.target.as_ref().map(|t| t.met),
         reference.target.as_ref().map(|t| t.met)
     );
+}
+
+/// **A tolerance the split rule refused is met, and the species climb
+/// together.** The tolerance is set between `MP2/cc-pVTZ`'s claim and that
+/// claim plus half the runs' own terms: a quarter of it is below every
+/// rung's claim, so under the split rule every species was refused. Under
+/// the one-level rule the relation is run at `MP2/cc-pVTZ`; its runs' own
+/// terms push it past the tolerance; and all three species are re-run at the
+/// next level that holds. The report names the level abandoned, and no
+/// species is left behind on it.
+#[test]
+fn the_species_of_a_relation_climb_together() {
+    use qemicore::common::schema::error_term::TermKind;
+    use qemicore::workflow::contract::{JobClass, LADDER, Row, SpinClass, effective_error_in};
+    let rung = LADDER
+        .iter()
+        .find(|rung| rung.method == "MP2" && rung.basis == "cc-pVTZ")
+        .expect("the rung");
+    // Every species is a closed shell of the first row: the relation's claim
+    // is that class's, the widest over three alike.
+    let class = JobClass {
+        spin: Some(SpinClass::ClosedShell),
+        row: Some(Row::FirstRow),
+    };
+    let claim = effective_error_in(rung, class);
+    let species = [("H2", H2, -1), ("Li2", LI2, -1), ("LiH", LIH, 2)];
+    // The runs' own terms at that level, through the relation: every term
+    // but the method and basis ones, times |ν|.
+    let own: f64 = species
+        .iter()
+        .map(|(label, geom, coefficient)| {
+            let (_, single) = climbed_by_hand(label, geom, *coefficient, "1 Ha", "MP2/cc-pVTZ");
+            let own: f64 = single
+                .unc
+                .terms
+                .iter()
+                .filter(|term| !matches!(term.kind, TermKind::Method | TermKind::Basis))
+                .map(|term| term.minus.max(term.plus))
+                .sum();
+            f64::from(coefficient.unsigned_abs()) * own
+        })
+        .sum();
+    assert!(own > 0.0);
+    let tolerance = claim + 0.5 * own;
+    let result = run(&computed_equilibrium(
+        &species,
+        &format!("{tolerance} Ha"),
+        true,
+    ));
+    let got = answer(&result);
+    let climb = got.climb.as_ref().expect("a climb report");
+    assert!(climb.climbed, "{:?}", climb.reason);
+    assert_eq!(climb.abandoned, ["MP2/cc-pVTZ"]);
+    let level = climb.level.as_deref().expect("one level");
+    assert_ne!(level, "MP2/cc-pVTZ");
+    let after = climb.after.as_ref().expect("after");
+    assert!(after.met, "{after:?}");
+    assert_eq!(after.level.as_deref(), Some(level));
+    assert!(after.claimed.expect("a claim") < claim);
+    assert_eq!(climb.species.len(), 3);
+    for found in &climb.species {
+        assert_eq!(found.level.as_deref(), Some(level), "{}", found.name);
+        assert!(found.refused.is_none());
+    }
+    println!("abandoned MP2/cc-pVTZ for {level} at a tolerance of {tolerance:.6e} Eh");
 }
 
 /// **What an answer job may not climb, refused by name.** A pKa from
@@ -936,13 +1031,14 @@ fn a_climb_is_refused_where_the_contract_cannot_go() {
     assert!(refused(&supplied).contains("over supplied records"));
 }
 
-/// **A share no rung reaches is refused by name, and the first answer
+/// **A tolerance no level claims is refused by name, and the first answer
 /// stands.** Two hydrogen molecules from different starting structures, a
-/// factor of two in `K`: half of `k_BT ln 2` is below every rung's claim, so
-/// the contract refuses each single point; the report names both with the
-/// refusal, nothing is re-run, and the answer is the first pass's.
+/// factor of two in `K`: `k_BT ln 2` is below every level's claim on a
+/// relative energy, so no level is chosen; the report names both species
+/// with the refusal and the narrowest claim there is, nothing is re-run, and
+/// the answer is the first pass's.
 #[test]
-fn an_answer_climb_refuses_an_unreachable_share_by_name() {
+fn an_answer_climb_refuses_an_unreachable_tolerance_by_name() {
     let result = run(&computed_equilibrium(
         &[("H2a", H2, -1), ("H2b", "H 0 0 0\nH 0 0 0.76\n", 1)],
         "factor of 2 in K",
@@ -961,6 +1057,14 @@ fn an_answer_climb_refuses_an_unreachable_share_by_name() {
     for species in &climb.species {
         let refusal = species.refused.as_deref().expect("refused");
         assert!(refusal.starts_with("TARGET_UNREACHABLE"), "{refusal}");
+        assert!(
+            refusal.contains("the narrowest claim of a level every species"),
+            "{refusal}"
+        );
+        assert!(
+            refusal.contains("focal-point"),
+            "the composite, for closed shells: {refusal}"
+        );
         assert!(species.run_id.is_none());
     }
     // The interval is NaN, the budget being incomplete: compared as JSON.

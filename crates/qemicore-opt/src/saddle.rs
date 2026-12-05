@@ -156,6 +156,7 @@ where
             gradient: trial_gradient,
             change,
             rejected,
+            evaluations,
         } = backtrack(
             ctx,
             &molecule,
@@ -184,6 +185,7 @@ where
             change,
             trust,
             rejected,
+            evaluations,
             hessian_updated,
         );
 
@@ -240,6 +242,7 @@ struct Accepted {
     gradient: Vec<[f64; 3]>,
     change: f64,
     rejected: usize,
+    evaluations: usize,
 }
 
 /// Backtrack along the partitioned direction until the quadratic model is
@@ -271,18 +274,36 @@ where
     let atoms = molecule.atoms.len();
     let full_length = norm(direction);
     let mut rejected = 0_usize;
+    let mut evaluations = 0_usize;
+    // The trial at the whole direction, once evaluated: while the trust
+    // radius is above the direction's length a halving does not shorten the
+    // step, the retry is the same geometry, and its energy and gradient are
+    // the ones in hand (as the minimizer's backtrack, `rfo`).
+    let mut whole: Option<(Vec<f64>, Molecule, f64, Vec<[f64; 3]>)> = None;
     loop {
-        let mut step = direction.to_vec();
-        if full_length > *trust {
-            let scale = *trust / full_length;
-            for s in &mut step {
-                *s *= scale;
-            }
-        }
+        let scaled = full_length > *trust;
+        let (step, trial, trial_energy, trial_gradient) =
+            if let (Some(kept), false) = (&whole, scaled) {
+                kept.clone()
+            } else {
+                let mut step = direction.to_vec();
+                if scaled {
+                    let scale = *trust / full_length;
+                    for s in &mut step {
+                        *s *= scale;
+                    }
+                }
+                let trial = displace(molecule, &step)?;
+                let (trial_energy, trial_gradient) = energy_gradient(ctx, &trial)?;
+                check_length(&trial_gradient, atoms)?;
+                evaluations += 1;
+                let taken = (step, trial, trial_energy, trial_gradient);
+                if !scaled {
+                    whole = Some(taken.clone());
+                }
+                taken
+            };
         let predicted = dot(gradient, &step) + 0.5 * quadratic(hessian, &step);
-        let trial = displace(molecule, &step)?;
-        let (trial_energy, trial_gradient) = energy_gradient(ctx, &trial)?;
-        check_length(&trial_gradient, atoms)?;
         let change = trial_energy - energy;
 
         let ratio = if predicted.abs() > PREDICTION_FLOOR {
@@ -307,6 +328,7 @@ where
             gradient: trial_gradient,
             change,
             rejected,
+            evaluations,
         });
     }
 }

@@ -179,9 +179,10 @@ pub(super) fn accepted(optimized: &Optimized, evaluations: &[Trial]) -> Result<V
     let mut previous = initial;
     let mut index = 0usize;
     for cycle in &optimized.cycles {
+        // The cycle's last evaluation is the accepted one; a rejected step
+        // retried at the same geometry was not evaluated again.
         index = index
-            .checked_add(cycle.rejected)
-            .and_then(|i| i.checked_add(1))
+            .checked_add(cycle.evaluations)
             .ok_or_else(|| invalid("retained optimizer accepted-index overflow"))?;
         let next = evaluations.get(index).ok_or_else(|| {
             invalid("retained optimizer accepted index outside evaluation journal")

@@ -22,6 +22,33 @@ use qemicore_solv::radii::ElementPolicy;
 use qemicore_solv::{sensitivity, smd};
 use serde_json::{Value, json};
 
+/// The field in the continuum as a job converges it: after the gas phase's,
+/// from its orbitals, on one preparation of the integrals
+/// (`guided::rhf_after_reference`). The gas phase's term is the functional's,
+/// or none.
+fn after_gas(
+    ctx: &Ctx,
+    mol: &Molecule,
+    basis: &BasisSet,
+    settings: qemicore_scf::ScfSettings,
+    gas_term: Option<&dyn qemicore_scf::fock::FockContribution>,
+    term: &dyn qemicore_scf::fock::FockContribution,
+) -> rhf::RhfResult {
+    qemicore_scf::guess::guided::rhf_after_reference(
+        ctx,
+        &ctx.child("gas-phase"),
+        mol,
+        basis,
+        &MdEngine::new(),
+        settings,
+        gas_term,
+        Some(term),
+    )
+    .expect("the two fields")
+    .1
+    .result
+}
+
 /// Bromomethane, Å: C–Br 1.94, C–H 1.09, H–C–Br 107.7°.
 const CH3BR: &str = "C 0.000000 0.000000 0.000000\nBr 0.000000 0.000000 1.940000\n\
     H 1.038400 0.000000 -0.331400\nH -0.519200 0.899300 -0.331400\n\
@@ -177,8 +204,7 @@ fn an_smd18_certificate_is_the_direct_call_with_the_table() {
         smd::RadiusTable::Smd18,
     )
     .expect("smd18");
-    let reference =
-        rhf::run_with(&ctx, &mol, &basis, &engine, resolved.scf, Some(&model)).expect("scf");
+    let reference = after_gas(&ctx, &mol, &basis, resolved.scf, None, &model);
     assert_eq!(
         result.energy.total.to_bits(),
         reference.energy_total.to_bits()

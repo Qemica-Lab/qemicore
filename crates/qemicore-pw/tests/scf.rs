@@ -472,7 +472,8 @@ fn aluminium_is_a_metal_with_a_consistent_free_energy() {
             .sum();
         assert!((filled - 3.0).abs() < 1e-9);
         if matches!(occupations, Occupations::MethfesselPaxton { .. }) {
-            assert!((e.zero_width - (e.total + 2.0 * e.free) / 3.0).abs() < 1e-14);
+            // First order: the leading error of F is quartic, so (E + 3F)/4.
+            assert!((e.zero_width - 0.25 * (e.total + 3.0 * e.free)).abs() < 1e-14);
         } else {
             assert!(e.entropy < 0.0 && e.free < e.zero_width && e.zero_width < e.total);
         }

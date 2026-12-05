@@ -40,12 +40,17 @@
 //!
 //! # Chemical accuracy is refused, and that is the headline
 //!
-//! 1 kcal/mol is the target everyone asks for. No method implemented here
-//! reaches it: MP2 at the complete-basis limit has an intrinsic error of a few
-//! kcal/mol on main-group thermochemistry, and closing that needs CCSD(T).
-//! The contract therefore *refuses* the most common request
-//! and names what would satisfy it — which is more useful than returning MP2 and
-//! letting the user believe otherwise.
+//! 1 kcal/mol is the target everyone asks for. No level here claims it. MP2 at
+//! the complete-basis limit has an intrinsic error of several kcal/mol on
+//! main-group thermochemistry. The coupled-cluster composite above it
+//! ([`COMPOSITE`]: CCSD(T)/cc-pVDZ with an MP2 focal-point correction to the
+//! cc-pV[TQ]Z limit) is measured against W4-11 like the reference rung, and
+//! its held-out interval on closed-shell hydrogenation energies is about
+//! 2.5 kcal/mol wide for molecules of hydrogen to neon and about 10 for
+//! molecules with a second-row element ([`rows`]) — set by the hardest
+//! molecules of each population, not by the typical one. The contract therefore still *refuses* the most common
+//! request and names what would satisfy it, which is more useful than
+//! returning a level and letting the user believe otherwise.
 
 use std::sync::LazyLock;
 
@@ -55,13 +60,53 @@ use qemicore_common::{QError, Result};
 use qemicore_uq::Calibration;
 pub mod classes;
 pub mod climb;
+#[cfg(test)]
+mod composite_tests;
 pub(crate) mod dft;
 #[cfg(test)]
 mod dft_tests;
 pub mod envelope;
 mod estimator;
 pub mod learned;
+pub mod rows;
 pub use classes::SpinClass;
+pub use rows::Row;
+
+/// What a job's error models are keyed by: its spin class and the row class
+/// of its elements, both decided from the specification alone, before the
+/// level is chosen ([`classes`], [`rows`]).
+///
+/// The spin class keys the reference rung's model and decides whether the
+/// coupled-cluster composite has one at all; the row class keys the
+/// composite's. With no job in hand both are `None`: the reference rung's
+/// pooled model, and no composite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct JobClass {
+    /// Closed-shell or open-shell, by `mol.mult`; `None` with no job in hand.
+    pub spin: Option<SpinClass>,
+    /// First-row or second-row, by the molecule's heaviest element; `None`
+    /// with no job in hand, for an element past argon and for a molecule
+    /// that cannot be read.
+    pub row: Option<Row>,
+}
+
+impl JobClass {
+    /// The class of a job, read from its specification.
+    #[must_use]
+    pub fn of(spec: &qemicore_common::schema::job::JobSpec) -> Self {
+        Self {
+            spin: SpinClass::of(spec),
+            row: rows::row_of(spec),
+        }
+    }
+}
+
+impl From<Option<SpinClass>> for JobClass {
+    /// A spin class with no molecule in hand: no row class.
+    fn from(spin: Option<SpinClass>) -> Self {
+        Self { spin, row: None }
+    }
+}
 
 /// The vendored calibration, written by `tools/calibrate`.
 ///
@@ -98,6 +143,17 @@ static W4_HYDROGENATION: LazyLock<Calibration> = LazyLock::new(|| {
         "../../../data/benchmarks/w4-11-hydrogenation-calibration.json"
     ))
     .expect("the vendored W4-11 hydrogenation calibration parses")
+});
+
+/// The composite measured against W4-11 ([`COMPOSITE`]), vendored by
+/// `cargo run --release -p calibrate -- --set w4-11-composite`: the
+/// hydrogenation energies of the closed-shell species, each at the job the
+/// rung writes. [`classes`] replays the held-out model from these residuals.
+static W4_COMPOSITE: LazyLock<Calibration> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../data/benchmarks/w4-11-composite-hydrogenation-calibration.json"
+    ))
+    .expect("the vendored W4-11 composite calibration parses")
 });
 
 /// MP2 against full CI on the systems small enough to diagonalise: how much
@@ -294,36 +350,58 @@ fn is_reference(rung: &Rung) -> bool {
     rung == reference_rung()
 }
 
-/// A rung's own error for a job of spin class `class`: for the reference
-/// rung, its held-out interval on that class's W4-11 hydrogenation energies
+/// A rung's own error for a job of class `class`: for the reference rung,
+/// its held-out interval on W4-11 hydrogenation energies — for a
+/// closed-shell job with a row class, that class's ([`rows::reference`]:
+/// first-row or second-row); for every other job its spin class's
 /// ([`classes`]), the pooled one when the class has no model or none is in
-/// hand, and infinite when there is no model at all, so that nothing is
+/// hand — and infinite when there is no model at all, so that nothing is
 /// selected on a figure that does not exist. Any other rung has only its
 /// heuristic. The hydrogenation figure is the one composed into every rung's
 /// relative-energy claim; the atomization figure is reported beside it and is
 /// not a worst case: it is the wider of the two for the closed-shell and
 /// pooled populations and the narrower for the open-shell one.
-fn own_error(rung: &Rung, class: Option<SpinClass>) -> f64 {
+fn own_error(rung: &Rung, class: JobClass) -> f64 {
     if is_reference(rung) {
-        classes::reference(class).map_or(f64::INFINITY, classes::Adopted::width)
+        // A closed-shell job with a row class: that class's model. Every
+        // other job: its spin class's. A bundle that does not replay is no
+        // figure at all, never the other bundle's.
+        match rows::reference(class) {
+            Ok(Some(adopted)) => adopted.width(),
+            Ok(None) => {
+                classes::reference(class.spin).map_or(f64::INFINITY, classes::Adopted::width)
+            }
+            Err(_) => f64::INFINITY,
+        }
+    } else if is_composite(rung) {
+        // Its own held-out model for the job's row class; infinite for a job
+        // that is not known to be closed-shell, which has none.
+        rows::composite(class).map_or(f64::INFINITY, rows::Adopted::width)
     } else {
         rung.expected_error
     }
 }
 
 /// A rung's own term, see [`own_error`].
-fn own_term(rung: &Rung, class: Option<SpinClass>) -> Result<ErrorTerm> {
+fn own_term(rung: &Rung, class: JobClass) -> Result<ErrorTerm> {
     if is_reference(rung) {
-        Ok(classes::reference(class)?.term.clone())
+        match rows::reference(class)? {
+            Some(adopted) => Ok(adopted.term.clone()),
+            None => Ok(classes::reference(class.spin)?.term.clone()),
+        }
+    } else if is_composite(rung) {
+        Ok(rows::composite(class)?.term.clone())
     } else {
         Ok(heuristic_term(rung))
     }
 }
 
 /// How a rung's own error is known, for the rationale.
-fn own_basis(rung: &Rung, class: Option<SpinClass>) -> String {
+fn own_basis(rung: &Rung, class: JobClass) -> String {
     if is_reference(rung) {
-        classes::describe(class)
+        rows::describe_reference(class).unwrap_or_else(|| classes::describe(class.spin))
+    } else if is_composite(rung) {
+        rows::describe(class)
     } else {
         "uncalibrated".to_owned()
     }
@@ -334,7 +412,7 @@ fn own_basis(rung: &Rung, class: Option<SpinClass>) -> String {
 /// rung's band plus the model. [`own_basis`] alone would call such a rung
 /// uncalibrated, which is its literature figure's standing and not its
 /// claim's.
-fn claim_basis(rung: &Rung, class: Option<SpinClass>) -> String {
+fn claim_basis(rung: &Rung, class: JobClass) -> String {
     let reference = reference_rung();
     let banded = calibration_for(rung)
         .model(rung.model_method(), rung.basis)
@@ -359,8 +437,8 @@ fn reference_error() -> f64 {
 
 /// The reference rung's own error for a job of spin class `class`, see
 /// [`own_error`].
-fn reference_error_for(class: Option<SpinClass>) -> f64 {
-    own_error(reference_rung(), class)
+fn reference_error_for(class: impl Into<JobClass>) -> f64 {
+    own_error(reference_rung(), class.into())
 }
 
 /// The vendored calibration, for anyone who wants to read the residuals.
@@ -369,10 +447,150 @@ pub fn calibration() -> &'static Calibration {
     &CALIBRATION
 }
 
-/// The rung every calibration is relative to: the top of the ladder.
+/// The rung the bands of the rungs below it are relative to:
+/// `MP2/cc-pV[DT]Z`, the top of the second-order ladder. It is no longer the
+/// top of [`LADDER`]: the composite ([`COMPOSITE`]) stands above it with a
+/// model of its own, and nothing is measured against the composite.
 #[must_use]
 pub fn reference_rung() -> &'static Rung {
-    &LADDER[LADDER.len() - 1]
+    &WAVEFUNCTION_LADDER[WAVEFUNCTION_LADDER.len() - 1]
+}
+
+/// The job a contract's level runs as, written as a pinned request: `spec`
+/// with its target and budget cleared and `rung` applied
+/// ([`Rung::apply_to`]). It is the request a user would write to run that
+/// level by hand, and it has the contracted job's run id.
+///
+/// Anything built from the request after the run — the second calculation of
+/// the composite's focal-point correction — is built from this and not from
+/// `spec`, which names no level at all.
+#[must_use]
+pub fn pinned(
+    spec: &qemicore_common::schema::job::JobSpec,
+    rung: &Rung,
+) -> qemicore_common::schema::job::JobSpec {
+    let mut pinned = spec.clone();
+    pinned.task.target = None;
+    pinned.task.budget = None;
+    pinned.task.level = None;
+    rung.apply_to(&mut pinned);
+    pinned
+}
+
+/// A rung's key, as `task.level` and a result's `plan.level` spell it.
+#[must_use]
+pub fn key(rung: &Rung) -> String {
+    Calibration::key(rung.model_method(), rung.basis)
+}
+
+/// The rung a `task.level` names.
+///
+/// # Errors
+/// [`QError::InvalidInput`] naming the ladder's levels.
+pub fn named_rung(level: &str) -> Result<Rung> {
+    LADDER
+        .iter()
+        .find(|rung| key(rung) == level.trim())
+        .copied()
+        .ok_or_else(|| QError::InvalidInput {
+            field: "task.level".into(),
+            message: format!(
+                "{level:?} is not a level of the accuracy contract's ladder; its levels are \
+                 {} ({} is the coupled-cluster composite: {})",
+                LADDER.iter().map(key).collect::<Vec<_>>().join(", "),
+                key(&COMPOSITE),
+                COMPOSITE.described()
+            ),
+        })
+}
+
+/// The contract on a level the request named (`task.level`): that rung's
+/// selection for a job of spin class `class`, with a rationale that says it
+/// was named and what it claims against the target. Nothing is chosen, so a
+/// claim over the target is not a refusal: the verdict is the report's.
+///
+/// # Errors
+/// [`QError::InvalidInput`] under `task.level` when the level has no error
+/// model for the class or no cost prediction for the job — it is not a level
+/// the contract can say anything about there; [`QError::TargetUnreachable`]
+/// when a budget does not admit it.
+pub fn named(
+    class: JobClass,
+    rung: Rung,
+    target_hartree: f64,
+    budget_seconds: Option<f64>,
+    predict: &dyn Fn(&Rung) -> f64,
+) -> Result<Selection> {
+    let invalid = |message: String| QError::InvalidInput {
+        field: "task.level".into(),
+        message,
+    };
+    let claim = effective_error_in(&rung, class);
+    if !claim.is_finite() {
+        return Err(invalid(format!(
+            "{} has no error model for this job ({}), so the contract can report nothing on \
+             it; name another level, or pin the method without task.target",
+            rung.described(),
+            if is_composite(&rung) {
+                COMPOSITE_CLOSED_SHELL_ONLY
+            } else {
+                "no calibration of this level covers the job's spin class"
+            }
+        )));
+    }
+    let seconds = predict(&rung);
+    if !(seconds.is_finite() && seconds >= 0.0) {
+        return Err(invalid(format!(
+            "{} is not eligible for this job: the contract's cost model has no prediction for \
+             it here. A restricted level needs a closed shell, a functional needs the default \
+             grid and the dense build, and the coupled-cluster composite needs a closed shell \
+             within its size ceiling, density-fitted with the conventional frozen core. Name \
+             another level, or pin the method without task.target",
+            rung.described()
+        )));
+    }
+    if let Some(budget) = budget_seconds.filter(|budget| seconds > *budget) {
+        return Err(QError::TargetUnreachable {
+            target: format!(
+                "{:.3} kcal/mol within {budget:.0} s",
+                Energy::hartree(target_hartree).as_kcal_per_mol()
+            ),
+            achieved: format!(
+                "{} was named by task.level and is predicted to take about {seconds:.0} s, \
+                 over the {budget:.0} s budget. Raise the budget to about {:.0} s, name a \
+                 cheaper level, or drop the budget ({COST_MODEL})",
+                rung.described(),
+                (seconds * 1.1).ceil()
+            ),
+        });
+    }
+    let mut selection = selection_in(class, rung, target_hartree, budget_seconds, predict)?;
+    selection.named = true;
+    // The same account of how the figure is known, under what it is: a
+    // level the request named, and its verdict against the target.
+    let account = selection
+        .rationale
+        .split_once(" expected to meet it: ")
+        .map_or(selection.rationale.as_str(), |(_, account)| account);
+    selection.rationale = format!(
+        "named <- task.level {} against target {:.2} kcal/mol, which its claim of {:.1} \
+         kcal/mol {}; nothing was selected and no other level is tried: {account}",
+        key(&rung),
+        Energy::hartree(target_hartree).as_kcal_per_mol(),
+        Energy::hartree(claim).as_kcal_per_mol(),
+        if claim <= target_hartree {
+            "meets"
+        } else {
+            "does not meet"
+        },
+    );
+    Ok(selection)
+}
+
+/// Whether `rung` is the coupled-cluster composite.
+#[must_use]
+pub fn is_composite(rung: &Rung) -> bool {
+    *rung == COMPOSITE
 }
 
 /// What a rung's error against the **truth** is taken to be when choosing one.
@@ -402,6 +620,16 @@ pub fn effective_error(rung: &Rung) -> f64 {
 /// none pooled.
 #[must_use]
 pub fn effective_error_for(rung: &Rung, class: Option<SpinClass>) -> f64 {
+    effective_error_in(rung, class.into())
+}
+
+/// [`effective_error_for`] for a job's whole class ([`JobClass`]): its spin
+/// class and the row class of its elements. The row class keys the
+/// coupled-cluster composite's own model; every other rung reads the spin
+/// class alone. With no row class a closed-shell job's composite figure is
+/// the pooled one.
+#[must_use]
+pub fn effective_error_in(rung: &Rung, class: JobClass) -> f64 {
     match estimator::term(
         &qemicore_common::ctx::Ctx::new(),
         dataset(rung),
@@ -519,6 +747,10 @@ pub struct Rung {
     pub expected_error: f64,
     /// Rough relative cost, for ordering. Not a timing.
     pub cost: u32,
+    /// The basis set or ladder of an MP2 focal-point correction
+    /// (`method.focal_point.basis`), for the one rung that is a composite
+    /// ([`COMPOSITE`]); `None` on every other rung.
+    pub focal_point: Option<&'static str>,
 }
 
 /// The ladder, cheapest first.
@@ -546,6 +778,7 @@ pub const WAVEFUNCTION_LADDER: [Rung; 5] = [
         // reaction energy is generous to it.
         expected_error: 0.048, // ~30 kcal/mol
         cost: 1,
+        focal_point: None,
     },
     Rung {
         method: "RHF",
@@ -553,6 +786,7 @@ pub const WAVEFUNCTION_LADDER: [Rung; 5] = [
         basis: "cc-pVDZ",
         expected_error: 0.040, // ~25 kcal/mol
         cost: 2,
+        focal_point: None,
     },
     Rung {
         method: "MP2",
@@ -560,6 +794,7 @@ pub const WAVEFUNCTION_LADDER: [Rung; 5] = [
         basis: "cc-pVDZ",
         expected_error: 0.008, // ~5 kcal/mol
         cost: 10,
+        focal_point: None,
     },
     Rung {
         method: "MP2",
@@ -567,6 +802,7 @@ pub const WAVEFUNCTION_LADDER: [Rung; 5] = [
         basis: "cc-pVTZ",
         expected_error: 0.0064, // ~4 kcal/mol
         cost: 40,
+        focal_point: None,
     },
     Rung {
         method: "MP2",
@@ -576,12 +812,59 @@ pub const WAVEFUNCTION_LADDER: [Rung; 5] = [
         // intrinsic error, which is what stops the ladder here.
         expected_error: 0.0048, // ~3 kcal/mol
         cost: 55,
+        focal_point: None,
     },
 ];
 
+/// The coupled-cluster composite above the reference rung: `CCSD(T)` in
+/// cc-pVDZ with the MP2 focal-point correction to the cc-pV[TQ]Z limit
+/// (`method.focal_point`, [`crate::focal_point`]), frozen core, density
+/// fitted.
+///
+/// It is the level the refusal of a tight target used to name as not built:
+/// coupled cluster near the basis-set limit under a measured error model.
+/// Its claim is its own held-out model against W4-11, keyed by the row of
+/// the job's elements ([`rows`]), measured on the hydrogenation energies of the
+/// closed-shell species at exactly the job [`Rung::apply_to`] writes, so the
+/// additivity assumption, the frozen core and the fit are inside the
+/// measured interval and not beside it. It is not measured against the
+/// reference rung and the reference rung is not measured against it: the two
+/// are separate measurements against one benchmark.
+///
+/// Closed-shell jobs only: no open-shell species was measured, so an
+/// open-shell job has no model here and the rung is not eligible for it
+/// ([`COMPOSITE_CLOSED_SHELL_ONLY`]).
+pub const COMPOSITE: Rung = Rung {
+    method: "CCSD(T)",
+    functional: None,
+    basis: "cc-pVDZ",
+    // The literature figure for composites of this kind on main-group
+    // reaction energies; the fallback only, as for every rung.
+    expected_error: 0.0016, // ~1 kcal/mol
+    cost: 400,
+    focal_point: Some("cc-pV[TQ]Z"),
+};
+
+/// The frozen core the composite was measured with, as `method.frozen_core`.
+pub const COMPOSITE_FROZEN_CORE: &str = "conventional";
+
+/// Why the composite is not offered to an open-shell job.
+pub const COMPOSITE_CLOSED_SHELL_ONLY: &str = "the coupled-cluster composite was measured on \
+     closed-shell species only (W4-11's closed-shell hydrogenation energies), so it has no error \
+     model for a job that is not known to be closed-shell and is not eligible for one";
+
+/// Seconds per `o³v³` of the composite's coupled-cluster part — fitted
+/// CCSD(T) in cc-pVDZ, `o` correlated occupied and `v` virtual orbitals —
+/// the upper envelope over 75 molecules of 6 to 22 atoms taking five seconds
+/// or more, measured 2026-11-27 at four threads (ratios `0.9e-8` to
+/// `1.5e-8`). The product `o³v³` is an empirical fit over that range, not the
+/// method's asymptotic scaling: the iterations are `o²v⁴` and the triples
+/// `o³v⁴`.
+pub const COMPOSITE_SECONDS_PER_O3V3: f64 = 1.5e-8;
+
 /// Selectable measured levels. Ordinals only break ties; molecular timings
 /// determine selection, and measured errors need not follow this ordering.
-pub const LADDER: [Rung; 10] = [
+pub const LADDER: [Rung; 11] = [
     WAVEFUNCTION_LADDER[0],
     WAVEFUNCTION_LADDER[1],
     dft_rung("SVWN", 5),
@@ -592,6 +875,7 @@ pub const LADDER: [Rung; 10] = [
     WAVEFUNCTION_LADDER[2],
     WAVEFUNCTION_LADDER[3],
     WAVEFUNCTION_LADDER[4],
+    COMPOSITE,
 ];
 
 const fn dft_rung(functional: &'static str, cost: u32) -> Rung {
@@ -601,6 +885,7 @@ const fn dft_rung(functional: &'static str, cost: u32) -> Rung {
         basis: "6-31G*",
         expected_error: f64::INFINITY,
         cost,
+        focal_point: None,
     }
 }
 
@@ -631,11 +916,39 @@ impl Rung {
     }
 
     /// Apply the full chosen level; a wavefunction rung clears an earlier XC choice.
+    ///
+    /// The composite ([`COMPOSITE`]) is more than a method and a basis: it
+    /// writes the focal-point correction, the frozen core and the fitted
+    /// route it was measured with, because its error model is of that job
+    /// and of no other. Every other rung clears a focal-point member, which
+    /// only a coupled-cluster method reads.
     pub fn apply_to(self, spec: &mut qemicore_common::schema::job::JobSpec) {
+        use qemicore_common::schema::job::{FocalPointSpec, FrozenCoreSpec};
         spec.method.method = self.method.into();
         spec.method.basis = self.basis.into();
         spec.method.functional = self.functional.unwrap_or("").into();
         spec.method.xc = None;
+        spec.method.focal_point = self.focal_point.map(|basis| FocalPointSpec {
+            basis: basis.into(),
+        });
+        if self.focal_point.is_some() {
+            spec.method.frozen_core = Some(FrozenCoreSpec::Named(COMPOSITE_FROZEN_CORE.into()));
+            spec.engine.fock = Some("df".into());
+        }
+    }
+
+    /// The level as a sentence names it: `method/basis`, and for the
+    /// composite the correction it carries.
+    #[must_use]
+    pub fn described(self) -> String {
+        match self.focal_point {
+            Some(basis) => format!(
+                "{}/{} with the MP2 focal-point correction to {basis}",
+                self.model_method(),
+                self.basis
+            ),
+            None => format!("{}/{}", self.model_method(), self.basis),
+        }
     }
 }
 
@@ -684,6 +997,15 @@ pub struct Selection {
     /// the level was chosen. `None` for a selection made with no job in hand,
     /// which carries the pooled model.
     pub class: Option<SpinClass>,
+    /// The row class of the job's elements ([`rows::row_of`]), which keys
+    /// the coupled-cluster composite's model; decided, like the spin class,
+    /// from the specification before the level was chosen. `None` with no
+    /// job in hand, for an element past argon and for an unreadable
+    /// molecule.
+    pub row: Option<Row>,
+    /// Whether the level was named by the request (`task.level`) and not
+    /// chosen: the contract then reports on it and never climbs from it.
+    pub named: bool,
 }
 
 /// Seconds per `n⁴` of a dense two-electron build and SCF, on the reference
@@ -702,7 +1024,10 @@ pub const MP2_FACTOR: f64 = 1.5;
 pub const COST_MODEL: &str = "single-point HF: 3.3e-9·n⁴ s dense or 6e-7·n³ s fitted, \
      ×1.5 for MP2, extrapolation rungs added. Native default-grid DFT/6-31G*: \
      3.3e-9·n⁴ plus functional-specific measured upper-envelope seconds per atom·n² \
-     over 32 species. Fixed reference-machine heuristics, not future runtime bounds; \
+     over 32 species. The coupled-cluster composite: 1.5e-8·o³v³ s for fitted \
+     CCSD(T)/cc-pVDZ (o correlated occupied, v virtual orbitals; an upper envelope over 75 \
+     molecules at four threads) plus fitted MP2 in cc-pVTZ and cc-pVQZ. Fixed \
+     reference-machine heuristics, not future runtime bounds; \
      custom XC, grids, open-shell DFT and other DFT bases have no fitted timing";
 
 /// The size of one basis on one molecule, as the cost model sees it.
@@ -857,10 +1182,24 @@ pub fn select_for(
     budget_seconds: Option<f64>,
     predict: &dyn Fn(&Rung) -> f64,
 ) -> Result<Selection> {
+    select_in(class.into(), target_hartree, budget_seconds, predict)
+}
+
+/// [`select_for`] for a job's whole class ([`JobClass`]): the composite's
+/// error is its row class's model.
+///
+/// # Errors
+/// As [`select_for`].
+pub fn select_in(
+    class: JobClass,
+    target_hartree: f64,
+    budget_seconds: Option<f64>,
+    predict: &dyn Fn(&Rung) -> f64,
+) -> Result<Selection> {
     // No model, no selection: the refusal is the model's own, not a target
     // that happens to be unreachable at an infinite error.
-    classes::reference(class)?;
-    let effective_error = |rung: &Rung| effective_error_for(rung, class);
+    classes::reference(class.spin)?;
+    let effective_error = |rung: &Rung| effective_error_in(rung, class);
     let within = |rung: &Rung| {
         let seconds = predict(rung);
         seconds.is_finite() && seconds >= 0.0 && budget_seconds.is_none_or(|b| seconds <= b)
@@ -907,23 +1246,49 @@ pub fn select_for(
                 Energy::hartree(target_hartree).as_kcal_per_mol()
             ),
             achieved: format!(
-                "{}/{} is the most accurate eligible level and is expected to \
-                 reach only about {:.0} kcal/mol on a relative energy ({}). No level of \
-                 this build claims less than the reference rung's own model for this \
-                 job, and no basis set removes MP2's own error: a tighter figure needs \
-                 CCSD(T) near the basis-set limit under a measured error model, which is \
-                 not built yet — this build runs CCSD(T) only as a pinned method \
-                 in one finite basis and promises no target with it. Pin a method \
+                "{} is the most accurate eligible level and is expected to \
+                 reach only about {:.1} kcal/mol on a relative energy ({}). {} Pin a method \
                  explicitly to run anyway",
-                tightest.model_method(),
-                tightest.basis,
+                tightest.described(),
                 Energy::hartree(effective_error(&tightest)).as_kcal_per_mol(),
                 claim_basis(&tightest, class),
+                beyond(&tightest),
             ),
         });
     };
 
     selection_in(class, rung, target_hartree, budget_seconds, predict)
+}
+
+/// What would close the gap when the tightest eligible level misses the
+/// target: said of the composite when it is that level, and of what kept the
+/// composite out when it is not.
+fn beyond(tightest: &Rung) -> &'static str {
+    if is_composite(tightest) {
+        "No level of this build claims less: the composite's interval is what was measured \
+         against W4-11 on the closed-shell hydrogenation energies of this job's row class \
+         (first-row molecules, or molecules with a second-row element, whose width \
+         hypervalent species in a basis without tight d functions set), and a narrower \
+         claim needs a measured model for a narrower class of molecules or reactions, which \
+         is not built."
+    } else {
+        "The coupled-cluster composite (CCSD(T)/cc-pVDZ with the MP2 focal-point correction \
+         to cc-pV[TQ]Z) claims less and is not eligible for this job: it runs on closed-shell \
+         molecules, density-fitted with the conventional frozen core, within the \
+         coupled-cluster size ceiling and, when a budget is set, within it. No basis set \
+         removes MP2's own error."
+    }
+}
+
+/// Where a rung with a model of its own stands, for the rationale.
+fn standing(rung: &Rung) -> &'static str {
+    if is_composite(rung) {
+        "it is the top of the ladder, measured against the benchmark itself and not against \
+         another level of this build"
+    } else {
+        "it is the top of the second-order ladder, so this is its own error against the \
+         benchmark and not a band against a better level"
+    }
 }
 
 /// [`selection_in`] with no job in hand.
@@ -934,13 +1299,19 @@ fn selection_for(
     budget_seconds: Option<f64>,
     predict: &dyn Fn(&Rung) -> f64,
 ) -> Result<Selection> {
-    selection_in(None, rung, target_hartree, budget_seconds, predict)
+    selection_in(
+        JobClass::default(),
+        rung,
+        target_hartree,
+        budget_seconds,
+        predict,
+    )
 }
 
 /// The selection of one exact rung for a job of spin class `class`: its
 /// terms, and the rationale that says how each figure is known.
 fn selection_in(
-    class: Option<SpinClass>,
+    class: JobClass,
     rung: Rung,
     target_hartree: f64,
     budget_seconds: Option<f64>,
@@ -954,7 +1325,7 @@ fn selection_in(
         match calibration_for(&rung).model(rung.model_method(), rung.basis) {
             Some(model) => {
                 let (minus, plus) = model.interval().deviations();
-                let composed = Energy::hartree(effective_error_for(&rung, class)).as_kcal_per_mol();
+                let composed = Energy::hartree(effective_error_in(&rung, class)).as_kcal_per_mol();
                 (
                     format!(
                         "auto <- target {target_kcal:.2} kcal/mol; {}/{} is the cheapest level \
@@ -977,13 +1348,13 @@ fn selection_in(
             }
             None => (
                 format!(
-                    "auto <- target {target_kcal:.2} kcal/mol; {}/{} is the cheapest level \
-                 expected to meet it: ~{:.0} kcal/mol on a relative energy, \
-                 {reference_basis}; it is the top of the ladder, so this is its own \
-                 error and there is no better level in this build to compare with",
-                    rung.model_method(),
-                    rung.basis,
+                    "auto <- target {target_kcal:.2} kcal/mol; {} is the cheapest level \
+                 expected to meet it: ~{:.*} kcal/mol on a relative energy, {}; {}",
+                    rung.described(),
+                    usize::from(is_composite(&rung)),
                     Energy::hartree(own_error(&rung, class)).as_kcal_per_mol(),
+                    own_basis(&rung, class),
+                    standing(&rung),
                 ),
                 own_term(&rung, class)?,
                 None,
@@ -1007,7 +1378,9 @@ fn selection_in(
         predicted_seconds,
         escalated_from: Vec::new(),
         geometry: None,
-        class,
+        class: class.spin,
+        row: class.row,
+        named: false,
     })
 }
 
@@ -1025,19 +1398,19 @@ pub(crate) fn selection_of(
     budget_seconds: Option<f64>,
     predict: &dyn Fn(&Rung) -> f64,
 ) -> Result<Selection> {
-    selection_in(class, rung, target_hartree, budget_seconds, predict)
+    selection_in(class.into(), rung, target_hartree, budget_seconds, predict)
 }
 
 /// The refusal when some rung meets the target but none does within the
 /// budget: it names the cheapest rung that would and its prediction, the most
 /// accurate rung the budget admits and its error, and which number to move.
 fn over_budget(
-    class: Option<SpinClass>,
+    class: JobClass,
     target_hartree: f64,
     budget_seconds: Option<f64>,
     predict: &dyn Fn(&Rung) -> f64,
 ) -> Option<QError> {
-    let effective_error = |rung: &Rung| effective_error_for(rung, class);
+    let effective_error = |rung: &Rung| effective_error_in(rung, class);
     let budget = budget_seconds?;
     let meets = LADDER
         .iter()
@@ -1090,7 +1463,7 @@ pub fn escalate(
     predict: &dyn Fn(&Rung) -> f64,
 ) -> Option<Selection> {
     // The class is the request's, like the geometry: it carries over.
-    let effective_error = |rung: &Rung| effective_error_for(rung, from.class);
+    let effective_error = |rung: &Rung| effective_error_in(rung, from.job_class());
     let above = LADDER
         .iter()
         .filter(|rung| effective_error(rung) < effective_error(&from.rung))
@@ -1104,7 +1477,7 @@ pub fn escalate(
     // Select this exact improving level. Re-running general selection at its
     // error threshold can pick an earlier rung and loop when costs cross.
     let mut next = selection_in(
-        from.class,
+        from.job_class(),
         *above,
         from.target,
         from.budget_seconds,
@@ -1162,6 +1535,7 @@ impl Selection {
     pub fn contract_term(&self, term: ErrorTerm) -> ErrorTerm {
         let mut term = unverified_contract_term(term);
         classes::record(self.class, &mut term);
+        rows::record(self.job_class(), &mut term);
         envelope::record(self.geometry.as_ref(), &mut term);
         term
     }
@@ -1170,7 +1544,17 @@ impl Selection {
     /// [`effective_error_for`] its rung and spin class.
     #[must_use]
     pub fn calibrated_error(&self) -> f64 {
-        effective_error_for(&self.rung, self.class)
+        effective_error_in(&self.rung, self.job_class())
+    }
+
+    /// The job's whole class: the spin and row classes this selection's
+    /// models were taken for.
+    #[must_use]
+    pub const fn job_class(&self) -> JobClass {
+        JobClass {
+            spin: self.class,
+            row: self.row,
+        }
     }
 
     /// The applicability clause of the plan rationale: what is known about
@@ -1435,17 +1819,23 @@ mod tests {
     /// **Chemical accuracy is refused, and the refusal names what closes it.**
     ///
     /// The most important behaviour here. 1 kcal/mol is what everyone asks for
-    /// and nothing implemented reaches it: MP2 at the basis-set limit has an
-    /// intrinsic error of a few kcal/mol. Returning MP2 and letting the user
-    /// believe the target was met would be the single most damaging thing this
-    /// module could do, because the number would look right.
+    /// and no level claims it: MP2 at the basis-set limit has an intrinsic
+    /// error of several kcal/mol, and the coupled-cluster composite's
+    /// measured interval is a few. Returning a level and letting the user
+    /// believe the target was met would be the single most damaging thing
+    /// this module could do, because the number would look right. With no
+    /// job in hand the composite has no model at all, and the refusal says
+    /// who it is for.
     #[test]
     fn chemical_accuracy_is_refused_by_name() {
         let error = select(parse_target("1 kcal/mol").expect("t")).expect_err("must refuse");
         assert_eq!(error.code(), "TARGET_UNREACHABLE");
         let message = error.to_string();
         assert!(message.contains("CCSD(T)"), "{message}");
-        assert!(message.contains("not built yet"), "{message}");
+        assert!(
+            message.contains("is not eligible for this job"),
+            "{message}"
+        );
         assert!(
             message.contains("Pin a method explicitly"),
             "the refusal must offer a way through: {message}"
@@ -1555,7 +1945,9 @@ mod tests {
         assert!(source.contains("W4-11"), "{source}");
         assert!(source.contains("not experiment"), "{source}");
         assert!(
-            selection.rationale.contains("top of the ladder"),
+            selection
+                .rationale
+                .contains("top of the second-order ladder"),
             "{}",
             selection.rationale
         );

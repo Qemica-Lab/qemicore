@@ -42,15 +42,22 @@
 //!
 //! # Determinism and cost
 //!
-//! Sites are processed in chunks of [`CHUNK`] in parallel. A chunk owns its
-//! sites' outputs and its own per-atom accumulator, and the accumulators are
-//! summed serially in chunk order, so every result is the same bits at any
-//! thread count; [`weighted_matrix`] is parallel over shell pairs
-//! instead, each pair owning its block. Within a chunk the Hermite expansion
-//! is built once per primitive pair and reused across the sites. The work is
-//! `K · n_shell²` shell-pair evaluations for `K` sites, and the memory is the
-//! output plus a per-thread scratch of [`CHUNK`] blocks, quoted against the
-//! budget before any integral is evaluated.
+//! Sites are processed in chunks in parallel. A chunk owns its sites'
+//! outputs and, in [`gradient`], its own per-atom accumulator, and the
+//! accumulators are summed serially in chunk order, so every result is the
+//! same bits at any thread count; [`weighted_matrix`] and
+//! [`weighted_field_matrix`] are parallel over shell pairs instead, each pair
+//! owning its block. The memory is the output plus a per-thread scratch,
+//! quoted against the budget before any integral is evaluated.
+//!
+//! [`potentials`], [`potentials_and_fields`] and the two weighted matrices
+//! form no block per site: the density, or the sites' weights, are contracted
+//! in the Hermite basis, and a site costs each overlapping primitive pair one
+//! Hermite Coulomb table and a dot product over it
+//! (`backend::native::mcmurchie_davidson::site_potential`). A primitive pair
+//! whose whole contribution is bounded below `1e-20` is not evaluated.
+//! [`gradient`], which credits the basis centres, still forms the derivative
+//! blocks: `K · n_shell²` shell-pair evaluations for `K` sites.
 
 use qemicore_basis::BasisSet;
 use qemicore_common::ctx::Ctx;
@@ -59,7 +66,9 @@ use qemicore_tensor::dense::Matrix;
 use rayon::prelude::*;
 
 use crate::backend::native::check_angular_momentum;
-use crate::backend::native::mcmurchie_davidson::{site_blocks, site_derivative_blocks};
+use crate::backend::native::mcmurchie_davidson::{
+    SiteScratch, cartesian_weights, site_density_into, site_derivative_blocks, site_weighted_into,
+};
 
 /// Sites evaluated per pass over the shell pairs.
 ///
@@ -68,6 +77,13 @@ use crate::backend::native::mcmurchie_davidson::{site_blocks, site_derivative_bl
 /// [`gradient`] folds its per-atom partial sums, which is why it is a
 /// constant rather than a function of the thread count.
 pub const CHUNK: usize = 64;
+
+/// Sites a task of the density-contracted passes takes.
+///
+/// Each site's outputs are its own, so this constant reaches no number. It
+/// is larger than [`CHUNK`] because such a task re-expands every primitive
+/// pair's Hermite coefficients, a cost the sites of the task share.
+const VALUE_CHUNK: usize = 256;
 
 /// The most sites one call accepts.
 ///
@@ -253,6 +269,92 @@ fn pair_weight(density: &Matrix<f64>, diagonal: bool, mu: usize, nu: usize) -> f
     }
 }
 
+/// The density's weights over each shell pair's raw Cartesian integrals, in
+/// the order of the lower-triangle walk `(i, j ≤ i)`; an off-diagonal pair
+/// carries `P_μν + P_νμ`.
+fn pair_densities(basis: &BasisSet, density: &Matrix<f64>) -> Vec<Vec<f64>> {
+    let offsets = basis.shell_offsets();
+    let pairs: Vec<(usize, usize)> = (0..basis.shells.len())
+        .flat_map(|i| (0..=i).map(move |j| (i, j)))
+        .collect();
+    pairs
+        .par_iter()
+        .map(|&(i, j)| {
+            let (si, sj) = (&basis.shells[i], &basis.shells[j]);
+            let (ni, nj) = (si.size(), sj.size());
+            let mut weights = vec![0.0; ni * nj];
+            for m in 0..ni {
+                for n in 0..nj {
+                    weights[m * nj + n] =
+                        pair_weight(density, i == j, offsets[i] + m, offsets[j] + n);
+                }
+            }
+            cartesian_weights(si, sj, &weights)
+        })
+        .collect()
+}
+
+/// The density-contracted pass behind [`potentials`] and
+/// [`potentials_and_fields`]: chunks of [`VALUE_CHUNK`] sites in parallel,
+/// each walking the shell pairs in order and owning its sites' outputs.
+fn contracted(
+    ctx: &Ctx,
+    basis: &BasisSet,
+    density: &Matrix<f64>,
+    points: &[[f64; 3]],
+    kernel: Kernel<'_>,
+    fields: bool,
+) -> Result<(Vec<f64>, Vec<[f64; 3]>)> {
+    ctx.check_cancelled()?;
+    validate(basis, points, kernel)?;
+    validate_density(basis, density)?;
+    ctx.memory()
+        .check(workspace_bytes(basis, points.len(), 0)?)?;
+    let exponents = kernel.exponents();
+    let cartesian = pair_densities(basis, density);
+
+    let chunks: Vec<(Vec<f64>, Vec<[f64; 3]>)> = points
+        .par_chunks(VALUE_CHUNK)
+        .enumerate()
+        .map(|(index, chunk)| -> Result<(Vec<f64>, Vec<[f64; 3]>)> {
+            ctx.check_cancelled()?;
+            let start = index * VALUE_CHUNK;
+            let chunk_exponents = exponents.map(|e| &e[start..start + chunk.len()]);
+            let mut values = vec![0.0; chunk.len()];
+            let mut gradients = vec![[0.0; 3]; if fields { chunk.len() } else { 0 }];
+            let mut scratch = SiteScratch::new();
+            let mut pair = 0;
+            for (i, si) in basis.shells.iter().enumerate() {
+                for sj in basis.shells.iter().take(i + 1) {
+                    let weights = &cartesian[pair];
+                    pair += 1;
+                    if weights.iter().all(|w| *w == 0.0) {
+                        continue;
+                    }
+                    site_density_into(
+                        si,
+                        sj,
+                        weights,
+                        chunk,
+                        chunk_exponents,
+                        &mut values,
+                        fields.then_some(gradients.as_mut_slice()),
+                        &mut scratch,
+                    );
+                }
+            }
+            Ok((values, gradients))
+        })
+        .collect::<Result<_>>()?;
+    let mut values = Vec::with_capacity(points.len());
+    let mut gradients = Vec::with_capacity(if fields { points.len() } else { 0 });
+    for (v, g) in chunks {
+        values.extend(v);
+        gradients.extend(g);
+    }
+    Ok((values, gradients))
+}
+
 /// `Σ_μν P_μν A_k,μν` at every site, in Hartree per unit charge.
 ///
 /// For [`Kernel::Point`] this is [`crate::esp::electron_potential`],
@@ -271,61 +373,60 @@ pub fn potentials(
     points: &[[f64; 3]],
     kernel: Kernel<'_>,
 ) -> Result<Vec<f64>> {
-    ctx.check_cancelled()?;
-    validate(basis, points, kernel)?;
-    validate_density(basis, density)?;
-    ctx.memory()
-        .check(workspace_bytes(basis, points.len(), 0)?)?;
-    let offsets = basis.shell_offsets();
-    let exponents = kernel.exponents();
-
-    let chunks: Vec<Vec<f64>> = points
-        .par_chunks(CHUNK)
-        .enumerate()
-        .map(|(index, chunk)| -> Result<Vec<f64>> {
-            ctx.check_cancelled()?;
-            let start = index * CHUNK;
-            let chunk_exponents = exponents.map(|e| &e[start..start + chunk.len()]);
-            let mut out = vec![0.0; chunk.len()];
-            for (i, si) in basis.shells.iter().enumerate() {
-                for (j, sj) in basis.shells.iter().enumerate().take(i + 1) {
-                    let blocks = site_blocks(si, sj, chunk, chunk_exponents);
-                    let (ni, nj) = (si.size(), sj.size());
-                    let stride = ni * nj;
-                    for (q, value) in out.iter_mut().enumerate() {
-                        let block = &blocks[q * stride..(q + 1) * stride];
-                        let mut acc = 0.0;
-                        for m in 0..ni {
-                            for n in 0..nj {
-                                acc += pair_weight(density, i == j, offsets[i] + m, offsets[j] + n)
-                                    * block[m * nj + n];
-                            }
-                        }
-                        *value += acc;
-                    }
-                }
-            }
-            Ok(out)
-        })
-        .collect::<Result<_>>()?;
-    Ok(chunks.concat())
+    Ok(contracted(ctx, basis, density, points, kernel, false)?.0)
 }
 
-/// `Σ_k w_k A_k` as a full symmetric matrix, in Hartree per unit weight.
+/// [`potentials`] and, from the same tables, each site's own derivative
+/// `Σ_μν P_μν ∂A_k,μν/∂C_k` — [`gradient`]'s `sites` at unit weights, without
+/// the basis-centre derivatives a caller that moves no atom does not need.
 ///
 /// # Errors
-/// As [`potentials`], with [`QError::InvalidInput`] for a weight list of the
-/// wrong length or a non-finite weight in place of the density check.
-pub fn weighted_matrix(
+/// As [`potentials`].
+pub fn potentials_and_fields(
+    ctx: &Ctx,
+    basis: &BasisSet,
+    density: &Matrix<f64>,
+    points: &[[f64; 3]],
+    kernel: Kernel<'_>,
+) -> Result<(Vec<f64>, Vec<[f64; 3]>)> {
+    contracted(ctx, basis, density, points, kernel, true)
+}
+
+/// The weighted pass behind [`weighted_matrix`] and
+/// [`weighted_field_matrix`]: parallel over shell pairs, each owning its
+/// block and taking the sites in order.
+fn weighted(
     ctx: &Ctx,
     basis: &BasisSet,
     points: &[[f64; 3]],
     kernel: Kernel<'_>,
     weights: &[f64],
+    vectors: Option<&[[f64; 3]]>,
 ) -> Result<Matrix<f64>> {
     ctx.check_cancelled()?;
     validate(basis, points, kernel)?;
     validate_weights(points, weights)?;
+    if let Some(vectors) = vectors {
+        if vectors.len() != points.len() {
+            return Err(invalid(
+                "sites.vectors",
+                format!(
+                    "{} vectors for {} sites; one per site is required",
+                    vectors.len(),
+                    points.len()
+                ),
+            ));
+        }
+        if let Some(index) = vectors
+            .iter()
+            .position(|v| !v.iter().all(|c| c.is_finite()))
+        {
+            return Err(invalid(
+                "sites.vectors",
+                format!("site {index} has a non-finite vector"),
+            ));
+        }
+    }
     let n = basis.n_functions();
     // The matrix, the per-pair blocks it is assembled from, and one chunk of
     // value blocks per thread.
@@ -336,6 +437,12 @@ pub fn weighted_matrix(
     ctx.memory().check(quote)?;
     let offsets = basis.shell_offsets();
     let exponents = kernel.exponents();
+    let magnitude = weights.iter().map(|w| w.abs()).sum::<f64>()
+        + vectors.map_or(0.0, |v| {
+            v.iter()
+                .map(|v| v[0].abs() + v[1].abs() + v[2].abs())
+                .sum::<f64>()
+        });
 
     let pairs: Vec<(usize, usize)> = (0..basis.shells.len())
         .flat_map(|i| (0..=i).map(move |j| (i, j)))
@@ -343,20 +450,21 @@ pub fn weighted_matrix(
     let blocks: Vec<Vec<f64>> = pairs
         .par_iter()
         .map(|&(i, j)| -> Result<Vec<f64>> {
+            ctx.check_cancelled()?;
             let (si, sj) = (&basis.shells[i], &basis.shells[j]);
-            let stride = si.size() * sj.size();
-            let mut block = vec![0.0; stride];
-            for (index, chunk) in points.chunks(CHUNK).enumerate() {
-                ctx.check_cancelled()?;
-                let start = index * CHUNK;
-                let chunk_exponents = exponents.map(|e| &e[start..start + chunk.len()]);
-                let values = site_blocks(si, sj, chunk, chunk_exponents);
-                for (q, w) in weights[start..start + chunk.len()].iter().enumerate() {
-                    for (acc, v) in block.iter_mut().zip(&values[q * stride..(q + 1) * stride]) {
-                        *acc += w * v;
-                    }
-                }
-            }
+            let mut block = vec![0.0; si.size() * sj.size()];
+            let mut scratch = SiteScratch::new();
+            site_weighted_into(
+                si,
+                sj,
+                points,
+                exponents,
+                weights,
+                vectors,
+                magnitude,
+                &mut block,
+                &mut scratch,
+            );
             Ok(block)
         })
         .collect::<Result<_>>()?;
@@ -373,6 +481,42 @@ pub fn weighted_matrix(
         }
     }
     Ok(out)
+}
+
+/// `Σ_k w_k A_k` as a full symmetric matrix, in Hartree per unit weight.
+///
+/// # Errors
+/// As [`potentials`], with [`QError::InvalidInput`] for a weight list of the
+/// wrong length or a non-finite weight in place of the density check.
+pub fn weighted_matrix(
+    ctx: &Ctx,
+    basis: &BasisSet,
+    points: &[[f64; 3]],
+    kernel: Kernel<'_>,
+    weights: &[f64],
+) -> Result<Matrix<f64>> {
+    weighted(ctx, basis, points, kernel, weights, None)
+}
+
+/// `Σ_k [w_k A_k + v_k·∂A_k/∂C_k]` as a full symmetric matrix: the weighted
+/// sum of the potential integrals and of their derivatives with respect to
+/// the sites' own positions, one weight and one vector a site.
+///
+/// It is the density derivative of `Σ_k [w_k Tr(P A_k) + v_k·∂Tr(P A_k)/∂C_k]`,
+/// the adjoint of [`potentials_and_fields`]; a test holds the two to that.
+///
+/// # Errors
+/// As [`weighted_matrix`], with [`QError::InvalidInput`] for a vector list of
+/// the wrong length or a non-finite vector.
+pub fn weighted_field_matrix(
+    ctx: &Ctx,
+    basis: &BasisSet,
+    points: &[[f64; 3]],
+    kernel: Kernel<'_>,
+    weights: &[f64],
+    vectors: &[[f64; 3]],
+) -> Result<Matrix<f64>> {
+    weighted(ctx, basis, points, kernel, weights, Some(vectors))
 }
 
 /// The derivative of `Σ_k w_k Σ_μν P_μν A_k,μν` with respect to every
@@ -473,6 +617,7 @@ pub fn gradient(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::native::mcmurchie_davidson::site_blocks;
     use crate::backend::native::potential_blocks;
     use qemicore_basis::Shell;
     use qemicore_mol::geometry::Point;
@@ -512,6 +657,113 @@ mod tests {
         let narrow = site_blocks(&si, &sj, &points, Some(&[1e14, 1e14]));
         for (a, b) in point.iter().zip(&narrow) {
             assert!((a - b).abs() < 1e-10 * a.abs().max(1.0), "{a} vs {b}");
+        }
+    }
+
+    /// Water-like: pure `d`, Cartesian `d`, `p` and contracted `s` shells on
+    /// three centres.
+    fn basis() -> BasisSet {
+        let at = |x: f64, y: f64, z: f64| Point::bohr(x, y, z);
+        BasisSet {
+            shells: vec![
+                Shell::new(
+                    0,
+                    vec![130.7, 23.8, 6.4],
+                    &[0.15, 0.53, 0.44],
+                    at(0.0, 0.0, 0.2),
+                    0,
+                )
+                .unwrap(),
+                Shell::new(1, vec![5.0, 1.1], &[0.3, 0.8], at(0.0, 0.0, 0.2), 0).unwrap(),
+                Shell::new_pure(2, vec![1.2], &[1.0], at(0.0, 0.0, 0.2), 0).unwrap(),
+                Shell::new(2, vec![0.8, 0.3], &[0.6, 0.5], at(0.0, 1.4, -0.9), 1).unwrap(),
+                Shell::new(
+                    0,
+                    vec![3.4, 0.6, 0.17],
+                    &[0.15, 0.53, 0.44],
+                    at(0.0, 1.4, -0.9),
+                    1,
+                )
+                .unwrap(),
+                Shell::new_pure(1, vec![0.7], &[1.0], at(0.0, -1.4, -0.9), 2).unwrap(),
+            ],
+            name: "oracle".into(),
+        }
+    }
+
+    fn density(n: usize) -> Matrix<f64> {
+        let mut p = Matrix::zeros(n, n);
+        for i in 0..n {
+            for j in 0..n {
+                p.set(
+                    i,
+                    j,
+                    0.2 + 0.1 * ((i * 7 + j * 3) % 5) as f64 - 0.015 * j as f64,
+                );
+            }
+        }
+        p
+    }
+
+    fn sites() -> (Vec<[f64; 3]>, Vec<f64>, Vec<f64>) {
+        let points: Vec<[f64; 3]> = (0..40)
+            .map(|k| {
+                let t = f64::from(k) * 0.37;
+                [3.0 * t.cos(), 2.5 * t.sin(), 0.1 * f64::from(k) - 2.0]
+            })
+            .collect();
+        let weights = (0..40).map(|k| 0.4 - 0.03 * f64::from(k)).collect();
+        let exponents = (0..40).map(|k| 0.3 + 0.2 * f64::from(k)).collect();
+        (points, weights, exponents)
+    }
+
+    /// The contracted passes against the route they replaced: a block per
+    /// site from `site_blocks`, contracted with the density or summed with
+    /// the weights function pair by function pair.
+    #[test]
+    fn the_contracted_passes_are_the_block_route() {
+        let b = basis();
+        let n = b.n_functions();
+        let p = density(n);
+        let offsets = b.shell_offsets();
+        let (points, weights, exponents) = sites();
+        let ctx = Ctx::new();
+        for kernel in [Kernel::Point, Kernel::Gaussian(&exponents)] {
+            let mut values = vec![0.0; points.len()];
+            let mut matrix = Matrix::zeros(n, n);
+            for (i, si) in b.shells.iter().enumerate() {
+                for (j, sj) in b.shells.iter().enumerate().take(i + 1) {
+                    let blocks = site_blocks(si, sj, &points, kernel.exponents());
+                    let (ni, nj) = (si.size(), sj.size());
+                    for q in 0..points.len() {
+                        for m in 0..ni {
+                            for k in 0..nj {
+                                let v = blocks[q * ni * nj + m * nj + k];
+                                let (mu, nu) = (offsets[i] + m, offsets[j] + k);
+                                values[q] += pair_weight(&p, i == j, mu, nu) * v;
+                                let sum = matrix.get(mu, nu) + weights[q] * v;
+                                matrix.set(mu, nu, sum);
+                                if i != j {
+                                    matrix.set(nu, mu, sum);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let ours = potentials(&ctx, &b, &p, &points, kernel).unwrap();
+            for (a, w) in ours.iter().zip(&values) {
+                assert!(
+                    (a - w).abs() < 1e-12 * w.abs().max(1.0),
+                    "{kernel:?}: {a} vs {w}"
+                );
+            }
+            let ours = weighted_matrix(&ctx, &b, &points, kernel, &weights).unwrap();
+            assert!(
+                ours.axpy(-1.0, &matrix).unwrap().max_abs() < 1e-12 * matrix.max_abs().max(1.0),
+                "{kernel:?}: {}",
+                ours.axpy(-1.0, &matrix).unwrap().max_abs()
+            );
         }
     }
 }

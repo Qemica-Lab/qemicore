@@ -4,6 +4,7 @@
 //! `qemicore-dft`, which implements [`fock::FockContribution`] — the split that
 //! keeps the libxc FFI out of the driver crate.
 
+pub mod basis_adapt;
 pub mod broken_symmetry;
 pub mod certify;
 pub mod cphf;

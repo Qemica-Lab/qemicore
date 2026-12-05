@@ -246,6 +246,38 @@ impl System {
         Ok(system)
     }
 
+    /// As [`Self::new`], with the spectrum of the particle-number sector the
+    /// state lies in ([`Spectrum::in_sector`]) when there is one to hold: the
+    /// state is in one sector, the sector is within
+    /// [`crate::exact::MAX_SECTOR_DIMENSION`] states and the Hamiltonian
+    /// conserves it. Otherwise the system of [`Self::new`], without a
+    /// spectrum, and whatever needs one refuses as it did.
+    ///
+    /// For a register above [`crate::exact::MAX_EXACT_QUBITS`], where the
+    /// whole spectrum is not offered: sixteen qubits of eight electrons are
+    /// 65 536 amplitudes and a block of 4900.
+    ///
+    /// # Errors
+    /// As [`Self::new`]; [`QError::MemoryExceeded`] and [`QError::Cancelled`]
+    /// from the diagonalisation.
+    pub fn with_sector_spectrum(
+        ctx: &Ctx,
+        hamiltonian: &PauliSum,
+        state: &Statevector,
+    ) -> Result<Self> {
+        let mut system = Self::new(hamiltonian, state)?;
+        let Some((even, odd)) = crate::exact::sector_of(hamiltonian.qubits(), state.amplitudes())
+        else {
+            return Ok(system);
+        };
+        match Spectrum::in_sector(ctx, hamiltonian, even, odd) {
+            Ok(spectrum) => system.spectrum = Some(spectrum),
+            Err(QError::Unsupported { .. }) => {}
+            Err(other) => return Err(other),
+        }
+        Ok(system)
+    }
+
     /// The Hamiltonian.
     #[must_use]
     pub const fn hamiltonian(&self) -> &PauliSum {
@@ -292,9 +324,12 @@ impl System {
         self.spectrum.as_ref().ok_or_else(|| QError::Unsupported {
             what: format!("{what} without the exact spectrum"),
             hint: Some(format!(
-                "build the system with System::with_spectrum (at most {} qubits), or use a \
+                "build the system with System::with_spectrum (at most {} qubits) or, for a \
+                 state of one particle-number sector of at most {} states that the \
+                 Hamiltonian conserves, System::with_sector_spectrum; or use a \
                  product-formula or walk unitary",
-                crate::exact::MAX_EXACT_QUBITS
+                crate::exact::MAX_EXACT_QUBITS,
+                crate::exact::MAX_SECTOR_DIMENSION
             )),
         })
     }

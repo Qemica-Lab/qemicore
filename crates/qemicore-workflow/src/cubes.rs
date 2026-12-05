@@ -367,6 +367,57 @@ fn evaluate(
     }
 }
 
+/// One column of `coefficients` as the cube of `field`, under a subtitle the
+/// caller writes.
+///
+/// For orbitals that are not a self-consistent-field reference's — the natural
+/// orbitals of a multireference job — whose occupation and energy line
+/// [`render_with_orbitals`] would word as "occupied" or "virtual".
+///
+/// # Errors
+/// [`QError::InvalidInput`] for a column past the matrix or a matrix that is
+/// not in `basis`, and the failures of the evaluation.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one cube's molecule, basis, orbital, name and grid"
+)]
+pub(crate) fn render_column(
+    ctx: &Ctx,
+    mol: &Molecule,
+    basis: &BasisSet,
+    coefficients: &Matrix<f64>,
+    index: usize,
+    field: Field,
+    subtitle: &str,
+    grid: &CubeGrid,
+) -> Result<CubeFile> {
+    if coefficients.rows() != basis.n_functions() || index >= coefficients.cols() {
+        return Err(QError::InvalidInput {
+            field: "task.cubes".into(),
+            message: format!(
+                "column {index} of a {} by {} orbital matrix in a basis of {} functions",
+                coefficients.rows(),
+                coefficients.cols(),
+                basis.n_functions()
+            ),
+        });
+    }
+    let values = on_grid(ctx, basis, grid, |representation, points, out| {
+        qemicore_props::field::orbital_into(
+            ctx,
+            representation,
+            coefficients.column(index),
+            points,
+            out,
+        )
+    })?;
+    let title = format!("{} in {}, {} points", field.name(), basis.name, grid.len());
+    Ok(CubeFile {
+        name: field.file_name(),
+        contents: write(mol, grid, &values, &title, subtitle)?,
+    })
+}
+
 /// Dispatch a representation-independent field over the molecular cube grid.
 ///
 /// The points are walked in chunks so the typed-coordinate buffer stays small, and in

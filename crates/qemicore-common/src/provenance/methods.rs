@@ -109,6 +109,70 @@ pub const METHODS_JSON: &str = r#"[
     }
   },
   {
+    "algorithm": "RHF and all-electron conventional MP2 are run in the primitives of a published basis set (one single-primitive shell for every distinct exponent of every (element, angular momentum) block). The unrelaxed MP2 one-particle density matrix P is assembled from the MP2 natural orbitals and their occupations. For every block that has more primitives than functions, the block of P is averaged over the atoms of the element and over m, and the occupation operator sigma^(1/2) P sigma^(1/2), with sigma the block's primitive overlap, is diagonalised; the q functions of largest occupation, q the number the published block has, are the block's contraction. The block of P counts the density carried by the atom's own functions; the block of S P S, which also counts what neighbouring atoms' functions put on the atom, was tried first and gives sets 50 to 400 mEh worse. Nothing is minimised, so the construction is checked by the number it is for: RHF and MP2 are run in the published contraction, in the contraction adapted to the Hartree-Fock energy (qemicore_scf::basis_adapt) and in the natural contraction, and the one with the lowest MP2 total energy is kept. The kept set is written as a content-addressed basis file and registered.",
+    "aliases": [
+      "molecular atomic natural orbitals",
+      "correlation-adapted contraction",
+      "basis_adapt objective mp2"
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set. The measurements are five small molecules in five basis sets (see scaling)."
+    },
+    "budget_terms": [],
+    "citations": [
+      "almlof1987"
+    ],
+    "entry_points": [
+      "run()"
+    ],
+    "module": "qemicore_corr::basis_natural",
+    "name": "MP2 natural basis-set contraction",
+    "no_budget_term": "The contraction adds no term to a job's error budget. It reports the MP2 total energy of the molecule in the three candidate contractions and in the primitives. MP2 is not variational, so the primitive value is not a bound; in every case measured each contraction lies above it.",
+    "parameters": [
+      {
+        "allowed_range": "not adjustable",
+        "default": "120",
+        "effect": "A larger primitive basis is refused as Unsupported before anything is computed.",
+        "name": "max_primitive_functions",
+        "summary": "Most functions of the primitive basis: its four-index integrals are held for the MP2 density.",
+        "units": "functions"
+      },
+      {
+        "allowed_range": "not adjustable",
+        "default": "false",
+        "effect": "None on the natural contraction; a job asking for exponents with this objective is refused.",
+        "name": "hartree_fock.exponents",
+        "summary": "Whether the Hartree-Fock adaptation behind the second candidate also moves exponents. Fixed off here: all three candidates share the published primitives. The adaptation's tolerance and step limit are those the caller passes (qemicore_scf::basis_adapt).",
+        "units": "dimensionless"
+      }
+    ],
+    "phase": 3,
+    "scaling": {
+      "memory": "The four-index integrals of the primitive basis, P^4 doubles: 1.7 GB at the limit of 120 functions.",
+      "time": "One RHF and one MP2 in the primitive basis, O(P^4) integrals and an O(o P^4) transformation, plus the Hartree-Fock adaptation and three RHF and MP2 calculations in the contracted basis."
+    },
+    "validity": {
+      "domain": [
+        "A basis set for a correlated total energy of one closed-shell molecule: the natural contraction gives a lower MP2 total energy than the published contraction of the same primitives in all 25 cases measured, and than the Hartree-Fock-adapted contraction in 22 of them.",
+        "Split-valence and larger sets, where a block has functions beyond the occupied ones for the correlated density to shape."
+      ],
+      "failure_modes": [
+        "An open-shell molecule: refused as InvalidInput.",
+        "A primitive basis of more than 120 functions: refused as Unsupported.",
+        "A set with no contracted block on the molecule: refused as Unsupported by the Hartree-Fock adaptation."
+      ],
+      "limitations": [
+        "Closed shells only, and the density is MP2's: a job with another correlated method runs in a set shaped by MP2.",
+        "Conventional MP2 over exact integrals in the primitives: the primitive basis is limited to 120 functions, which is small molecules in double-zeta sets.",
+        "The exponents are the published ones; method.basis_adapt.exponents is refused with this objective.",
+        "Most of the gap to the primitives remains (30 to 95 mEh in the split-valence sets measured, of which the contraction recovers 5 to 13): the functions are too few, not badly contracted.",
+        "A minimal set has nothing for correlation to shape; the Hartree-Fock-adapted contraction is kept there.",
+        "Each molecule gets its own set, so basis-set error no longer cancels between the species of a reaction as it does in one published set; reaction energies in these sets are not measured.",
+        "Lower MP2 total energy is taken as better because the candidates span subspaces of one primitive basis; it is not a variational statement."
+      ]
+    }
+  },
+  {
     "algorithm": "RESEARCH TRACK, not a deliverable. Singlet or triplet neutral excitation energies from the Bethe-Salpeter equation with the statically screened interaction W(omega = 0) of the reference's direct RPA, in the occupied-virtual pair space and Casida form: A = diag(E_a - E_i) + 2 kappa (ia|jb) - W_ij,ab and B = 2 kappa (ia|jb) - W_ib,ja, with E the caller's quasiparticle energies (qemicore_corr::gw), kappa = 1 for singlets and 0 for triplets, and W_pq,rs = sum_PQ B^P_pq [(1 - Pi(0))^-1]_PQ B^Q_rs factorised through the Cholesky factor of (1 - Pi(0))^-1. The polarisability that screens W uses the mean-field orbital energies. Both matrices are formed densely. Tamm-Dancoff: A is diagonalised. Full: (A-B)^1/2 (A+B) (A-B)^1/2 F = Omega^2 F, refused when A-B or A+B is not positive definite; X is recovered from X+Y = S F / sqrt(Omega) and X-Y = sqrt(Omega) S^-1 F. Each excitation reports its dominant pair and |X|^2. With Screening::Unscreened (W = v) and the Hartree-Fock levels on the diagonal the problem is TDHF (CIS under Tamm-Dancoff), which the tests use as an internal limit.",
     "aliases": [
       "BSE",
@@ -9656,6 +9720,14 @@ pub const METHODS_JSON: &str = r#"[
         "name": "max_register",
         "summary": "Largest simulated register: system, ancilla and the registers of the unitary.",
         "units": "qubits"
+      },
+      {
+        "allowed_range": "not adjustable",
+        "default": "1 << 22",
+        "effect": "A longer word is refused with the length of one application, never truncated.",
+        "name": "max_circuit_instructions",
+        "summary": "Most instructions of a test circuit that Engine::circuit writes out for export. Simulation is not bounded by it: it repeats the lowered step without assembling the whole circuit.",
+        "units": "instructions"
       }
     ],
     "phase": 2,
@@ -9674,7 +9746,7 @@ pub const METHODS_JSON: &str = r#"[
         "Register copies over the memory budget: MemoryExceeded. Cancellation: Cancelled."
       ],
       "limitations": [
-        "A simulation: the initial state is a classical state vector, not a preparation circuit, and no noise model is applied.",
+        "A simulation: the initial state is a classical state vector, not a preparation circuit, and no noise model is applied. The circuit written out by Engine::circuit likewise starts after the preparation of the system register.",
         "The exact unitary is an oracle. It has no circuit, and a depth quoted for it is a count of applications of a unitary nobody has compiled.",
         "The product-formula term exists only up to 10 qubits. Beyond that a product-formula result is the result for the formula's effective Hamiltonian and no correction or bound accompanies it.",
         "One control level: the controlled unitaries are the native ones of qemicore_qir. A word mixes one base unitary and one Pauli string; general circuits are not accepted.",
@@ -17613,7 +17685,7 @@ pub const METHODS_JSON: &str = r#"[
     }
   },
   {
-    "algorithm": "The steepest-descent path in mass-weighted Cartesian coordinates, followed downhill from a saddle in both directions along its transition vector. The first step in each direction is a displacement along that vector, because the gradient at a saddle is zero and names no direction. Every step after it is a Gonzalez-Schlegel step: half an arclength downhill along the gradient to a pivot point, then the constrained minimum of the energy on the sphere of that same half-radius about the pivot. The Hessian is computed at the saddle and carried along the path by Bofill updates, with optional periodic native finite-difference replacement before continuing steps. A direction stops when the mass-weighted gradient norm falls below a threshold, or when it runs out of steps; both trajectories are retained. Separately opt-in Hessian retention saves the supplied starting matrix and actual rebuilds, with no extra evaluations or path changes. Optional complete coverage implies retention and fills all missing Hessians, including endpoints, after both paths finish without changing propagation; existing samples are reused. Optional endpoint_opt then calls the existing unconstrained qemicore_opt::rfo optimizer independently from each saved endpoint. Its model-Hessian/BFGS refinements are separate outputs, never replacements for paths, original endpoint barriers or connectivity. After both refinements, optional endpoint_verify builds fresh native Hessians at converged refined geometries and applies the existing rigid-mode-projected vibration analysis. Unconverged refinements are skipped; imaginary modes are reported separately, without altering paths or refinement results.",
+    "algorithm": "The steepest-descent path in mass-weighted Cartesian coordinates, followed downhill from a saddle in both directions along its transition vector. The first step in each direction is a displacement along that vector, because the gradient at a saddle is zero and names no direction. Every step after it is a Gonzalez-Schlegel step: half an arclength downhill along the gradient to a pivot point, then the minimum of the energy on the sphere of that same half-radius about the pivot, found as the method prescribes. The predictor is the constrained minimum of the quadratic model at the step's start (its gradient and the carried Hessian); the corrector, on by default, repeats the solve about the point reached, with the gradient evaluated there and a Bofill-updated Hessian, until a solve moves the point by less than tolerance times the arclength, at which the true gradient lies along the radius from the pivot. Each corrector iteration taken costs one gradient, its geometry is not a path point, and a step that did not reach the tolerance within max_iterations is counted, keeping the last evaluated point. With the corrector absent (Settings::corrector = None) the step is the predictor alone, which is the method's point only where the surface is quadratic and the Hessian exact. The Hessian is computed at the saddle and carried along the path by Bofill updates, with optional periodic native finite-difference replacement before continuing steps. A direction stops when the mass-weighted gradient norm falls below a threshold, or when it runs out of steps; both trajectories are retained. Separately opt-in Hessian retention saves the supplied starting matrix and actual rebuilds, with no extra evaluations or path changes. Optional complete coverage implies retention and fills all missing Hessians, including endpoints, after both paths finish without changing propagation; existing samples are reused. Optional endpoint_opt then calls the existing unconstrained qemicore_opt::rfo optimizer independently from each saved endpoint. Its model-Hessian/BFGS refinements are separate outputs, never replacements for paths, original endpoint barriers or connectivity. After both refinements, optional endpoint_verify builds fresh native Hessians at converged refined geometries and applies the existing rigid-mode-projected vibration analysis. Unconverged refinements are skipped; imaginary modes are reported separately, without altering paths or refinement results.",
     "aliases": [
       "IRC",
       "reaction path following",
@@ -17635,7 +17707,7 @@ pub const METHODS_JSON: &str = r#"[
     ],
     "module": "qemicore_opt::irc",
     "name": "Intrinsic reaction coordinate",
-    "no_budget_term": "No term reaches the section 14.1 budget. The endpoints are structures rather than energies, and the barrier is a difference of two energies this module did not compute - so an interval about it belongs to the method and basis that produced them, which report their own. The error this module DOES introduce is in the path: a finite arclength makes the endpoint approximate, and a Gonzalez-Schlegel step is second-order accurate in that arclength. That error is not bounded here and is not an energy; what is reported instead is the arclength itself, so a caller can halve it and see whether the endpoint moves - which the module's own tests do.",
+    "no_budget_term": "No term reaches the section 14.1 budget. The endpoints are structures rather than energies, and the barrier is a difference of two energies this module did not compute - so an interval about it belongs to the method and basis that produced them, which report their own. The error this module DOES introduce is in the path: a finite arclength makes the endpoint approximate. A Gonzalez-Schlegel step is second-order accurate in that arclength, which holds here with the corrector, the default; the predictor step alone adds the error of the quadratic model and its carried Hessian. That error is not bounded here and is not an energy; what is reported instead is the arclength itself, so a caller can halve it and see whether the endpoint moves - which the module's own tests do.",
     "parameters": [
       {
         "allowed_range": "absent, or valid rfo::Settings; JSON object with cycle/force/displacement/trust controls",
@@ -17672,10 +17744,18 @@ pub const METHODS_JSON: &str = r#"[
       {
         "allowed_range": "at least one",
         "default": "100",
-        "effect": "Reaching it is reported rather than hidden: `reached_basin` is false for that direction, an IRC_INCOMPLETE warning fires, and the endpoint is somewhere on the way to a basin rather than in one - which makes the connectivity a guess and the barrier from that side a lower bound.",
+        "effect": "Reaching it is reported rather than hidden: `reached_basin` is false for that direction (it turns true only once the gradient has been above the threshold and fallen back under it, so a point beside the saddle is never an arrival), an IRC_INCOMPLETE warning fires, and the endpoint is somewhere on the way to a basin rather than in one - which makes the connectivity a guess and the barrier from that side a lower bound.",
         "name": "max_steps",
         "summary": "Step ceiling per direction.",
         "units": "count"
+      },
+      {
+        "allowed_range": "absent (predictor alone), or at least one iteration with a tolerance in (0, 1); Corrector::default() is 8 iterations and 1e-3 of the arclength",
+        "default": "Some(Corrector::default())",
+        "effect": "Present, each step's constrained solve is repeated about the point reached with its own gradient until it moves the point by less than tolerance times the arclength, so the true gradient is along the radius from the pivot; each iteration taken adds one gradient. Absent, each step is the predictor alone: one constrained minimum on the quadratic model at the step's start, one gradient, the default until 2026-11-30. It is identity-bearing, and the gradients spent and the steps left above the tolerance are reported per direction.",
+        "name": "corrector",
+        "summary": "Gonzalez-Schlegel corrector iterations on each step's sphere.",
+        "units": "iterations per path step, and a fraction of the arclength"
       },
       {
         "allowed_range": "absent, or a positive integer interval with finite positive displacement",
@@ -17705,7 +17785,7 @@ pub const METHODS_JSON: &str = r#"[
     "phase": 2,
     "scaling": {
       "memory": "O(N^2 + S N) for dense workspace and retained trajectories, plus O(K N^2) for K optional retained Hessians; with complete coverage K equals S. Optional refinement adds dense optimizer workspace and O(C + N) retained endpoint results/cycle histories, for cycle ceiling C. Verification admits additional O(N^2) dense workspace, with a further conservative reservation inside the vibration solver. Conservative admission includes both branch capacities, vector growth for both histories, shared starting copy and JSON row metadata; size overflow, exhausted memory and cancellation are refused. Reservations last through the solver call; returned output is caller-owned.",
-      "time": "6N gradient evaluations for the Hessian at the saddle, then one shared saddle evaluation and one gradient per step in each direction, plus one eigendecomposition of a 3N matrix per continuing step. Each optional refresh adds 6N gradients. Retention alone adds O(K N^2) matrix copying/serialization and no gradient evaluations, for K retained Hessians. Complete coverage adds 6N gradients per missing point after propagation and reuses existing samples. Optional refinement adds two RFO optimizations: an initial endpoint evaluation and accepted/rejected trial gradients plus dense eigensolves. Optional verification adds a fresh 6N-gradient Hessian and dense vibration analysis per converged refined branch; unconverged branches cost no verification gradients. Refinement and verification costs are separate from IRC step/Hessian counts."
+      "time": "6N gradient evaluations for the Hessian at the saddle, then one shared saddle evaluation and one gradient per step in each direction, plus one eigendecomposition of a 3N matrix per continuing step. The corrector, on by default, adds one gradient and one eigendecomposition per iteration taken, at most max_iterations per step (measured on H3 at UHF/STO-3G: 14 gradients over five steps a branch at a tolerance of 1e-6). Each optional refresh adds 6N gradients. Retention alone adds O(K N^2) matrix copying/serialization and no gradient evaluations, for K retained Hessians. Complete coverage adds 6N gradients per missing point after propagation and reuses existing samples. Optional refinement adds two RFO optimizations: an initial endpoint evaluation and accepted/rejected trial gradients plus dense eigensolves. Optional verification adds a fresh 6N-gradient Hessian and dense vibration analysis per converged refined branch; unconverged branches cost no verification gradients. Refinement and verification costs are separate from IRC step/Hessian counts."
     },
     "validity": {
       "domain": [
@@ -17721,6 +17801,7 @@ pub const METHODS_JSON: &str = r#"[
         "A drifted Hessian. Bofill updates accumulate error along a long path, and the corrector step degrades gradually with no symptom other than needing a smaller arclength than the surface warrants."
       ],
       "limitations": [
+        "Until 2026-11-30 the path step was the predictor of Gonzalez and Schlegel's method alone - one constrained minimum on the local quadratic model per step, with no corrector iterations - and was described as the method. The corrector is now the default, so a default path is not the one computed before and costs more gradients (typically two or three more a step where the path bends); the predictor-only path remains available with the corrector absent, and every result from before that date is one. A corrector that runs out of iterations above its tolerance leaves the last evaluated point, counted per direction and warned about by the job.",
         "The original path endpoints remain near minima, not at them. Optional endpoint_opt performs separate native RFO refinements without changing trajectory points. Convergence alone is not a minimum-character check; optional endpoint_verify checks converged refinements with fresh native Hessians, without proving global minimality. Constrained refinement still requires separate jobs. Refinement and verification do not repair incomplete paths or re-establish connectivity.",
         "Trajectories retain geometry, energy, full Cartesian energy gradient, outward accumulated length and projected gradient norm at the saddle and every evaluated iterate, including endpoints. Hessian retention alone covers the start and actual periodic rebuilds. Optional completion fills every missing sample including endpoints after both paths finish. Reaction-path Hamiltonian couplings and variational transition-state theory are not provided.",
         "Bofill updates remain the default and can drift. Optional periodic recomputation reduces reliance on them at additional native gradient cost; retaining matrices is a separate option and does not improve the path by itself.",
@@ -17911,7 +17992,7 @@ pub const METHODS_JSON: &str = r#"[
     }
   },
   {
-    "algorithm": "Classical nuclei on a Born-Oppenheimer surface supplied by a caller's gradient source (positions in, energy, gradient and a gradient-error estimate out). NVE uses velocity Verlet: half kick, full drift, force, half kick. Langevin uses the BAOAB splitting: half kick, half drift, an exact Ornstein-Uhlenbeck solve of the friction and noise, half drift, force, half kick, one force per step. The Bussi-Donadio-Parrinello thermostat rescales all velocities once per step after the Verlet step by the exact finite-step factor of its Eq. (A7), with the N_f squared normals drawn one by one. The kinetic energy every thermostat operation adds is accumulated so U + K - heat is conserved in every ensemble. Initial velocities are Maxwell-Boltzmann at the target temperature; for NVE and Bussi the rigid motions of the declared invariance are removed (centre-of-mass momentum and angular momentum for an isolated molecule through the mass-weighted rigid-mode basis of qemicore_opt::project, centre-of-mass momentum in a cell), and the velocities are rescaled so the first instantaneous temperature equals the target. Langevin thermalizes all 3N Cartesian directions and removes nothing. With a fixed periodic cell, positions are wrapped into [0,1) fractional coordinates after every drift. Before the first step a whole-run bound sqrt(3) eps_F sum_a |v_a| dt n_steps on the work of erroneous forces, at thermal speeds, refuses runs whose source is too loosely converged; the same bound is accumulated from actual speeds and warned on. samples() discards an equilibration prefix, blocks the frame potential energies, and returns frames one statistical inefficiency apart.",
+    "algorithm": "Classical nuclei on a Born-Oppenheimer surface supplied by a caller's gradient source (positions in, energy, gradient and a gradient-error estimate out). NVE uses velocity Verlet: half kick, full drift, force, half kick. Langevin uses the BAOAB splitting: half kick, half drift, an exact Ornstein-Uhlenbeck solve of the friction and noise, half drift, force, half kick, one force per step. The Bussi-Donadio-Parrinello thermostat rescales all velocities once per step after the Verlet step by the exact finite-step factor of its Eq. (A7), with the N_f squared normals drawn one by one. The kinetic energy every thermostat operation adds is accumulated so U + K - heat is conserved in every ensemble. Initial velocities are Maxwell-Boltzmann at the target temperature; for NVE and Bussi the rigid motions of the declared invariance are removed (centre-of-mass momentum and angular momentum for an isolated molecule through the mass-weighted rigid-mode basis of qemicore_opt::project, centre-of-mass momentum in a cell), and the velocities are rescaled so the first instantaneous temperature equals the target. Langevin thermalizes all 3N Cartesian directions and removes nothing. With a fixed periodic cell, positions are wrapped into [0,1) fractional coordinates after every drift. Before the first step a whole-run bound sqrt(3) eps_F sum_a |v_a| dt n_steps on the work of erroneous forces, at thermal speeds, refuses runs whose source is too loosely converged; the same bound is accumulated from actual speeds and warned on. Bond lengths named in Settings::constraints are held at their starting values by RATTLE: after the drift the positions are returned to the constraints along the pre-drift bond directions (SHAKE iteration to 1e-12 relative) with the displacement over the step added to the velocities, and after the second half kick the relative velocity along each held bond is removed; each constraint removes one degree of freedom. samples() discards an equilibration prefix (a fixed fraction, or the start that maximises the effective sample count), blocks the frame potential energies, and returns frames one statistical inefficiency apart.",
     "aliases": [
       "BOMD",
       "ab initio molecular dynamics sampler",
@@ -18027,12 +18108,12 @@ pub const METHODS_JSON: &str = r#"[
         "InvalidInput: invalid settings, masses (including zero), velocities, a gradient of the wrong length, no remaining degrees of freedom, rotational invariance requested in a cell, or a predicted force-error work above max_force_drift. Numeric: non-finite energy, gradient or error estimate, or a conserved quantity beyond max_energy_error (time step too long). Cancelled between steps. The source's own errors propagate unchanged."
       ],
       "limitations": [
-        "Classical nuclei only; no path integrals. No barostat, variable cell, constraints, multiple time stepping or hydrogen mass repartitioning. Langevin does not preserve centre-of-mass or angular momentum and counts 3N degrees of freedom. Bussi applies one rescaling per step after the Verlet step rather than a symmetric split. The force-error bound uses a max-component error and is only as good as the source's estimate. The plane-wave force source exists in qemicore_pw but is not exercised by tests here; workflow wiring is not present. Bitwise determinism holds on one platform; libm logarithm and trigonometric functions may differ across platforms."
+        "Classical nuclei only; no path integrals. No barostat, variable cell, multiple time stepping or hydrogen mass repartitioning. Bond-length constraints are pairs held at their starting distance only (no angles), not offered with Langevin or in a cell, and a constrained ensemble is not corrected back to the unconstrained one. Langevin does not preserve centre-of-mass or angular momentum and counts 3N degrees of freedom. Bussi applies one rescaling per step after the Verlet step rather than a symmetric split. The force-error bound uses a max-component error and is only as good as the source's estimate. The plane-wave force source exists in qemicore_pw but is not exercised by tests here; workflow wiring is not present. Bitwise determinism holds on one platform; libm logarithm and trigonometric functions may differ across platforms."
       ]
     }
   },
   {
-    "algorithm": "run_with_dipoles runs the existing Born-Oppenheimer MD with a wrapping gradient source that keeps the dipole of every evaluation (one per step, steps + 1 in all), leaving the integrator unchanged; periodic cells are refused. run differentiates the dipole series by central differences, forms the unbiased autocorrelation of the derivative, 1/(N - tau) sum mu_dot_n . mu_dot_{n+tau}, by one zero-padded FFT per component, truncates it at the maximum lag L (half the series by default), tapers it with a Hann window w(tau) = (1 + cos(pi tau/(L+1)))/2 (or none), and cosine-transforms the even extension zero-padded eight-fold. The central difference's transfer function (sin x/x)^2, x = omega dt, is divided out below half the Nyquist limit so the line shape is omega^2 times the dipole spectrum. The optional harmonic quantum correction multiplies by beta hbar omega/(1 - exp(-beta hbar omega)) at the trajectory temperature. Intensities are normalized to their maximum. Peaks are local maxima above 2% of it and above 50 cm-1, located by a three-point parabola on the logarithm (exact for a Gaussian line) and given an interpolated FWHM; with blocks >= 2 the series is cut into consecutive blocks, each analysed the same way, and the standard error of the matched positions is the band's statistical uncertainty. compare matches reference bands (harmonic, VPT2, VCI) to the nearest peak within a tolerance, one peak per band, and reports the signed gap, which BandGap::term turns into a heuristic method error term on the reference transition energy.",
+    "algorithm": "run_with_dipoles runs the existing Born-Oppenheimer MD with a wrapping gradient source that keeps the dipole of every evaluation (one per step, steps + 1 in all), leaving the integrator unchanged; periodic cells are refused. run differentiates the dipole series by central differences, forms the unbiased autocorrelation of the derivative, 1/(N - tau) sum mu_dot_n . mu_dot_{n+tau}, by one zero-padded FFT per component, truncates it at the maximum lag L (half the series by default), tapers it with a Hann window w(tau) = (1 + cos(pi tau/(L+1)))/2 (or none), and cosine-transforms the even extension zero-padded eight-fold. The central difference's transfer function (sin x/x)^2, x = omega dt, is divided out below half the Nyquist limit so the line shape is omega^2 times the dipole spectrum. The harmonic quantum correction beta hbar omega/(1 - exp(-beta hbar omega)) applies to the dipole spectrum under the quantum absorption prefactor omega (1 - exp(-beta hbar omega)); the product is beta hbar omega^2 times the dipole spectrum, which is this line shape, so quantum_correction = Harmonic and None return the same numbers and no factor is applied. Intensities are normalized to their maximum. Peaks are local maxima above 2% of it and above 50 cm-1, located by a three-point parabola on the logarithm (exact for a Gaussian line) and given an interpolated FWHM; with blocks >= 2 the series is cut into consecutive blocks, each analysed the same way, and the standard error of the matched positions is the band's statistical uncertainty. compare matches reference bands (harmonic, VPT2, VCI) to the nearest peak within a tolerance, one peak per band, and reports the signed gap, which BandGap::term turns into a heuristic method error term on the reference transition energy.",
     "aliases": [
       "dipole autocorrelation",
       "AIMD IR spectrum",
@@ -18083,9 +18164,9 @@ pub const METHODS_JSON: &str = r#"[
       {
         "allowed_range": "None or Harmonic",
         "default": "QuantumCorrection::None",
-        "effect": "Harmonic reweights intensities by beta hbar omega/(1 - exp(-beta hbar omega)); a band's maximum moves only within its width, never toward a quantum band position.",
+        "effect": "None. Harmonic is the harmonic-corrected quantum absorption, which equals the classical line shape None reports (omega^2 times the dipole spectrum), so the spectrum is identical at every temperature. Before 2026-11-30 Harmonic multiplied that line shape by beta hbar omega/(1 - exp(-beta hbar omega)) a second time. The choice is recorded and enters the job's identity.",
         "name": "quantum_correction",
-        "summary": "Classical to approximate quantum line-shape factor.",
+        "summary": "The derivation the line shape is read under; both give the same numbers.",
         "units": "enum"
       },
       {
@@ -18131,10 +18212,10 @@ pub const METHODS_JSON: &str = r#"[
         "Isolated molecules with a smooth dipole surface, classical nuclei, a time step that resolves the highest band (the Nyquist limit 1/(2 c dt) must exceed it) and a run long enough for the wanted resolution."
       ],
       "failure_modes": [
-        "Fewer than 16 samples (per block), invalid settings, a non-oscillating dipole (no positive intensity), a harmonic correction at zero temperature and a recorded-count mismatch are refused."
+        "Fewer than 16 samples (per block), invalid settings, a non-oscillating dipole (no positive intensity) and a recorded-count mismatch are refused."
       ],
       "limitations": [
-        "No path-integral, centroid or ring-polymer correction; the harmonic factor reweights intensities only.",
+        "No path-integral, centroid or ring-polymer correction; the harmonic correction is the classical line shape itself and moves no band. The uncorrected quantum form omega (1 - exp(-beta hbar omega)) I_cl (Q = 1) and the Schofield and standard corrections are not offered.",
         "Periodic cells are refused (wrapped dipoles are discontinuous).",
         "Absolute absorption cross sections are not reported, only normalized line shapes and positions.",
         "Velocity Verlet raises a harmonic band by about (omega dt)^2/24 relative, which the comparison does not remove: 8 cm-1 for a 4475 cm-1 band at 0.25 fs."
@@ -19495,7 +19576,7 @@ pub const METHODS_JSON: &str = r#"[
         "A soft mode under the harmonic model. The vibrational entropy is dominated by it, the free energy follows, and nothing about the number looks unusual. The low_frequencies list and a THERMO_LOW_FREQUENCY warning are the signals, and the warning names the quasi-RRHO setting. Under quasi-RRHO the entropy is bounded instead, and the warning is not emitted because the model already addresses it.",
         "A wrong rotational symmetry number. This shifts the entropy by k ln(sigma_wrong/sigma_right) with no other symptom anywhere - which is why the symmetry number comes from the full point group and not from the abelian subgroup an SCF uses, and why a test asserts the shift is exactly k ln 2 between C2v and Cs.",
         "A structure that is not a stationary point. The frequencies are meaningless and so is everything here; the check lives in the frequency module and is loud.",
-        "A shape that disagrees with the moments of inertia. Refused as an Internal error rather than computed: the shape comes from the point group and the moments from the mass distribution, so a disagreement means one of the two is wrong and the rotational partition function would be the wrong one entirely."
+        "A shape that disagrees with the moments of inertia. The rotor follows one linearity test, the one the vibrational analysis counted its modes by (smallest principal moment at most 1e-8 of the largest): a structure an optimizer walked onto a line is strictly C2v, Cs or even C3h and is still given the linear rotor, because 3N-5 frequencies under a three-axis rotor about a vanishing moment is not a partition function. Its symmetry number is then the linear molecule's - 2 when each atom has a partner of its element and mass at the opposite position along the axis within the strict tolerance, 1 otherwise - and not the strict group's, whose spurious rotations about the near-axis are not a symmetry number. A group that says linear over moments that do not, or an explicitly declared shape the structure contradicts, is refused as an Internal error: two parts of the code contradict each other."
       ],
       "limitations": [
         "Harmonic vibrational energies by default, with optional quasi-RRHO entropy and optional Li et al. quasi-RRHO energy. A user-supplied frequency_scale and independent zpe_scale, thermal_scale and entropy_scale overrides are supported, but no factor is selected automatically or calibrated by this engine. Factor suitability depends on method, basis and target quantity; uncertainty estimates are not supplied. Differently scaled energy and entropy are empirical corrections, not necessarily one partition function, and thermodynamic derivative consistency is not guaranteed. Raw frequencies and modes remain unchanged. A transcribed table of published factors with their spreads (thermo::scaling: NIST CCCBDB and Kesharwani, Brauer and Martin 2015) supplies factors and propagates their uncertainty on request; nothing is applied by default.",
@@ -20677,7 +20758,7 @@ pub const METHODS_JSON: &str = r#"[
       "domain": [
         "Stationary points. A Hessian can be computed anywhere but its eigenvalues are frequencies only where the gradient vanishes; away from one the harmonic expansion has a linear term and the numbers are not vibrations of anything. The workflow warns when the residual gradient is above the optimizer's own convergence threshold.",
         "Molecules with at least two atoms. A single atom has only rigid-body modes.",
-        "Linear and non-linear geometries alike - the rigid-body rank is discovered rather than assumed, so a linear molecule correctly yields 3N-5 vibrations."
+        "Linear and non-linear geometries alike - the rigid-body rank is discovered rather than assumed, so a linear molecule correctly yields 3N-5 vibrations, including one an optimization left within 1e-4 of its length of the line. Between that and a clearly bent structure the analysis is that of a bent molecule; whether it is meaningful there is the stationarity question the residual-gradient warning answers."
       ],
       "failure_modes": [
         "Frequencies taken at a non-stationary point. The rigid-body curvature is the diagnostic and it is loud: water at an unoptimized geometry shows 1087 cm^-1 where a converged one shows 23. Without that check the frequency list looks entirely ordinary.",
@@ -21429,12 +21510,20 @@ pub const METHODS_JSON: &str = r#"[
         "units": "dimensionless fractional displacement"
       },
       {
-        "allowed_range": "Fixed. Used by the identity and closure checks of a supplied group.",
+        "allowed_range": "Fixed. Used by the identity check of a supplied group and by the search's test for an operation already found.",
         "default": "1e-12",
-        "effect": "A list whose products miss a listed element by more than this is refused as not closed; nothing is completed or symmetrized on the caller's behalf.",
+        "effect": "A list without an operation this close to the identity is refused; nothing is completed or symmetrized on the caller's behalf.",
         "name": "translation_identity_tolerance",
         "summary": "Absolute fractional tolerance within which two operations with equal rotations are the same group element.",
         "units": "fractional coordinate, modulo one on periodic axes"
+      },
+      {
+        "allowed_range": "Fixed. Each listed operation carries every site onto a site within the tolerance, so a product does within twice it and its translation lies within three times it of the listed one's; the unique-image guard keeps two listed operations with one rotation further apart than that.",
+        "default": "3",
+        "effect": "Translations read from stored positions carry the rounding of those positions (a screw translation of one third written to ten digits), and their products still close; a list whose products miss every listed element by more than this is refused as not closed, and nothing is completed or symmetrized on the caller's behalf.",
+        "name": "closure_slack",
+        "summary": "Multiple of the caller's site tolerance, times each dual-vector norm, within which the translation of a product of two listed operations must meet the translation of a listed operation with the same rotation; never below the 1e-12 identity tolerance.",
+        "units": "multiples of the site tolerance, as a fractional displacement"
       },
       {
         "allowed_range": "Fixed. The document is separate from the molecular job and result schemas.",
@@ -24251,7 +24340,7 @@ pub const METHODS_JSON: &str = r#"[
     }
   },
   {
-    "algorithm": "The local potential of a converged ground state (and, with DFT+U, the Hubbard term of its converged occupations; with a functional of the kinetic-energy density, the field v_tau of its non-multiplicative term) is held fixed and the Hamiltonian is diagonalised at each requested k point with the same cutoff, grid and block Davidson solver, from seeded trial bands. Every requested band must meet the eigensolver tolerance or the call fails. `special_points` tabulates reciprocal fractional coordinates for simple cubic, face-centred cubic, body-centred cubic and hexagonal lattices and refuses a lattice not in the matching primitive setting; `path` samples the recommended path; `gap` reports band edges over the points it is given. For a hybrid ground state the exchange operator of the occupied states of the self-consistent mesh is applied at the requested k point (pairs shifted by k - q, kernel at the minimum image). At each k point and spin the bands of the semilocal part are found first; then, until every residual of the true Hamiltonian H_sl + alpha V_x meets the eigensolver tolerance, the full operator is applied to the current bands, they are rotated to the Ritz vectors of the true Hamiltonian in their span, the operator is compressed on them (ACE, exact on those bands, built per target k) and the Davidson solver runs again from them. Eigenvalues, residuals and convergence are always those of the full operator. For a non-collinear ground state (`run_noncollinear`) the converged potential v and field B of `qemicore_pw::noncollinear` are held fixed, with the L.sigma part of fully relativistic projectors when the state has spin-orbit coupling; the spinor Hamiltonian is applied by FFT on vectors of length 2 N_pw with the kinetic preconditioner on both components, from trial spinors pure along the run's quantisation axis (or z), and one channel of levels is returned per k point, each spinor state holding one electron.",
+    "algorithm": "The local potential of a converged ground state (and, with DFT+U, the Hubbard term of its converged occupations; with a functional of the kinetic-energy density, the field v_tau of its non-multiplicative term) is held fixed and the Hamiltonian is diagonalised at each requested k point with the same cutoff, grid and block Davidson solver, from trial bands that are the self-consistent bands of the nearest mesh point carried onto the plane waves of the requested point, each with a tenth of a seeded trial band added (and the seeded band alone beyond the bands the ground state holds). Every requested band must meet the eigensolver tolerance or the call fails. `special_points` tabulates reciprocal fractional coordinates for simple cubic, face-centred cubic, body-centred cubic and hexagonal lattices and refuses a lattice not in the matching primitive setting; `path` samples the recommended path; `gap` reports band edges over the points it is given. For a hybrid ground state the exchange operator of the occupied states of the self-consistent mesh is applied at the requested k point (pairs shifted by k - q, kernel at the minimum image). At each k point and spin the bands of the semilocal part are found first; then, until every residual of the true Hamiltonian H_sl + alpha V_x meets the eigensolver tolerance, the full operator is applied to the current bands, they are rotated to the Ritz vectors of the true Hamiltonian in their span, the operator is compressed on them (ACE, exact on those bands, built per target k) and the Davidson solver runs again from them. Eigenvalues, residuals and convergence are always those of the full operator. For a non-collinear ground state (`run_noncollinear`) the converged potential v and field B of `qemicore_pw::noncollinear` are held fixed, with the L.sigma part of fully relativistic projectors when the state has spin-orbit coupling; the spinor Hamiltonian is applied by FFT on vectors of length 2 N_pw with the kinetic preconditioner on both components, from trial spinors pure along the run's quantisation axis (or z), and one channel of levels is returned per k point, each spinor state holding one electron.",
     "aliases": [
       "band structure",
       "k path",
@@ -24294,7 +24383,7 @@ pub const METHODS_JSON: &str = r#"[
     "phase": 2,
     "scaling": {
       "memory": "One block of projectors and bands per k point in flight.",
-      "time": "One eigensolve per k point and spin from seeded starts: several times the cost of one self-consistency cycle at that k point."
+      "time": "One eigensolve per k point and spin from the carried bands of the nearest mesh point: a few self-consistency cycles' worth of applications at that k point."
     },
     "validity": {
       "domain": [
@@ -24318,7 +24407,7 @@ pub const METHODS_JSON: &str = r#"[
     }
   },
   {
-    "algorithm": "The lowest bands of a Hermitian operator known only through its action. A search space of orthonormal vectors starts as the trial bands; each cycle diagonalises the projected matrix with the tensor layer's Hermitian eigensolver, forms Ritz vectors and residuals r = H x - theta x, and extends the space by the preconditioned residual of every band whose residual norm is still above the tolerance. New directions are orthogonalised against the whole space twice by Gram-Schmidt and dropped if they vanish. When the space would exceed its ceiling it is collapsed to its lowest Ritz vectors, keeping as many as leave room for the new directions. Convergence is declared on unpreconditioned residual norms only. Trial bands come from a counter-based generator keyed by seed, stream, band and plane-wave index.",
+    "algorithm": "The lowest bands of a Hermitian operator known only through its action. A search space of orthonormal vectors starts as the trial bands; each cycle diagonalises the projected matrix with the tensor layer's Hermitian eigensolver, forms Ritz vectors and residuals r = H x - theta x, and extends the space by the preconditioned residual of every band whose residual norm is still above the tolerance. New directions are orthogonalised against the whole space twice by Gram-Schmidt and dropped if they vanish. When the space would exceed its ceiling it is collapsed to its lowest Ritz vectors, keeping as many as leave room for the new directions; a caller that feeds nothing back into a self-consistent cycle (the band-structure driver) may ask for a collapse onto the wanted bands and as many above them again as half the ceiling holds, after which several cycles pass before the next collapse. Convergence is declared on unpreconditioned residual norms only. Trial bands come from a counter-based generator keyed by seed, stream, band and plane-wave index.",
     "aliases": [
       "Davidson",
       "block Davidson with thick restart",
@@ -24385,7 +24474,7 @@ pub const METHODS_JSON: &str = r#"[
     "phase": 2,
     "scaling": {
       "memory": "Up to subspace_factor x bands vectors and their images, each of N_pw complex numbers.",
-      "time": "Per cycle: one operator application per open band, O(m^2 N_pw) for the projected matrix and recombination with m the search-space size, and O(m^3) Jacobi sweeps."
+      "time": "Per cycle: one operator application per open band, O(m N_b N_pw) for the Ritz vectors and their images with m the search-space size and N_b the bands, O(m N_open N_pw) for the rows the new directions add to the projected matrix (the earlier rows are kept; a collapse rebuilds it), and O(m^3) Jacobi sweeps. The rows, the Ritz vectors in ranges of plane waves, the residuals and the first two orthogonalisation sweeps of each new direction run on separate threads, each the serial loop it would be alone."
     },
     "validity": {
       "domain": [
@@ -29520,6 +29609,122 @@ pub const METHODS_JSON: &str = r#"[
     }
   },
   {
+    "algorithm": "A published basis set is expanded into its primitives, one single-primitive shell for every distinct exponent of every (element, angular momentum) block. Each block with p primitives and f published functions is a p x f matrix of contraction coefficients, shared by every atom of the element and every m component, so the adapted set is an ordinary rotationally invariant element-keyed basis file with the functions of the published one. Writing the contracted functions over the primitives as phi = chi T, the closed-shell Hartree-Fock energy is minimised over the block matrices. Its derivative with respect to T needs the converged density D and energy-weighted density W of the contracted calculation and one integral-direct Fock build in the primitive basis from the density T D T^T; the orbitals are variational, so there is no response term. The derivative is folded onto the blocks by summing over the atoms of the element and over m. It is preconditioned by an approximate Newton step: with the density frozen, the curvature along a change of one block's functions is 2n(F X D - sigma X W) over the block's averaged primitive Fock matrix F, its averaged density D and energy-weighted density W, which inside the complement of the block's span is diagonal with eigenvalues a_k - mu_q, the Fock energy of a direction outside the span minus that of a function inside it; the gradient is divided by them, each floored at 0.05 Hartree. This reuses the Fock matrix the gradient needed. The descent is Polak-Ribiere conjugate gradients on those directions, restarted when the combined direction does not descend, with a backtracking Armijo line search on the energy of a converged SCF that tries the full step first; a step is accepted only if the energy falls. It starts at the published contraction. A block is adapted only when it has more primitives than functions and its functions are angular-momentum pure (any block of a spherical set, the s and p blocks of a Cartesian one); the others are carried over as published. Every trial set is registered with the basis library under the name its content hash determines, which is how the SCF reaches it. On request the exponents of the primitives are adapted as well. The objective is then the energy minimised over the coefficients, as a function of the logarithms of the exponents; because the coefficients are variationally optimal its gradient is the partial derivative at fixed coefficients, and, the orbitals being optimal too, at fixed density: the central difference of tr[D h] + 1/2 tr[D G(D)] - tr[W S] with the converged density D and energy-weighted density W, one Fock build a point and no SCF, the points of a gradient taken in parallel. After a move the coefficients are re-optimised until one step gains less than the tolerance. The moves are BFGS steps on the logarithms, capped at a factor of e^0.3 an exponent. Two exponents of one block may not come closer than a ratio of 1.05 (or than the published set has them): the step stops short of a contact, and a pair in contact that is still closing moves on together. A trial set carries the functions over to the new primitives by projection, c' = sigma'^-1 B c with B the closed-form overlap of new primitives with old, so its energy reflects the exponents and not a misfit of the old coefficients; after an accepted move the coefficients are re-optimised from there. Every block's exponents move, including the blocks whose coefficients are not adapted. Several molecules can be given one set (run_shared): they are adapted as one molecule in which each species is moved rigidly to sit 1000 Bohr from its neighbours, where the energy is the sum of the separate ones, so the objective is the sum of their Hartree-Fock energies and every block is shared by all atoms of its element in all species; each species is then run alone in the published and in the shared set.",
+    "aliases": [
+      "adaptive basis set",
+      "molecule-adapted contraction",
+      "basis_adapt"
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set. The measurements are four small molecules in five basis sets (see scaling)."
+    },
+    "budget_terms": [],
+    "citations": [
+      "pulay1969",
+      "lee1997"
+    ],
+    "entry_points": [
+      "run()"
+    ],
+    "module": "qemicore_scf::basis_adapt",
+    "name": "Energy-adapted basis-set contraction",
+    "no_budget_term": "The adaptation adds no term to a job's error budget. It reports the Hartree-Fock energy in the primitive basis, which is a rigorous lower bound on the adapted Hartree-Fock energy; the difference bounds what any re-contraction of the same primitives could still gain at that level. It is not a bound on the distance to the complete-basis limit, and says nothing about a correlated energy.",
+    "parameters": [
+      {
+        "allowed_range": "positive; a job accepts 1e-10 to 1e-2",
+        "default": "1e-6",
+        "effect": "A looser value stops earlier at a higher energy. The set written is a valid set at the energy stated whatever the value.",
+        "name": "tolerance",
+        "summary": "Energy gain of one accepted step, in Hartree, below which a step counts as small; three small steps in a row end the descent.",
+        "units": "Hartree"
+      },
+      {
+        "allowed_range": "at least 1; a job accepts up to 1000",
+        "default": "100",
+        "effect": "Rarely reached: on the measured sets the minimisation ends in 5 to 13 steps. The result says whether the criterion was met.",
+        "name": "max_iterations",
+        "summary": "Most accepted steps of the minimisation before it stops whether or not the energy criterion was met.",
+        "units": "steps"
+      },
+      {
+        "allowed_range": "true or false; a job always asks for it",
+        "default": "true",
+        "effect": "Costs one SCF in the primitive basis. Without it the result states no bound.",
+        "name": "primitive_bound",
+        "summary": "Whether one SCF is also converged in the primitive basis, whose energy bounds the adapted one from below.",
+        "units": "dimensionless"
+      },
+      {
+        "allowed_range": "not adjustable",
+        "default": "0.05",
+        "effect": "Keeps every step finite and downhill where the frozen-density estimate is too small.",
+        "name": "curvature_floor",
+        "summary": "Smallest curvature, in Hartree, the approximate Newton step divides a gradient component by; a smaller or negative estimate is replaced by it.",
+        "units": "Hartree"
+      },
+      {
+        "allowed_range": "true or false",
+        "default": "false",
+        "effect": "Lowers the energy further, by hundreds of millihartree in a minimal basis and a few in a double-zeta one, at one to two orders of magnitude more SCF calculations. The lower bound reported is then the energy in the primitives of the moved exponents.",
+        "name": "exponents",
+        "summary": "Whether the exponents of the primitives are adapted as well as the contraction coefficients.",
+        "units": "dimensionless"
+      },
+      {
+        "allowed_range": "at least 1; a job accepts up to 1000",
+        "default": "100",
+        "effect": "Measured runs end in 28 to 89 moves; one of twenty reached the limit.",
+        "name": "max_exponent_iterations",
+        "summary": "Most accepted moves of the exponents, each followed by a re-optimisation of the coefficients.",
+        "units": "moves"
+      },
+      {
+        "allowed_range": "not adjustable",
+        "default": "1.05",
+        "effect": "Keeps a block's primitives independent; exponents that would merge are held at this ratio and move together.",
+        "name": "closest_ratio",
+        "summary": "Smallest ratio two exponents of one block may come to (or the published set's own smallest ratio, where that is smaller).",
+        "units": "dimensionless"
+      },
+      {
+        "allowed_range": "not adjustable",
+        "default": "1000.0",
+        "effect": "Makes the energy of the species together the sum of the separate ones; measured differences are at most 4e-10 Eh for neutral molecules. Charged species interact as q1 q2 / R, a constant that does not depend on the set.",
+        "name": "shared_separation",
+        "summary": "Distance between the centres of neighbouring species when several molecules are adapted together.",
+        "units": "Bohr"
+      }
+    ],
+    "phase": 3,
+    "scaling": {
+      "memory": "O(P^2) matrices in the primitive basis; the four-index integrals of the primitive basis are never stored.",
+      "time": "Per step: one SCF in the contracted basis per trial, and one integral-direct Fock build in the primitive basis, O(P^4) with screening for P primitive functions."
+    },
+    "validity": {
+      "domain": [
+        "A more accurate basis set for a variational total energy: Hartree-Fock is variational, so the set giving the lower energy is the closer to the Hartree-Fock limit, and the adapted set is at or below the published contraction by construction.",
+        "Closed-shell molecules in a vendored all-electron basis set with at least one contracted, angular-momentum-pure block on the molecule's elements.",
+        "Making a small basis better for one molecule at one geometry without adding functions: measured gains are largest for minimal sets and for sets whose core contraction is far from its primitives."
+      ],
+      "failure_modes": [
+        "An open-shell molecule: refused as InvalidInput.",
+        "A set with nothing to re-contract on the molecule: refused as Unsupported.",
+        "A block whose functions become linearly dependent during a step: Numeric.",
+        "An SCF that does not converge in a trial set: the SCF's own error is returned."
+      ],
+      "limitations": [
+        "Closed-shell Hartree-Fock is the only objective. The adapted set is optimal for that energy; a density-functional or correlated job run in it is not variationally optimal in the coefficients, and its correlation energy is not targeted at all; qemicore_corr::basis_natural (method.basis_adapt.objective = mp2) contracts a set for the MP2 energy instead.",
+        "The variational principle bounds a total energy, not a difference. Every species gets its own set, so the cancellation of basis-set error between two species of a reaction is no longer that of one published set, and a reaction energy can worsen while both total energies improve. Measured on ten reactions with every adaptation converged (see scaling): reaction energies improve in def2-SVP, are unchanged in cc-pVDZ, 3-21G and 6-31G, and worsen in STO-3G. With the exponents adapted as well, reaction energies are several times worse in STO-3G and 3-21G, slightly worse in 6-31G, and about unchanged in def2-SVP and cc-pVDZ, although every total energy is lower: adapted exponents suit one molecule's energy, not a difference between molecules.",
+        "The set is adapted at one geometry. A job that moves the nuclei (an optimisation, a frequency) keeps that set fixed; it is not re-adapted along the way.",
+        "Cartesian blocks above p and blocks that are already uncontracted are not adapted.",
+        "The optimiser is conjugate gradients with an approximate, frozen-density curvature, not a true second-order method: 5 to 13 steps on the measured sets, each one SCF (or a few, when the full step is refused) in the contracted basis and one Fock build in the primitives. Every trial set stays registered for the life of the process (a few kilobytes each).",
+        "Open shells, periodic cells, ECP and X2C methods, basis ladders and accuracy-contract jobs are refused.",
+        "With the exponents adapted, the gradient is by finite differences of the frozen-density energy expression: two Fock builds an exponent a move, 1248 to 5600 builds and 148 to 582 SCF calculations, 0.8 to 19 s on the two- to four-atom molecules measured. The number of exponents grows with the number of elements, not of atoms, but every build grows with the molecule. Convergence takes 28 to 100 moves. The s and p blocks of a Pople set no longer share exponents after the adaptation.",
+        "A shared set lowers the sum of the species' energies; one species alone may be above its published energy. Its cost is that of adapting one molecule with all the atoms of all species. Where the next larger published set can be afforded, a basis-set ladder is more accurate, faster and smaller in memory than any adaptation (see scaling)."
+      ]
+    }
+  },
+  {
     "algorithm": "Validate supplied physical Fock matrices, occupied-first orbital frames and the native Repulsion representation. Freeze direct screening at the reference density before using the shared coupled-spin hybrid Hessian and analytic FockResponse action. Restarted right-preconditioned native GMRES checks the true residual, permits nonsymmetric/indefinite Jacobians and preserves raw field-row response ordering. Restricted response projects onto a shared spatial rotation.",
     "aliases": [
       "matrix-free static RKS/UKS response"
@@ -31116,6 +31321,7 @@ pub const METHODS_JSON: &str = r#"[
         "run_model has no validated physical ECP/basis pair or ground-state stability guarantee. Its returned model matrices, effective charges and mesh diagnostics belong to that model state; ordinary all-electron property/gradient drivers must not be applied to it. The separate model_directional/model_gradient APIs construct their own consistent references, include kinetic/ERI and Pulay derivatives, refuse projected overlap rank, and assume a smooth stationary branch and fixed accepted mesh. Full gradients require exact common Hamiltonian/value-report consistency and return no partial vector on failure. They do not differentiate mesh selection or provide higher response/production physical forces. Model budgets mark residual scales Heuristic, not Bound; mesh differences do not certify energy or derivative errors.",
         "A restricted single determinant cannot describe homolytic bond dissociation; the RHF curve dissociates to the wrong limit however tightly it converges.",
         "The dense ERI array is stored in full and no permutational symmetry is exploited in storage, so memory is the binding constraint long before time is.",
+        "The second-order (Newton) path of an ordinary Kohn-Sham run is an approximate Newton step, not the Kohn-Sham one: its orbital Hessian is the Coulomb term plus the exact-exchange term scaled to the functional's hybrid fraction (J - a_x K), with no exchange-correlation kernel. The ordinary exchange-correlation term deliberately offers no density kernel, because a solve that saw one would take Kohn-Sham Newton and stability paths it does not take now and move existing results. This affects only the path to convergence - convergence is still judged on the commutator FPS - SPF of the Kohn-Sham Fock matrix, so a converged energy does not depend on it - but the step is not quadratically convergent for a functional and the trust region does more of the work. The Hessian with the kernel is used only where a caller runs on the kernel-carrying view of the functional (certify mode).",
         "The stability analysis probes Hartree-Fock rotations only: it has no exchange-correlation kernel, so running it on a DFT solution answers a Hartree-Fock question about a Kohn-Sham state. The DFT tests switch it off for that reason.",
         "The fitted AD gradient refuses instead of approximating: an auxiliary metric that loses a direction to the fit's threshold or whose lowest eigenvalue is below 1e-8 of its largest diagonal element (both before the SCF, from the metric alone; the reference's own FittingInfo, naux below naux_offered, is cross-checked after it), an overlap-projected reference, open shells, and a reconstructed energy further than 1e-8 Ha from the SCF's. The margin of def2-universal-JKFIT over that conditioning floor is a factor of five at the low end of the eight first-row molecules the integral-layer tests hold, so it is a floor an ordinary molecule sits near, not far above. It inherits the smooth-branch and constant-overlap-rank assumptions of the dense proof, adds constant metric rank, and has no root certificate. Its FittingInfo error estimate is the fit's heuristic energy budget, not a bound on the distance from the dense gradient. Fitted S'/h'/F' for a response solve, fitted Hessians and frequencies, and open-shell, Kohn-Sham and model/ECP fitted gradients are not provided. No analytic fitted gradient exists in the tree, so reconverged finite differences of the fitted energy are its only end-to-end reference.",
         "The stability analysis reports, for each of its four rotation classes, the lowest eigenvalue its block Davidson search found, which is an upper bound on the lowest. The search starts from the sixteen softest coordinates of the orbital-energy diagonal (a degenerate shell at the cut completed, up to thirty-two), one dense vector and the softest coordinate of each rotation channel; it follows four roots, the lowest to stability.tolerance and three guards to the looser of that and 1e-3 Ha; and a rotation space of at most 48 parameters is not searched at all: every coordinate is a starting vector, so the first Rayleigh-Ritz step is the whole Hessian, at one product per parameter, the record is exhaustive, and the solve is converged whatever tolerance was asked (the first four-root form of the solve, earlier on 2026-10-12, returned such a space as soon as its four roots were resolved, and a constructed 30-parameter operator came back +0.83, converged, over a lowest eigenvalue of zero). For a larger space 'converged' says the followed roots were resolved, not that no lower root exists: a mode that no start spans, behind four roots the starts resolve at once, is not found, and a unit test in stability.rs pins a constructed operator on which that happens. The search record (starts, supplied starts, roots followed and resolved, products, restarts, whether the space was exhausted) is carried by stability::Mode, summed over the analysed classes on stability::Report (exhaustive only when every class was) and written to the result as diag.stability.search; exhaustive is true for a space of at most 48 parameters and never for a larger one, and it is the one field that says the eigenvalue is the lowest there is. The opt-in x2c.stability and ecp.stability blocks carry only 'converged'. Before 2026-10-12 one root was followed from six coordinates; the cost of the change and what the earlier solve returned are on the UHF card."
@@ -31300,7 +31506,7 @@ pub const METHODS_JSON: &str = r#"[
     }
   },
   {
-    "algorithm": "One set of spatial orbitals, some singly occupied. Each cycle builds the UHF-like F_alpha and F_beta from the two spin densities, assembles a single effective Fock operator block by block in the MO basis, transforms it back to the AO basis as S C F_MO C^T S, and diagonalizes it through the same orthogonalize-and-diagonalize path the other flavours use. Orbitals are partitioned into closed (doubly occupied, index < n_beta), open (singly occupied, n_beta <= index < n_alpha) and virtual spaces. Stationarity is measured as the commutator of the effective operator with the total density. The second-order path and the stability analysis are built from F_alpha and F_beta rather than from the effective operator, because the energy's curvature is convention-independent and the effective operator's diagonal blocks are not. The real orbital Hessian also includes mixed shared-rotation curvature terms: projecting independent-spin UHF excitation blocks alone is not exact when opposing spin gradients remain nonzero. The imaginary-rotation Hessian used by the complex stability class carries the same terms with the spin-difference block reversed; it lacked them until a finite-difference Hessian of the complex-orbital energy exposed the omission (tests/tests/x2c_ecp_stability_jobs.rs). With soft_modes.modes above zero (opt-in), once a plain Steihaug-Toint Newton step of the rescue is truncated (its CG budget spent inside the radius), later steps of that rescue are deflated: the lowest soft_modes.modes orbital-Hessian eigenpairs are refreshed by the stability Davidson solve, warm-started from the previous step (fresh after a rejected step or an unconverged refresh), the Newton equations are solved exactly in that subspace (a mode below minus the stability threshold is descended along to the trust radius instead), and deflated preconditioned CG solves the complement with directions H-conjugate to the subspace; the soft part keeps its own radius, learned from rejected steps. Runs whose rescue never truncates a step are unchanged.",
+    "algorithm": "One set of spatial orbitals, some singly occupied. Each cycle builds the UHF-like F_alpha and F_beta from the two spin densities, assembles a single effective Fock operator block by block in the MO basis, transforms it back to the AO basis as S C F_MO C^T S, and diagonalizes it through the same orthogonalize-and-diagonalize path the other flavours use. The iterations use the averaged diagonal blocks whatever the convention, since the stationary point and the three spaces do not depend on that choice and the averaged blocks keep the spaces in the order occupation-by-index needs; under Davidson the converged open and virtual orbitals are then rotated within their spaces to diagonalize their F_alpha blocks, which gives Davidson's canonical orbitals and energies (davidson_canonical). Orbitals are partitioned into closed (doubly occupied, index < n_beta), open (singly occupied, n_beta <= index < n_alpha) and virtual spaces. Stationarity is measured as the commutator of the effective operator with the total density. The second-order path and the stability analysis are built from F_alpha and F_beta rather than from the effective operator, because the energy's curvature is convention-independent and the effective operator's diagonal blocks are not. The real orbital Hessian also includes mixed shared-rotation curvature terms: projecting independent-spin UHF excitation blocks alone is not exact when opposing spin gradients remain nonzero. The imaginary-rotation Hessian used by the complex stability class carries the same terms with the spin-difference block reversed; it lacked them until a finite-difference Hessian of the complex-orbital energy exposed the omission (tests/tests/x2c_ecp_stability_jobs.rs). With soft_modes.modes above zero (opt-in), once a plain Steihaug-Toint Newton step of the rescue is truncated (its CG budget spent inside the radius), later steps of that rescue are deflated: the lowest soft_modes.modes orbital-Hessian eigenpairs are refreshed by the stability Davidson solve, warm-started from the previous step (fresh after a rejected step or an unconverged refresh), the Newton equations are solved exactly in that subspace (a mode below minus the stability threshold is descended along to the trust radius instead), and deflated preconditioned CG solves the complement with directions H-conjugate to the subspace; the soft part keeps its own radius, learned from rejected steps. Runs whose rescue never truncates a step are unchanged. With a Fock contribution (run_with_contribution; an exchange-correlation term makes it restricted open-shell Kohn-Sham) the exact exchange of F_alpha and F_beta is scaled by the term's fraction and the term's energy and two spin potentials are added before the operators are combined; the second-order step and the stability analysis, built on the Hartree-Fock kernel, are then not used, and a stalled DIIS takes up a level shift of 0.3 Eh instead.",
     "aliases": [
       "restricted open-shell Hartree-Fock",
       "spin-restricted open-shell SCF",
@@ -31318,7 +31524,8 @@ pub const METHODS_JSON: &str = r#"[
       "pople1954",
       "szabo1996",
       "pulay1980",
-      "kahl2017deflated"
+      "kahl2017deflated",
+      "gamess_rohf"
     ],
     "entry_points": [
       "run()",
@@ -31331,7 +31538,7 @@ pub const METHODS_JSON: &str = r#"[
       {
         "allowed_range": "Roothaan or Davidson",
         "default": "Roothaan",
-        "effect": "The converged energy is identical in both - which is exactly why swapping them is a genuine test of the coupling blocks rather than a preference - while the orbital energies change. Any reader treating ROHF orbital energies as ionization potentials is reading a convention-dependent number.",
+        "effect": "The converged energy is identical in both - which is exactly why swapping them is a genuine test of the coupling blocks rather than a preference - while the orbital energies change. Any reader treating ROHF orbital energies as ionization potentials is reading a convention-dependent number. Roothaan is the average on all three diagonal blocks (PySCF's Roothaan effective Fock; the Guest-Saunders row of the GAMESS table). Davidson is the average on the closed block and F_alpha on the open and virtual blocks, the Davidson row of that table.",
         "name": "convention",
         "summary": "Which diagonal-block convention the effective Fock matrix uses. The coupling blocks are fixed by the theory; only the diagonal blocks are a choice.",
         "units": "enum (Roothaan | Davidson)"
@@ -31460,6 +31667,7 @@ pub const METHODS_JSON: &str = r#"[
         "Divergence to a non-finite energy, returned as NUMERIC rather than SCF_NO_CONV."
       ],
       "limitations": [
+        "Until 2026-11-30 Convention::Davidson built closed F_beta, open (F_alpha + F_beta)/2, virtual F_alpha, which is none of the sets in the GAMESS table of canonicalization coefficients. It now builds the set tabulated there under Davidson's name: closed (F_alpha + F_beta)/2, open F_alpha, virtual F_alpha. Energies, gradients and every observable are the same; the orbital energies of a davidson result, and the orbitals within each space, are not, and a result stored before the correction under engine.rohf_convention = \"davidson\" keeps its run id with the old orbital energies. Convention::Roothaan is unchanged. GAMESS's 'Roothaan single matrix', Binkley-Pople-Dobosh, McWeeny-Diercksen and Faegri-Manne sets are not offered. The Davidson blocks are applied after convergence rather than iterated on: with F_alpha on the open block an open level can fall below a closed one, and iterating on that operator filled the wrong orbitals (one test case failed to converge and two converged spin densities that disagreed with the shared orbitals when it was tried).",
         "Variationally above UHF: it is a constrained UHF, so its energy is never lower. Comparing the two is comparing ansatze, not accuracy.",
         "Orbital energies are convention-dependent and carry no Koopmans interpretation.",
         "No electron correlation.",
@@ -31741,6 +31949,7 @@ pub const METHODS_JSON: &str = r#"[
         "No electron correlation beyond what spin polarization buys.",
         "Variationally below ROHF by construction (more freedom), which makes a UHF-versus-ROHF energy comparison a comparison of different wavefunction ansatze rather than of methods at the same level.",
         "Native analytic molecular gradients are available through the gradient layer. The supplied-Hamiltonian cphf::directional::unrestricted API differentiates stationary spin densities, transported orbital frames and AO/MO Focks. Its molecular::Reference assembles explicit unscreened overlap/core/spin-Fock derivatives using streamed native dual integrals and reuses one zero-field UHF reference. The molecular API is bounded to 32 atoms/AOs, Cartesian/pure s/p/d and 12 primitives per shell, with full overlap rank and smooth fixed-occupation roots. It includes the stationary nuclear/Pulay energy derivative but not XC kernels or spin-flip response. The experimental Rust hessian() method adds mixed hyper-dual contractions and coupled density/full P F P multiplier response, with 1 MiB retained output, 16 MiB compact scratch and 32 MiB mixed-kernel scratch beyond the 12 MiB reference; all eight new Hessian tests and the complete 228-test SCF suite pass. With numerical Hessians, opt-in analytic IR jobs reuse native spin-summed dipole responses, refusing primary/response spin-density or energy mismatches. The separate opt-in analytic-frequency adapter shares one primary UHF reference across energy, gradient, Hessian and analytic IR; its job verification is in progress; consistency diagnostics and cache guards do not certify root continuity. CG search curvature is not a global stability certificate.",
+        "The second-order (Newton) path of an ordinary Kohn-Sham run is an approximate Newton step, not the Kohn-Sham one: its orbital Hessian is the Coulomb term plus the exact-exchange term scaled to the functional's hybrid fraction (J - a_x K), with no exchange-correlation kernel. The ordinary exchange-correlation term deliberately offers no density kernel, because a solve that saw one would take Kohn-Sham Newton and stability paths it does not take now and move existing results. This affects only the path to convergence - convergence is still judged on the commutator FPS - SPF of the Kohn-Sham Fock matrix, so a converged energy does not depend on it - but the step is not quadratically convergent for a functional and the trust region does more of the work. The Hessian with the kernel is used only where a caller runs on the kernel-carrying view of the functional (certify mode).",
         "The stability analysis has no exchange-correlation kernel, so on a DFT solution it answers a Hartree-Fock question.",
         "The stability analysis reports, for each rotation class, the lowest eigenvalue its block Davidson search found, which is an upper bound on the lowest. The search starts from the sixteen softest coordinates of the orbital-energy diagonal (a degenerate shell at the cut completed, up to thirty-two), one dense vector and the softest coordinate of each rotation channel; it follows four roots, the lowest to stability.tolerance and three guards to the looser of that and 1e-3 Ha; and a rotation space of at most 48 parameters is not searched at all: every coordinate is a starting vector, so the first Rayleigh-Ritz step is the whole Hessian, at one product per parameter, the record is exhaustive, and the solve is converged whatever tolerance was asked (the first four-root form of the solve, earlier on 2026-10-12, returned such a space as soon as its four roots were resolved, and a constructed 30-parameter operator came back +0.83, converged, over a lowest eigenvalue of zero). In the spin-flip class it also starts from the generator of a rotation of the total spin, the exact zero mode of a determinant with unpaired spin: that mode is soft through exchange alone, its coordinates' diagonal being of the order of a Hartree, so no start chosen from the diagonal holds it, and the result is never above the curvature along it. For a larger space 'converged' says the followed roots were resolved, not that no lower root exists: a mode that no start spans, behind four roots the starts resolve at once, is not found, and a unit test in stability.rs pins a constructed operator on which that happens. The search record (starts, supplied starts, roots followed and resolved, products, restarts, whether the space was exhausted) is carried by stability::Mode, summed over the analysed classes on stability::Report (exhaustive only when every class was) and written to the result as diag.stability.search; exhaustive is true for a space of at most 48 parameters and never for a larger one, and it is the one field that says the eigenvalue is the lowest there is. The opt-in x2c.stability and ecp.stability blocks carry only 'converged'. Before 2026-10-12 one root was followed from six coordinates, and on 302 molecular Hessians held densely that solve returned a converged eigenvalue that was not the lowest for ten (ethynyl and CN spin-flip, ethynyl and methyl real, AlCl3 real; exact as well as density-fitted integrals), where the present one returns the lowest for all; it costs 1.94 times the Hessian-vector products over those Hessians at the default tolerance and 3.0 times at worst. Both figures come from a NumPy port of the two solves run on the dumped Hessians, which reproduces the Rust solver's start, product, restart and iteration counts on thirty 6-31G solves and the cc-pVTZ ethynyl eigenvalue the old one had vendored to twelve digits; neither the port nor the dumped Hessians are in the tree, so those figures cannot be re-derived from the repository. What the tree holds: tests/stability_search.rs bounds the products of every searched class it solves at three times those of a port of the single-root solve on the same Hessian, and a space of 17 to 48 parameters now costs one product per parameter, which is more than a search spent on it. A solve holds at most 136 rotation vectors (stability::workspace_bytes; the peak is a restart), admitted against what the memory budget has left and not reserved, and it refuses more than eight supplied directions. The all-electron RHF, UHF and ROHF drivers (run and run_with) admit the whole analysis the same way as soon as their preparation has counted the orbitals, before a starting density is built and so before their first SCF iteration (stability::analysis_bytes), so a run that could not analyse what it converged is refused before it converges it or pays for its guess: the largest class the request has analysed, counted from the electron counts and the orbitals the orthogonalizer kept, at those 136 vectors, beside its operator at eight n x n matrices a spin channel; a class of at most 48 parameters is admitted on the same count. Until 2026-10-12 each class was admitted only when it was reached, so a later and larger one could be refused after the SCF and the earlier classes had been paid for. The molecular plan adds the same figure, with every basis function taken as an orbital, to a Hartree-Fock job whose analysis is on; a Kohn-Sham reference is not analysed and is priced at nothing, and neither is a request with more electrons of one spin than basis functions, which has no determinant to analyse, is planned as it is with the analysis off and is refused by the run in its orthogonalizer. The routes that share the drivers' iteration under a Hamiltonian of their own are not admitted this way: the opt-in X2C and ECP analyses reserve a solver class (64 MiB on the X2C route, 16 MiB on the ECP one) and each class of theirs is admitted when it is reached, which at those routes' limit of 32 functions is at most 1,245,184 bytes for any occupation, and a finite-basis reference's classes are likewise admitted one at a time."
       ]
@@ -32302,7 +32511,7 @@ pub const METHODS_JSON: &str = r#"[
     }
   },
   {
-    "algorithm": "The state of n qubits is held as all 2^n complex amplitudes and each instruction of a qemicore_qir circuit is applied to it exactly, to rounding. A gate on target qubit t pairs amplitude i (bit t clear) with amplitude i + 2^t and replaces the pair by the gate's 2x2 matrix applied to it; controls restrict this to indices whose control bits are set. Each kernel shape (dense 2x2, diagonal, phase on one half, exchange) is a type whose pair update is inlined into a sweep compiled once per shape. The array is cut into chunks_exact blocks of 2^(t+1) amplitudes; from t = 2 up a block's two halves are zipped, and at t = 0 and t = 1 the blocks are walked as fixed-size arrays. No loop carries a bounds check. A measurement sums the squared weight of each outcome, draws once from the seeded stream, zeroes the half not observed and rescales the other so the squared norm is unchanged. Reset is a measurement followed by X when it read 1. The circuit's global phase is applied at the end. There are no SIMD intrinsics (the workspace forbids unsafe and stable Rust has no portable vector type), and whether the compiler vectorises the kernels was checked on aarch64-apple-darwin in the release profile: it does not. The emitted assembly holds no two-wide f64 arithmetic in any kernel; the interleaved complex products compile to unrolled scalar fmul/fadd, and two rewritings meant to coax the vectoriser (a lane-pair product and a four-amplitude de-interleaved form) were tried, still compiled to scalar code, and were removed.",
+    "algorithm": "The state of n qubits is held as all 2^n complex amplitudes and each instruction of a qemicore_qir circuit is applied to it exactly, to rounding. A gate on target qubit t pairs amplitude i (bit t clear) with amplitude i + 2^t and replaces the pair by the gate's 2x2 matrix applied to it; controls restrict this to indices whose control bits are set. Each kernel shape (dense 2x2, diagonal, phase on one half, exchange) is a type whose pair update is inlined into a sweep compiled once per shape. The array is cut into chunks_exact blocks of 2^(t+1) amplitudes; from t = 2 up a block's two halves are zipped, and at t = 0 and t = 1 the blocks are walked as fixed-size arrays. No loop carries a bounds check. Swap is one sweep that exchanges the two quarters of each block in which its operands differ. On a register of more than local_qubits qubits, evolve() does not sweep the register once a gate: it queues consecutive gates and applies the queue as a run, a group of at most 2^local_qubits amplitudes at a time. A group is one contiguous piece for the low qubits together with one piece for every setting of up to four higher qubits that the run's dense or exchange gates pair amplitudes across; a diagonal gate pairs nothing and its target need not be in the group. Each group goes through every gate of the run while it is in cache and separate groups go to separate threads; a gate that does not fit, a measurement, a reset and the end of the circuit apply the queue first. Gates are neither merged nor reordered, so every amplitude receives the same updates in the same order with the same arithmetic and the result is bitwise that of one sweep a gate. A measurement sums the squared weight of each outcome, draws once from the seeded stream, zeroes the half not observed and rescales the other so the squared norm is unchanged. Reset is a measurement followed by X when it read 1. The circuit's global phase is applied at the end. There are no SIMD intrinsics (the workspace forbids unsafe and stable Rust has no portable vector type), and whether the compiler vectorises the kernels was checked on aarch64-apple-darwin in the release profile: it does not. The emitted assembly holds no two-wide f64 arithmetic in any kernel; the interleaved complex products compile to unrolled scalar fmul/fadd, and two rewritings meant to coax the vectoriser (a lane-pair product and a four-amplitude de-interleaved form) were tried, still compiled to scalar code, and were removed.",
     "aliases": [
       "statevector",
       "state-vector simulator",
@@ -32325,19 +32534,27 @@ pub const METHODS_JSON: &str = r#"[
     "parameters": [
       {
         "allowed_range": "any usize; usize::MAX forces the serial path and 0 the parallel one",
-        "default": "16",
+        "default": "17",
         "effect": "Changes wall-clock only. The amplitudes, the outcomes and every reduction are bitwise the same on either path, which the thread-identity test checks.",
         "name": "parallel_threshold_qubits",
-        "summary": "Registers of at least this many qubits apply gates through rayon; smaller ones run serially, where the task overhead would exceed the work.",
+        "summary": "Registers of at least this many qubits apply gates through rayon; smaller ones run serially, where the task overhead exceeds the work: at 16 qubits the default pool was measured 1.5 to 3 times slower than one thread.",
         "units": "qubits"
       },
       {
         "allowed_range": "not adjustable at run time",
         "default": "1 << 12",
-        "effect": "A larger grain means fewer, longer tasks. Changing it would change the last bits of every probability and expectation value, on every machine alike.",
+        "effect": "Changing it would change the last bits of every probability and expectation value, on every machine alike.",
         "name": "grain",
-        "summary": "Amplitudes per parallel task and per partial sum of a reduction. A constant, never derived from the thread count, because it fixes the order in which a reduction adds.",
+        "summary": "Amplitudes per partial sum of a reduction. A constant, never derived from the thread count, because it fixes the order in which a reduction adds. Gate sweeps are cut by a separate constant, APPLY_GRAIN (2^14 amplitudes), which decides no bit of the result.",
         "units": "amplitudes"
+      },
+      {
+        "allowed_range": "any usize; 0, 1 and 2 sweep once a gate at every size",
+        "default": "16",
+        "effect": "Changes wall-clock only: the amplitudes and outcomes are bitwise the same at every value, which grouped_runs_are_bitwise_identical_to_one_sweep_a_gate checks. 14 to 16 measured alike on an Apple M4 Pro; 18 and 12 were slower.",
+        "name": "local_qubits",
+        "summary": "Registers of more than this many qubits apply runs of consecutive gates group by group, 2^local_qubits amplitudes at a time, instead of one sweep of the register a gate.",
+        "units": "qubits"
       },
       {
         "allowed_range": "0 to 30",
@@ -32383,7 +32600,7 @@ pub const METHODS_JSON: &str = r#"[
       "limitations": [
         "Memory and time are exponential in the qubit count: sixteen bytes times 2^n. There is no distributed or out-of-core path.",
         "No GPU path. An optional cuda feature (cudarc, cuBLAS, cuTENSOR, cuQuantum) is not implemented: it needs an external dependency and hardware this build does not have.",
-        "Scalar kernels: no intrinsics, and the compiler was checked not to vectorise them on aarch64 (see theory). No gate fusion and no cache blocking. At 20 qubits (16 MiB) the default thread pool adds little or nothing over one thread for most kernels in the measurements taken, which were on a loaded machine.",
+        "Scalar kernels: no intrinsics, and the compiler was checked not to vectorise them on aarch64 (see theory). No gate fusion: gates are never merged into one matrix, so a run of gates on one qubit costs one update each. Runs are grouped only inside evolve(); a caller that drives apply_gate() itself sweeps the register once a gate.",
         "One trajectory per run. A circuit with mid-circuit measurement must be run once per seed to sample its outcome distribution; sample() draws only from the final state.",
         "Noiseless. There is no noise channel and no density matrix."
       ]
@@ -33038,12 +33255,20 @@ pub const METHODS_JSON: &str = r#"[
         "name": "iterative element ceiling",
         "summary": "The most surface elements an iterative solve accepts; the dense ceiling stays 4096.",
         "units": "surface elements"
+      },
+      {
+        "allowed_range": "stored | direct (method.continuum.potentials); direct on energies only",
+        "default": "stored",
+        "effect": "Stored holds 8 K n(n+1)/2 bytes for K elements and n functions (0.46 GB for caffeine in def2-SVP, 27 GB for four of them). Direct holds none and evaluates the integrals twice an SCF iteration; the same integrals summed in another order, so energies agree with the stored route to rounding (1e-10 Hartree asserted) and not to the bit.",
+        "name": "potential storage",
+        "summary": "Whether the potential integrals of the surface elements are kept as one table or evaluated in each contraction.",
+        "units": "none"
       }
     ],
     "phase": 2,
     "scaling": {
-      "memory": "8 K^2 bytes for the factor and 8 K n(n+1)/2 bytes for the potential table, both reserved against the memory budget for the life of the contribution.",
-      "time": "Once per geometry: O(K^3/3) for the Cholesky factorisation and K one-electron integral sweeps of O(n_shell^2) each for the potential table. Per SCF iteration: O(K^2) for the two triangular solves and O(K n^2) for the two contractions. K is the number of surface elements, n the number of basis functions. Gradient: one batched derivative sweep of the potential integrals over the K elements, O(K n_shell^2), and an O(K^2 + K N) pass over element pairs and switching functions."
+      "memory": "8 K^2 bytes for the factor and 8 K n(n+1)/2 bytes for the potential table, both reserved against the memory budget for the life of the contribution. Unstored, the table is not built: the contribution keeps the basis and the element positions, and a contraction asks the budget for its own workspace (qemicore_ints::site_potential::workspace_bytes).",
+      "time": "Once per geometry: O(K^3/3) for the Cholesky factorisation (a column at a time over the pool, the serial sweep's bits) and K one-electron integral sweeps of O(n_shell^2) each for the potential table. Per SCF iteration: O(K^2) for the two triangular solves and O(K n^2) for the two contractions. K is the number of surface elements, n the number of basis functions. Gradient: one batched derivative sweep of the potential integrals over the K elements, O(K n_shell^2), and an O(K^2 + K N) pass over element pairs and switching functions. With the potential integrals unstored (PotentialStorage::Direct; method.continuum.potentials = \"direct\") there are no sweeps before the first iteration, and each of an iteration's two contractions is one pass of qemicore_ints::site_potential over the K elements, a Hermite Coulomb table per overlapping primitive pair and element."
     },
     "validity": {
       "domain": [
@@ -33393,7 +33618,7 @@ pub const METHODS_JSON: &str = r#"[
     }
   },
   {
-    "algorithm": "The SCF drivers gain one Fock contribution, G_solv[rho] = E_el[rho] + gamma S[rho] + beta V[rho], with eps(rho) the SCCS switch of qemicore_solv::sccs::dielectric (the same function, re-exported, that qemicore_pw::solvation evaluates on its pseudo-density) applied to the all-electron density. The density and its gradient are evaluated pointwise from the basis on a uniform box around the nuclei (spacing 0.25 Bohr, margin 7 Bohr); the box must reach bulk solvent on its faces, which is checked. The vacuum potential phi_0 and its gradient are computed exactly (nuclei and electrons, batched potential integrals) at the points where eps varies or the electron tail reaches the solvent; nothing with a nuclear cusp is put on the grid. The reaction potential solves -div(eps grad psi) = b, b = eps'(rho) grad rho . grad phi_0 + 4 pi (eps - 1) rho s(rho) (s drops the tail below 1e-7 electrons/Bohr^3 smoothly), in free space: the unknown is carried as a localised source t with psi = (G t)/sqrt(eps), G the free-space Coulomb operator applied by FFT on a doubled grid with a Martyna-Tuckerman kernel (erfc part analytic in reciprocal space, erf part sampled at the minimum image and transformed numerically), so no potential is ever differentiated across the box boundary and a charged solute carries no Madelung term. With the identity div(eps grad (u/w)) = w Lap u - u Lap w (w = sqrt(eps), u = G t, -Lap u = 4 pi t) the operator is applied as 4 pi w t + u Lap w with Lap w the spectral Laplacian of w, and preconditioned conjugate gradients with w^-1 (G/4 pi) w^-1 cost one doubled-grid convolution per iteration (Fisicaro et al. 2016). The energy is evaluated as (1/8 pi)[<b, phi_0> + <psi, b + r>], using c = -<b, phi_0> for the integral of (eps - 1)|grad phi_0|^2 that reaches beyond the box. The Fock matrix is the exact derivative of that grid energy (envelope theorem at the converged psi): scalar and vector potentials on the grid contracted with basis-function products and their gradients, potential integrals at the support points for the dependence on phi_0, and field integrals as central differences of potential integrals at two displaced sites for the dependence on grad phi_0. The quantum surface and volume are those of the plane-wave module. Unit permittivity with no surface or volume term returns no Fock term, so the gas phase is reproduced to the bit.",
+    "algorithm": "The SCF drivers gain one Fock contribution, G_solv[rho] = E_el[rho] + gamma S[rho] + beta V[rho], with eps(rho) the SCCS switch of qemicore_solv::sccs::dielectric (the same function, re-exported, that qemicore_pw::solvation evaluates on its pseudo-density) applied to the all-electron density. The density and its gradient are evaluated pointwise from the basis on a uniform box around the nuclei (spacing 0.25 Bohr, margin 7 Bohr); the box must reach bulk solvent on its faces, which is checked. The vacuum potential phi_0 and its gradient are computed exactly (nuclei and electrons, batched potential integrals) at the points where eps varies or the electron tail reaches the solvent; nothing with a nuclear cusp is put on the grid. The reaction potential solves -div(eps grad psi) = b, b = eps'(rho) grad rho . grad phi_0 + 4 pi (eps - 1) rho s(rho) (s drops the tail below 1e-7 electrons/Bohr^3 smoothly), in free space: the unknown is carried as a localised source t with psi = (G t)/sqrt(eps), G the free-space Coulomb operator applied by FFT on a doubled grid with a Martyna-Tuckerman kernel (erfc part analytic in reciprocal space, erf part sampled at the minimum image and transformed numerically), so no potential is ever differentiated across the box boundary and a charged solute carries no Madelung term. With the identity div(eps grad (u/w)) = w Lap u - u Lap w (w = sqrt(eps), u = G t, -Lap u = 4 pi t) the operator is applied as 4 pi w t + u Lap w with Lap w the spectral Laplacian of w, and preconditioned conjugate gradients with w^-1 (G/4 pi) w^-1 cost one doubled-grid convolution per iteration (Fisicaro et al. 2016). The energy is evaluated as (1/8 pi)[<b, phi_0> + <psi, b + r>], using c = -<b, phi_0> for the integral of (eps - 1)|grad phi_0|^2 that reaches beyond the box. The Fock matrix is the exact derivative of that grid energy (envelope theorem at the converged psi): scalar and vector potentials on the grid contracted with basis-function products and their gradients, potential integrals at the support points for the dependence on phi_0, and the derivatives of those integrals with respect to the points, summed with them into one matrix over the Hermite Coulomb tables, for the dependence on grad phi_0. The quantum surface and volume are those of the plane-wave module. Unit permittivity with no surface or volume term returns no Fock term, so the gas phase is reproduced to the bit.",
     "aliases": [
       "SCCS",
       "density-based PCM",
@@ -33517,14 +33742,6 @@ pub const METHODS_JSON: &str = r#"[
         "name": "tail_density",
         "summary": "Electron density below which the tail's polarisation of the bulk solvent is switched off (smoothly, over a decade).",
         "units": "electrons per cubic Bohr"
-      },
-      {
-        "allowed_range": "Fixed.",
-        "default": "1e-3",
-        "effect": "Truncation error of relative order 1e-7 at sites a Bohr or more from any nucleus; the Fock matrix matches finite differences of the energy to 1e-6 relative.",
-        "name": "field_step",
-        "summary": "Displacement of the two sites whose potential integrals give the field integrals of the Fock matrix by a central difference.",
-        "units": "Bohr"
       },
       {
         "allowed_range": "Fixed.",
@@ -33915,12 +34132,20 @@ pub const METHODS_JSON: &str = r#"[
         "name": "named-solvent table",
         "summary": "The Minnesota Solvent Descriptor Database, 179 rows vendored verbatim (data/solvation/minnesota-solvents.tsv, README with BLAKE3 hash), looked up by name or alias with case, blanks and punctuation ignored (solvents::lookup).",
         "units": "n, alpha, beta, phi, psi, eps dimensionless; gamma cal mol^-1 A^-2"
+      },
+      {
+        "allowed_range": "stored | direct (method.continuum.potentials); direct on energies only, and not with the element fallback or the SMD18 radii",
+        "default": "stored",
+        "effect": "Stored holds 8 K n(n+1)/2 bytes for K elements and n functions (0.46 GB for caffeine in def2-SVP, 27 GB for four of them). Direct holds none and evaluates the integrals twice an SCF iteration; the same integrals summed in another order, so energies agree with the stored route to rounding (1e-10 Hartree asserted) and not to the bit.",
+        "name": "potential storage",
+        "summary": "Whether the potential integrals of the surface elements are kept as one table or evaluated in each contraction.",
+        "units": "none"
       }
     ],
     "phase": 2,
     "scaling": {
-      "memory": "8 K^2 bytes kept for the symmetrised response and 24 K^2 more while it is formed, plus 8 K n(n+1)/2 bytes for the potential table, all admitted against the memory budget before allocation.",
-      "time": "Once per geometry: O(K^3) for the IEF-PCM response (one LU, one Cholesky, K solves through each), K one-electron potential sweeps of O(n_shell^2), O(N slices m) for the areas with m overlapping neighbours per atom, and O(N^3) at most for eq 7 (the nitrogen form's nested sum). Per SCF iteration: O(K^2) for the response mat-vec and O(K n^2) for two contractions."
+      "memory": "8 K^2 bytes kept for the symmetrised response and 24 K^2 more while it is formed, plus 8 K n(n+1)/2 bytes for the potential table, all admitted against the memory budget before allocation. Unstored, the table is not built: the contribution keeps the basis and the element positions, and a contraction asks the budget for its own workspace (qemicore_ints::site_potential::workspace_bytes).",
+      "time": "Once per geometry: O(K^3) for the IEF-PCM response (one LU, one Cholesky, K solves through each), K one-electron potential sweeps of O(n_shell^2), O(N slices m) for the areas with m overlapping neighbours per atom, and O(N^3) at most for eq 7 (the nitrogen form's nested sum). Per SCF iteration: O(K^2) for the response mat-vec and O(K n^2) for two contractions. With the potential integrals unstored (PotentialStorage::Direct; method.continuum.potentials = \"direct\") there are no sweeps before the first iteration, and each of an iteration's two contractions is one pass of qemicore_ints::site_potential over the K elements, a Hermite Coulomb table per overlapping primitive pair and element."
     },
     "validity": {
       "domain": [
@@ -33945,7 +34170,7 @@ pub const METHODS_JSON: &str = r#"[
     }
   },
   {
-    "algorithm": "Presents several FockContributions to an SCF driver, which accepts one, as a single contribution. Members are evaluated in the order given; energies are added, Fock terms are added spin by spin (the sum is spin-resolved as soon as one member is), and a member with no Fock term contributes energy only. The fraction of exact exchange the driver is told to keep is the one reported by the single member that differs from 1, if any; two such members are refused at construction.",
+    "algorithm": "Presents several FockContributions to an SCF driver, which accepts one, as a single contribution. Members are evaluated in the order given; energies are added, Fock terms are added spin by spin (the sum is spin-resolved as soon as one member is), and a member with no Fock term contributes energy only. The fraction of exact exchange the driver is told to keep is the one reported by the single member that differs from 1, if any; two such members are refused at construction. On request (Sum::forwarding_warmup) the sum offers the SCF driver the warm-up of the one member that has one — a functional's cheaper evaluation on a coarse grid — with every other member beside it unchanged, so the defect correction is that member's own; the prelude, which would leave the other members out, is not forwarded, and the members without a warm-up are evaluated once for the two evaluations a refresh makes at one density.",
     "aliases": [
       "composite contribution",
       "Kohn-Sham plus environment"
@@ -33959,7 +34184,8 @@ pub const METHODS_JSON: &str = r#"[
       "becke1993"
     ],
     "entry_points": [
-      "Sum"
+      "Sum",
+      "Approximated"
     ],
     "module": "qemicore_solv::sum",
     "name": "Sum of Fock contributions",
@@ -36078,7 +36304,7 @@ pub const METHODS_JSON: &str = r#"[
       "RPA screened interaction"
     ],
     "benchmark_sets": {
-      "not_yet": "No benchmark set is run. The literature cRPA values the architecture names (SrVO3, the cuprate one-band model) need d-shell pseudopotentials this repository does not have."
+      "not_yet": "Freestanding graphene, Wehling, Sasioglu, Friedrich, Lichtenstein, Katsnelson and Blugel, Phys. Rev. Lett. 106, 236805 (2011) and its supplement (Tables I and II): bare and cRPA U00 to U03 at the supplement's own settings, extrapolated to isolated sheets and a dense mesh, and with the slab-truncated interaction on meshes up to 16 x 16 (crates/qemicore-wannier/tests/graphene_published.rs, recorded table in tests/data/graphene-crpa). The published screened on-site value is not reproduced; see deviations. The other literature values the architecture names (SrVO3, the cuprate one-band model) need d-shell pseudopotentials this repository does not have."
     },
     "budget_terms": [],
     "citations": [
@@ -36089,7 +36315,8 @@ pub const METHODS_JSON: &str = r#"[
       "sasioglu2011",
       "gygi1986",
       "lindhard1954",
-      "ismailbeigi2006"
+      "ismailbeigi2006",
+      "wehling2011"
     ],
     "entry_points": [
       "run()",
@@ -36184,6 +36411,7 @@ pub const METHODS_JSON: &str = r#"[
         "A screening Fermi surface at or above the lowest band count of the sequence returns INVALID_INPUT; screen_metal returns INVALID_INPUT for a polarisation whose -P_00(q = 0) differs from the Drude density of states by more than 1e-6 or that is not at q = 0 first, and NUMERIC when the Fermi-surface wings leave no positive D_eff."
       ],
       "limitations": [
+        "The one published cRPA result compared, freestanding graphene (Wehling et al. 2011), is reproduced for the bare interactions and for the screened inter-site ones to about 5%, but not for the screened on-site U00, which comes out 6% high with the slab-truncated interaction (9.85 against 9.283 eV) and 10-11% high without it: about 0.5 eV of on-site screening is missing and its cause is not established (validation.deviations).",
         "Static only (omega = 0); U(i omega) on the imaginary axis is qemicore_wannier::frequency.",
         "An entangled subspace is treated by the weighted (projected) scheme only; the disentangled-band-structure scheme of Miyake, Aryasetiawan and Imada (2009) is not implemented, and the weighted scheme's known caveat — a transition between two partly-in-subspace states is screened in part — is inherent to it. A partially filled state must lie wholly in the subspace. Tested on a model only; no real disentangled cRPA case (silicon conduction window, a d shell) is run.",
         "The Q = 0 term is screened by the k.p limit only for states that carry their Hamiltonian; supplied states keep the bare term with an estimate. The treatment converges with the mesh, slowly on Gamma-centred meshes for a semiconductor: silicon's macroscopic constant is 39.3 with local fields (45.6 without) on a 2x2x2 mesh against about 12-14 converged, so its screened U there, 0.134 Ha, is below the converged value by an unknown amount (the earlier unscreened value, 0.351 Ha, was an upper estimate); the spread, 0.080 Ha, and a warning say the mesh does not resolve the screening near q = 0. For a chain sampled only along its axis the transverse response is not sampled at all and the spread is as large as the shift.",
@@ -36267,7 +36495,7 @@ pub const METHODS_JSON: &str = r#"[
     }
   },
   {
-    "algorithm": "The lattice enters through its non-interacting local density of states: the semicircle of the Bethe lattice of half-bandwidth D (hopping t = D/2), or weighted levels (a one-orbital tight-binding band sampled on a Gamma-centred k mesh, or the levels of a finite cluster). With zeta_n = i omega_n + mu - Sigma(i omega_n) and eps_bar the mean of the density of states, one iteration solves the Anderson impurity with level eps_bar - mu and the current bath through the ImpuritySolver seam of qemicore_wannier::solver (run uses the exact-diagonalisation solver of qemicore_wannier::active_ed that qemicore_embed::dmft and the solver registry default to; run_with takes any solver, such as a general Solver through AsImpurity), takes Sigma = (i omega_n + mu - eps_bar - Delta_bath) - G_imp^-1 with the bath's own hybridisation (so Sigma vanishes identically at U = 0 whatever the bath), forms G_loc = integral D(eps)/(zeta - eps) (closed form 2/(zeta + sqrt(zeta^2 - D^2)) on the branch with w ~ zeta for the Bethe lattice; a weighted sum otherwise), and the new hybridisation Delta_new = zeta - eps_bar - G_loc^-1 (t^2 G_loc on the Bethe lattice). The target alpha Delta_new + (1 - alpha) Delta_bath is fitted on the lowest N_fit Matsubara frequencies by Levenberg-Marquardt with the analytic Jacobian, minimising sum |Delta_target - sum_l V_l^2/(i omega_n - eps_l)|^2 / omega_n normalised by sum 1/omega_n, from the previous bath; an identically zero target is fitted exactly by V = 0. Convergence is declared when three changes between consecutive iterations all fall below the tolerance: max_n |G_loc^(k) - G_loc^(k-1)|, the bath's change measured by the hybridisation it defines, max_n |Delta_bath^(k) - Delta_bath^(k-1)|, and the energy per site's |Delta E| (G_loc alone is exact at U = 0 whatever the bath, so a loop stopping on it kept the starting bath's energy); a run that reaches the iteration limit is returned flagged unconverged. Outputs: G_imp, G_loc and Sigma on the grid; Z = [1 - Im Sigma(i omega_0)/omega_0]^-1; the impurity double occupancy and occupation; the kinetic energy per site as half the impurity hybridisation energy (the lattice kinetic energy when the bath reproduces the self-consistent Delta, by sum_k eps_k G_k = Delta G_loc); the energy per site E_kin + U D; max_n |G_imp - G_loc| as the measure of the bath discretisation; the lattice kinetic energy (4/beta) sum_n Re[Delta_new G_loc] with the -var/omega_n^2 tail summed in closed form through the trigamma function; and an energy uncertainty, the linear sum of |Delta E| (1 - alpha)/alpha, |E_kin - E_kin^lattice| and the change of the lattice sum on half the frequencies.",
+    "algorithm": "The lattice enters through its non-interacting local density of states: the semicircle of the Bethe lattice of half-bandwidth D (hopping t = D/2), or weighted levels (a one-orbital tight-binding band sampled on a Gamma-centred k mesh, or the levels of a finite cluster). With zeta_n = i omega_n + mu - Sigma(i omega_n) and eps_bar the mean of the density of states, one iteration solves the Anderson impurity with level eps_bar - mu and the current bath through the ImpuritySolver seam of qemicore_wannier::solver (run uses the exact-diagonalisation solver of qemicore_wannier::active_ed that qemicore_embed::dmft and the solver registry default to; run_with takes any solver, such as a general Solver through AsImpurity), takes Sigma = (i omega_n + mu - eps_bar - Delta_bath) - G_imp^-1 with the bath's own hybridisation (so Sigma vanishes identically at U = 0 whatever the bath), forms G_loc = integral D(eps)/(zeta - eps) (closed form 2/(zeta + sqrt(zeta^2 - D^2)) on the branch with w ~ zeta for the Bethe lattice; a weighted sum otherwise), and the new hybridisation Delta_new = zeta - eps_bar - G_loc^-1 (t^2 G_loc on the Bethe lattice). The target alpha Delta_new + (1 - alpha) Delta_bath is fitted on the lowest N_fit Matsubara frequencies by Levenberg-Marquardt with the analytic Jacobian, minimising sum |Delta_target - sum_l V_l^2/(i omega_n - eps_l)|^2 / omega_n normalised by sum 1/omega_n, from the previous bath; an identically zero target is fitted exactly by V = 0. Convergence is declared when three changes between consecutive iterations all fall below the tolerance: max_n |G_loc^(k) - G_loc^(k-1)|, the bath's change measured by the hybridisation it defines, max_n |Delta_bath^(k) - Delta_bath^(k-1)|, and the energy per site's |Delta E| (G_loc alone is exact at U = 0 whatever the bath, so a loop stopping on it kept the starting bath's energy); a run that reaches the iteration limit is returned flagged unconverged. Outputs: G_imp, G_loc and Sigma on the grid; Z = [1 - Im Sigma(i omega_0)/omega_0]^-1; the impurity double occupancy and occupation; the kinetic energy per site about the mean level as half the impurity hybridisation energy (the lattice kinetic energy when the bath reproduces the self-consistent Delta, by sum_k (eps_k - eps_bar) G_k = Delta G_loc); the energy per site E_kin + U D + eps_bar n, with n the impurity's occupation; max_n |G_imp - G_loc| as the measure of the bath discretisation; the lattice kinetic energy (4/beta) sum_n Re[Delta_new G_loc] with the -var/omega_n^2 tail summed in closed form through the trigamma function; and an energy uncertainty, the linear sum of |Delta E| (1 - alpha)/alpha, |E_kin - E_kin^lattice|, the change of the lattice sum on half the frequencies, and |eps_bar| |n_imp - n^lattice| with n^lattice = 1 + (4/beta) sum_n Re G_loc.",
     "aliases": [
       "DMFT",
       "ED-DMFT",
@@ -36364,6 +36592,7 @@ pub const METHODS_JSON: &str = r#"[
         "A multi-orbital tight-binding model, more than five bath sites or malformed settings return Unsupported or InvalidInput."
       ],
       "limitations": [
+        "The energy per site is E_kin + U <n_up n_down> + mean * <n>: the kinetic energy about the mean level of the density of states, the interaction, and the mean level times the impurity's occupation. Until 2026-11-30 the last term was left out, so for a band with a nonzero mean level (from_tight_binding of a real band, a supplied level list) the reported number was the energy measured from the on-site level; for the Bethe lattice and any band with zero mean level nothing changed. The term's own error, |mean| times the impurity's occupation against the lattice's from the Matsubara sum of G_loc, is a fourth part of the stated uncertainty; it is a measured difference at the fictitious beta, not a bound.",
         "Single site, single orbital, paramagnetic: no cluster DMFT, no multi-orbital or Hund physics, no ordered phases.",
         "Zero temperature with a fictitious beta: Z is a Matsubara estimate depending on beta.",
         "No chemical-potential search: mu is an input and the occupation an output.",
@@ -37055,7 +37284,7 @@ pub const METHODS_JSON: &str = r#"[
     }
   },
   {
-    "algorithm": "Assembles the real-space Hamiltonian, the interactions with their kind, the electron filling of the subspace (occupations projected onto the Wannier functions, both spins), centres and spreads into one object, and measures what the reduction lost as named terms, each with a basis of Measured, Bound or Heuristic. Interpolation terms compare bands interpolated at caller-supplied k points outside the mesh with first-principles eigenvalues there: band by band for an isolated group; for entangled bands, every first-principles eigenvalue inside the frozen window against the nearest interpolated one, and every interpolated eigenvalue against the nearest first-principles one. The boundary term is the largest |H(R)| on the boundary of the Wigner-Seitz supercell or at its largest distance. The Hubbard-class reduction groups functions whose centres coincide into sites, keeps H(0) within each site, the hoppings at the smallest inter-site centre distance and the on-site U_ii, and reports the norm and the largest element of the dropped hoppings, the largest dropped interaction, and the largest change of a band on the sampled k points. The interaction terms are the image-charge estimate and, when interactions from a coarser mesh are supplied, their measured change. For a screened interaction the model carries its kind and its record (band count, dielectric cutoff, mesh, target bands) and four screening terms: the bare minus screened on-site element, the last step of the band sequence and of the cutoff sequence the interaction was computed with, and the estimate of what the unscreened Q = 0 term leaves; the warnings of the screened interaction are copied onto the model. A `screening.model` term without a number names what no term covers, and the total downfolding term carries no number and says why.",
+    "algorithm": "Assembles the real-space Hamiltonian, the interactions with their kind, the electron filling of the subspace (occupations projected onto the Wannier functions, both spins), centres and spreads into one object, and measures what the reduction lost as named terms, each with a basis of Measured, Bound or Heuristic. Interpolation terms compare bands interpolated at caller-supplied k points outside the mesh with first-principles eigenvalues there: band by band for an isolated group; for entangled bands, every first-principles eigenvalue inside the frozen window against the nearest interpolated one, and every interpolated eigenvalue against the nearest first-principles one. The boundary term is the largest |H(R)| on the boundary of the Wigner-Seitz supercell or at its largest distance. The Hubbard-class reduction groups functions whose centres coincide into sites, keeps H(0) within each site, the hoppings at the smallest inter-site centre distance and the on-site U_ii, and reports the norm and the largest element of the dropped hoppings, the largest dropped interaction, and the largest change of a band on the sampled k points. The interaction terms are the image-charge estimate and, when interactions from a coarser mesh are supplied, their measured change. For a screened interaction the model carries its kind and its record (band count, dielectric cutoff, mesh, target bands) and four screening terms: the bare minus screened on-site element, the last step of the band sequence and of the cutoff sequence the interaction was computed with, and the estimate of what the unscreened Q = 0 term leaves; the warnings of the screened interaction are copied onto the model. With interactions, a `one_body.double_counting` term without a number says that the Kohn-Sham mean field of the model's own electrons was left in the one-body part. A `screening.model` term without a number names what no term covers, and the total downfolding term carries no number and says why.",
     "aliases": [
       "downfolded Hamiltonian",
       "ab-initio model in a Wannier basis",
@@ -37102,6 +37331,7 @@ pub const METHODS_JSON: &str = r#"[
         "Reference bands of a spin-polarised ground state return UNSUPPORTED from `reference`."
       ],
       "limitations": [
+        "No double-counting correction. The one-body part H(R) is interpolated from Kohn-Sham eigenvalues, which already hold the Hartree and exchange-correlation mean field of the model's own electrons, and it is paired with U (bare or cRPA) as it stands: that mean field is not subtracted and no constrained-GW one-body term replaces it, so a solver that treats U counts it twice. For a one-band model this is a shift of the chemical potential; for several orbitals it changes the level splittings of H(0). The term `one_body.double_counting` names it on every model with interactions and has no number.",
         "`screening.model` has no number: for bare interactions the difference to a screened value is not evaluated; for screened ones the static limit and the RPA itself are in no term. The two sequence terms have a number only when the screened interaction was computed with its sequences (`crpa::run`), and they measure bands and cutoff, not the mesh.",
         "The total downfolding error is not bounded or estimated; no larger subspace is run to measure subspace convergence.",
         "Sites of the Hubbard-class reduction are defined by coincident centres: hybrids on one atom whose centres are displaced along bonds are separate sites, and their on-atom hoppings are then the nearest-neighbour ones.",

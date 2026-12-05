@@ -1,0 +1,311 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "Energy-adapted basis-set contraction",
+    "aliases": [
+      "adaptive basis set",
+      "molecule-adapted contraction",
+      "basis_adapt"
+    ],
+    "module_path": "qemicore_scf::basis_adapt",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "A published basis set is expanded into its primitives, one single-primitive shell for every distinct exponent of every (element, angular momentum) block. Each block with p primitives and f published functions is a p x f matrix of contraction coefficients, shared by every atom of the element and every m component, so the adapted set is an ordinary rotationally invariant element-keyed basis file with the functions of the published one. Writing the contracted functions over the primitives as phi = chi T, the closed-shell Hartree-Fock energy is minimised over the block matrices. Its derivative with respect to T needs the converged density D and energy-weighted density W of the contracted calculation and one integral-direct Fock build in the primitive basis from the density T D T^T; the orbitals are variational, so there is no response term. The derivative is folded onto the blocks by summing over the atoms of the element and over m. It is preconditioned by an approximate Newton step: with the density frozen, the curvature along a change of one block's functions is 2n(F X D - sigma X W) over the block's averaged primitive Fock matrix F, its averaged density D and energy-weighted density W, which inside the complement of the block's span is diagonal with eigenvalues a_k - mu_q, the Fock energy of a direction outside the span minus that of a function inside it; the gradient is divided by them, each floored at 0.05 Hartree. This reuses the Fock matrix the gradient needed. The descent is Polak-Ribiere conjugate gradients on those directions, restarted when the combined direction does not descend, with a backtracking Armijo line search on the energy of a converged SCF that tries the full step first; a step is accepted only if the energy falls. It starts at the published contraction. A block is adapted only when it has more primitives than functions and its functions are angular-momentum pure (any block of a spherical set, the s and p blocks of a Cartesian one); the others are carried over as published. Every trial set is registered with the basis library under the name its content hash determines, which is how the SCF reaches it. On request the exponents of the primitives are adapted as well. The objective is then the energy minimised over the coefficients, as a function of the logarithms of the exponents; because the coefficients are variationally optimal its gradient is the partial derivative at fixed coefficients, and, the orbitals being optimal too, at fixed density: the central difference of tr[D h] + 1/2 tr[D G(D)] - tr[W S] with the converged density D and energy-weighted density W, one Fock build a point and no SCF, the points of a gradient taken in parallel. After a move the coefficients are re-optimised until one step gains less than the tolerance. The moves are BFGS steps on the logarithms, capped at a factor of e^0.3 an exponent. Two exponents of one block may not come closer than a ratio of 1.05 (or than the published set has them): the step stops short of a contact, and a pair in contact that is still closing moves on together. A trial set carries the functions over to the new primitives by projection, c' = sigma'^-1 B c with B the closed-form overlap of new primitives with old, so its energy reflects the exponents and not a misfit of the old coefficients; after an accepted move the coefficients are re-optimised from there. Every block's exponents move, including the blocks whose coefficients are not adapted. Several molecules can be given one set (run_shared): they are adapted as one molecule in which each species is moved rigidly to sit 1000 Bohr from its neighbours, where the energy is the sum of the separate ones, so the objective is the sum of their Hartree-Fock energies and every block is shared by all atoms of its element in all species; each species is then run alone in the published and in the shared set.",
+    "equations": [
+      {
+        "latex": "\\frac{\\partial E}{\\partial T} = 2\\,F_p\\,T\\,D - 2\\,S_p\\,T\\,W,\\qquad F_p = h_p + J[T D T^{\\mathsf T}] - \\tfrac12 K[T D T^{\\mathsf T}]",
+        "cites": "pulay1969"
+      },
+      {
+        "latex": "D = 2\\sum_{i\\in\\mathrm{occ}} c_i c_i^{\\mathsf T},\\qquad W = 2\\sum_{i\\in\\mathrm{occ}} \\varepsilon_i\\, c_i c_i^{\\mathsf T}",
+        "cites": "pulay1969"
+      },
+      {
+        "latex": "E_{\\mathrm{primitive}} \\le E_{\\mathrm{adapted}} \\le E_{\\mathrm{published}}",
+        "cites": "lee1997"
+      },
+      {
+        "latex": "\\delta^2 E \\approx 2n\\,\\mathrm{tr}\\!\\left[X^{\\mathsf T}\\left(\\bar F X \\bar D - \\sigma X \\bar W\\right)\\right],\\qquad \\text{curvatures } a_k-\\mu_q",
+        "cites": "pulay1969"
+      },
+      {
+        "latex": "\\frac{dE}{d\\ln\\alpha_k} = \\left.\\frac{\\partial E}{\\partial \\ln\\alpha_k}\\right|_{C} \\approx \\frac{E(\\ln\\alpha_k+h)-E(\\ln\\alpha_k-h)}{2h},\\qquad S_{ij} = \\left(\\frac{2\\sqrt{\\alpha_i\\alpha_j}}{\\alpha_i+\\alpha_j}\\right)^{l+3/2}",
+        "cites": "lee1997"
+      }
+    ],
+    "equation_source": "The derivative is the Pulay force of a basis that moves (Pulay 1969), with the contraction coefficients in the place of the nuclear coordinates; it was derived here for this parametrisation and is not transcribed from a paper. Optimising a small basis of atom-centred functions inside a larger one for the molecule is the idea of polarized atomic orbitals (Lee and Head-Gordon 1997). This implementation differs from theirs: the functions are shared by the atoms of an element and by the m components, the number of functions is that of the published set rather than minimal, and the larger space is the published set's own primitives. The ordering of the three energies follows from the variational principle and the construction. The curvature estimate is the frozen-density second derivative of the same expression, derived here; it is the analogue of the orbital-energy-difference preconditioner of orbital optimisation and is not taken from a paper."
+  },
+  "citations": [
+    {
+      "key": "pulay1969",
+      "reference": "P. Pulay, \"Ab initio calculation of force constants and equilibrium geometries in polyatomic molecules. I. Theory\", Mol. Phys. 17, 197 (1969).",
+      "covers": "The force on a basis that moves with a parameter: the overlap-derivative term weighted by the energy-weighted density. Applied here to contraction coefficients instead of nuclear coordinates; the paper does not treat that case."
+    },
+    {
+      "key": "lee1997",
+      "reference": "M. S. Lee and M. Head-Gordon, \"Polarized atomic orbitals for self-consistent field electronic structure calculations\", J. Chem. Phys. 107, 9085-9095 (1997), doi:10.1063/1.475199.",
+      "covers": "The idea of optimising a small atom-centred basis within a larger one for the molecule in hand. Not the parametrisation, the optimiser or the bounds stated on this card, which are this implementation's own."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "tolerance",
+      "summary": "Energy gain of one accepted step, in Hartree, below which a step counts as small; three small steps in a row end the descent.",
+      "default": "1e-6",
+      "units": "Hartree",
+      "allowed_range": "positive; a job accepts 1e-10 to 1e-2",
+      "effect": "A looser value stops earlier at a higher energy. The set written is a valid set at the energy stated whatever the value.",
+      "code": {
+        "file": "crates/qemicore-scf/src/basis_adapt.rs",
+        "literal": "pub const DEFAULT_TOLERANCE: f64 = 1e-6;"
+      }
+    },
+    {
+      "name": "max_iterations",
+      "summary": "Most accepted steps of the minimisation before it stops whether or not the energy criterion was met.",
+      "default": "100",
+      "units": "steps",
+      "allowed_range": "at least 1; a job accepts up to 1000",
+      "effect": "Rarely reached: on the measured sets the minimisation ends in 5 to 13 steps. The result says whether the criterion was met.",
+      "code": {
+        "file": "crates/qemicore-scf/src/basis_adapt.rs",
+        "literal": "pub const DEFAULT_MAX_ITERATIONS: usize = 100;"
+      }
+    },
+    {
+      "name": "primitive_bound",
+      "summary": "Whether one SCF is also converged in the primitive basis, whose energy bounds the adapted one from below.",
+      "default": "true",
+      "units": "dimensionless",
+      "allowed_range": "true or false; a job always asks for it",
+      "effect": "Costs one SCF in the primitive basis. Without it the result states no bound.",
+      "code": {
+        "file": "crates/qemicore-scf/src/basis_adapt.rs",
+        "literal": "primitive_bound: true,"
+      }
+    },
+    {
+      "name": "curvature_floor",
+      "summary": "Smallest curvature, in Hartree, the approximate Newton step divides a gradient component by; a smaller or negative estimate is replaced by it.",
+      "default": "0.05",
+      "units": "Hartree",
+      "allowed_range": "not adjustable",
+      "effect": "Keeps every step finite and downhill where the frozen-density estimate is too small.",
+      "code": {
+        "file": "crates/qemicore-basis/src/auto/adapt.rs",
+        "literal": "pub const CURVATURE_FLOOR: f64 = 0.05;"
+      }
+    },
+    {
+      "name": "exponents",
+      "summary": "Whether the exponents of the primitives are adapted as well as the contraction coefficients.",
+      "default": "false",
+      "units": "dimensionless",
+      "allowed_range": "true or false",
+      "effect": "Lowers the energy further, by hundreds of millihartree in a minimal basis and a few in a double-zeta one, at one to two orders of magnitude more SCF calculations. The lower bound reported is then the energy in the primitives of the moved exponents.",
+      "code": {
+        "file": "crates/qemicore-scf/src/basis_adapt.rs",
+        "literal": "exponents: false,"
+      }
+    },
+    {
+      "name": "max_exponent_iterations",
+      "summary": "Most accepted moves of the exponents, each followed by a re-optimisation of the coefficients.",
+      "default": "100",
+      "units": "moves",
+      "allowed_range": "at least 1; a job accepts up to 1000",
+      "effect": "Measured runs end in 28 to 89 moves; one of twenty reached the limit.",
+      "code": {
+        "file": "crates/qemicore-scf/src/basis_adapt.rs",
+        "literal": "pub const DEFAULT_MAX_EXPONENT_ITERATIONS: usize = 100;"
+      }
+    },
+    {
+      "name": "closest_ratio",
+      "summary": "Smallest ratio two exponents of one block may come to (or the published set's own smallest ratio, where that is smaller).",
+      "default": "1.05",
+      "units": "dimensionless",
+      "allowed_range": "not adjustable",
+      "effect": "Keeps a block's primitives independent; exponents that would merge are held at this ratio and move together.",
+      "code": {
+        "file": "crates/qemicore-scf/src/basis_adapt.rs",
+        "literal": "const CLOSEST_RATIO: f64 = 1.05;"
+      }
+    },
+    {
+      "name": "shared_separation",
+      "summary": "Distance between the centres of neighbouring species when several molecules are adapted together.",
+      "default": "1000.0",
+      "units": "Bohr",
+      "allowed_range": "not adjustable",
+      "effect": "Makes the energy of the species together the sum of the separate ones; measured differences are at most 4e-10 Eh for neutral molecules. Charged species interact as q1 q2 / R, a constant that does not depend on the set.",
+      "code": {
+        "file": "crates/qemicore-scf/src/basis_adapt.rs",
+        "literal": "pub const SHARED_SEPARATION: f64 = 1000.0;"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies in Hartree. Coefficients are those of normalised primitives, the convention of the .qbas format and of published basis-set tables.",
+    "signs": "The sign of each adapted function is fixed so that its coefficient of largest magnitude is positive.",
+    "orbital_phase_and_ordering": "Functions keep the order of the published set: atoms in order, an element's blocks by angular momentum, a block's functions in the order Gram-Schmidt leaves them, components in the engine's order. Each block's functions are orthonormal in the block's primitive overlap, so an adapted set is not the published one rotated: only the space each block spans is meaningful.",
+    "normalization": "Every function is normalised in its block's primitive overlap, and normalised again by the shell constructor like any contracted shell.",
+    "frozen_core": "Not applicable to the adaptation, which minimises a Hartree-Fock energy over all electrons. A correlated job run in the adapted set applies its own frozen-core rule to orbitals of that set."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The adaptation adds no term to a job's error budget. It reports the Hartree-Fock energy in the primitive basis, which is a rigorous lower bound on the adapted Hartree-Fock energy; the difference bounds what any re-contraction of the same primitives could still gain at that level. It is not a bound on the distance to the complete-basis limit, and says nothing about a correlated energy.",
+    "estimation": "No error is estimated. The two bounds are measured: the descent only accepts lower energies, and the primitive calculation is run."
+  },
+  "validity": {
+    "domain": [
+      "A more accurate basis set for a variational total energy: Hartree-Fock is variational, so the set giving the lower energy is the closer to the Hartree-Fock limit, and the adapted set is at or below the published contraction by construction.",
+      "Closed-shell molecules in a vendored all-electron basis set with at least one contracted, angular-momentum-pure block on the molecule's elements.",
+      "Making a small basis better for one molecule at one geometry without adding functions: measured gains are largest for minimal sets and for sets whose core contraction is far from its primitives."
+    ],
+    "limitations": [
+      "Closed-shell Hartree-Fock is the only objective. The adapted set is optimal for that energy; a density-functional or correlated job run in it is not variationally optimal in the coefficients, and its correlation energy is not targeted at all; qemicore_corr::basis_natural (method.basis_adapt.objective = mp2) contracts a set for the MP2 energy instead.",
+      "The variational principle bounds a total energy, not a difference. Every species gets its own set, so the cancellation of basis-set error between two species of a reaction is no longer that of one published set, and a reaction energy can worsen while both total energies improve. Measured on ten reactions with every adaptation converged (see scaling): reaction energies improve in def2-SVP, are unchanged in cc-pVDZ, 3-21G and 6-31G, and worsen in STO-3G. With the exponents adapted as well, reaction energies are several times worse in STO-3G and 3-21G, slightly worse in 6-31G, and about unchanged in def2-SVP and cc-pVDZ, although every total energy is lower: adapted exponents suit one molecule's energy, not a difference between molecules.",
+      "The set is adapted at one geometry. A job that moves the nuclei (an optimisation, a frequency) keeps that set fixed; it is not re-adapted along the way.",
+      "Cartesian blocks above p and blocks that are already uncontracted are not adapted.",
+      "The optimiser is conjugate gradients with an approximate, frozen-density curvature, not a true second-order method: 5 to 13 steps on the measured sets, each one SCF (or a few, when the full step is refused) in the contracted basis and one Fock build in the primitives. Every trial set stays registered for the life of the process (a few kilobytes each).",
+      "Open shells, periodic cells, ECP and X2C methods, basis ladders and accuracy-contract jobs are refused.",
+      "With the exponents adapted, the gradient is by finite differences of the frozen-density energy expression: two Fock builds an exponent a move, 1248 to 5600 builds and 148 to 582 SCF calculations, 0.8 to 19 s on the two- to four-atom molecules measured. The number of exponents grows with the number of elements, not of atoms, but every build grows with the molecule. Convergence takes 28 to 100 moves. The s and p blocks of a Pople set no longer share exponents after the adaptation.",
+      "A shared set lowers the sum of the species' energies; one species alone may be above its published energy. Its cost is that of adapting one molecule with all the atoms of all species. Where the next larger published set can be afforded, a basis-set ladder is more accurate, faster and smaller in memory than any adaptation (see scaling)."
+    ],
+    "failure_modes": [
+      "An open-shell molecule: refused as InvalidInput.",
+      "A set with nothing to re-contract on the molecule: refused as Unsupported.",
+      "A block whose functions become linearly dependent during a step: Numeric.",
+      "An SCF that does not converge in a trial set: the SCF's own error is returned."
+    ]
+  },
+  "scaling": {
+    "formal_time": "Per step: one SCF in the contracted basis per trial, and one integral-direct Fock build in the primitive basis, O(P^4) with screening for P primitive functions.",
+    "formal_memory": "O(P^2) matrices in the primitive basis; the four-index integrals of the primitive basis are never stored.",
+    "measured": [
+      "Total energies, the variational measure (crates/qemicore-scf/examples/basis_adapt_reactions.rs, 2026-11-21): thirteen closed-shell molecules of H, C, N and O, RHF, against density-fitted RHF/cc-pVQZ at the same geometries, the lowest Hartree-Fock energy available here. The adapted energy is at or below the published contraction's for 13 of 13 molecules in each of five sets. Mean distance above the reference per molecule, published -> adapted: STO-3G 1180.9 -> 1042.4 mEh, 3-21G 530.5 -> 524.4, 6-31G 85.7 -> 81.6, def2-SVP 108.7 -> 58.7, cc-pVDZ 34.3 -> 31.3.",
+      "With the exponents adapted too (same example, 2026-11-22, defaults: up to 100 moves, 14 threads), RHF energy lowered beyond the coefficient-only result: water STO-3G 685.1 mEh, 3-21G 244.5, 6-31G 12.0, cc-pVDZ 3.8, def2-SVP 8.3; ammonia 529.3, 215.4, 8.7, 3.5, 7.0; hydrogen fluoride 895.6, 311.2, 15.6, 2.8, 9.1; carbon monoxide 1010.5, 389.1, 18.4, 4.0, 10.4. Water in STO-3G, seven functions, reaches -75.8262 Eh, against -74.9627 in the published set and -75.5854 for the published 3-21G with thirteen. Cost: 28 to 100 moves, 148 to 582 SCF calculations, 1248 to 5600 Fock builds, 0.8 to 18.8 s, 107 s for the twenty runs; 19 of 20 met the energy criterion. Differencing converged SCF energies instead (the first version, 2026-11-21) took 1618 to 6245 SCF calculations and 422 s for energies within 0.25 mEh of these; the frozen-density gradient run serially took 168 s with identical energies.",
+      "crates/qemicore-scf/examples/basis_adapt_probe.rs, release build, Apple M4 Pro, 2026-11-21, defaults, with the approximate Newton preconditioner. RHF energy lowered, as a share of the distance from the published contraction to the primitives: water STO-3G 178.4 mEh (89.6% of 199.1), 3-21G 5.2 mEh (91.9%), 6-31G 4.3 mEh (83.0%), cc-pVDZ 3.4 mEh (94.3%), def2-SVP 45.2 mEh (99.1%); ammonia STO-3G 86.7 mEh (76.8%), 3-21G 4.5 (85.4%), 6-31G 3.6 (78.3%), cc-pVDZ 4.3 (97.4%), def2-SVP 33.4 (99.0%); hydrogen fluoride STO-3G 305.1 mEh (97.3%), 3-21G 5.4 (95.8%), 6-31G 4.5 (89.8%), cc-pVDZ 2.2 (93.9%), def2-SVP 57.9 (99.5%); carbon monoxide STO-3G 175.0 mEh (69.9%), 3-21G 7.3 (90.0%), 6-31G 5.9 (75.2%), cc-pVDZ 1.6 (76.6%), def2-SVP 68.4 (98.4%).",
+      "Cost on the same runs: 5 to 13 accepted steps and 7 to 15 SCF calculations, under 0.3 s each for these three- and four-atom molecules; all twenty met the energy criterion. Before the curvature estimate, with each block's gradient preconditioned by its primitive overlap alone, the same runs took 16 to 100 steps and 35 to 185 SCF calculations, seven reached the 100-step limit, and the energy reached was higher (water cc-pVDZ 0.6 mEh instead of 3.4).",
+      "A one-shot alternative was built first and removed: re-contracting from the natural functions of each element's block of the primitive-basis density raised the energy by 50 to 260 mEh on the same molecules, because the block of a molecular density on one atom's primitives carries its neighbours' density.",
+      "Reaction energies, crates/qemicore-scf/examples/basis_adapt_reactions.rs, 2026-11-21: ten closed-shell hydrogenation and exchange reactions over thirteen molecules of H, C, N and O, RHF, each species adapted separately at the defaults (all 65 adaptations converged), against density-fitted RHF/cc-pVQZ at the same geometries. Mean absolute error in kcal/mol, published -> adapted: STO-3G 12.7 -> 16.0, 3-21G 3.4 -> 3.6, 6-31G 8.5 -> 8.6, def2-SVP 2.5 -> 1.0, cc-pVDZ 1.4 -> 1.4; largest error 34.0 -> 30.3, 10.8 -> 10.5, 22.7 -> 23.4, 4.2 -> 2.4, 2.9 -> 3.0. Better in def2-SVP, unchanged in three sets, worse in STO-3G. An earlier measurement with the slower optimiser, where 2 to 12 of the 13 adaptations stopped at the step limit, had cc-pVDZ at 2.3: unequal convergence, not the adaptation, was what hurt there.",
+      "Reaction energies with the exponents adapted (same example and reactions, 2026-11-22, exponents = true, 10 of 65 adaptations at the 100-move limit, none in cc-pVDZ). Mean distance above RHF/cc-pVQZ per molecule, published -> coefficients -> coefficients and exponents: STO-3G 1180.9 -> 1042.4 -> 245.3 mEh, 3-21G 530.5 -> 524.4 -> 209.0, 6-31G 85.7 -> 81.6 -> 69.2, def2-SVP 108.7 -> 58.7 -> 48.1, cc-pVDZ 34.3 -> 31.3 -> 26.9, in that order for 13 of 13 molecules in every set. Mean absolute reaction-energy error in kcal/mol, same order: STO-3G 12.7 -> 16.0 -> 35.4, 3-21G 3.4 -> 3.6 -> 16.7, 6-31G 8.5 -> 8.6 -> 9.3, def2-SVP 2.5 -> 1.0 -> 2.6, cc-pVDZ 1.4 -> 1.4 -> 1.2; largest 34.0 -> 30.3 -> 80.1, 10.8 -> 10.5 -> 38.9, 22.7 -> 23.4 -> 25.2, 4.2 -> 2.4 -> 5.3, 2.9 -> 3.0 -> 3.7. The run took 16 minutes on 14 threads.",
+      "Tolerance against cost with the exponents adapted (crates/qemicore-scf/examples/basis_adapt_probe.rs, twenty runs, 2026-11-22): tolerance 1e-6 (default) 1381 moves and 105 s; 1e-5 848 moves, 57 s, at most 2.1 mEh given up; 1e-4 462 moves, 28 s, at most 27 mEh given up. Tried and not kept, same runs: a rescaled first inverse Hessian (1395 moves), a diagonal frozen-density curvature as the first inverse Hessian (1184 moves, but up to 64 mEh short on the small sets), that diagonal alone (1786), a tighter coefficient convergence between moves (1384, 158 s), doubling an accepted step (1274, 106 s), one coefficient step a move (1391, 87 s, one run 2.5 mEh short).",
+      "One set shared by the species of a reaction (crates/qemicore-scf/examples/basis_adapt_shared.rs, 2026-11-22, the ten reactions and reference of basis_adapt_reactions.rs, species 500 Angstrom apart in that run). Mean absolute reaction-energy error in kcal/mol, published / shared coefficients / shared coefficients and exponents: STO-3G 12.67 / 12.50 / 25.61, 3-21G 3.40 / 3.60 / 4.39, 6-31G 8.48 / 8.35 / 8.31, def2-SVP 2.47 / 1.12 / 1.69, cc-pVDZ 1.41 / 1.40 / 1.40; largest 33.97 / 27.08 / 54.54, 10.80 / 10.21 / 8.54, 22.65 / 22.56 / 22.12, 4.17 / 2.40 / 4.43, 2.89 / 3.16 / 3.43. Against separately adapted sets (16.0 / 3.6 / 8.6 / 1.0 / 1.4 with coefficients, 35.4 / 16.7 / 9.3 / 2.6 / 1.2 with exponents) sharing removes most of what adapted exponents cost. The energy of the species together differed from the sum of the species alone by at most 4e-10 Eh. Coefficients: 89 s for all fifty adaptations; with exponents 92 minutes, 16 of 50 at the move limit.",
+      "Against basis-set extrapolation (2026-11-22, MP2 single points through `qemicore run --stability off` on H2O, NH3, HF, CO, N2; mean absolute total-energy error in mEh against the cc-pV[TQ]Z ladder / mean wall time, best of three / mean peak resident memory): cc-pVDZ 195.0 / 0.03 s / 18 MiB; adapted 193.8 / 0.23 / 53; adapted with exponents 187.8 / 5.82 / 86; MP2 objective 188.2 / 0.28 / 100; cc-pVTZ 86.5 / 0.09 / 63; adapted 84.6 / 1.61 / 184; MP2 objective 76.5 / 1.92 / 557; cc-pV[DT]Z ladder 53.5 / 0.10 / 66; cc-pVQZ 33.2 / 0.48 / 300. The ladder is more accurate, faster and smaller than every adaptation of either rung. The reference's Hartree-Fock part is the cc-pVQZ energy."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-scf/tests/basis_adapt.rs: a_minimal_basis_is_lowered_towards_its_primitives_and_never_past_them - water STO-3G: the adapted energy is at or below the published one and at or above the primitive one, more than 0.15 Eh below the published; every accepted step lowered the energy; an ordinary SCF in the registered set gives the adapted energy; two runs write the same set to the byte.",
+      "crates/qemicore-scf/tests/basis_adapt.rs: a_split_valence_basis_gains_within_its_bound - hydrogen fluoride 3-21G: more than half of the 5.6 mEh to the primitives, and no more than all of it.",
+      "crates/qemicore-scf/tests/basis_adapt.rs: the_criterion_and_the_bound_are_the_callers and what_cannot_be_adapted_is_refused_by_name.",
+      "crates/qemicore-basis/tests/derived_sets.rs: a set is reachable by the name its content determines and by no other, a tampered document is not registered, and a plan expands a set into its primitives block by block.",
+      "tests/tests/basis_adapt_jobs.rs: the job runs in the adapted set, the set given by its text reproduces the energy to the bit under the same run id, MP2 runs in it, a job naming neither member is unchanged, and the refusals.",
+      "crates/qemicore-scf/tests/basis_adapt.rs: moving_the_exponents_lowers_the_energy_past_the_coefficients - water STO-3G, four moves: more than 0.2 Eh below the coefficient-only energy, at or above the energy in the primitives of the new exponents, an ordinary SCF in the registered set reproduces it, two runs write the same set, and without the option the result is the coefficient-only one. crates/qemicore-basis/tests/derived_sets.rs: a_plan_carries_a_set_to_other_exponents - the closed-form metric, projection to the same exponents is the identity on the set, other exponents give another primitive basis and file.",
+      "crates/qemicore-scf/tests/basis_adapt.rs: one_set_is_adapted_for_two_molecules_together - water (placed 40 Bohr off the origin) and H2 in STO-3G: the energy of the pair is the sum of the two alone in both sets to 1e-7, the sum falls by more than 0.15 Eh, each species is at or above its primitive energy and water is not below the set adapted for it alone, H2 runs in the shared set by name; one molecule and an open-shell species are refused. tests/tests/basis_adapt_jobs.rs: a_job_shares_its_adapted_set_with_other_molecules - the job runs on its own molecule in the shared set, a second job on the other species given the set by its text reproduces the reported energy, and an open-shell or unreadable partner and the MP2 objective are refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set. The measurements are four small molecules in five basis sets (see scaling)."
+    },
+    "deviations": {
+      "not_yet": "No comparison against another program's molecule-optimised contraction. The energies in the published and primitive sets are ordinary Hartree-Fock energies of this engine; the adapted set can be exported and run elsewhere, which has not been done."
+    }
+  },
+  "reference_deviations": [
+    "Unlike polarized atomic orbitals, the adapted functions are shared by all atoms of an element and all m components, and their number is that of the published set, not of a minimal basis.",
+    "The larger space is the published set's own primitives, not a separate larger basis set."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "A step is accepted only if the energy falls by the Armijo amount, so the adapted energy is never above the published one.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/basis_adapt.rs",
+          "function": "minimise",
+          "literal": "<= current.energy_total + SUFFICIENT_DECREASE * step * slope"
+        }
+      ]
+    },
+    {
+      "field": "theory.equations",
+      "statement": "The derivative is 2 (F_p T D - S_p T W), with the Fock matrix built integral-direct in the primitive basis.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/basis_adapt.rs",
+          "function": "gradient",
+          "literal": "self.direct.coulomb_exchange(self.ctx, &density_primitive)?"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/basis_adapt.rs",
+          "function": "gradient",
+          "literal": ".axpy(-1.0, &self.overlap.matmul(&tw)?)?"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "An open-shell molecule is refused before anything is computed.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/basis_adapt.rs",
+          "function": "run",
+          "literal": "if mol.multiplicity != 1 {"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The exponent gradient is a central difference of the frozen-density energy expression at fixed coefficients, and a trial move carries the functions over by projection before its energy is taken.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/basis_adapt.rs",
+          "function": "exponent_gradient",
+          "literal": "(Some(up), Some(down)) => (up - down) / (2.0 * LOG_DIFFERENCE),"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/basis_adapt.rs",
+          "function": "frozen_energy",
+          "literal": "- contract(weighted, &overlap)"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/basis_adapt.rs",
+          "function": "search_exponents",
+          "literal": ".refit(problem.ctx, &minimised.coefficients, &trial_exponents)"
+        }
+      ]
+    },
+    {
+      "field": "theory.algorithm",
+      "statement": "The species are moved rigidly, each centre onto the x axis a fixed distance from its neighbours, and adapted as one molecule.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/basis_adapt.rs",
+          "function": "placed_apart",
+          "literal": "let shift = k as f64 * SHARED_SEPARATION;"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-scf/src/basis_adapt.rs",
+          "function": "run_shared",
+          "literal": "&placed_apart(molecules)?,"
+        }
+      ]
+    }
+  ]
+}

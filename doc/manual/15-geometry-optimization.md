@@ -22,6 +22,7 @@ in [Derivatives](16-derivatives.md); optimization of ECP jobs is in
   - [Correlated energies](#correlated-energies)
   - [Multireference energies and field properties](#multireference-energies-and-field-properties)
   - [Semi-numerical Hessians](#semi-numerical-hessians)
+- [Carried SCF starts (`engine.opt.scf_start`)](#carried-scf-starts-engineoptscf_start)
 - [Automatic-differentiation gradient proof](#automatic-differentiation-gradient-proof)
 - [Internal-coordinate optimization jobs](#internal-coordinate-optimization-jobs)
   - [Selecting the internal driver](#selecting-the-internal-driver)
@@ -257,6 +258,49 @@ geometry. PySCF's C-PCM Hessian there (1731.2, 3971.1, 4104.9 against
 other radii; the energies differ by 1.4 mEh) and is not a like-for-like
 check. IR intensities: SCAN by differences of its dipole along each mode only
 (`engine.ir_step`); none in an environment.
+
+## Carried SCF starts (`engine.opt.scf_start`)
+
+*Added 2026-12-04. `settings::resolve_opt_scf_start`,
+`execute::carried_gradient_at`; tests in
+`tests/tests/environment_carried_scf_jobs.rs`.*
+
+Every evaluation of an optimization — an accepted step, a rejected trial, a
+displaced geometry of a saddle search's Hessian — is an SCF at a geometry a
+step from the last one. By default each starts from the job's configured
+guess, as a single point does, so a cycle is a function of its geometry
+alone. `engine.opt.scf_start = "previous"` starts each from the occupied
+orbitals the geometry evaluated before converged to, carried to this
+geometry's overlap (`C (Cᵀ S' C)^(-1/2)`,
+`qemicore_scf::guess::guided::ReferenceOrbitals`): the guided driver's
+never-worse check holds them against the configured guess, and an SCF that
+does not converge from them is rerun from the guess. The first evaluation has
+nothing to carry and starts from the guess.
+
+| value | meaning |
+|---|---|
+| `"guess"` (default) | the configured guess at every geometry; not written back, so naming it keeps the run id |
+| `"previous"` | the orbitals of the geometry evaluated before; written back, part of the identity |
+
+It applies to `task.prop = "optimize"` and `"saddle"` on the analytic
+RHF/UHF/RKS/UKS gradient of an ordinary molecular job, in the gas phase or in
+an environment (C-PCM, COSMO, SMD, external charges), with or without
+constraints and on either coordinate driver. It is `INVALID_INPUT` naming
+`engine.opt.scf_start` on a finite-difference gradient (a correlated or
+multireference energy, `task.step`), on `ROHF`, under a provider block or an
+accuracy target, and on the routes with an optimizer of their own (ECP, X2C,
+interaction, periodic), at the plan and at the run alike.
+
+The converged state at each geometry is the same to the SCF threshold; the
+path to it and the last bits are not, which is why the request chooses. Water
+at PBE/STO-3G, gas phase and C-PCM: the same cycle count, the final energy
+within 1e-8 Eh and the geometry within 1e-5 Å of the plain job's
+(`environment_carried_scf_jobs.rs`). What it saves is the iterations between
+the guess and the neighbourhood of the solution, and it is largest where the
+guess is poor: ferrocene at PBE0+D3(BJ)/def2-SVP in C-PCM converges from the
+superposition of atomic densities in 28 iterations, the last eighteen under
+the second-order solver (16 s on 12 threads), and from the cycle before in
+2 s.
 
 ## Automatic-differentiation gradient proof
 

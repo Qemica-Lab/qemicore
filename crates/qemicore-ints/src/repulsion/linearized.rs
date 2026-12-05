@@ -182,7 +182,55 @@ impl TwoElectron for Linearized<'_> {
     fn build_exchange_general(&self, ctx: &Ctx, density: &Matrix<f64>) -> Result<Matrix<f64>> {
         Ok(self.single(ctx, density, false, true)?.1)
     }
+
+    /// The integral-direct interaction digests every density of a pass
+    /// against the quartets it evaluates once, so a batch of trial densities
+    /// costs one evaluation of the integrals and one digestion each. The
+    /// screening is the reference's, fixed, and each density has accumulators
+    /// of its own: what a density gets does not depend on its companions,
+    /// and the batch is cut into passes by the memory at hand without the
+    /// cut showing in a number. The stored and fitted interactions have no
+    /// traversal to share and decline.
+    fn build_general_many(
+        &self,
+        ctx: &Ctx,
+        densities: &[&Matrix<f64>],
+        coulomb: bool,
+        exchange: bool,
+    ) -> Result<Option<Vec<(Matrix<f64>, Matrix<f64>)>>> {
+        let Repulsion::Direct(direct) = self.repulsion else {
+            return Ok(None);
+        };
+        checked::<0>(ctx, self.repulsion, densities, || Ok([]))?;
+        let mut out = Vec::with_capacity(densities.len());
+        let mut rest = densities;
+        while !rest.is_empty() {
+            // The largest pass the budget holds, one density at the least:
+            // a single density is the build every other contraction makes
+            // and is refused, if it is, where that one would be.
+            let most = rest.len().min(RESPONSE_BATCH);
+            let take = (2..=most)
+                .rev()
+                .find(|&k| ctx.memory().check(direct.build_bytes(k)).is_ok())
+                .unwrap_or(1);
+            let (pass, later) = rest.split_at(take);
+            out.extend(direct.response(ctx, pass, self.density_scale, coulomb, exchange)?);
+            rest = later;
+        }
+        if out.iter().any(|(j, k)| !j.all_finite() || !k.all_finite()) {
+            return Err(invalid("direct response returned a nonfinite contraction"));
+        }
+        ctx.check_cancelled()?;
+        Ok(Some(out))
+    }
 }
+
+/// Most trial densities one integral-direct response pass digests. A pass
+/// costs one evaluation of the integrals whatever it digests, so the saving
+/// of a larger pass falls as one over its size while the accumulators it
+/// holds grow with it; at eight the evaluation is an eighth of a density's
+/// share.
+const RESPONSE_BATCH: usize = 8;
 
 fn invalid(message: &str) -> QError {
     QError::InvalidInput {

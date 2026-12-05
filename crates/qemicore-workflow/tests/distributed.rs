@@ -276,6 +276,15 @@ fn settled(document: &Value) -> CalcResult {
 /// The same job with two workers and in process: the whole result, bit for
 /// bit, run id included; the record names the workers.
 fn distributed_is_native(document: &Value) -> CalcResult {
+    distributed_matches_native(document, false)
+}
+
+/// As [`distributed_is_native`]; with `eigenvalue_to_rounding` the lowest
+/// stability eigenvalue is held to `1e-12` instead of to the bit. A native
+/// closed-shell fitted analysis works on orbital blocks formed from the
+/// fitted factors, the workers' on fitted Fock builds: the same operator
+/// summed in another order.
+fn distributed_matches_native(document: &Value, eigenvalue_to_rounding: bool) -> CalcResult {
     token();
     let native = settled(document);
     let workers = Workers::start(2);
@@ -289,7 +298,19 @@ fn distributed_is_native(document: &Value) -> CalcResult {
         distributed.energy.total,
         native.energy.total
     );
-    assert_eq!(comparable(&distributed), comparable(&native));
+    let (mut ours, mut theirs) = (comparable(&distributed), comparable(&native));
+    if eigenvalue_to_rounding {
+        let lowest = |value: &Value| {
+            value["diag"]["stability"]["lowest_eigenvalue"]
+                .as_f64()
+                .expect("an eigenvalue")
+        };
+        let (a, b) = (lowest(&ours), lowest(&theirs));
+        assert!((a - b).abs() < 1e-12, "{a} on workers, {b} native");
+        ours["diag"]["stability"]["lowest_eigenvalue"] = json!(0.0);
+        theirs["diag"]["stability"]["lowest_eigenvalue"] = json!(0.0);
+    }
+    assert_eq!(ours, theirs);
     let record = distributed.run.distributed.as_ref().expect("a record");
     assert_eq!(record.workers, workers.names());
     assert!(
@@ -312,12 +333,13 @@ fn an_unrestricted_job_on_workers_is_the_native_one() {
 }
 
 /// Density-fitted RHF and UHF over workers tiled by auxiliary function: the
-/// native fitted jobs to the bit, the fit's record and budget term included.
+/// native fitted jobs to the bit, the fit's record and budget term included;
+/// the closed shell's stability eigenvalue to rounding.
 #[test]
 fn density_fitted_jobs_on_workers_are_the_native_ones() {
     let mut fitted = water();
     fitted["engine"]["fock"] = json!("df");
-    let closed = distributed_is_native(&fitted);
+    let closed = distributed_matches_native(&fitted, true);
     let record = closed.fitting.as_ref().expect("the fit's record");
     assert!(record.retained > 0 && record.retained <= record.offered);
     fitted["mol"]["charge"] = json!(1);

@@ -122,7 +122,7 @@ use qemicore_scf::fock::{Contribution, Density, Evaluated, FockContribution};
 use crate::cavity::{self, DEFAULT_FREQUENCY, Sphere};
 use crate::cpcm::{self, Cpcm, Screening, SoluteCharge, solute_potential};
 use crate::ief::{self, IefField};
-use crate::potential::{PointPotentials, bytes_of};
+use crate::potential::{PointPotentials, PotentialStorage, Potentials, bytes_of};
 use crate::sasa;
 
 /// Solvent radius `r_s` added to every Bondi radius for the CDS surface, in
@@ -880,7 +880,7 @@ pub fn coulomb_spheres(mol: &Molecule, solvent: &Solvent) -> Result<Vec<Sphere>>
 #[derive(Debug)]
 struct IefTerm {
     field: IefField,
-    potentials: PointPotentials,
+    potentials: Potentials,
     nuclear: Vec<f64>,
 }
 
@@ -1024,8 +1024,12 @@ pub fn run(
             let table = PointPotentials::table_bytes(basis.n_functions(), k)?;
             ctx.memory().check(response.saturating_add(table))?;
             let field = IefField::new(&ctx, cavity, epsilon)?;
-            let potentials =
-                PointPotentials::build(&ctx, basis, engine, field.cavity().positions())?;
+            let potentials = Potentials::Stored(PointPotentials::build(
+                &ctx,
+                basis,
+                engine,
+                field.cavity().positions(),
+            )?);
             let nuclei: Vec<SoluteCharge> = mol
                 .atoms
                 .iter()
@@ -1175,7 +1179,7 @@ impl FockContribution for Smd {
                 Ok(Evaluated {
                     energy,
                     fock: Some(Contribution::Restricted(
-                        term.potentials.contract_weights(&weights),
+                        term.potentials.contract_weights(&weights)?,
                     )),
                 })
             }
@@ -1329,8 +1333,12 @@ pub fn run_with_radii(
             let table = PointPotentials::table_bytes(basis.n_functions(), k)?;
             ctx.memory().check(response.saturating_add(table))?;
             let field = IefField::new(&ctx, cavity, epsilon)?;
-            let potentials =
-                PointPotentials::build(&ctx, basis, engine, field.cavity().positions())?;
+            let potentials = Potentials::Stored(PointPotentials::build(
+                &ctx,
+                basis,
+                engine,
+                field.cavity().positions(),
+            )?);
             let nuclei: Vec<SoluteCharge> = mol
                 .atoms
                 .iter()
@@ -1848,8 +1856,36 @@ pub fn run_with_options(
     settings: Settings,
     options: ief::Options,
 ) -> Result<Smd> {
+    run_with_storage(
+        ctx,
+        mol,
+        basis,
+        engine,
+        settings,
+        options,
+        PotentialStorage::Stored,
+    )
+}
+
+/// [`run_with_options`] with the potential integrals stored or not
+/// ([`PotentialStorage`]).
+///
+/// With the default options and a stored table this is [`run`], call for
+/// call.
+///
+/// # Errors
+/// As [`run_with_options`].
+pub fn run_with_storage(
+    ctx: &Ctx,
+    mol: &Molecule,
+    basis: &BasisSet,
+    engine: &dyn IntegralEngine,
+    settings: Settings,
+    options: ief::Options,
+    storage: PotentialStorage,
+) -> Result<Smd> {
     use crate::krylov::Solver;
-    if options == ief::Options::default() {
+    if options == ief::Options::default() && storage == PotentialStorage::Stored {
         return run(ctx, mol, basis, engine, settings);
     }
     let ctx = ctx.child("smd");
@@ -1867,15 +1903,15 @@ pub fn run_with_options(
     let epsilon = solvent.epsilon();
     let k = cavity.len();
     let field = match settings.electrostatics {
-        Electrostatics::Cpcm => Field::Cpcm(cpcm::on_cavity_with_solver(
+        Electrostatics::Cpcm => Field::Cpcm(cpcm::on_cavity_with_storage(
             &ctx,
             mol,
             basis,
             engine,
             cavity,
-            epsilon,
-            Screening::Cpcm,
+            (epsilon, Screening::Cpcm),
             options.solver,
+            storage,
         )?),
         Electrostatics::Iefpcm => {
             let dense = match options.solver {
@@ -1903,11 +1939,11 @@ pub fn run_with_options(
                 }
                 Solver::Dense => 0,
             };
-            let table = PointPotentials::table_bytes(basis.n_functions(), k)?;
+            let table = Potentials::bytes(storage, basis, k)?;
             ctx.memory().check(response.saturating_add(table))?;
             let field = IefField::with_options(&ctx, cavity, epsilon, options)?;
             let potentials =
-                PointPotentials::build(&ctx, basis, engine, field.cavity().positions())?;
+                Potentials::build(&ctx, basis, engine, field.cavity().positions(), storage)?;
             let nuclei: Vec<SoluteCharge> = mol
                 .atoms
                 .iter()

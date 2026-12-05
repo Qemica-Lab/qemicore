@@ -313,6 +313,18 @@ fn the_layout_is_the_routing_the_data_only_count_omits() {
     assert_eq!(data_only.data_qubits, 33_800);
     assert_eq!(minimal.physical.data_qubits, 55_432);
     assert_eq!(minimal.routing_tiles + minimal.distillation_tiles, 64);
+    // The scheme's own text says routing and factories are not counted; the
+    // layout's estimate counts both and has to say so beside it.
+    assert!(code.model().contains("routing space is not"));
+    assert!(minimal.model.contains(&format!(
+        "applied per tile to all {} tiles of this layout, routing and distillation blocks included",
+        minimal.tiles
+    )));
+    assert!(
+        minimal
+            .model
+            .contains("not this estimate. Scheme: surface code:")
+    );
 }
 
 /// Only the surface code is laid out: the trait's rules are Litinski's for

@@ -1,7 +1,8 @@
 //! A qemicore-dist worker process.
 //!
 //! ```text
-//! qemicore-dist-worker [--listen ADDR] [--abandon-after N | --stall-after N]
+//! qemicore-dist-worker [--listen ADDR] [--memory-gib N]
+//!                      [--abandon-after N | --stall-after N]
 //! ```
 //!
 //! The session token is read from the environment variable
@@ -11,6 +12,9 @@
 //! standard output as `listening on ADDR`. Listening on a routable address
 //! exposes the worker to anyone who can reach it and knows the token, which
 //! travels in clear text (`qemicore_dist::token`).
+//!
+//! `--memory-gib` is the ceiling of the worker's budgeted allocations, in
+//! whole GiB; without it the budget has no ceiling.
 //!
 //! `--abandon-after` and `--stall-after` inject a failure after `N` work
 //! requests — the process exits with status 3, or stops answering — for
@@ -36,11 +40,21 @@ fn main() -> ExitCode {
 fn run() -> Result<ExitCode, String> {
     let mut listen = "127.0.0.1:0".to_string();
     let mut fault = None;
+    let mut memory_gib: Option<u64> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
         match arg.as_str() {
             "--listen" => listen = value("--listen")?,
+            "--memory-gib" => {
+                let gib = value("--memory-gib")?
+                    .parse()
+                    .map_err(|e| format!("--memory-gib: {e}"))?;
+                if gib == 0 {
+                    return Err("--memory-gib needs a positive integer".into());
+                }
+                memory_gib = Some(gib);
+            }
             "--abandon-after" => {
                 let after = value("--abandon-after")?
                     .parse()
@@ -67,7 +81,11 @@ fn run() -> Result<ExitCode, String> {
         out.flush().map_err(|e| e.to_string())?;
     }
     let options = WorkerOptions { token, fault };
-    match serve(&listener, &options, &Ctx::new()) {
+    let ctx = match memory_gib {
+        Some(gib) => Ctx::new().with_memory_limit(gib.saturating_mul(1 << 30)),
+        None => Ctx::new(),
+    };
+    match serve(&listener, &options, &ctx) {
         // Only an injected abandonment ends `serve` successfully: die as a
         // crashed node would, without a goodbye.
         Ok(()) => Ok(ExitCode::from(3)),

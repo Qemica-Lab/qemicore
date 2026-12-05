@@ -22,10 +22,15 @@
 //!   (`engine.opt.verify = true`): `method`, `symmetry`, `seeded`, or
 //!   `lowest_modes` with `seeded`.
 //!
+//! A finite-difference frequency job **in an environment** (C-PCM, COSMO,
+//! external charges) reads `seeded` alone: its displaced fields start from
+//! the orbitals of the field converged in the environment at the reference
+//! geometry (`crate::environment::gradient_from`).
+//!
 //! The block itself is refused by name on every other job and route (ECP,
-//! X2C, periodic, interaction, environment, anharmonic, IRC, NEB), and each
-//! member on a route that does not read it, at the plan and at the run
-//! alike. Absent, nothing here runs and the job keeps its identity; present,
+//! X2C, periodic, interaction, anharmonic, IRC, NEB, and every other job in
+//! an environment), and each member on a route that does not read it, at
+//! the plan and at the run alike. Absent, nothing here runs and the job keeps its identity; present,
 //! every member the route reads is written back, so an empty block and its
 //! defaults spelled out hash alike (and differ from absence, because the
 //! block's presence adds the diagnostics report to the result).
@@ -82,6 +87,10 @@ pub(crate) enum PolarTensor {
 
 /// `engine.hessian`, resolved.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent switches, each a member of the request or the route it was asked on"
+)]
 pub(crate) struct Controls {
     pub route: Route,
     pub method: Method,
@@ -93,6 +102,8 @@ pub(crate) struct Controls {
     pub solver: Option<BlockSettings>,
     pub polar_tensor: Option<PolarTensor>,
     pub uncertainty: bool,
+    /// A frequency job in an environment, which reads `seeded` alone.
+    pub environment: bool,
 }
 
 fn unsupported(what: String, hint: &str) -> QError {
@@ -126,7 +137,7 @@ fn route(spec: &JobSpec) -> Result<Route> {
     if crate::interaction::requested(spec) {
         return refuse("an interaction job");
     }
-    if crate::environment::requested(spec) {
+    if crate::environment::requested(spec) && !environment_frequencies(spec) {
         return refuse("a job in an environment");
     }
     if spec.engine.isotope_spectrum.is_some() {
@@ -150,6 +161,23 @@ fn route(spec: &JobSpec) -> Result<Route> {
     }
 }
 
+/// A finite-difference frequency job in an environment: the one job in an
+/// environment the block applies to, and of its members `seeded` alone
+/// ([`ENVIRONMENT_READS`]).
+fn environment_frequencies(spec: &JobSpec) -> bool {
+    crate::environment::requested(spec)
+        && spec.task.prop == "frequencies"
+        && !crate::frequency_response::requested(spec)
+}
+
+/// What a frequency job in an environment reads of the block. The displaced
+/// fields start from the reference's orbitals as they do in the gas phase;
+/// the other members are refused there: the surface does not have the
+/// molecule's point group (`symmetry`), and the refinements, the
+/// reconstruction, the recheck and the error model were validated on the
+/// gas-phase gradient alone.
+const ENVIRONMENT_READS: &[&str] = &["seeded"];
+
 /// Whether the job's displaced gradients are analytic closed-shell or
 /// unrestricted SCF gradients that a carried reference can seed.
 fn seedable(spec: &JobSpec) -> bool {
@@ -164,7 +192,7 @@ fn seedable(spec: &JobSpec) -> bool {
 }
 
 /// Members set on a route that does not read them, in declaration order.
-fn foreign(request: &HessianSpec, route: Route) -> Option<&'static str> {
+fn foreign(request: &HessianSpec, route: Route, environment: bool) -> Option<&'static str> {
     let set = [
         ("method", request.method.is_some()),
         ("symmetry", request.symmetry.is_some()),
@@ -177,6 +205,7 @@ fn foreign(request: &HessianSpec, route: Route) -> Option<&'static str> {
         ("uncertainty", request.uncertainty.is_some()),
     ];
     let reads: &[&str] = match route {
+        Route::FiniteDifference if environment => ENVIRONMENT_READS,
         Route::FiniteDifference => &[
             "method",
             "symmetry",
@@ -216,11 +245,14 @@ pub(crate) fn resolve(spec: &JobSpec) -> Result<Option<Controls>> {
         return Ok(None);
     };
     let route = route(spec)?;
-    if let Some(member) = foreign(request, route) {
-        return Err(invalid(
-            member,
-            format!("not read by {}", route_name(route)),
-        ));
+    let environment = environment_frequencies(spec);
+    if let Some(member) = foreign(request, route, environment) {
+        let reader = if environment {
+            "a frequency job in an environment, which reads seeded alone"
+        } else {
+            route_name(route)
+        };
+        return Err(invalid(member, format!("not read by {reader}")));
     }
     let method = match request.method.as_deref() {
         None | Some(CENTRAL) => Method::Central,
@@ -316,6 +348,7 @@ pub(crate) fn resolve(spec: &JobSpec) -> Result<Option<Controls>> {
         solver,
         polar_tensor,
         uncertainty,
+        environment,
     }))
 }
 
@@ -534,6 +567,12 @@ pub(crate) fn canonical(controls: &Controls) -> HessianSpec {
         .to_owned()
     });
     match controls.route {
+        // In an environment the route reads `seeded` alone, and a member it
+        // does not read would be refused when the request is resolved again.
+        Route::FiniteDifference if controls.environment => HessianSpec {
+            seeded: Some(controls.seeded),
+            ..HessianSpec::default()
+        },
         Route::FiniteDifference => HessianSpec {
             method: Some(method_name.into()),
             symmetry: central.then_some(controls.symmetry),
@@ -570,7 +609,8 @@ pub(crate) fn capabilities() -> serde_json::Value {
         "routes": {
             "finite_difference_frequencies": ["method", "symmetry", "richardson", "grid_recheck", "seeded", "uncertainty"],
             "analytic_frequencies": ["solver", "polar_tensor", "uncertainty"],
-            "verification": ["method", "symmetry", "seeded", "lowest_modes"]
+            "verification": ["method", "symmetry", "seeded", "lowest_modes"],
+            "finite_difference_frequencies_in_an_environment": ENVIRONMENT_READS
         },
         "methods": [CENTRAL, O1NUMHESS],
         "carried_symmetry_tolerance_bohr": qemicore_opt::hessian::carried_symmetry::DEFAULT_MAX_DEVIATION,
@@ -578,6 +618,6 @@ pub(crate) fn capabilities() -> serde_json::Value {
         "results": ["freq.hessian", "freq_analytic.hessian", "opt.verification.lowest_modes", "thermo.uncertainty"],
         "uncertainty_basis": "heuristic: finite-difference asymmetry, Richardson pair, rotated-grid shift, or block-residual first-order error with a Ritz-estimated remainder",
         "absent_identity_unchanged": true,
-        "refused": "every other job and route: energies, gradients, IRC, NEB, anharmonic, ECP, X2C, periodic, interaction, environment, isotope spectra"
+        "refused": "every other job and route: energies, gradients, IRC, NEB, anharmonic, ECP, X2C, periodic, interaction, isotope spectra, and in an environment everything but a finite-difference frequency job's seeded"
     })
 }

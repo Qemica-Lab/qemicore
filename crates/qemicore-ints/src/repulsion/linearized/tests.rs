@@ -287,3 +287,124 @@ fn dense_and_fitted_maps_match_their_integrals_at_tiny_scales_and_preserve_admis
         assert_eq!(short.memory().used(), 0);
     }
 }
+
+fn same_bits(a: &Matrix<f64>, b: &Matrix<f64>, what: &str) {
+    assert_eq!(
+        a.as_slice().iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        b.as_slice().iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        "{what}"
+    );
+}
+
+/// A batch of arbitrary densities through the integral-direct interaction:
+/// each density's `J` and `K` are what it gets alone, bit for bit, whatever
+/// its companions, however many passes the budget cuts the batch into and
+/// whatever the thread count. `J` is that of the density's symmetric part
+/// and `K` the general exchange map; a matrix that is not asked for is zero.
+/// The stored interaction has no traversal to share and declines.
+#[test]
+fn a_batch_of_general_densities_is_each_density_alone_bit_for_bit() {
+    let ctx = Ctx::new();
+    let (eri, basis, p, _) = fixture(1e-12);
+    let map = eri.linearized(&ctx, &[&p]).unwrap();
+    let n = basis.n_functions();
+    // Eleven densities of no symmetry: more than one pass digests.
+    let densities: Vec<Matrix<f64>> = (0..11)
+        .map(|seed| {
+            let mut m = Matrix::square(n);
+            for i in 0..n {
+                for j in 0..n {
+                    m.set(i, j, ((i * 7 + j * 3 + seed) as f64 * 0.37).sin());
+                }
+            }
+            m
+        })
+        .collect();
+    let all: Vec<&Matrix<f64>> = densities.iter().collect();
+    let batch = map
+        .build_general_many(&ctx, &all, true, true)
+        .unwrap()
+        .expect("the direct interaction batches");
+    assert_eq!(batch.len(), densities.len());
+    for (density, (j, k)) in densities.iter().zip(&batch) {
+        let (j_alone, k_alone) = map
+            .build_general_many(&ctx, &[density], true, true)
+            .unwrap()
+            .expect("batches")
+            .pop()
+            .unwrap();
+        same_bits(j, &j_alone, "J alone");
+        same_bits(k, &k_alone, "K alone");
+        assert!(density.axpy(-1.0, &density.transpose()).unwrap().max_abs() > 0.1);
+        let symmetric = scaled(&density.axpy(1.0, &density.transpose()).unwrap(), 0.5);
+        near(j, &map.build_j(&ctx, &symmetric).unwrap(), 1e-12);
+        same_bits(
+            k,
+            &map.build_exchange_general(&ctx, density).unwrap(),
+            "the general exchange map",
+        );
+    }
+
+    // One matrix of the two: the other is zero, the wanted one unchanged.
+    let exchange_only = map
+        .build_general_many(&ctx, &all[..3], false, true)
+        .unwrap()
+        .expect("batches");
+    let coulomb_only = map
+        .build_general_many(&ctx, &all[..3], true, false)
+        .unwrap()
+        .expect("batches");
+    for index in 0..3 {
+        assert_eq!(
+            exchange_only[index].0.max_abs().to_bits(),
+            0.0_f64.to_bits()
+        );
+        assert_eq!(coulomb_only[index].1.max_abs().to_bits(), 0.0_f64.to_bits());
+        same_bits(&exchange_only[index].1, &batch[index].1, "K without J");
+        same_bits(&coulomb_only[index].0, &batch[index].0, "J without K");
+    }
+
+    // A budget one byte short of two densities a pass: eleven passes, the
+    // same bits. And one thread or three.
+    let Repulsion::Direct(direct) = &eri else {
+        panic!("a direct fixture");
+    };
+    let tight = Ctx::new().with_memory_limit(direct.build_bytes(2) - 1);
+    let cut = map
+        .build_general_many(&tight, &all, true, true)
+        .unwrap()
+        .expect("batches");
+    for threads in [1, 3] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        let pooled = pool
+            .install(|| map.build_general_many(&ctx, &all, true, true))
+            .unwrap()
+            .expect("batches");
+        for ((whole, one), other) in batch.iter().zip(&cut).zip(&pooled) {
+            same_bits(&whole.0, &one.0, "J in one-density passes");
+            same_bits(&whole.1, &one.1, "K in one-density passes");
+            same_bits(&whole.0, &other.0, "J on another thread count");
+            same_bits(&whole.1, &other.1, "K on another thread count");
+        }
+    }
+
+    let dense = MdEngine::new()
+        .eri_dense(
+            &ctx,
+            &basis,
+            Screening { threshold: 0.0 },
+            Derivative::Value,
+        )
+        .unwrap();
+    let stored = Repulsion::Dense(dense);
+    let stored_map = stored.linearized(&ctx, &[&p]).unwrap();
+    assert!(
+        stored_map
+            .build_general_many(&ctx, &all, true, true)
+            .unwrap()
+            .is_none()
+    );
+}

@@ -36,7 +36,7 @@ fn automatic_and_pinned_cache_reports_do_not_leak_between_requests() {
 
 #[test]
 fn measured_dft_models_are_selected_by_prediction_not_static_order() {
-    assert_eq!(LADDER.len(), 10);
+    assert_eq!(LADDER.len(), 11);
     for rung in LADDER.iter().filter(|r| r.functional.is_some()) {
         let model = dft::CALIBRATION
             .model(rung.model_method(), rung.basis)

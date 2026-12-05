@@ -63,7 +63,7 @@ pub fn run(ctx: &Ctx, reference: &Reference<'_>, settings: Settings) -> Result<E
         },
         Reading::Energy,
         None,
-        &mut |amplitudes| operator.tamm_dancoff(ctx, amplitudes),
+        &mut |vectors| Ok(vec![operator.tamm_dancoff_many(ctx, vectors)?]),
     )?
     .map_err(|_| QError::Internal {
         location: "tddft.tda".into(),

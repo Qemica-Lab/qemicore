@@ -26,6 +26,13 @@ pub struct WarningEntry {
 /// Every warning code, sorted.
 pub const WARNING_CODES: &[WarningEntry] = &[
     WarningEntry {
+        code: "ACTIVE_SPACE_MOVED",
+        raised_by: "multireference",
+        meaning: "The orbital optimisation of a CASSCF converged to an active space that no longer holds an orbital the job started from; the energy is that other space's.",
+        raised_when: "An entry of multireference.casscf.start_retained (the fraction of each starting active orbital inside the optimised active space) is under 0.1.",
+        way_through: "Look at the orbitals the job ended in (task.molden, task.cubes); start from orbitals closer to the wanted space, or accept the space found.",
+    },
+    WarningEntry {
         code: "ANHARMONIC_HYBRID_OVERLAP",
         raised_by: "execute (anharmonic, engine.anharmonic.hybrid)",
         meaning: "A mode of the job's level matches its lower-level counterpart with a squared Duschinsky overlap below the warning threshold: the two levels' modes mix, and the transferred cubic and quartic constants describe partly different motions.",
@@ -362,6 +369,13 @@ pub const WARNING_CODES: &[WarningEntry] = &[
         way_through: "",
     },
     WarningEntry {
+        code: "GEOMETRY_TREATED_AS_LINEAR",
+        raised_by: "execute",
+        meaning: "Info: the structure is not linear at the strict symmetry tolerance but is within an optimization's residue of a line, so its frequencies and thermochemistry are those of a linear molecule (3N-5 modes, two-axis rotor), with the linear rotor's symmetry number: 2 when the structure maps onto itself end over end along its axis at the strict tolerance, 1 otherwise.",
+        raised_when: "A thermochemical correction is computed for a structure whose smallest principal moment of inertia is at most 1e-8 of its largest while its strict point group is not a linear one.",
+        way_through: "",
+    },
+    WarningEntry {
         code: "GEOM_CHECK_DEGRADED",
         raised_by: "execute (finding from qemicore_mol::validate)",
         meaning: "No covalent radius is supplied for an element, so the close-contact and valence checks were not run for its atoms.",
@@ -409,6 +423,13 @@ pub const WARNING_CODES: &[WarningEntry] = &[
         meaning: "Interaction-family selection was unsuccessful: either no costable candidate met the provider-replacement allowance or none supplied a costable encoding; this is not an accuracy certificate.",
         raised_when: "The interaction family selection outcome is UnmetAllowance or NoCostableEncoding.",
         way_through: "",
+    },
+    WarningEntry {
+        code: "IRC_CORRECTOR_UNCONVERGED",
+        raised_by: "execute",
+        meaning: "On some IRC steps the Gonzalez-Schlegel corrector ran out of iterations with its last displacement still above the tolerance, so those points are the last ones evaluated rather than constrained minima on their spheres and the path there is less accurate than the tolerance states.",
+        raised_when: "An endpoint's corrector_unconverged count is not zero.",
+        way_through: "Raise engine.irc.corrector.max_iterations or shorten engine.irc.arclength.",
     },
     WarningEntry {
         code: "IRC_ENDPOINTS_COINCIDE",
@@ -723,6 +744,20 @@ pub const WARNING_CODES: &[WarningEntry] = &[
         raised_by: "execute, interaction::solve, ecp::ks::stability (paired ECP-UKS)",
         meaning: "Info: stability analysis descended past unstable solution(s), so the energy is below the one a plain SCF would have reported.",
         raised_when: "The stability report is not unstable at the threshold and records at least one follow (on paired ECP-UKS, at least one follow that lowered the energy).",
+        way_through: "",
+    },
+    WarningEntry {
+        code: "SCF_REFERENCE_UNSTABLE",
+        raised_by: "execute",
+        meaning: "Info: the Hartree-Fock reference of a multireference job (CASSCF, NEVPT2, CASPT2, SCI) is a saddle point. The method goes beyond the determinant, so its energy does not rest on the reference's stability.",
+        raised_when: "The stability report of the reference has a Hessian eigenvalue below the negative of the resolved threshold and the job's method is a multireference one.",
+        way_through: "",
+    },
+    WarningEntry {
+        code: "SCF_SPIN_FLIP_LOWER",
+        raised_by: "execute",
+        meaning: "Info: an open-shell solution is a minimum among determinants of the kind requested, and only the spin-flip Hessian, whose rotations leave them, is negative: a restricted open-shell state above its unrestricted one, or a state of lower spin projection below the multiplicity asked for.",
+        raised_when: "mol.mult > 1, the spin-flip eigenvalue is below the negative of the resolved threshold and every other class is not.",
         way_through: "",
     },
     WarningEntry {

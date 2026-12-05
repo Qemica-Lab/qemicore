@@ -121,6 +121,15 @@ fn previous(f: &Fixture, request: &Request) -> (Matrix<f64>, ActiveSpace, Option
             let (space, entropies) = active::by_entropy(&natural, *fraction).expect("entropy");
             (natural.coefficients, space, Some(entropies))
         }
+        // The minimal-reference form has no dispatch before the trait either; its own
+        // test compares it with the plain rule.
+        Rule::AvasMinimal { .. } => panic!("no previous dispatch for a minimal reference"),
+        // A pick has no dispatch before the trait: the rule is its function.
+        Rule::Picked { orbitals } => {
+            let chosen = active::picked(&reference.coefficients, reference.n_occupied, orbitals)
+                .expect("picked");
+            (chosen.coefficients, chosen.space, None)
+        }
         Rule::Window => (
             reference.coefficients.clone(),
             active::window(
@@ -153,6 +162,14 @@ fn requests() -> Vec<Request> {
             threshold: 0.2,
         }),
         sized(Rule::Entropy { fraction: 0.1 }),
+        // Water / STO-3G has five occupied orbitals: HOMO−1 and the LUMO.
+        Request {
+            electrons: 2,
+            orbitals: 2,
+            rule: Rule::Picked {
+                orbitals: vec![3, 5],
+            },
+        },
     ]
 }
 
@@ -174,10 +191,14 @@ fn every_rule_is_the_previous_dispatch_bit_for_bit() {
         assert_eq!(chosen.space, space, "{name}");
         let extra = extra.map(|v| bits(&v));
         match &request.rule {
-            Rule::Avas { .. } => assert_eq!(chosen.projections.map(|v| bits(&v)), extra),
+            Rule::Avas { .. } | Rule::AvasMinimal { .. } => {
+                assert_eq!(chosen.projections.map(|v| bits(&v)), extra);
+            }
             Rule::Entropy { .. } => assert_eq!(chosen.entropies.map(|v| bits(&v)), extra),
             Rule::Natural => assert_eq!(chosen.occupations.map(|v| bits(&v)), extra),
-            Rule::Window => assert!(chosen.occupations.is_none() && extra.is_none()),
+            Rule::Window | Rule::Picked { .. } => {
+                assert!(chosen.occupations.is_none() && extra.is_none());
+            }
         }
         let out = recorded(&f.ctx, &Deterministic::default(), &inputs, &request).expect("rec");
         assert_eq!(out.record().outcome, Outcome::Default, "{name}");
@@ -189,6 +210,64 @@ fn every_rule_is_the_previous_dispatch_bit_for_bit() {
 }
 
 /// A selector that proposes whatever its closure makes.
+/// **A minimal reference that is the working basis is the plain rule.**
+///
+/// Water in STO-3G: projecting on functions 2–4 of the working basis, or on
+/// functions 2–4 of an STO-3G reference laid over it, spans the same atomic
+/// orbitals, so both choose the same space with the same overlaps. What the
+/// reference adds is that it stays this set when the working basis grows.
+#[test]
+fn a_minimal_reference_equal_to_the_working_basis_is_the_plain_rule() {
+    let f = fixture();
+    let inputs = f.inputs();
+    let sized = |rule| Request {
+        electrons: 0,
+        orbitals: 0,
+        rule,
+    };
+    let plain = Deterministic::default()
+        .select(
+            &f.ctx,
+            &inputs,
+            &sized(Rule::Avas {
+                functions: vec![2, 3, 4],
+                threshold: 0.2,
+            }),
+        )
+        .expect("plain");
+    let minimal = Deterministic::default()
+        .select(
+            &f.ctx,
+            &inputs,
+            &sized(Rule::AvasMinimal {
+                basis: "STO-3G".into(),
+                functions: vec![2, 3, 4],
+                threshold: 0.2,
+            }),
+        )
+        .expect("minimal");
+    assert_eq!(minimal.space, plain.space);
+    let (a, b) = (
+        minimal.projections.expect("projections"),
+        plain.projections.expect("projections"),
+    );
+    assert_eq!(a.len(), b.len());
+    for (x, y) in a.iter().zip(&b) {
+        assert!((x - y).abs() < 1e-10, "{x} against {y}");
+    }
+    // A function the reference does not have is refused, not ignored.
+    let missing = Deterministic::default().select(
+        &f.ctx,
+        &inputs,
+        &sized(Rule::AvasMinimal {
+            basis: "STO-3G".into(),
+            functions: vec![99],
+            threshold: 0.2,
+        }),
+    );
+    assert!(missing.is_err());
+}
+
 struct Dummy<F> {
     identity: ProviderIdentity,
     make: F,

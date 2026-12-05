@@ -760,19 +760,151 @@ fn refuse_other_hamiltonians(spec: &JobSpec, name: &str) -> Result<()> {
         ));
     }
     if !spec.method.solvent.is_empty() {
-        return Err(refuse(
-            format!(
-                "coupled cluster ({name}) with a solvent model ({:?})",
-                spec.method.solvent
-            ),
-            "implicit solvation is implemented for HF and Kohn-Sham energies only: the \
-             reference's reaction field would be frozen under the correlated method, a \
-             scheme this build does not label or validate. Drop method.solvent, \
-             method.dielectric and method.cavity",
-        ));
+        admit_environment(
+            spec,
+            &format!("a solvent model ({:?})", spec.method.solvent),
+        )?;
     }
     Ok(())
 }
+
+/// Coupled cluster in an environment — a solvent, or external charges — in
+/// the PTE scheme: the amplitudes are solved in the Hamiltonian the
+/// reference converged in, its reaction field held fixed
+/// ([`ReferenceField`]). A single-point energy on every route: each builds
+/// its mean field from the one-electron Hamiltonian it is handed (the dense
+/// routes, the Cholesky and fitted ROHF ones) or takes the SCF's own orbital
+/// energies (the factorised closed-shell and UHF routes and the
+/// pair-natural-orbital methods), and both are the solvated reference's.
+/// Frozen natural orbitals and the focal-point composite, which re-run
+/// stages of their own, are not offered in a field.
+///
+/// # Errors
+/// [`QError::Unsupported`] naming `environment` and what the job asks for
+/// beside it.
+pub(crate) fn admit_environment(spec: &JobSpec, environment: &str) -> Result<()> {
+    const HINT: &str = "coupled cluster in an environment is a single-point energy: the \
+        amplitudes are solved with the reference's reaction field (or the charges' potential) \
+        in the one-electron Hamiltonian, held fixed (the PTE scheme). It runs for CCSD and \
+        CCSD(T) on a closed shell, on the UHF determinant of an open shell and on the ROHF one \
+        (ROHF-CCSD, ROHF-CCSD(T)), over the dense integrals or from factors, and for the \
+        pair-natural-orbital methods. Run that job, run the other one in the gas phase, or \
+        MP2, HF or Kohn-Sham in the environment";
+    let name = spec.method.method.trim().to_ascii_uppercase();
+    let refusal = |why: String| {
+        refuse(
+            format!("coupled cluster ({name}) with {environment} {why}"),
+            HINT,
+        )
+    };
+    if spec.task.prop != "energy" {
+        return Err(refusal(format!("and task.prop = {:?}", spec.task.prop)));
+    }
+    if spec.method.fno_threshold.is_some() {
+        return Err(refusal("and method.fno_threshold".into()));
+    }
+    if spec.method.focal_point.is_some() {
+        return Err(refusal("and method.focal_point".into()));
+    }
+    Ok(())
+}
+
+/// The field a coupled-cluster job's reference converged in, for solving
+/// the amplitudes in the same Hamiltonian (the PTE scheme).
+///
+/// The method builds its Fock operator from a one-electron Hamiltonian and
+/// the integrals. With `potential` — the environment's Fock term at the
+/// converged density — added to that Hamiltonian, the operator is the one
+/// the reference's orbitals diagonalise, so the Brillouin condition holds
+/// and `(T)` sees a canonical reference. The field is then **held fixed**:
+/// the correlated density does not polarise the environment.
+///
+/// The method also recomputes the reference energy and holds it against the
+/// SCF's. With the potential in the Hamiltonian it finds `Tr(P V)` where the
+/// SCF holds the term's own energy (half the charges' interaction, for a
+/// reaction field): `energy_offset` is the difference, added to the SCF's
+/// electronic energy before the comparison.
+#[derive(Debug, Clone)]
+pub(crate) struct ReferenceField {
+    /// The environment's Fock contribution at the converged density.
+    pub(crate) potential: qemicore_tensor::dense::Matrix<f64>,
+    /// `Tr(P V)` less the energy the term contributed to the SCF.
+    pub(crate) energy_offset: f64,
+}
+
+impl ReferenceField {
+    /// The field of `term` at the reference's density: the spin-summed
+    /// density of a closed shell, or the two spin densities of an open one.
+    ///
+    /// A reaction field and a set of charges act on the total density and on
+    /// both spins alike, so one potential enters the one-electron
+    /// Hamiltonian the two spins share. A term whose two spin potentials
+    /// differ is not an environment in that sense and is refused.
+    ///
+    /// # Errors
+    /// The term's own failures, and [`QError::Internal`] for a term with a
+    /// spin-dependent potential.
+    pub(crate) fn of(
+        ctx: &Ctx,
+        term: &dyn qemicore_scf::fock::FockContribution,
+        density: &qemicore_scf::fock::Density<'_>,
+    ) -> Result<Self> {
+        let evaluated = term.evaluate(ctx, density)?;
+        let total = density.total()?;
+        let potential = match evaluated.fock {
+            Some(fock) => {
+                let (alpha, beta) = (fock.alpha(), fock.beta());
+                let apart = alpha
+                    .as_slice()
+                    .iter()
+                    .zip(beta.as_slice())
+                    .fold(0.0_f64, |worst, (a, b)| worst.max((a - b).abs()));
+                if apart.is_nan() || apart > SPIN_FIELD_TOLERANCE {
+                    return Err(QError::Internal {
+                        location: "coupled_cluster::ReferenceField::of".into(),
+                        message: format!(
+                            "the environment term {:?} gives the two spins potentials that                              differ by {apart:.3e} Eh; a coupled-cluster reference field is                              one potential in the one-electron Hamiltonian both spins share",
+                            term.name()
+                        ),
+                    });
+                }
+                alpha.clone()
+            }
+            None => qemicore_tensor::dense::Matrix::zeros(total.rows(), total.cols()),
+        };
+        let energy_offset =
+            qemicore_scf::driver::trace_product(&total, &potential) - evaluated.energy;
+        Ok(Self {
+            potential,
+            energy_offset,
+        })
+    }
+
+    /// The one-electron Hamiltonian and the SCF electronic energy a
+    /// coupled-cluster stage is given: the gas-phase ones, or — in a field —
+    /// the Hamiltonian with the potential in it and the energy the method
+    /// then recomputes for the reference determinant.
+    ///
+    /// # Errors
+    /// A potential of another shape than the Hamiltonian.
+    fn apply(
+        field: Option<&Self>,
+        gas_phase: qemicore_tensor::dense::Matrix<f64>,
+        electronic: f64,
+    ) -> Result<(qemicore_tensor::dense::Matrix<f64>, f64)> {
+        Ok(match field {
+            None => (gas_phase, electronic),
+            Some(field) => (
+                gas_phase.axpy(1.0, &field.potential)?,
+                electronic + field.energy_offset,
+            ),
+        })
+    }
+}
+
+/// Largest difference, in Hartree, between the two spin potentials of a term
+/// taken for one field ([`ReferenceField::of`]).
+const SPIN_FIELD_TOLERANCE: f64 = 1e-10;
 
 /// Anything but the energy — and, for canonical CCSD alone, the excited
 /// states built on its amplitudes, which [`crate::excitations`] has already
@@ -811,6 +943,22 @@ fn refuse_other_properties(spec: &JobSpec, level: Level) -> Result<()> {
     ))
 }
 
+/// The subject of an open-shell route's refusal: the open shell, or the
+/// closed shell run on the UHF determinant by `method.reference`.
+fn open_shell_subject(spec: &JobSpec, name: &str, on_uhf: bool) -> String {
+    if on_uhf {
+        format!(
+            "coupled cluster on the UHF determinant of a closed shell ({name} with \
+             method.reference = \"uhf\")"
+        )
+    } else {
+        format!(
+            "open-shell coupled cluster ({name} at multiplicity {})",
+            spec.mol.mult
+        )
+    }
+}
+
 /// What an open shell cannot be combined with.
 ///
 /// A multiplicity above one is not itself refused: canonical `CCSD` and
@@ -825,7 +973,12 @@ fn refuse_other_properties(spec: &JobSpec, level: Level) -> Result<()> {
 fn refuse_open_shell(spec: &JobSpec, level: Level) -> Result<()> {
     let rohf = rohf_named(spec);
     let name = method_label(spec).unwrap_or(level.label());
-    if spec.mol.mult == 1 {
+    // A closed shell on the UHF determinant (`method.reference = "uhf"`)
+    // runs the unrestricted methods: what they do not combine with applies.
+    // Only canonical CCSD and CCSD(T) read the member; on any other name
+    // `crate::reference` refuses it in its own words.
+    let on_uhf = !rohf && !level.is_pno() && crate::reference::unrestricted(spec)?;
+    if spec.mol.mult == 1 && !on_uhf {
         if rohf {
             return Err(refuse(
                 format!("coupled cluster on an ROHF reference ({name}) at multiplicity 1"),
@@ -836,10 +989,7 @@ fn refuse_open_shell(spec: &JobSpec, level: Level) -> Result<()> {
         }
         return Ok(());
     }
-    let subject = format!(
-        "open-shell coupled cluster ({name} at multiplicity {})",
-        spec.mol.mult
-    );
+    let subject = open_shell_subject(spec, name, on_uhf);
     if level.is_pno() {
         return Err(refuse(subject, OPEN_SHELL_HINT));
     }
@@ -1213,7 +1363,12 @@ fn refuse_reference_analyses(spec: &JobSpec, name: &str) -> Result<()> {
         ("task.sparsity", task.sparsity.is_some()),
         ("task.dynamics", task.dynamics.is_some()),
         ("task.localize", task.localize.is_some()),
-        ("task.irreps", task.irreps),
+        // On an EOM-CCSD job the member labels the excited states
+        // (`excitations::StateSymmetry`), which is the method's own result.
+        (
+            "task.irreps",
+            task.irreps && !crate::excitations::requested(spec),
+        ),
         ("task.bond_orders", task.bond_orders),
         ("task.charges", task.charges.is_some()),
         ("task.resp", task.resp.is_some()),
@@ -1442,15 +1597,16 @@ pub(crate) fn admit_size(
     pno: Option<&PnoControls>,
     fno: Option<FnoControls>,
     functions: usize,
-    occupied: [usize; 2],
+    occupied: impl Into<Occupied>,
     frozen_core: usize,
     vectors: Option<usize>,
 ) -> Result<()> {
     let correlated = functions.saturating_sub(frozen_core);
-    if is_open_shell(occupied) {
-        return admit_open_shell(level, functions, occupied, frozen_core, vectors);
+    let occupied = occupied.into();
+    if occupied.open() {
+        return admit_open_shell(level, functions, occupied.counts, frozen_core, vectors);
     }
-    let occupied = occupied[0];
+    let occupied = occupied.counts[0];
     let Some(vectors) = vectors else {
         if correlated <= cc::MAX_ACTIVE_ORBITALS {
             return Ok(());
@@ -1545,9 +1701,42 @@ fn fno_preparation_bytes(fno: FnoControls, shape: Dimensions) -> Result<u64> {
         })
 }
 
-/// Whether the occupation `[α, β]` is an open shell.
-const fn is_open_shell(occupied: [usize; 2]) -> bool {
-    occupied[0] != occupied[1]
+/// The electrons of each spin, and whether the job runs the unrestricted
+/// form whatever their counts. An open shell always does; a closed shell
+/// does under `method.reference = "uhf"` ([`crate::reference`]), where the
+/// two counts are equal and the sizes are still the unrestricted method's.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Occupied {
+    counts: [usize; 2],
+    unrestricted: bool,
+}
+
+impl From<[usize; 2]> for Occupied {
+    /// The form the counts alone select: unrestricted for unequal ones.
+    fn from(counts: [usize; 2]) -> Self {
+        Self {
+            counts,
+            unrestricted: false,
+        }
+    }
+}
+
+impl Occupied {
+    /// The occupation of `spec`'s job, in the form it runs in.
+    ///
+    /// # Errors
+    /// As [`crate::reference::unrestricted`].
+    pub(crate) fn of(spec: &JobSpec, counts: [usize; 2]) -> Result<Self> {
+        Ok(Self {
+            counts,
+            unrestricted: crate::reference::unrestricted(spec)?,
+        })
+    }
+
+    /// Whether the job runs the unrestricted form.
+    const fn open(self) -> bool {
+        self.unrestricted || self.counts[0] != self.counts[1]
+    }
 }
 
 /// The size refusals of an open-shell job, from the counts alone.
@@ -2292,14 +2481,15 @@ pub(crate) fn workspace_bytes(
     pno: Option<&PnoControls>,
     fno: Option<FnoControls>,
     functions: usize,
-    occupied: [usize; 2],
+    occupied: impl Into<Occupied>,
     frozen_core: usize,
     vectors: Option<usize>,
 ) -> Result<u64> {
-    if is_open_shell(occupied) {
-        return open_shell_bytes(level, functions, occupied, frozen_core, vectors);
+    let occupied = occupied.into();
+    if occupied.open() {
+        return open_shell_bytes(level, functions, occupied.counts, frozen_core, vectors);
     }
-    let occupied = occupied[0];
+    let occupied = occupied.counts[0];
     let active = occupied.saturating_sub(frozen_core);
     let virtuals = functions.saturating_sub(occupied);
     if let Some(vectors) = vectors {
@@ -2364,11 +2554,19 @@ pub(crate) fn cost_unknown(
     pno: Option<&PnoControls>,
     fno: Option<FnoControls>,
     functions: usize,
-    occupied: [usize; 2],
+    occupied: impl Into<Occupied>,
     frozen_core: usize,
     vectors: Option<Vectors>,
 ) -> String {
-    let statement = cost_statement(level, route, pno, functions, occupied, frozen_core, vectors);
+    let statement = cost_statement(
+        level,
+        route,
+        pno,
+        functions,
+        occupied.into(),
+        frozen_core,
+        vectors,
+    );
     match fno {
         None => statement,
         Some(fno) => format!(
@@ -2404,11 +2602,12 @@ fn cost_statement(
     route: Route,
     pno: Option<&PnoControls>,
     functions: usize,
-    occupied: [usize; 2],
+    occupied: Occupied,
     frozen_core: usize,
     vectors: Option<Vectors>,
 ) -> String {
-    if is_open_shell(occupied) {
+    if occupied.open() {
+        let occupied = occupied.counts;
         let (o, v) = spin_spaces(functions, occupied, frozen_core);
         let triples = if level.has_triples() {
             ", and the (T) correction as v⁴ per surviving term over the C(o_α + o_β, 3) \
@@ -2446,7 +2645,7 @@ fn cost_statement(
             v[1]
         );
     }
-    let occupied = occupied[0];
+    let occupied = occupied.counts[0];
     let o = occupied.saturating_sub(frozen_core);
     let v = functions.saturating_sub(occupied);
     if let Some(vectors) = vectors
@@ -2602,7 +2801,7 @@ pub(crate) fn capabilities() -> serde_json::Value {
             "memory": "the methods' own reservations beside the dense integrals",
             "cost": "explicit unknown: o^2 v^4 per iteration and o^3 v^4 for (T), no measured constant"
         },
-        "accuracy_contract": "never selected by task.target; a pinned method with a target is refused",
+        "accuracy_contract": "task.target selects one coupled-cluster level, for closed-shell jobs: CCSD(T)/cc-pVDZ with the MP2 focal-point correction to cc-pV[TQ]Z, conventional frozen core, density-fitted, under its own held-out error model (error_estimators.spin_class_models.composite); no other coupled-cluster job is selected, and a pinned method with a target is refused",
         "unsupported": [
             "open shell with PNO-CCSD, PNO-CCSD(T), EOM-CCSD, engine.fock = direct without \
              engine.cholesky_threshold, or engine.rohf_convention",
@@ -2646,7 +2845,7 @@ fn open_shell_capabilities() -> serde_json::Value {
         "methods": {"CCSD": "UCCSD", "CCSD(T)": "UCCSD(T)", "ROHF-CCSD": "UCCSD on the ROHF determinant in semicanonical orbitals", "ROHF-CCSD(T)": "the same with the semicanonical (T)"},
         "reference": OPEN_SHELL_REFERENCE,
         "reference_is": "the UHF determinant the executor converges for an open shell, the one unrestricted MP2 runs on; its energy as the method recomputes it is checked against the SCF's",
-        "closed_shell_in_unrestricted_form": "not expressible: mol.mult = 1 always runs the closed-shell method on RHF, and the ROHF names are refused there",
+        "closed_shell_in_unrestricted_form": "method.reference = \"uhf\" with mol.mult = 1: UCCSD or UCCSD(T) on the UHF determinant of the closed shell, as a single-point energy (see correlated_reference); without the member mol.mult = 1 runs the closed-shell method on RHF, and the ROHF names are refused there",
         "integrals": "the dense exact four-index array, or three-index factors for the energy: see factorised",
         "max_correlated_orbitals_per_spin": unrestricted::MAX_ACTIVE_ORBITALS,
         "max_correlated_orbitals_applies_to": "the dense route only",
@@ -2980,6 +3179,12 @@ pub(crate) struct Request<'a> {
     /// The frozen-natural-orbital thresholds, when the job asks for the
     /// truncation ([`fno_controls`]).
     pub(crate) fno: Option<FnoControls>,
+    /// The environment's field the reference converged in, when the job runs
+    /// in one ([`ReferenceField`]).
+    pub(crate) field: Option<&'a ReferenceField>,
+    /// The grid the orbitals' irreps are found on, when the job asks for the
+    /// symmetry of its EOM-CCSD states (`task.irreps`).
+    pub(crate) irreps: Option<qemicore_dft::grid::GridSettings>,
 }
 
 /// The two-electron integrals a job's coupled-cluster stage is given.
@@ -3090,7 +3295,18 @@ pub(crate) fn evaluate(
     warnings: &mut Vec<Warning>,
 ) -> Result<Outcome> {
     let level = request.level;
-    let core_hamiltonian = crate::execute::core_hamiltonian(ctx, engine, basis, mol)?;
+    let gas_phase = crate::execute::core_hamiltonian(ctx, engine, basis, mol)?;
+    // In an environment the amplitudes are solved in the Hamiltonian the
+    // reference converged in ([`ReferenceField`]).
+    let in_field = |what: &str| QError::Internal {
+        location: "coupled_cluster::evaluate".into(),
+        message: format!(
+            "a coupled-cluster job in an environment reached {what}, which carries no field; \
+             `admit_environment` refuses it"
+        ),
+    };
+    let (core_hamiltonian, electronic) =
+        ReferenceField::apply(request.field, gas_phase, reference.energy_electronic)?;
     let overlap = engine.one_electron(
         ctx,
         mol,
@@ -3109,6 +3325,7 @@ pub(crate) fn evaluate(
                 &core_hamiltonian,
                 &overlap,
                 reference,
+                electronic,
                 integrals,
                 request,
                 warnings,
@@ -3129,6 +3346,9 @@ pub(crate) fn evaluate(
         return Err(refuse_dense_pno(level));
     }
     if let Some(fno) = request.fno {
+        if request.field.is_some() {
+            return Err(in_field("the frozen-natural-orbital truncation"));
+        }
         let result = frozen_natural::run(
             ctx,
             &determinant,
@@ -3136,8 +3356,7 @@ pub(crate) fn evaluate(
             settings(request.frozen_core),
             fno.settings(level),
         )?;
-        let deviation =
-            check_reference_energy(result.ccsd.reference_energy, reference.energy_electronic)?;
+        let deviation = check_reference_energy(result.ccsd.reference_energy, electronic)?;
         warn_t1(result.ccsd.t1_diagnostic, warnings);
         let info = canonical_info(
             level,
@@ -3160,7 +3379,7 @@ pub(crate) fn evaluate(
     let outcome = solve_dense(
         ctx,
         &determinant,
-        reference.energy_electronic,
+        electronic,
         level,
         request.frozen_core,
         warnings,
@@ -3176,6 +3395,7 @@ pub(crate) fn evaluate(
                         &determinant,
                         singles_doubles,
                         controls,
+                        request.irreps,
                         warnings,
                     )
                 })
@@ -3295,7 +3515,13 @@ pub(crate) fn evaluate_unrestricted(
                 .into(),
         });
     }
-    let core_hamiltonian = crate::execute::core_hamiltonian(ctx, engine, basis, mol)?;
+    // In an environment, the Hamiltonian the reference converged in
+    // ([`ReferenceField`]): one potential, shared by the two spins.
+    let (core_hamiltonian, electronic) = ReferenceField::apply(
+        request.field,
+        crate::execute::core_hamiltonian(ctx, engine, basis, mol)?,
+        reference.energy_electronic,
+    )?;
     let overlap = engine.one_electron(
         ctx,
         mol,
@@ -3313,6 +3539,7 @@ pub(crate) fn evaluate_unrestricted(
                 &core_hamiltonian,
                 &overlap,
                 OpenReference::Uhf(reference),
+                electronic,
                 integrals,
                 request,
                 warnings,
@@ -3343,8 +3570,7 @@ pub(crate) fn evaluate_unrestricted(
             settings(request.frozen_core),
             fno.settings(level),
         )?;
-        let deviation =
-            check_reference_energy(result.ccsd.reference_energy, reference.energy_electronic)?;
+        let deviation = check_reference_energy(result.ccsd.reference_energy, electronic)?;
         warn_t1(result.ccsd.t1_diagnostic, warnings);
         warn_spin(&result.ccsd, warnings);
         let info = unrestricted_info(level, &result.ccsd, result.triples.as_ref(), deviation);
@@ -3362,7 +3588,7 @@ pub(crate) fn evaluate_unrestricted(
     solve_unrestricted(
         ctx,
         &determinant,
-        reference.energy_electronic,
+        electronic,
         level,
         request.frozen_core,
         warnings,
@@ -3440,7 +3666,14 @@ pub(crate) fn evaluate_restricted_open(
                 .into(),
         });
     }
-    let core_hamiltonian = crate::execute::core_hamiltonian(ctx, engine, basis, mol)?;
+    // In an environment, the Hamiltonian the reference converged in
+    // ([`ReferenceField`]): the semicanonical rotation then diagonalises the
+    // spin operators of that Hamiltonian.
+    let (core_hamiltonian, electronic) = ReferenceField::apply(
+        request.field,
+        crate::execute::core_hamiltonian(ctx, engine, basis, mol)?,
+        reference.energy_electronic,
+    )?;
     let overlap = engine.one_electron(
         ctx,
         mol,
@@ -3458,6 +3691,7 @@ pub(crate) fn evaluate_restricted_open(
                 &core_hamiltonian,
                 &overlap,
                 OpenReference::Rohf(reference, scf_auxiliary),
+                electronic,
                 integrals,
                 request,
                 warnings,
@@ -3477,10 +3711,7 @@ pub(crate) fn evaluate_restricted_open(
     let rotated = unrestricted::semicanonical::orbitals(ctx, &determinant, controls.frozen_core)?;
     let semicanonical = rotated.reference(&determinant);
     let singles_doubles = unrestricted::ccsd::run(ctx, &semicanonical, controls)?;
-    let deviation = check_reference_energy(
-        singles_doubles.reference_energy,
-        reference.energy_electronic,
-    )?;
+    let deviation = check_reference_energy(singles_doubles.reference_energy, electronic)?;
     let perturbative = match level {
         Level::CcsdT => Some(unrestricted::triples::run_semicanonical(
             ctx,
@@ -3558,6 +3789,7 @@ fn evaluate_open_factorised(
     core_hamiltonian: &qemicore_tensor::dense::Matrix<f64>,
     overlap: &qemicore_tensor::dense::Matrix<f64>,
     reference: OpenReference<'_>,
+    electronic: f64,
     integrals: Integrals<'_>,
     request: &Request<'_>,
     warnings: &mut Vec<Warning>,
@@ -3628,10 +3860,8 @@ fn evaluate_open_factorised(
                 },
             };
             let singles_doubles = open::ccsd::run(ctx, &determinant, controls)?;
-            let deviation = check_reference_energy(
-                singles_doubles.ccsd.reference_energy,
-                scf.energy_electronic,
-            )?;
+            let deviation =
+                check_reference_energy(singles_doubles.ccsd.reference_energy, electronic)?;
             let perturbative = match level {
                 Level::CcsdT => Some(open::triples::run(
                     ctx,
@@ -3711,7 +3941,7 @@ fn evaluate_open_factorised(
             let singles_doubles = open::ccsd::run(ctx, &determinant, controls)?;
             let deviation = check_reference_energy_within(
                 singles_doubles.ccsd.reference_energy,
-                scf.energy_electronic,
+                electronic,
                 tolerance,
             )?;
             let perturbative = match level {
@@ -4003,6 +4233,7 @@ fn evaluate_factorised(
     core_hamiltonian: &qemicore_tensor::dense::Matrix<f64>,
     overlap: &qemicore_tensor::dense::Matrix<f64>,
     reference: &RhfResult,
+    electronic: f64,
     integrals: Integrals<'_>,
     request: &Request<'_>,
     warnings: &mut Vec<Warning>,
@@ -4045,7 +4276,7 @@ fn evaluate_factorised(
             mol,
             basis,
             DomainReference::Local(&fitted),
-            reference,
+            electronic,
             request,
             controls,
             &domains,
@@ -4104,7 +4335,7 @@ fn evaluate_factorised(
             mol,
             basis,
             DomainReference::Global(&determinant),
-            reference,
+            electronic,
             request,
             controls,
             &controls.domains,
@@ -4118,10 +4349,7 @@ fn evaluate_factorised(
             settings(request.frozen_core),
             fno.settings(level),
         )?;
-        let deviation = check_reference_energy(
-            result.ccsd.ccsd.reference_energy,
-            reference.energy_electronic,
-        )?;
+        let deviation = check_reference_energy(result.ccsd.ccsd.reference_energy, electronic)?;
         warn_t1(result.ccsd.ccsd.t1_diagnostic, warnings);
         let mut info = canonical_info(
             level,
@@ -4150,10 +4378,7 @@ fn evaluate_factorised(
         ));
     }
     let singles_doubles = factorized::ccsd::run(ctx, &determinant, settings(request.frozen_core))?;
-    let deviation = check_reference_energy(
-        singles_doubles.ccsd.reference_energy,
-        reference.energy_electronic,
-    )?;
+    let deviation = check_reference_energy(singles_doubles.ccsd.reference_energy, electronic)?;
     let perturbative = match level {
         Level::CcsdT => Some(factorized::triples::run(
             ctx,
@@ -4169,9 +4394,12 @@ fn evaluate_factorised(
         .map(|controls| {
             crate::excitations::eom_factorised(
                 ctx,
+                mol,
+                basis,
                 &determinant,
                 &singles_doubles.ccsd,
                 controls,
+                request.irreps,
                 warnings,
             )
         })
@@ -4470,7 +4698,7 @@ fn evaluate_domains(
     mol: &Molecule,
     basis: &BasisSet,
     determinant: DomainReference<'_>,
-    reference: &RhfResult,
+    electronic: f64,
     request: &Request<'_>,
     controls: &PnoControls,
     domains: &DomainControls,
@@ -4513,7 +4741,7 @@ fn evaluate_domains(
         controls.extrapolation.as_ref(),
     )?;
     drop(grid);
-    let deviation = check_reference_energy(result.reference_energy, reference.energy_electronic)?;
+    let deviation = check_reference_energy(result.reference_energy, electronic)?;
     warn_t1(result.t1_diagnostic, warnings);
     let last = result.history.last().copied();
     let mut block = domain_info(&result, domains, auxiliary);
@@ -5392,7 +5620,12 @@ mod tests {
                 r#""method":"PNO-CCSD(T)","basis":"cc-pV[DT]Z""#,
                 "extrapolation",
             ),
-            (r#""method":"CCSD(T)","solvent":"water""#, "solvent"),
+            // Canonical CCSD(T) runs in a solvent; with a truncation it does
+            // not.
+            (
+                r#""method":"CCSD(T)","solvent":"water","fno_threshold":1e-4"#,
+                "solvent",
+            ),
         ] {
             let error = validate_request(&spec(&format!(r#""method":{{{method_block}}}"#)))
                 .expect_err(method_block);

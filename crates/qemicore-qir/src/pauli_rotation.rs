@@ -119,6 +119,18 @@ pub fn emit(
     angle: f64,
     control: Option<usize>,
 ) -> Result<()> {
+    // The parity ladder runs through every qubit of the support, so a control
+    // among them would be entangled with the parity it is meant to condition:
+    // the gates below would be accepted and the circuit would be wrong.
+    if let Some(c) = control
+        && c < qemicore_ops::pauli::MAX_QUBITS
+        && ((string.x | string.z) >> c) & 1 == 1
+    {
+        return Err(QError::InvalidInput {
+            field: "pauli_rotation.control".into(),
+            message: format!("control qubit {c} is inside the string's support"),
+        });
+    }
     let active = support(string);
     let Some(&last) = active.last() else {
         return match control {
@@ -261,6 +273,26 @@ mod tests {
         assert_eq!(controlled.len(), 1);
         assert_eq!(controlled.instructions()[0].qubits(), &[2]);
         assert!(controlled.global_phase().abs() < 1e-15);
+    }
+
+    /// A control on any qubit of the string is refused before a gate is
+    /// appended, the last qubit and the others alike; one outside is taken.
+    #[test]
+    fn a_control_inside_the_support_is_refused() {
+        let zz = PauliString { x: 0, z: 0b011 };
+        let xy = PauliString { x: 0b101, z: 0b100 };
+        for (string, inside, outside) in [(zz, [0, 1], 2), (xy, [0, 2], 1)] {
+            let mut circuit = Circuit::new(3, 0).unwrap();
+            for control in inside {
+                assert!(matches!(
+                    emit(&mut circuit, &string, 0.3, Some(control)),
+                    Err(QError::InvalidInput { .. })
+                ));
+                assert!(circuit.is_empty());
+            }
+            emit(&mut circuit, &string, 0.3, Some(outside)).unwrap();
+            assert!(!circuit.is_empty());
+        }
     }
 
     #[test]

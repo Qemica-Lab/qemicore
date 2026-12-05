@@ -228,6 +228,7 @@ fn prepare(ctx: &Ctx, mol: &Molecule, basis: &BasisSet) -> Result<Prepared> {
         x,
         eri,
         fitting: None,
+        fit_root: None,
         e_nuclear: mol.nuclear_repulsion()?,
         nbf: basis.n_functions(),
     })

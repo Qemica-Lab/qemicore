@@ -35,6 +35,8 @@ use serde::{Deserialize, Serialize};
 use crate::conformal::{Interval, interval};
 
 pub mod classed;
+pub mod closed_row;
+pub mod row;
 pub mod split;
 
 /// Schema version of a calibration file.

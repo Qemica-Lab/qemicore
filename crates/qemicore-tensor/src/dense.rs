@@ -15,7 +15,12 @@
 use qemicore_common::ctx::Ctx;
 use qemicore_common::{QError, Result};
 
+use rayon::prelude::*;
+
 use crate::{dual::Real, scalar::Scalar};
+
+/// Multiply-adds from which [`Matrix::matmul`] shares its rows out to the pool.
+const PARALLEL_PRODUCT: usize = 1 << 20;
 
 /// A dense, column-major matrix.
 #[derive(Debug, Clone, PartialEq)]
@@ -191,6 +196,10 @@ impl<T: Real> Matrix<T> {
     /// be deterministic too, but routing through `reduce` keeps the rule
     /// mechanical rather than a thing each kernel remembers.
     ///
+    /// The rows of a large product are formed in parallel. An element is one
+    /// dot product and depends on nothing another thread computes, so the
+    /// result is the bits the serial loop gives at any thread count.
+    ///
     /// # Errors
     /// Returns [`QError::Numeric`] on a shape mismatch.
     pub fn matmul(&self, rhs: &Self) -> Result<Self> {
@@ -209,13 +218,47 @@ impl<T: Real> Matrix<T> {
         }
         // Row of `self` gathered once, so the inner product is over contiguous
         // slices and the summation order is fixed by index.
-        let mut row = vec![T::ZERO; self.cols];
-        for i in 0..self.rows {
+        let product_row = |i: usize, row: &mut [T], into: &mut [T]| {
             for (k, r) in row.iter_mut().enumerate() {
                 *r = self.get(i, k);
             }
-            for j in 0..rhs.cols {
-                out.set(i, j, crate::reduce::dot_real(&row, rhs.column(j)));
+            for (j, slot) in into.iter_mut().enumerate() {
+                *slot = crate::reduce::dot_real(row, rhs.column(j));
+            }
+        };
+        // Each element is one dot product of its own, so which thread forms it
+        // cannot reach its bits: rows are shared out for a product large enough
+        // to repay the dispatch, and a small one stays where it is called.
+        let work = self.rows.saturating_mul(self.cols).saturating_mul(rhs.cols);
+        if self.rows < 2 || work < PARALLEL_PRODUCT {
+            let mut row = vec![T::ZERO; self.cols];
+            let mut into = vec![T::ZERO; rhs.cols];
+            for i in 0..self.rows {
+                product_row(i, &mut row, &mut into);
+                for (j, value) in into.iter().enumerate() {
+                    out.set(i, j, *value);
+                }
+            }
+            return Ok(out);
+        }
+        // Rows per task: enough arithmetic that the task outweighs its handling.
+        let per_row = self.cols.saturating_mul(rhs.cols).max(1);
+        let rows_per_task = (PARALLEL_PRODUCT / 8 / per_row).max(1);
+        let rows: Vec<Vec<T>> = (0..self.rows)
+            .into_par_iter()
+            .with_min_len(rows_per_task)
+            .map_init(
+                || vec![T::ZERO; self.cols],
+                |row, i| {
+                    let mut into = vec![T::ZERO; rhs.cols];
+                    product_row(i, row, &mut into);
+                    into
+                },
+            )
+            .collect();
+        for (i, values) in rows.iter().enumerate() {
+            for (j, value) in values.iter().enumerate() {
+                out.set(i, j, *value);
             }
         }
         Ok(out)
@@ -307,6 +350,59 @@ mod tests {
         assert_eq!(m.get(0, 1).to_bits(), 3.0_f64.to_bits());
         assert_eq!(m.get(1, 1).to_bits(), 4.0_f64.to_bits());
         assert_eq!(m.column(0), &[1.0, 2.0]);
+    }
+
+    /// A product large enough to be shared out over rows is, element for
+    /// element, the dot product the serial loop forms, at any thread count:
+    /// the inner dimension is past one reduction tile, so the fold tree is
+    /// exercised too.
+    #[test]
+    fn a_shared_out_product_is_the_serial_one_to_the_bit() {
+        let (rows, inner, cols) = (37, crate::reduce::TILE + 90, 29);
+        assert!(rows * inner * cols >= PARALLEL_PRODUCT);
+        let entry = |i: usize, j: usize, salt: f64| {
+            let x = (i * 31 + j * 17) as f64 * 0.013 + salt;
+            if (i + j).is_multiple_of(97) {
+                1e12 * x.sin()
+            } else {
+                x.cos()
+            }
+        };
+        let mut a = Matrix::zeros(rows, inner);
+        let mut b = Matrix::zeros(inner, cols);
+        for i in 0..rows {
+            for k in 0..inner {
+                a.set(i, k, entry(i, k, 0.3));
+            }
+        }
+        for k in 0..inner {
+            for j in 0..cols {
+                b.set(k, j, entry(k, j, 1.7));
+            }
+        }
+        let mut expected = Matrix::zeros(rows, cols);
+        for i in 0..rows {
+            let row: Vec<f64> = (0..inner).map(|k| a.get(i, k)).collect();
+            for j in 0..cols {
+                expected.set(i, j, crate::reduce::dot(&row, b.column(j)));
+            }
+        }
+        for threads in [1usize, 3, 8] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .expect("pool");
+            let got = pool.install(|| a.matmul(&b)).expect("product");
+            for i in 0..rows {
+                for j in 0..cols {
+                    assert_eq!(
+                        got.get(i, j).to_bits(),
+                        expected.get(i, j).to_bits(),
+                        "({i},{j}) at {threads} threads"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

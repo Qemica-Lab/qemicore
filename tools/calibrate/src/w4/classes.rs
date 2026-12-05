@@ -114,7 +114,7 @@ pub(super) fn formula(xyz: &str) -> String {
 }
 
 /// Every species of the set as the bundle is held to it.
-fn population(set: &Set) -> BTreeMap<String, Species> {
+pub(super) fn population(set: &Set) -> BTreeMap<String, Species> {
     set.species
         .iter()
         .map(|species| {
@@ -131,7 +131,7 @@ fn population(set: &Set) -> BTreeMap<String, Species> {
 
 /// The members of one calibration: each regenerated observation with the
 /// species it is about, held name for name to the vendored file.
-fn members(
+pub(super) fn members(
     file: &str,
     vendored: &Calibration,
     regenerated: &[(String, &str)],
@@ -278,7 +278,7 @@ pub(super) fn sources(root: &Path) -> Result<(Calibration, Calibration)> {
 }
 
 /// One line per population: what was fitted, or why nothing was.
-fn report(bundle: &ClassBundle) -> Result<()> {
+pub(super) fn report(bundle: &ClassBundle) -> Result<()> {
     let kcal = |hartree: f64| Energy::hartree(hartree).as_kcal_per_mol();
     for (quantity, record) in bundle.quantities() {
         for class in Class::ALL {

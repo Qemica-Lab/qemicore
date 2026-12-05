@@ -9,6 +9,21 @@
 //! meet the eigensolver tolerance; a k point that does not is an error, not a
 //! band structure with soft spots.
 //!
+//! # Trial bands
+//!
+//! The eigensolver at a requested point starts from the self-consistent bands
+//! of the nearest mesh point, carried onto the point's plane waves by integer
+//! vector — the periodic parts `u_nq` of neighbouring points span nearly the
+//! same space — with a tenth of the seeded trial band of
+//! [`davidson::start_vectors`] added to each ([`TRIAL_NOISE`]), and that
+//! seeded band alone for every band requested beyond those the ground state
+//! holds. The seeded part is what keeps the start generic: bands at a point
+//! of high symmetry can have no component along a state of another
+//! representation at the requested point, and a search space with no
+//! component along an eigenvector never finds it. The start shapes the path
+//! to the solution only; every band returned meets the eigensolver tolerance
+//! on its own residual.
+//!
 //! # Hybrids
 //!
 //! The bands of a hybrid ground state need its exchange operator at k points
@@ -306,6 +321,73 @@ fn band_block(ctx: &Ctx, ground: &Ground, k: [f64; 3]) -> Result<KBlock> {
     }
 }
 
+/// Weight of the seeded trial band added to each band carried from the
+/// ground state (the module's "Trial bands").
+pub const TRIAL_NOISE: f64 = 0.1;
+
+/// Trial bands at the k point of `block` (see the module's "Trial bands").
+/// `stream` distinguishes k points and spins in the seeded part.
+fn trial_bands(
+    ctx: &Ctx,
+    ground: &Ground,
+    block: &KBlock,
+    spin: usize,
+    stream: u64,
+    bands: usize,
+) -> Result<Vec<Vec<Complex>>> {
+    let sphere = block.sphere();
+    let mut trial = davidson::start_vectors(ctx.seed(), stream, sphere.kinetic(), bands)?;
+    // The mesh point nearest to this one, up to a reciprocal lattice vector:
+    // the first of the closest, in mesh order.
+    let cell = &ground.system.cell;
+    let mut nearest: Option<(usize, [i32; 3], f64)> = None;
+    for (index, old) in ground.blocks.iter().enumerate() {
+        let q = old.sphere().k();
+        let k = sphere.k();
+        #[allow(clippy::cast_possible_truncation)] // Folded coordinates differ by less than two.
+        let shift: [i32; 3] = std::array::from_fn(|a| (k[a] - q[a]).round() as i32);
+        let step = cell.reciprocal(std::array::from_fn(|a| k[a] - q[a] - f64::from(shift[a])));
+        let distance = dot(step, step);
+        if nearest.is_none_or(|(_, _, best)| distance < best) {
+            nearest = Some((index, shift, distance));
+        }
+    }
+    let Some((index, shift, _)) = nearest else {
+        return Ok(trial);
+    };
+    let Some(source) = ground.vectors.get(index).and_then(|spins| spins.get(spin)) else {
+        return Ok(trial);
+    };
+    // The state at `q` is one at `q + shift` with its coefficients relabelled:
+    // the plane wave `n` here is the plane wave `n + shift` there.
+    let places: std::collections::HashMap<[i32; 3], usize> = ground.blocks[index]
+        .sphere()
+        .modes()
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (*n, i))
+        .collect();
+    let carried: Vec<Option<usize>> = sphere
+        .modes()
+        .iter()
+        .map(|n| {
+            places
+                .get(&std::array::from_fn(|a| n[a] + shift[a]))
+                .copied()
+        })
+        .collect();
+    for (seeded, band) in trial.iter_mut().zip(source) {
+        for (slot, place) in seeded.iter_mut().zip(&carried) {
+            let noise = slot.scale(TRIAL_NOISE);
+            *slot = match place {
+                Some(place) => band[*place] + noise,
+                None => noise,
+            };
+        }
+    }
+    Ok(trial)
+}
+
 /// Cumulative Cartesian length along `kpoints`, starting at zero.
 fn path_length(cell: &Cell, kpoints: &[[f64; 3]]) -> Vec<f64> {
     let mut distance = Vec::with_capacity(kpoints.len());
@@ -348,19 +430,18 @@ pub fn run(ctx: &Ctx, ground: &Ground, kpoints: &[[f64; 3]], bands: usize) -> Re
         )),
         None => None,
     };
-    let solved: Vec<Vec<davidson::Solution>> = kpoints
+    // What is kept of each k point and spin: the eigenvalues and the largest
+    // residual. The vectors are dropped as each solution returns, so the
+    // memory of a path does not grow with its length.
+    let solved: Vec<Vec<(Vec<f64>, f64)>> = kpoints
         .par_iter()
         .enumerate()
         .map(|(index, &k)| {
             let block = band_block(ctx, ground, k)?;
             (0..spins)
                 .map(|s| {
-                    let start = davidson::start_vectors(
-                        ctx.seed(),
-                        (index * spins + s) as u64,
-                        block.sphere().kinetic(),
-                        bands,
-                    )?;
+                    let start =
+                        trial_bands(ctx, ground, &block, s, (index * spins + s) as u64, bands)?;
                     let semilocal = |vectors: &[Vec<Complex>]| {
                         hamiltonian::apply(
                             ctx,
@@ -372,12 +453,15 @@ pub fn run(ctx: &Ctx, ground: &Ground, kpoints: &[[f64; 3]], bands: usize) -> Re
                             vectors,
                         )
                     };
-                    let solution = davidson::run(
+                    // Nothing is fed back from these bands, so the search
+                    // space takes the cheaper collapse.
+                    let solution = davidson::run_collapsing(
                         ctx,
                         &semilocal,
                         block.sphere().kinetic(),
                         start,
                         controls,
+                        davidson::Collapse::Half,
                     )?;
                     let solution = match &fock {
                         Some((fraction, operator)) => hybrid(
@@ -385,10 +469,10 @@ pub fn run(ctx: &Ctx, ground: &Ground, kpoints: &[[f64; 3]], bands: usize) -> Re
                         )?,
                         _ => solution,
                     };
+                    let worst = solution.residuals.iter().copied().fold(0.0, f64::max);
                     if solution.converged {
-                        Ok(solution)
+                        Ok((solution.eigenvalues, worst))
                     } else {
-                        let worst = solution.residuals.iter().copied().fold(0.0, f64::max);
                         Err(QError::Numeric {
                             operation: "qemicore_pw::bands::run".into(),
                             message: format!(
@@ -405,14 +489,14 @@ pub fn run(ctx: &Ctx, ground: &Ground, kpoints: &[[f64; 3]], bands: usize) -> Re
     let largest_residual = solved
         .iter()
         .flatten()
-        .flat_map(|s| s.residuals.iter().copied())
+        .map(|(_, worst)| *worst)
         .fold(0.0, f64::max);
     Ok(Bands {
         kpoints: kpoints.to_vec(),
         distance,
         eigenvalues: solved
             .into_iter()
-            .map(|per_spin| per_spin.into_iter().map(|s| s.eigenvalues).collect())
+            .map(|per_spin| per_spin.into_iter().map(|(levels, _)| levels).collect())
             .collect(),
         largest_residual,
     })

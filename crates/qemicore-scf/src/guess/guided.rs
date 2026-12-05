@@ -129,6 +129,11 @@ pub fn rhf(
             let default = seed(&ctx, settings.guess, &inputs)?;
             let second = rerun_record(&record, &inputs, &default, &error);
             let density = total(&default)?;
+            // The configured guess is no carried solution.
+            let settings = ScfSettings {
+                carried_start: false,
+                ..settings
+            };
             let result = crate::rhf::iterate(&ctx, prep, density, n_occ, settings, contribution)?;
             Ok(Guided {
                 result,
@@ -188,6 +193,176 @@ pub fn uhf(
         let second = rerun_record(record, &inputs, &default, error);
         Ok((run(default)?, second))
     })
+}
+
+/// Two closed-shell fields on one preparation: a reference with
+/// `reference_term`, from the configured guess, then the state with
+/// `contribution`, started from the reference's orbitals.
+///
+/// For a pair that differs by a term the reference does not carry — a
+/// continuum, beside the gas phase it is measured against. The integrals and
+/// the orthogonalizer are those of one geometry in one basis and are built
+/// once; the second field starts at a converged solution of a neighbouring
+/// operator (`ScfSettings::carried_start`, through the never-worse check of
+/// [`ReferenceOrbitals`]). The reference is `rhf::run_with` under
+/// `reference_ctx` call for call, so its numbers are that driver's to the
+/// bit; the second state is its term's own, by a shorter path.
+///
+/// # Errors
+/// As `rhf::run_with`, from either field.
+#[allow(clippy::too_many_arguments)] // Two drivers' arguments, less what they share.
+pub fn rhf_after_reference(
+    ctx: &Ctx,
+    reference_ctx: &Ctx,
+    mol: &Molecule,
+    basis: &BasisSet,
+    engine: &dyn IntegralEngine,
+    settings: ScfSettings,
+    reference_term: Option<&dyn FockContribution>,
+    contribution: Option<&dyn FockContribution>,
+) -> Result<(RhfResult, Guided<RhfResult>)> {
+    let ctx = ctx.child("scf");
+    let reference_ctx = reference_ctx.child("scf");
+    let n_occ = mol.n_occupied_closed_shell()?;
+    let prep = prepare(&ctx, mol, basis, engine, settings, n_occ)?;
+    if contribution.is_none() && settings.stability.mode != StabilityMode::Off {
+        stability::admit_analysis(
+            &ctx,
+            prep.nbf,
+            prep.x.cols(),
+            stability::Determinant::Restricted { occupied: n_occ },
+            settings.stability.classes,
+        )?;
+    }
+    let occ = mol.occupation()?;
+    let total = |guess: &Guess| guess.alpha.axpy(1.0, &guess.beta);
+    let reference = {
+        let inputs = guess_inputs(mol, basis, engine, &prep, occ);
+        let start = seed(&reference_ctx, settings.guess, &inputs)?;
+        crate::rhf::iterate_operators(
+            &reference_ctx,
+            prep.operators(),
+            total(&start)?,
+            n_occ,
+            ScfSettings {
+                keep_integrals: false,
+                carried_start: false,
+                ..settings
+            },
+            reference_term,
+        )?
+    };
+    let provider = ReferenceOrbitals::restricted(&reference.coefficients, n_occ)?;
+    let (guess, record) = recorded(
+        &ctx,
+        &provider,
+        settings.guess,
+        &guess_inputs(mol, basis, engine, &prep, occ),
+    )?
+    .into_parts();
+    let density = total(&guess)?;
+    let carried = ScfSettings {
+        carried_start: accepted(&record),
+        ..settings
+    };
+    let second = match crate::rhf::iterate(&ctx, prep, density, n_occ, carried, contribution) {
+        Err(error @ QError::ScfNoConvergence { .. }) if accepted(&record) => {
+            // As `rhf`: the preparation went with the failed iteration.
+            let prep = prepare(&ctx, mol, basis, engine, settings, n_occ)?;
+            let inputs = guess_inputs(mol, basis, engine, &prep, occ);
+            let default = seed(&ctx, settings.guess, &inputs)?;
+            let rerun = rerun_record(&record, &inputs, &default, &error);
+            let density = total(&default)?;
+            let settings = ScfSettings {
+                carried_start: false,
+                ..settings
+            };
+            let result = crate::rhf::iterate(&ctx, prep, density, n_occ, settings, contribution)?;
+            Guided {
+                result,
+                records: vec![record, rerun],
+            }
+        }
+        outcome => Guided {
+            result: outcome?,
+            records: vec![record],
+        },
+    };
+    Ok((reference, second))
+}
+
+/// [`rhf_after_reference`] for the unrestricted driver.
+///
+/// # Errors
+/// As `uhf::run_with`, from either field.
+#[allow(clippy::too_many_arguments)] // Two drivers' arguments, less what they share.
+pub fn uhf_after_reference(
+    ctx: &Ctx,
+    reference_ctx: &Ctx,
+    mol: &Molecule,
+    basis: &BasisSet,
+    engine: &dyn IntegralEngine,
+    settings: ScfSettings,
+    reference_term: Option<&dyn FockContribution>,
+    contribution: Option<&dyn FockContribution>,
+) -> Result<(UhfResult, Guided<UhfResult>)> {
+    let ctx = ctx.child("uhf");
+    let reference_ctx = reference_ctx.child("uhf");
+    let occ = mol.occupation()?;
+    let prep = prepare(&ctx, mol, basis, engine, settings, occ.alpha)?;
+    if contribution.is_none() && settings.stability.mode != StabilityMode::Off {
+        stability::admit_analysis(
+            &ctx,
+            prep.nbf,
+            prep.x.cols(),
+            stability::Determinant::Unrestricted {
+                alpha: occ.alpha,
+                beta: occ.beta,
+            },
+            settings.stability.classes,
+        )?;
+    }
+    let inputs = guess_inputs(mol, basis, engine, &prep, occ);
+    let start = seed(&reference_ctx, settings.guess, &inputs)?;
+    let reference = crate::uhf::iterate(
+        &reference_ctx,
+        &prep,
+        [start.alpha, start.beta],
+        occ,
+        ScfSettings {
+            keep_integrals: false,
+            carried_start: false,
+            ..settings
+        },
+        reference_term,
+        DiisMode::Independent,
+    )?;
+    let provider = ReferenceOrbitals::unrestricted(
+        (&reference.alpha.coefficients, occ.alpha),
+        (&reference.beta.coefficients, occ.beta),
+    )?;
+    let (guess, record) = recorded(&ctx, &provider, settings.guess, &inputs)?.into_parts();
+    let run = |guess: Guess, carried: bool| {
+        crate::uhf::iterate(
+            &ctx,
+            &prep,
+            [guess.alpha, guess.beta],
+            occ,
+            ScfSettings {
+                carried_start: carried,
+                ..settings
+            },
+            contribution,
+            DiisMode::Independent,
+        )
+    };
+    let first = run(guess, accepted(&record));
+    let second = finish(first, record, |record, error| {
+        let default = seed(&ctx, settings.guess, &inputs)?;
+        let rerun = rerun_record(record, &inputs, &default, error);
+        Ok((run(default, false)?, rerun))
+    })?;
+    Ok((reference, second))
 }
 
 /// `rohf::run`, started from `provider`'s densities.

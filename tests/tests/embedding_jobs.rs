@@ -139,6 +139,148 @@ fn refusal(ctx: &Ctx, spec: &JobSpec) -> QError {
     }
 }
 
+/// **MP2 in external charges is MP2 of the embedded orbitals.** The charges
+/// are a fixed one-electron potential, so the reference is the embedded
+/// Hartree–Fock job's to the bit and the correlation energy is the closed-shell
+/// MP2 sum over the orbitals and orbital energies of a field converged in the
+/// charges by direct calls — written out here from the four-index integrals.
+#[test]
+fn mp2_in_external_charges_is_the_correlation_energy_of_the_embedded_orbitals() {
+    use qemicore_ints::{Derivative, IntegralEngine};
+    let result = run(&water(r#""method":"MP2","basis":"6-31G""#, &NEAR, ""));
+    let reference = water_near();
+    assert_eq!(
+        result.energy.scf.to_bits(),
+        reference.energy.total.to_bits()
+    );
+
+    let (ctx, engine) = (Ctx::new(), MdEngine::new());
+    let mol = molecule(&xyz(&WATER_BOHR), 0, 1);
+    let basis = BasisSet::build("6-31G", &mol).expect("basis");
+    let term = embedding::run(&ctx, &mol, &basis, &engine, &charges(&NEAR)).expect("embedding");
+    let embedded =
+        rhf::run_with(&ctx, &mol, &basis, &engine, scf(1e-8), Some(&term)).expect("embedded");
+    let gas = rhf::run_with(&ctx, &mol, &basis, &engine, scf(1e-8), None).expect("gas");
+    let eri = engine
+        .eri_dense(
+            &ctx,
+            &basis,
+            qemicore_ints::Screening::default(),
+            Derivative::Value,
+        )
+        .expect("two-electron integrals");
+    let by_hand = closed_shell_mp2(&eri, &embedded);
+    let stated = result.energy.correlation.expect("the correlation energy");
+    assert!(
+        (stated - by_hand).abs() < 1e-10,
+        "the job's correlation energy {stated} against the sum {by_hand}"
+    );
+    assert!((result.energy.total - (result.energy.scf + by_hand)).abs() < 1e-10);
+    let in_gas = closed_shell_mp2(&eri, &gas);
+    assert!(
+        (by_hand - in_gas).abs() > 1e-6,
+        "{by_hand} against the gas {in_gas}"
+    );
+}
+
+/// **Coupled cluster in external charges is solved in the charges'
+/// potential.** The reference energy the method recomputes is the embedded
+/// SCF's, and the MP2 energy it reports on its way is the sum on the embedded
+/// orbitals.
+#[test]
+fn coupled_cluster_in_external_charges_is_solved_in_their_potential() {
+    use qemicore_ints::{Derivative, IntegralEngine};
+    let result = run(&water(r#""method":"CCSD","basis":"6-31G""#, &NEAR, ""));
+    let reference = water_near();
+    assert_eq!(
+        result.energy.scf.to_bits(),
+        reference.energy.total.to_bits()
+    );
+    let info = result.coupled_cluster.as_ref().expect("coupled cluster");
+    assert!(
+        info.reference_energy_deviation < 1e-9,
+        "{:e}",
+        info.reference_energy_deviation
+    );
+
+    let (ctx, engine) = (Ctx::new(), MdEngine::new());
+    let mol = molecule(&xyz(&WATER_BOHR), 0, 1);
+    let basis = BasisSet::build("6-31G", &mol).expect("basis");
+    let term = embedding::run(&ctx, &mol, &basis, &engine, &charges(&NEAR)).expect("embedding");
+    let embedded =
+        rhf::run_with(&ctx, &mol, &basis, &engine, scf(1e-8), Some(&term)).expect("embedded");
+    let eri = engine
+        .eri_dense(
+            &ctx,
+            &basis,
+            qemicore_ints::Screening::default(),
+            Derivative::Value,
+        )
+        .expect("two-electron integrals");
+    let by_hand = closed_shell_mp2(&eri, &embedded);
+    let on_the_way = info.mp2_correlation.expect("MP2 on the way");
+    assert!(
+        (on_the_way - by_hand).abs() < 1e-9,
+        "{on_the_way} against the sum on the embedded orbitals {by_hand}"
+    );
+    assert!(info.ccsd_correlation < on_the_way);
+}
+
+/// `Σ_ijab (ia|jb)[2(ia|jb) − (ib|ja)] / (ε_i + ε_j − ε_a − ε_b)` over every
+/// occupied and virtual orbital of `scf`, from the atomic-orbital integrals.
+fn closed_shell_mp2(eri: &[f64], scf: &rhf::RhfResult) -> f64 {
+    let c = &scf.coefficients;
+    let (n, o) = (c.rows(), scf.n_occupied);
+    let v = c.cols() - o;
+    let at = |p: usize, q: usize, r: usize, s: usize| eri[((p * n + q) * n + r) * n + s];
+    let mut half = vec![0.0; o * v * n * n];
+    for i in 0..o {
+        for a in 0..v {
+            for mu in 0..n {
+                for nu in 0..n {
+                    let weight = c.get(mu, i) * c.get(nu, o + a);
+                    for lambda in 0..n {
+                        for sigma in 0..n {
+                            half[((i * v + a) * n + lambda) * n + sigma] +=
+                                weight * at(mu, nu, lambda, sigma);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut full = vec![0.0; o * v * o * v];
+    for ia in 0..o * v {
+        for j in 0..o {
+            for b in 0..v {
+                let mut sum = 0.0;
+                for lambda in 0..n {
+                    for sigma in 0..n {
+                        sum += c.get(lambda, j)
+                            * c.get(sigma, o + b)
+                            * half[(ia * n + lambda) * n + sigma];
+                    }
+                }
+                full[ia * o * v + j * v + b] = sum;
+            }
+        }
+    }
+    let e = &scf.orbital_energies;
+    let mut energy = 0.0;
+    for i in 0..o {
+        for a in 0..v {
+            for j in 0..o {
+                for b in 0..v {
+                    let iajb = full[(i * v + a) * o * v + j * v + b];
+                    let ibja = full[(i * v + b) * o * v + j * v + a];
+                    energy += iajb * (2.0 * iajb - ibja) / (e[i] + e[j] - e[o + a] - e[o + b]);
+                }
+            }
+        }
+    }
+    energy
+}
+
 /// The settings an environment job's field runs with, written out: the
 /// compiled defaults with the stability analysis off.
 fn scf(convergence: f64) -> ScfSettings {
@@ -569,10 +711,32 @@ const REFUSED_WITH: [(&str, &str, &str); 17] = [
         r#""task":{"irreps":true}"#,
         "task.irreps",
     ),
-    ("MP2", r#""method":{"method":"MP2"}"#, "MP2"),
-    ("CCSD", r#""method":{"method":"CCSD"}"#, "CCSD"),
-    ("CCSD(T)", r#""method":{"method":"CCSD(T)"}"#, "CCSD(T)"),
-    ("ROHF", r#""method":{"method":"ROHF"}"#, "ROHF"),
+    // An MP2 energy runs in the charges (the PTE scheme, exact for a fixed
+    // external potential); its derivatives do not.
+    (
+        "an MP2 gradient",
+        r#""method":{"method":"MP2"},"task":{"prop":"gradient"}"#,
+        "MP2 and task.prop",
+    ),
+    // Coupled cluster runs in the charges too, on every route; a derivative
+    // and a truncation to frozen natural orbitals do not.
+    (
+        "a CCSD gradient",
+        r#""method":{"method":"CCSD"},"task":{"prop":"gradient"}"#,
+        "CCSD",
+    ),
+    (
+        "CCSD(T) in frozen natural orbitals",
+        r#""method":{"method":"CCSD(T)","fno_threshold":1e-4}"#,
+        "method.fno_threshold",
+    ),
+    // A restricted open-shell reference converges its energy in the
+    // charges; its gradient is the gas-phase operator's.
+    (
+        "an ROHF gradient",
+        r#""method":{"method":"ROHF"},"task":{"prop":"gradient"}"#,
+        "ROHF and task.prop",
+    ),
     (
         "an ECP method",
         r#""method":{"method":"ECP-RHF","basis":"LANL2DZ"}"#,

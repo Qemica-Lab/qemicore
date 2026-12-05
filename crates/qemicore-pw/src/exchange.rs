@@ -730,7 +730,7 @@ impl Exchange {
                     }
                 }
                 let pairs: Vec<[f64; 2]> = total.iter().map(|z| z.to_pair()).collect();
-                let back = grid.transform(ctx, &pairs, Direction::Forward)?;
+                let back = grid.transform_kept(ctx, &pairs, Direction::Forward, sphere.keep())?;
                 Ok(sphere
                     .grid_index()
                     .iter()

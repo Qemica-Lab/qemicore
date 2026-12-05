@@ -1,10 +1,11 @@
 # Bundled basis-set data and attribution
 
-The 38 `.qbas` files in this directory are Qemicore-native conversions of Basis
+The 40 `.qbas` files in this directory are Qemicore-native conversions of Basis
 Set Exchange JSON exports: fourteen basis-set families as an H-Ar file and a
 fourth-period (`-row4`) file, two (6-311G\*\* and 6-311++G\*\*) as H-Ne,
 Na-Ar (`-row3`) and fourth-period files, and the all-electron H-Kr part of
-def2-SVP, def2-TZVP, def2-TZVPP and def2-QZVP in one file each (the
+def2-SVP, def2-TZVP, def2-TZVPP and def2-QZVP in one file each, and
+cc-pV5Z and cc-pV5Z-RIFIT as an H-Ar file each (the
 valence-only Rb-Rn part and def2 ECP of def2-SVP and def2-TZVP are in
 [`../ecp`](../ecp/README.md)). The numerical data and per-file provenance are
 embedded in the executable and loaded without Python, a data directory or a
@@ -50,6 +51,17 @@ another source.
 
 PySCF's bundled basis files (Apache-2.0) were read, not copied, to spot-check
 exponents; they are not a source of any vendored number.
+
+## cc-pV5Z retrieval (2026-11-22)
+
+On 2026-11-22, cc-pV5Z and its matching cc-pV5Z-RIFIT were exported once from
+the Basis Set Exchange API for H-Ar, pinned to BSE basis version 1
+(`/api/basis/<name>/format/json/?version=1&elements=1-18`), with their
+bibliography from `/api/references/<name>/format/json/`. Nothing else was
+downloaded: not the fourth period, no cc-pV5Z-JKFIT, no core-valence set. The
+exports were converted with `tools/basis-vendor` into `cc-pv5z.qbas` and
+`cc-pv5z-rifit.qbas`. The same BSD-3-Clause repository notice
+([LICENSE.BSE](LICENSE.BSE)) covers this retrieval.
 
 ## def2-SVP and def2-TZVP retrieval (2026-10-25)
 

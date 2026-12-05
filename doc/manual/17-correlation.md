@@ -114,7 +114,21 @@ letter — and takes every orbital whose overlap with that span exceeds
 `threshold` (0.2 by default); the electron and orbital counts follow from the
 projection rather than from the caller, so they must be absent. Water's oxygen
 `p` shell gives six electrons in four orbitals at projections 1.00, 0.87, 0.78
-and 0.22. `entropy` is Stein and Reiher's rule (2016) on the MP2 natural
+and 0.22. A bare letter names every shell of that angular momentum the working
+basis has on the atom, so the space grows with the basis: `"N p"` on N₂ is
+(8e, 12o) in cc-pVDZ, the 2p shell and the polarising one. A letter with its
+principal number — `["N 2p"]`, `["Fe 3d"]`, `["O 2p", "H 1s"]` — names a shell
+of the STO-3G minimal set instead, which is the published method's reference
+(Sayfutyarova, Sun, Chan and Knizia 2017): the projector is
+`S_{:,A} S_{AA}⁻¹ S_{A,:}` with `A` those minimal functions, from one overlap
+over the union of the two bases, and the space is the same in every working
+basis. N₂ `"N 2p"` is (8e, 7o) in 6-31G and in cc-pVDZ, water `"O 2p"` (6e, 3o)
+in cc-pVDZ — the spaces PySCF's `avas.avas(..., minao="sto-3g")` chooses. The
+minimal set lists an atom's shells in aufbau order, so its k-th shell of
+angular momentum l is n = l + k; a shell it does not have (`"O 3d"`) is refused
+with the shells the atom has there. A job takes one kind of label; the form
+with a principal number is read on the all-electron molecular routes and
+needs STO-3G to cover every atom (hydrogen to krypton). `entropy` is Stein and Reiher's rule (2016) on the MP2 natural
 orbitals: every orbital whose single-orbital entropy reaches `threshold` (0.1
 by default) times the largest is active, and the counts follow. The entropy is
 the occupation-number approximation — one orbital's four configurations
@@ -259,6 +273,69 @@ Opt-in members of `method.multireference` and `task.active_space` on
 `CASSCF`, `NEVPT2`, `CASPT2` and `SCI` jobs, followed by the strongly
 contracted correction that a resource job can request as its active-space
 diagnostic and the library call behind it.
+
+### Whether the optimisation kept its starting space (`multireference.casscf.start_retained`)
+
+A CASSCF is started from orbitals — a window, a pick, a rule's — and the
+optimisation is free to leave them. `multireference.casscf.start_retained`
+gives, for each active orbital the job **started** from (in the order of that
+space), the fraction of it inside the optimised active space,
+`Σ_u ⟨φ_t(start)|φ_u(optimised)⟩²`. A rotation among the active orbitals
+leaves every value at one. A canonical virtual orbital is a poor first guess
+at a correlating one and is routinely replaced in part: the six-orbital window
+of N₂ in cc-pVDZ keeps `0.51 1.00 1.00 0.85 0.85 0.17`. A value near zero says
+the converged space no longer holds the orbital, and `ACTIVE_SPACE_MOVED`
+warns under one tenth. It does so on a textbook input: water's four-orbital
+window (HOMO−1 to LUMO+1, 6-31G) holds the out-of-plane lone pair, which has no
+partner of its symmetry among the four, and the optimisation puts it in the
+core and takes the other O–H bonding orbital instead — `0.64 0.00 0.47 0.52`,
+the zero exact by symmetry. N₂ started on a **pick** of the σ pair (orbitals 5 and
+10) converges to the π pair, at the energy of the π window to the last digit:
+both fractions are `0.00`, and the warning says so where a result used to name
+the picked orbitals and nothing else. The orbitals a job ended in are what
+`task.molden` and `task.cubes` write (next section). Not reported on the
+factorised routes or for a selected wavefunction.
+
+### Orbitals of a multireference job (`task.molden`, `task.cubes`)
+
+`task.molden` and `task.cubes` on a CASSCF, NEVPT2 or CASPT2 energy
+write the job's **own** orbitals, not the Hartree–Fock reference's: the doubly
+occupied core orbitals as the optimisation left them (occupation 2), the
+**natural orbitals of the active space** by descending occupation with their
+occupation numbers, and the external orbitals (occupation 0). One set, in that
+order; `mo:<n>` names the n-th of it, so the active orbitals are numbers
+`core + 1` to `core + m` with both counts in `multireference.space`. The result
+carries the same list as its orbital table, `orbitals.reference = "natural"`,
+whose `homo` is the last orbital holding one electron or more.
+
+The density cube is the density of those orbitals and occupations, the
+spin-density cube the alpha-minus-beta density of the active wavefunction, and
+`esp` the potential of that density and the nuclei. NEVPT2 and CASPT2 correct
+the energy and do not relax the orbitals: they export the CASSCF's. A state
+average exports the natural orbitals of the averaged density, which is the one
+the orbitals were optimised for.
+
+A wavefunction of several configurations has no orbital energies. The energy
+written for each orbital is `⟨p| h + J[D] − ½K[D] |p⟩`, the diagonal of the
+mean-field Fock operator of the job's density `D` in the exported orbitals. For
+a space its electrons fill they are the Hartree–Fock orbital energies; otherwise
+they are not eigenvalues — the core and external orbitals are not rotated to
+diagonalise the operator — and order the orbitals only roughly.
+
+Checked: a CAS(2,1) job on water gives the RHF job's orbital energies to
+`1e-7` Eh; on stretched H₂ in CAS(2,2) the density cube equals
+`n₁φ₁² + n₂φ₂²` voxel by voxel with `n = 1.843, 0.157` (a reference density
+would be `2φ₁²`); a triplet's spin density is its density; a second run writes
+the same bytes.
+
+Refused by the member asked for: selected CI and a CASSCF on a selected
+wavefunction, which build no natural orbitals of a complete space; every
+`task.prop` but `energy`; the factorised routes (`engine.fock = "df"`,
+`engine.cholesky_threshold`), which hold no four-index array to build the
+operator from; and the cube names `homo`, `lumo` and the spin-labelled ones,
+which do not say which orbital of a fractionally occupied set is meant. The
+population, localisation and multipole analyses stay refused: they are still
+only built from the reference.
 
 ### Multi-state CASPT2, partially contracted QD-NEVPT2 and contracted NEVPT2 intermediates
 

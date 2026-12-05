@@ -125,8 +125,9 @@ use qemicore_tensor::gemm::{self, MatMut, MatRef, Mode, Op, Order};
 use qemicore_tensor::workspace::Reservation;
 use rayon::prelude::*;
 
-use super::{Densities, XcPotential, XcValue, functional_term, kinetic};
-use crate::functional::Functional;
+use super::response::linearized_term;
+use super::{Densities, PointTerm, XcPotential, XcValue, functional_term, kinetic};
+use crate::functional::{DENSITY_CUTOFF, Functional};
 
 /// Grid points per block.
 ///
@@ -369,7 +370,7 @@ impl Layout {
         densities: Densities<'_>,
     ) -> Result<XcValue> {
         let (energy, electrons, potential) =
-            self.run(ctx, Some(functional), points, weights, densities)?;
+            self.run(ctx, Some(functional), points, weights, densities, None)?;
         let potential = potential.ok_or_else(|| QError::Internal {
             location: "xc::blocked".into(),
             message: "the quadrature assembled no potential".into(),
@@ -379,6 +380,61 @@ impl Layout {
             potential,
             electrons,
         })
+    }
+
+    /// `d V_xc[reference + t direction] / dt` at zero on this layout's grid:
+    /// the response kernel, on the blocks, screening and fold of
+    /// [`Self::quadrature`].
+    ///
+    /// A block samples the direction's `ρ` and `∇ρ` with the products that
+    /// sample the reference's, forms each point's linearized term
+    /// ([`linearized_term`], the pointwise action the table route applies),
+    /// and adds `Φ·Aᵀ` exactly as the potential does. The table route spent
+    /// `nbf²` operations a point on each of the two densities and again on
+    /// the assembly, on a table of every basis value at every point; here a
+    /// block touches only its significant functions and nothing outlives the
+    /// call. Both densities are sampled every call: the reference's samples
+    /// could be kept between the calls of one solve, at `8` doubles a point,
+    /// and are a small part of a block next to its two products.
+    ///
+    /// # Errors
+    /// Refuses a reference density that samples negative or non-finite, as
+    /// the table route does; propagates the pointwise action's refusals, the
+    /// reservation, cancellation and GEMM shape refusals.
+    pub(super) fn response(
+        &self,
+        ctx: &Ctx,
+        functional: &dyn Functional,
+        points: &[Point],
+        weights: &[f64],
+        reference: Densities<'_>,
+        direction: Densities<'_>,
+    ) -> Result<XcPotential> {
+        let (_, _, potential) = self.run(
+            ctx,
+            Some(functional),
+            points,
+            weights,
+            reference,
+            Some(direction),
+        )?;
+        potential.ok_or_else(|| QError::Internal {
+            location: "xc::blocked".into(),
+            message: "the response quadrature assembled no potential".into(),
+        })
+    }
+
+    /// Bytes one [`Self::response`] reserves.
+    ///
+    /// # Errors
+    /// Refuses a size the address space cannot hold.
+    pub(super) fn response_workspace_bytes(&self, closed: bool) -> Result<u64> {
+        response_bytes(
+            self.nbf,
+            self.lmax,
+            if closed { 1 } else { 2 },
+            self.gradients,
+        )
     }
 
     /// `∫ρ` alone: the density half of [`Self::quadrature`], same arithmetic,
@@ -394,12 +450,19 @@ impl Layout {
         alpha: &Matrix<f64>,
         beta: &Matrix<f64>,
     ) -> Result<f64> {
-        let (_, electrons, _) =
-            self.run(ctx, None, points, weights, Densities::Open { alpha, beta })?;
+        let (_, electrons, _) = self.run(
+            ctx,
+            None,
+            points,
+            weights,
+            Densities::Open { alpha, beta },
+            None,
+        )?;
         Ok(electrons)
     }
 
-    /// The wave loop. With no functional only the electron count is formed.
+    /// The wave loop. With no functional only the electron count is formed;
+    /// with a `direction` the response kernel is, in place of the potential.
     #[allow(
         clippy::too_many_lines,
         reason = "the waves and their fold read as one schedule; the fold order is the contract"
@@ -411,6 +474,7 @@ impl Layout {
         points: &[Point],
         weights: &[f64],
         densities: Densities<'_>,
+        direction: Option<Densities<'_>>,
     ) -> Result<(f64, f64, Option<XcPotential>)> {
         ctx.check_cancelled()?;
         let nbf = self.nbf;
@@ -450,9 +514,39 @@ impl Layout {
             });
         }
         let potentials = if full { spins } else { 0 };
+        // The direction of a response, symmetrized like the reference: one
+        // matrix for a closed shell, one per spin otherwise. They are not
+        // deduplicated; a response with the same direction on both spins
+        // runs the same products twice and gets the same bits twice.
+        let varied: Option<Vec<Vec<f64>>> = match direction {
+            None => None,
+            Some(_) if kinetic || !full => {
+                return Err(QError::Internal {
+                    location: "xc::blocked".into(),
+                    message: "the response kernel needs a functional of the density and its \
+                              gradient alone"
+                        .into(),
+                });
+            }
+            Some(Densities::Closed(p)) if closed => Some(vec![symmetrize(p, nbf)?]),
+            Some(Densities::Open { alpha, beta }) if !closed => {
+                Some(vec![symmetrize(alpha, nbf)?, symmetrize(beta, nbf)?])
+            }
+            Some(_) => {
+                return Err(QError::Internal {
+                    location: "xc::blocked".into(),
+                    message: "a response's reference and direction are one closed and one open"
+                        .into(),
+                });
+            }
+        };
         let _reserved = Reservation::new(
             ctx,
-            workspace_bytes(nbf, self.lmax, spins, gradients, kinetic, full)?,
+            if varied.is_some() {
+                response_bytes(nbf, self.lmax, spins, gradients)?
+            } else {
+                workspace_bytes(nbf, self.lmax, spins, gradients, kinetic, full)?
+            },
         )?;
 
         let groups = self.blocks.len().div_ceil(GROUP);
@@ -471,6 +565,7 @@ impl Layout {
             points,
             weights,
             densities: &symmetrized,
+            direction: varied.as_deref(),
             spins,
             closed,
             gradients,
@@ -485,7 +580,7 @@ impl Layout {
                 .take(count)
                 .enumerate()
                 .try_for_each_init(
-                    || Work::new(self.widest, self.lmax, gradients, kinetic),
+                    || Work::new(self.widest, self.lmax, gradients, kinetic, varied.is_some()),
                     |work, (offset, (partial, sums))| -> Result<()> {
                         ctx.check_cancelled()?;
                         partial.fill(0.0);
@@ -559,6 +654,15 @@ impl Layout {
         let spins = context.spins;
         let weights = &context.weights[block.start..block.start + n];
         self.evaluate(block, context.points, work, context.gradients);
+        if let Some(direction) = context.direction {
+            // The direction's samples first, by the products that sample the
+            // reference, then set aside: the reference's take their place.
+            for (spin, s) in direction.iter().enumerate() {
+                densities_at(block, s, self.nbf, work, spin, context.gradients, false)?;
+            }
+            std::mem::swap(&mut work.rho, &mut work.delta_rho);
+            std::mem::swap(&mut work.grad, &mut work.delta_grad);
+        }
         for (spin, s) in context.densities.iter().enumerate() {
             densities_at(
                 block,
@@ -607,7 +711,38 @@ impl Layout {
                     work.grad[other][2][p],
                 ],
             ];
-            let term = if context.kinetic {
+            let term = if context.direction.is_some() {
+                // The table route's point, in its order: a point of no weight
+                // is skipped before its density is looked at.
+                if w == 0.0 {
+                    PointTerm::default()
+                } else {
+                    if rho.iter().any(|x| !x.is_finite() || *x < 0.0) {
+                        return Err(QError::InvalidInput {
+                            field: "xc.response.reference".into(),
+                            message: "sampled spin density must be finite and nonnegative".into(),
+                        });
+                    }
+                    if rho[0] + rho[1] < DENSITY_CUTOFF {
+                        PointTerm::default()
+                    } else {
+                        let delta_rho = [work.delta_rho[0][p], work.delta_rho[other][p]];
+                        let delta_grad = [
+                            [
+                                work.delta_grad[0][0][p],
+                                work.delta_grad[0][1][p],
+                                work.delta_grad[0][2][p],
+                            ],
+                            [
+                                work.delta_grad[other][0][p],
+                                work.delta_grad[other][1][p],
+                                work.delta_grad[other][2][p],
+                            ],
+                        ];
+                        linearized_term(functional, w, (rho, grad), (delta_rho, delta_grad), None)?
+                    }
+                }
+            } else if context.kinetic {
                 let tau = [work.tau[0][p], work.tau[other][p]];
                 let (term, half_tau) = kinetic::point_term(functional, w, rho, grad, tau)?;
                 // `¼ w ∂e/∂τ_σ`: half of the term's coefficient, because the
@@ -761,7 +896,7 @@ impl Layout {
         points: &[Point],
     ) -> (usize, usize, Vec<usize>, Vec<f64>, Option<[Vec<f64>; 3]>) {
         let block = &self.blocks[index];
-        let mut work = Work::new(self.widest, self.lmax, self.gradients, false);
+        let mut work = Work::new(self.widest, self.lmax, self.gradients, false, false);
         self.evaluate(block, points, &mut work, self.gradients);
         let m = block.functions.len();
         let take = |v: &[f64]| v[..m * BLOCK].to_vec();
@@ -799,6 +934,9 @@ struct Context<'a> {
     /// `S = P + Pᵀ` per distinct spin density, row-major: one for a closed
     /// shell and for open-shell densities with the same bits, else two.
     densities: &'a [Vec<f64>],
+    /// The direction of a response, symmetrized the same way, one per spin
+    /// channel; `None` for a value quadrature.
+    direction: Option<&'a [Vec<f64>]>,
     /// Spin channels: one closed, two open.
     spins: usize,
     closed: bool,
@@ -826,6 +964,11 @@ struct Work {
     rho: [Vec<f64>; 2],
     /// `∇ρ` per spin, axis and point.
     grad: [[Vec<f64>; 3]; 2],
+    /// A response direction's `ρ` per spin and point; empty for a value
+    /// quadrature.
+    delta_rho: [Vec<f64>; 2],
+    /// A response direction's `∇ρ` per spin, axis and point; empty likewise.
+    delta_grad: [[Vec<f64>; 3]; 2],
     /// `½ s_p` per spin.
     half_scale: [Vec<f64>; 2],
     /// `w_p v_p` per spin and axis.
@@ -851,7 +994,7 @@ fn work_doubles(functions: usize, lmax: usize, gradients: bool, kinetic: bool) -
 }
 
 impl Work {
-    fn new(functions: usize, lmax: usize, gradients: bool, kinetic: bool) -> Self {
+    fn new(functions: usize, lmax: usize, gradients: bool, kinetic: bool, response: bool) -> Self {
         let panel = functions * BLOCK;
         let gradient = if gradients {
             [vec![0.0; panel], vec![0.0; panel], vec![0.0; panel]]
@@ -860,6 +1003,7 @@ impl Work {
         };
         let points = || vec![0.0; BLOCK];
         let kinetic_points = || if kinetic { points() } else { Vec::new() };
+        let response_points = || if response { points() } else { Vec::new() };
         Self {
             phi: vec![0.0; panel],
             gradient,
@@ -870,6 +1014,11 @@ impl Work {
             grad: [
                 [points(), points(), points()],
                 [points(), points(), points()],
+            ],
+            delta_rho: [response_points(), response_points()],
+            delta_grad: [
+                [response_points(), response_points(), response_points()],
+                [response_points(), response_points(), response_points()],
             ],
             half_scale: [points(), points()],
             weighted: [
@@ -911,6 +1060,37 @@ pub(super) fn workspace_bytes(
         .and_then(|x| x.checked_mul(8))
         .and_then(|x| u64::try_from(x).ok())
         .filter(|&x| isize::try_from(x).is_ok())
+        .ok_or_else(overflow)
+}
+
+/// Bytes one response on this route reserves: a value quadrature's
+/// ([`workspace_bytes`], with a potential and without `τ`), the direction's
+/// samples in each of the [`WAVE`] task scratches, and the symmetrized
+/// direction beside the symmetrized reference; never under one MiB.
+///
+/// # Errors
+/// Refuses a size the address space cannot hold.
+pub(super) fn response_bytes(
+    functions: usize,
+    lmax: usize,
+    spins: usize,
+    gradients: bool,
+) -> Result<u64> {
+    let square = functions.checked_mul(functions).ok_or_else(overflow)?;
+    // ρ and ∇ρ of the direction, two spins: eight point arrays a task.
+    let samples = WAVE * 8 * BLOCK;
+    let extra = spins
+        .checked_mul(square)
+        .and_then(|x| x.checked_add(samples))
+        .and_then(|x| x.checked_mul(8))
+        .and_then(|x| u64::try_from(x).ok())
+        .ok_or_else(overflow)?;
+    // The one-MiB floor the action has always been admitted with: below the
+    // accounting threshold a reservation is not charged, and the action is.
+    workspace_bytes(functions, lmax, spins, gradients, false, true)?
+        .checked_add(extra)
+        .filter(|&x| isize::try_from(x).is_ok())
+        .map(|x| x.max(qemicore_common::ctx::MemoryBudget::THRESHOLD))
         .ok_or_else(overflow)
 }
 

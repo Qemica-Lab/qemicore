@@ -161,15 +161,6 @@ pub(crate) const DAMPING_EXPONENT: i32 = 4;
 /// conversion is visible rather than folded into a number nobody can check.
 pub(crate) const AVERAGING_MOMENT_SI: f64 = 1e-44;
 
-/// Moment of inertia below which an axis carries no rotation, in `mₑ·a₀²`.
-///
-/// A linear molecule has one moment that is exactly zero in exact arithmetic
-/// and around `1e-25` of the largest in practice. The threshold is relative and
-/// generous because the *decision* is not made here: the molecular shape comes
-/// from the point group, which was determined by a tested geometric criterion,
-/// and this only cross-checks it.
-const DEGENERATE_MOMENT: f64 = 1e-8;
-
 /// Everything that decides a thermochemical correction, given a structure and
 /// its frequencies.
 ///
@@ -270,12 +261,14 @@ pub enum Shape {
 }
 
 impl Shape {
-    /// The shape implied by a point group.
+    /// The shape a point group implies, taken alone.
     ///
-    /// Taken from the group rather than re-derived from the moments of inertia,
-    /// so there is one geometric criterion in the codebase rather than two that
-    /// can disagree at a tolerance boundary. The moments are still computed and
-    /// still checked against this — see [`Thermochemistry::inertia`].
+    /// Not the shape a correction is computed for. The group is detected at a
+    /// strict tolerance, because a symmetry number must not be assumed, and a
+    /// structure an optimizer walked onto a line is `C2v` or `Cs` there while
+    /// its frequencies are those of a linear molecule. The rotor follows
+    /// [`crate::project::is_linear`], the same decision the vibrational
+    /// analysis counted its modes by; the group supplies the symmetry number.
     #[must_use]
     pub fn of(group: MolecularGroup) -> Self {
         match group {
@@ -445,6 +438,7 @@ fn evaluate(
             shape: Shape::of(group),
             number: group.rotational_symmetry_number(),
             description: format!("point group {}", group.label()),
+            from_point_group: true,
         },
         wavenumbers,
         multiplicity,
@@ -457,6 +451,10 @@ struct RotationalModel {
     shape: Shape,
     number: Option<u32>,
     description: String,
+    /// The shape was read off a point group, so a structure that is linear by
+    /// [`crate::project::is_linear`] is taken as linear whatever the group
+    /// says. An explicitly declared shape is held to instead.
+    from_point_group: bool,
 }
 
 /// Internal composition after a complete isotope action/model consistency check.
@@ -499,6 +497,7 @@ pub(crate) fn run_with_stabilizer(
             shape,
             number,
             description: format!("explicit proper stabilizer of order {stabilizer_order}"),
+            from_point_group: false,
         },
         wavenumbers,
         mol.multiplicity,
@@ -520,14 +519,7 @@ fn evaluate_rotor(
     conditions: Conditions,
     requested: Option<&[f64]>,
 ) -> Result<Thermochemistry> {
-    let shape = model.shape;
-    let _workspace = admit(ctx, mol, shape, wavenumbers, multiplicity, conditions)?;
-    let real = scaled_real_modes(ctx, wavenumbers, conditions.frequency_scale)?;
-
-    let (t, kt) = (
-        conditions.temperature,
-        BOLTZMANN_HARTREE_PER_KELVIN * conditions.temperature,
-    );
+    let _workspace = admit(ctx, mol, wavenumbers, multiplicity, conditions)?;
     let masses = if let Some(requested) = requested {
         qemicore_mol::molecule::masses_u(mol, Some(requested))?
             .into_iter()
@@ -536,13 +528,26 @@ fn evaluate_rotor(
     } else {
         masses(mol)?
     };
-    let total_mass: f64 = masses.iter().sum();
-    let inertia = principal_moments(ctx, mol, &masses)?;
+    // Settled before the modes are counted: the count is what the shape checks.
+    let shape = settle_shape(model, crate::project::is_linear(mol, &masses))?;
+    check_mode_count(mol, shape, wavenumbers)?;
+    let real = scaled_real_modes(ctx, wavenumbers, conditions.frequency_scale)?;
 
-    validate_shape(shape, &model.description, inertia)?;
+    let (t, kt) = (
+        conditions.temperature,
+        BOLTZMANN_HARTREE_PER_KELVIN * conditions.temperature,
+    );
+    let total_mass: f64 = masses.iter().sum();
+    let (inertia, axis) = principal_moments(ctx, mol, &masses)?;
 
     let s_translational = translational_entropy(total_mass, kt, conditions.pressure);
-    let symmetry_number = model.number;
+    // A structure taken as linear against its strict group has the symmetry
+    // number of the linear molecule, not the group's: see `settle_shape`.
+    let symmetry_number = if shape == Shape::Linear && model.shape == Shape::Nonlinear {
+        Some(linear_symmetry_number(mol, &masses, axis))
+    } else {
+        model.number
+    };
     let s_rotational = rotational_entropy(shape, symmetry_number, inertia, t);
     let u_rotational = 0.5 * f64::from(u8::try_from(shape.rotational_freedom()).unwrap_or(3)) * kt;
 
@@ -670,25 +675,83 @@ fn evaluate_rotor(
     })
 }
 
-/// Shape comes from symmetry and moments from masses by independent paths.
-/// They must agree or the rotational partition function would be wrong.
-fn validate_shape(shape: Shape, symmetry_description: &str, inertia: [f64; 3]) -> Result<()> {
-    let degenerate = inertia[0] <= DEGENERATE_MOMENT * inertia[2];
-    let consistent = match shape {
-        Shape::Monatomic => true,
-        Shape::Linear => degenerate,
-        Shape::Nonlinear => !degenerate,
-    };
-    if !consistent {
-        return Err(QError::Internal {
+/// The shape the correction is computed for, from what the symmetry declares
+/// and whether the structure is linear by [`crate::project::is_linear`].
+///
+/// The two agree for every structure that is on its line or well off it. Where
+/// they do not, the structure is within an optimizer's residue of a line while
+/// its strict point group is a bent one, and it is a linear molecule: the
+/// vibrational analysis gave it `3N − 5` frequencies by the same test, and a
+/// three-axis rotor about a moment that small has no classical partition
+/// function. Its symmetry number is then the linear molecule's, from
+/// [`linear_symmetry_number`], and not the strict group's: with atoms a
+/// tolerance or two off the axis the detector reports rotations about that
+/// axis that every such structure passes — `C3h` for a triatomic — and their
+/// order is not a symmetry number of anything.
+///
+/// Anything else is two parts of this code contradicting each other.
+fn settle_shape(model: &RotationalModel, linear: bool) -> Result<Shape> {
+    match (model.shape, linear) {
+        (Shape::Monatomic, _) => Ok(Shape::Monatomic),
+        (Shape::Linear, true) => Ok(Shape::Linear),
+        (Shape::Nonlinear, false) => Ok(Shape::Nonlinear),
+        (Shape::Nonlinear, true) if model.from_point_group => Ok(Shape::Linear),
+        (shape, _) => Err(QError::Internal {
             location: "qemicore-opt/thermo".into(),
             message: format!(
-                "the {symmetry_description} implies a {shape:?} molecule, but the principal \
-                 moments of inertia are {inertia:?}, which say otherwise"
+                "the {} implies a {shape:?} molecule, but its moments of inertia make it {}",
+                model.description,
+                if linear { "linear" } else { "nonlinear" }
             ),
-        });
+        }),
     }
-    Ok(())
+}
+
+/// The symmetry number of the linear molecule a nearly linear structure is: 2
+/// when turning it end over end maps it onto itself, 1 otherwise.
+///
+/// Decided along the axis, at the strict symmetry tolerance, between atoms of
+/// one element and one mass: each atom at `t` from the centre of mass needs a
+/// partner at `−t`. The distances off the axis are the residue the structure is
+/// linear in spite of and take no part; the positions along it are the
+/// molecule, and two bonds that differ by more than the strict tolerance are
+/// two different bonds here exactly as they are to the point group.
+fn linear_symmetry_number(mol: &Molecule, masses: &[f64], axis: [f64; 3]) -> u32 {
+    let project = |atom: &qemicore_mol::Atom| {
+        atom.position.x * axis[0] + atom.position.y * axis[1] + atom.position.z * axis[2]
+    };
+    let total: f64 = masses.iter().sum();
+    let mut centre = 0.0;
+    for (atom, m) in mol.atoms.iter().zip(masses) {
+        centre += m * project(atom) / total;
+    }
+    let along: Vec<f64> = mol
+        .atoms
+        .iter()
+        .map(|atom| project(atom) - centre)
+        .collect();
+    let tolerance = qemicore_mol::symmetry::DEFAULT_TOLERANCE;
+    let mut taken = vec![false; along.len()];
+    for i in 0..along.len() {
+        if taken[i] {
+            continue;
+        }
+        // An atom at the centre is its own partner.
+        let partner = (i..along.len()).find(|&j| {
+            !taken[j]
+                && mol.atoms[j].z == mol.atoms[i].z
+                && masses[j].to_bits() == masses[i].to_bits()
+                && (along[i] + along[j]).abs() <= tolerance
+        });
+        match partner {
+            Some(j) => {
+                taken[i] = true;
+                taken[j] = true;
+            }
+            None => return 1,
+        }
+    }
+    2
 }
 
 /// Independently scale validated raw modes; final sum validation is in evaluate.
@@ -721,11 +784,12 @@ fn scaled_zpe(ctx: &Ctx, wavenumbers: &[f64], scale: f64) -> Result<f64> {
     Ok(zpe)
 }
 
-/// Validate settings and dimensions, then reserve a conservative linear workspace.
+/// Validate settings, then reserve a conservative linear workspace. The mode
+/// count is checked by [`check_mode_count`] once the shape is settled, which
+/// needs the masses this reservation covers.
 fn admit<'a>(
     ctx: &'a Ctx,
     mol: &Molecule,
-    shape: Shape,
     wavenumbers: &[f64],
     multiplicity: u32,
     conditions: Conditions,
@@ -740,6 +804,11 @@ fn admit<'a>(
                     .into(),
         });
     }
+    Reservation::new(ctx, workspace_bytes(mol.len(), wavenumbers.len())?)
+}
+
+/// The frequencies must be those of a molecule of this shape.
+fn check_mode_count(mol: &Molecule, shape: Shape, wavenumbers: &[f64]) -> Result<()> {
     let expected = shape.vibrational_modes(mol.atoms.len());
     if wavenumbers.len() != expected {
         return Err(QError::InvalidInput {
@@ -751,7 +820,7 @@ fn admit<'a>(
             ),
         });
     }
-    Reservation::new(ctx, workspace_bytes(mol.len(), wavenumbers.len())?)
+    Ok(())
 }
 
 /// Native thermochemical vector/output peak; excludes isotope symmetry detection.
@@ -907,7 +976,9 @@ fn rotational_temperature(moment: f64) -> f64 {
 }
 
 /// Principal moments of inertia about the centre of mass, ascending.
-fn principal_moments(ctx: &Ctx, mol: &Molecule, masses: &[f64]) -> Result<[f64; 3]> {
+/// The principal moments, ascending, and the axis of the smallest: the
+/// molecular axis of a linear structure.
+fn principal_moments(ctx: &Ctx, mol: &Molecule, masses: &[f64]) -> Result<([f64; 3], [f64; 3])> {
     let total: f64 = masses.iter().sum();
     let mut centre = [0.0; 3];
     for (atom, m) in mol.atoms.iter().zip(masses) {
@@ -931,8 +1002,11 @@ fn principal_moments(ctx: &Ctx, mol: &Molecule, masses: &[f64]) -> Result<[f64; 
             }
         }
     }
-    let (values, _) = eigh(ctx, &tensor)?;
-    Ok([values[0], values[1], values[2]])
+    let (values, vectors) = eigh(ctx, &tensor)?;
+    Ok((
+        [values[0], values[1], values[2]],
+        [vectors.get(0, 0), vectors.get(1, 0), vectors.get(2, 0)],
+    ))
 }
 
 #[cfg(test)]
@@ -1820,9 +1894,8 @@ mod tests {
     /// A linear molecule uses the two-degree-of-freedom rotor, and its smallest
     /// moment of inertia vanishes.
     ///
-    /// The cross-check on [`Shape::of`]: the shape comes from the point group
-    /// and the moments come from the mass distribution, so a vanishing moment
-    /// confirms a decision made somewhere else entirely.
+    /// The group and the moments are found by different paths, and here they
+    /// agree: a vanishing moment under a linear group.
     #[test]
     fn a_linear_molecule_rotates_about_two_axes() {
         let ctx = Ctx::new();
@@ -1850,7 +1923,7 @@ mod tests {
         assert_eq!(thermo.shape, Shape::Linear);
         assert_eq!(thermo.symmetry_number, Some(2));
         assert!(
-            thermo.inertia[0] < DEGENERATE_MOMENT * thermo.inertia[2],
+            thermo.inertia[0] < crate::project::LINEAR_MOMENT_RATIO * thermo.inertia[2],
             "a linear molecule has no moment about its own axis: {:?}",
             thermo.inertia
         );
@@ -2077,6 +2150,178 @@ mod tests {
         )
         .expect_err("water has three modes, not two");
         assert_eq!(error.code(), "INVALID_INPUT");
+    }
+
+    /// Linear water as a saddle search leaves it — the oxygen `1.2e-6` Bohr off
+    /// the H–H axis, strictly `C2v` — is a linear rotor.
+    ///
+    /// The structure this used to fail on. The vibrational analysis gives it
+    /// `3N − 5` frequencies, and the rotor has to be the one those belong to:
+    /// under the point group's own shape it was refused as an internal error,
+    /// and under a three-axis rotor the moment about the axis (`1e-9`) would
+    /// have given a partition function of nothing.
+    #[test]
+    fn a_nearly_linear_structure_is_a_linear_rotor() {
+        let ctx = Ctx::new();
+        let at = |offset: f64| {
+            Molecule::new(
+                vec![
+                    Atom::new("O", Point::bohr(0.0, offset, 0.0)).expect("O"),
+                    Atom::new("H", Point::bohr(1.797, 0.0, 0.0)).expect("H"),
+                    Atom::new("H", Point::bohr(-1.797, 0.0, 0.0)).expect("H"),
+                ],
+                0,
+                1,
+            )
+            .expect("water")
+        };
+        let modes = [-2353.2, -2353.2, 4243.1, 4791.7];
+        let exact = run(
+            &ctx,
+            &at(0.0),
+            MolecularGroup::DInfH,
+            &modes,
+            1,
+            Conditions::default(),
+        )
+        .expect("linear water");
+        for offset in [1e-8, 1e-7, 1.2e-6, 1e-5, 1e-4] {
+            let thermo = run(
+                &ctx,
+                &at(offset),
+                MolecularGroup::Cnv(2),
+                &modes,
+                1,
+                Conditions::default(),
+            )
+            .unwrap_or_else(|e| panic!("offset {offset:e}: {e}"));
+            assert_eq!(thermo.shape, Shape::Linear, "offset {offset:e}");
+            assert_eq!(thermo.symmetry_number, Some(2), "it turns onto itself");
+            let relative = (thermo.entropy.total() / exact.entropy.total() - 1.0).abs();
+            assert!(
+                relative < 1e-9,
+                "offset {offset:e}: entropy off by {relative:e}"
+            );
+            assert!((thermo.gibbs / exact.gibbs - 1.0).abs() < 1e-9);
+        }
+        // Three frequencies for it are the count of a bent molecule, and refused.
+        let error = run(
+            &ctx,
+            &at(1.2e-6),
+            MolecularGroup::Cnv(2),
+            &modes[1..],
+            1,
+            Conditions::default(),
+        )
+        .expect_err("a linear triatomic has four modes");
+        assert_eq!(error.code(), "INVALID_INPUT");
+        // A bend that is one stays a three-axis rotor.
+        let bent = run(
+            &ctx,
+            &at(0.5),
+            MolecularGroup::Cnv(2),
+            &modes[1..],
+            1,
+            Conditions::default(),
+        )
+        .expect("bent water");
+        assert_eq!(bent.shape, Shape::Nonlinear);
+    }
+
+    /// The symmetry number of a nearly linear structure is the linear
+    /// molecule's, whatever its strict group's is.
+    ///
+    /// With atoms a tolerance or two off the axis the strict detector finds
+    /// rotations about that axis — `C3h`, three, for the symmetric triatomic
+    /// here, which is what a BLYP saddle search on water returned — or only a
+    /// mirror plane, one, for a structure that turns onto itself. Neither is
+    /// the number of ways a linear rotor is counted twice.
+    #[test]
+    fn a_nearly_linear_structure_has_a_linear_rotors_symmetry_number() {
+        let ctx = Ctx::new();
+        let triatomic = |ends: [&str; 2], left: f64, right: f64| {
+            Molecule::new(
+                vec![
+                    Atom::new("O", Point::bohr(0.0, 9.4e-7, 5.7e-7)).expect("O"),
+                    Atom::new(ends[0], Point::bohr(right, 1.1e-6, 0.0)).expect("end"),
+                    Atom::new(ends[1], Point::bohr(-left, 0.0, 0.0)).expect("end"),
+                ],
+                0,
+                1,
+            )
+            .expect("triatomic")
+        };
+        let modes = [-2353.2, -2353.2, 4243.1, 4791.7];
+        let number = |mol: &Molecule, group| {
+            let thermo = run(&ctx, mol, group, &modes, 1, Conditions::default())
+                .unwrap_or_else(|e| panic!("{group:?}: {e}"));
+            assert_eq!(thermo.shape, Shape::Linear);
+            thermo.symmetry_number
+        };
+        let symmetric = triatomic(["H", "H"], 1.797, 1.797);
+        for group in [
+            MolecularGroup::Cnh(3),
+            MolecularGroup::Cnv(2),
+            MolecularGroup::Cs,
+            MolecularGroup::C1,
+        ] {
+            assert_eq!(number(&symmetric, group), Some(2), "{group:?}");
+        }
+        // Two bonds that differ by more than the strict tolerance are two bonds.
+        let uneven = triatomic(["H", "H"], 1.797, 1.797_01);
+        // And two different atoms at equal distances are not one atom twice.
+        let mixed = triatomic(["H", "F"], 1.797, 1.797);
+        for group in [MolecularGroup::Cnh(3), MolecularGroup::Cs] {
+            assert_eq!(number(&uneven, group), Some(1), "{group:?}");
+            assert_eq!(number(&mixed, group), Some(1), "{group:?}");
+        }
+    }
+
+    /// A declaration the structure contradicts is still an internal error: a
+    /// linear group over a bent structure, and an explicitly declared shape —
+    /// which is held to, not reinterpreted — over a structure of the other one.
+    #[test]
+    fn a_shape_the_structure_contradicts_is_refused() {
+        let ctx = Ctx::new();
+        let (mol, wavenumbers) = water();
+        let error = run(
+            &ctx,
+            &mol,
+            MolecularGroup::DInfH,
+            &[1.0, 2.0, 3.0, 4.0],
+            1,
+            Conditions::default(),
+        )
+        .expect_err("bent water under a linear group");
+        assert_eq!(error.code(), "INTERNAL");
+
+        let masses: Vec<f64> = mol
+            .atoms
+            .iter()
+            .map(|a| qemicore_mol::element::mass(a.z).expect("mass"))
+            .collect();
+        let error = run_with_stabilizer(
+            &ctx,
+            &mol,
+            &[1.0, 2.0, 3.0, 4.0],
+            &masses,
+            Conditions::default(),
+            Shape::Linear,
+            2,
+        )
+        .expect_err("bent water declared linear");
+        assert_eq!(error.code(), "INTERNAL");
+        // And the declaration that fits is accepted.
+        run_with_stabilizer(
+            &ctx,
+            &mol,
+            &wavenumbers,
+            &masses,
+            Conditions::default(),
+            Shape::Nonlinear,
+            2,
+        )
+        .expect("bent water declared bent");
     }
 
     #[test]

@@ -29,6 +29,7 @@
 use qemicore_common::{QError, Result};
 use qemicore_ops::PauliSum;
 pub use qemicore_ops::fock::Order;
+use rayon::prelude::*;
 
 /// Default operator-norm error of the product formula.
 pub const DEFAULT_ERROR: f64 = 1e-3;
@@ -99,6 +100,18 @@ pub struct Dynamics {
 
 /// The commutator sums of a Hamiltonian's terms, in their canonical order.
 ///
+/// The nested sum of the second-order bound is cubic in the number of terms
+/// (164 s on one thread for the 9525 strings of twelve active orbitals). It
+/// is taken an outer term a thread, each outer term's part summed in the
+/// order of the serial loop and the parts added in the order of the terms:
+/// the same bits at every thread count. That is another order of addition
+/// than one running sum over every triple, which is what this was until
+/// 2026-12-03, so the second sum moved then, by what the running sum had
+/// lost: nothing that shows for the 15 strings of minimal-basis H₂
+/// (`1e-13` asserted), `6e-11` of itself for 1081 strings and `4e-9` for
+/// 3863, whose `10¹⁰` terms one accumulator added one at a time. The first
+/// sum and the doubly nested part are added as they were.
+///
 /// # Errors
 /// Returns [`QError::Numeric`] if the operator is not Hermitian (a coefficient
 /// has an imaginary part).
@@ -122,25 +135,37 @@ pub fn commutator_sums(h: &PauliSum) -> Result<CommutatorSums> {
     // string Q; every γ'' > γ whose string anticommutes with Q then adds
     // ‖[H_γ'', 2 c c' Q]‖ = 4|c c' c''| to the outer sum. The (1/24) term
     // nests the same γ twice: [P,[P,Q]] = 4Q when they anticommute.
-    let mut s_a = 0.0;
     let mut s_b = 0.0;
     for i in 0..n {
         let (p, c) = terms[i];
-        for j in i + 1..n {
-            let (p_j, c_j) = terms[j];
-            if p.commutes(&p_j) {
-                continue;
-            }
-            s_b += 4.0 * c * c * c_j.abs();
-            let (_, q) = p_j.mul(&p);
-            let inner = 2.0 * (c * c_j).abs();
-            for &(p_k, c_k) in &terms[i + 1..] {
-                if !p_k.commutes(&q) {
-                    s_a += 2.0 * c_k.abs() * inner;
-                }
+        for &(p_j, c_j) in &terms[i + 1..] {
+            if !p.commutes(&p_j) {
+                s_b += 4.0 * c * c * c_j.abs();
             }
         }
     }
+    let parts: Vec<f64> = (0..n)
+        .into_par_iter()
+        .map(|i| {
+            let (p, c) = terms[i];
+            let later = &terms[i + 1..];
+            let mut part = 0.0;
+            for &(p_j, c_j) in later {
+                if p.commutes(&p_j) {
+                    continue;
+                }
+                let (_, q) = p_j.mul(&p);
+                let inner = 2.0 * (c * c_j).abs();
+                for &(p_k, c_k) in later {
+                    if !p_k.commutes(&q) {
+                        part += 2.0 * c_k.abs() * inner;
+                    }
+                }
+            }
+            part
+        })
+        .collect();
+    let s_a = parts.iter().fold(0.0, |sum, part| sum + part);
     Ok(CommutatorSums {
         first,
         second: s_a / 12.0 + s_b / 24.0,
@@ -319,6 +344,61 @@ mod tests {
                     "{order:?} at ε = {error}: {actual:.3e}"
                 );
             }
+        }
+    }
+
+    /// The sums as one running total over every triple: the loop
+    /// [`commutator_sums`] was, and its reference.
+    fn one_running_sum(h: &PauliSum) -> CommutatorSums {
+        let terms = qemicore_ops::fock::real_terms(h).unwrap();
+        let n = terms.len();
+        let (mut first, mut s_a, mut s_b) = (0.0, 0.0, 0.0);
+        for i in 0..n {
+            let (p, c) = terms[i];
+            for j in i + 1..n {
+                let (p_j, c_j) = terms[j];
+                if p.commutes(&p_j) {
+                    continue;
+                }
+                first += 2.0 * (c * c_j).abs();
+                s_b += 4.0 * c * c * c_j.abs();
+                let (_, q) = p_j.mul(&p);
+                let inner = 2.0 * (c * c_j).abs();
+                for &(p_k, c_k) in &terms[i + 1..] {
+                    if !p_k.commutes(&q) {
+                        s_a += 2.0 * c_k.abs() * inner;
+                    }
+                }
+            }
+        }
+        CommutatorSums {
+            first,
+            second: s_a / 12.0 + s_b / 24.0,
+        }
+    }
+
+    #[test]
+    fn the_shared_sums_are_the_running_sum_and_the_same_bits_on_any_threads() {
+        let h = h2();
+        let reference = one_running_sum(&h);
+        let found = commutator_sums(&h).unwrap();
+        assert!(reference.second > 0.0);
+        // The first sum is added as it was; the nested one in another order.
+        assert_eq!(found.first.to_bits(), reference.first.to_bits());
+        assert!(
+            (found.second - reference.second).abs() <= 1e-13 * reference.second,
+            "{} against {}",
+            found.second,
+            reference.second
+        );
+        for threads in [1, 2, 7] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            let again = pool.install(|| commutator_sums(&h)).unwrap();
+            assert_eq!(again.first.to_bits(), found.first.to_bits());
+            assert_eq!(again.second.to_bits(), found.second.to_bits());
         }
     }
 

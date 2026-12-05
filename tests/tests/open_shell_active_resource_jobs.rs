@@ -82,6 +82,15 @@ const OH: Case = Case {
     orbitals: 3,
     convention: "roothaan",
 };
+// Hydroxyl in a split-valence basis: four pairs, the open orbital and six
+// virtual orbitals, the smallest case in which a class the two conventions
+// rotate differently has more than one orbital.
+const OH_DZ: Case = Case {
+    basis: "6-31G",
+    electrons: 3,
+    orbitals: 4,
+    ..OH
+};
 // Imidogen: five alpha and three beta in six orbitals.
 const NH: Case = Case {
     method: "X2C-ROHF",
@@ -843,13 +852,38 @@ fn leak(from: &Native, to: &Native, set: &[usize]) -> f64 {
     largest
 }
 
+/// The figures the manual quotes for hydroxyl's windows under the two
+/// conventions, so that it cannot drift from what the two jobs return:
+/// `lambda` under Roothaan and Davidson, and the distance between the two
+/// in-sector ground energies.
+fn quoted_in_the_manual(case: &Case, [roothaan, davidson]: [f64; 2], ground: f64) {
+    let quoted = |r: f64, d: f64| (roothaan - r).abs() < 5e-4 && (davidson - d).abs() < 5e-4;
+    match (
+        case.basis,
+        case.method,
+        case.mult,
+        case.electrons,
+        case.orbitals,
+    ) {
+        ("6-31G", "X2C-ROHF", 2, 3, 4) => {
+            assert!(quoted(40.2498, 41.6716), "{case:?}");
+            assert!((ground - 1.6e-3).abs() < 5e-5, "{ground:.4e}");
+        }
+        ("6-31G", "X2C-ROHF", 2, 1, 7) => assert!(quoted(106.638, 107.663), "{case:?}"),
+        ("STO-3G", "X2C-ROHF", 2, 5, 4) => assert!(quoted(55.3212, 55.3212), "{case:?}"),
+        _ => {}
+    }
+}
+
 /// **The reference does not depend on the effective-Fock convention; the
-/// orbitals inside the doubly occupied and virtual classes do, and with them
-/// a window that splits a class.** Roothaan and Davidson build different
-/// doubly occupied and virtual blocks of the effective Fock operator, so the
-/// same ROHF state comes with different orbitals inside those two classes.
-/// Class membership is by occupation and is the same under both; "the highest
-/// doubly occupied" and "the lowest virtual" are not.
+/// orbitals inside the virtual class do, and with them a window that splits
+/// it.** Roothaan and Davidson put the same averaged operator in the doubly
+/// occupied block of the effective Fock operator and different ones in the
+/// open and the virtual block (the average against `F_α`), so the same ROHF
+/// state comes with the same doubly occupied orbitals and different virtual
+/// ones. Every singly occupied orbital is in every window, so the open block
+/// is never split. Class membership is by occupation and is the same under
+/// both; "the lowest virtual" is not.
 ///
 /// For each window both conventions pass every check of [`check_reference`]
 /// (the job's operator is the recomputed projection in *its* convention, and
@@ -859,20 +893,22 @@ fn leak(from: &Native, to: &Native, set: &[usize]) -> f64 {
 /// between the two recomputed frames. With the sector's ground energy from
 /// the determinant matrix built in this file:
 ///
-/// * a window that takes the doubly occupied and the virtual class each
-///   whole or not at all spans the same subspaces, and has the same folded
-///   core energy and ground energy — the invariance that shows the
-///   difference below is the split and not the reference;
-/// * a window that folds two of the σ pairs and keeps a third spans different
-///   ones: a different folded core energy, norm and ground energy;
-/// * a split is necessary, not sufficient. Hydroxyl's highest doubly occupied
-///   orbital is the π partner of the singly occupied one under both
-///   conventions and mixes with no σ orbital in either, so the window that
-///   keeps that one pair and folds all three σ pairs splits the class by
-///   count and still spans the same subspaces, with the same energies.
+/// * the folded core is doubly occupied orbitals alone and is the same
+///   subspace, with the same energy, for every window;
+/// * a window that takes the virtual class whole or not at all spans the
+///   same subspaces and has the same ground energy, however it splits the
+///   doubly occupied class: in a minimal basis, with one virtual orbital,
+///   that is every window;
+/// * a window that keeps two of hydroxyl's six 6-31G virtual orbitals spans
+///   a different active subspace under the other convention: a different
+///   norm and ground energy.
 ///
-/// The norm is not a property of the subspace: the window of everything has
-/// one core energy and one ground energy and two norms.
+/// The norm is not a property of the subspace: the window of every virtual
+/// orbital has one ground energy and two norms.
+///
+/// Until 2026-11-30 `Convention::Davidson` put `F_β` in the doubly occupied
+/// block; a window splitting that class then moved too, and hydroxyl in
+/// STO-3G showed it.
 #[test]
 fn a_window_that_splits_a_class_follows_the_rohf_convention() {
     let ctx = Ctx::new();
@@ -882,16 +918,21 @@ fn a_window_that_splits_a_class_follows_the_rohf_convention() {
         ..case
     };
     for (case, splits, moves) in [
-        // Two of hydroxyl's three σ pairs folded, the third and the π pair kept.
-        (window(OH, 5, 4), true, true),
+        // Two of hydroxyl's three σ pairs folded, the third and the π pair
+        // kept: the doubly occupied class is split, and is the same orbitals.
+        (window(OH, 5, 4), true, false),
         // Two of imidogen's three pairs folded.
-        (window(NH, 4, 4), true, true),
+        (window(NH, 4, 4), true, false),
         // Hydroxyl's three σ pairs folded and the π pair kept.
         (window(OH, 3, 3), true, false),
         // Every pair folded and the one virtual kept; nothing folded at all.
         (window(OH, 1, 2), false, false),
         (window(OH, 9, 6), false, false),
         (window(NH, 2, 3), false, false),
+        // 6-31G: the π pair, the open orbital and the two lowest virtuals.
+        (window(OH_DZ, 3, 4), true, true),
+        // 6-31G: the open orbital and every virtual.
+        (window(OH_DZ, 1, 7), false, false),
     ] {
         let run = |convention: &'static str| {
             let case = Case { convention, ..case };
@@ -932,19 +973,26 @@ fn a_window_that_splits_a_class_follows_the_rohf_convention() {
                     && virtual_.iter().any(|v| !rb.selected.contains(v)),
             "{case:?}"
         );
+        let splits_virtual = virtual_.iter().any(|v| rb.selected.contains(v))
+            && virtual_.iter().any(|v| !rb.selected.contains(v));
 
-        let moved =
-            leak(&r_native, &d_native, &rb.core).max(leak(&r_native, &d_native, &rb.selected));
+        let folded = leak(&r_native, &d_native, &rb.core);
+        let moved = folded.max(leak(&r_native, &d_native, &rb.selected));
         let lambda = |r: &CalcResult| r.resource.as_ref().unwrap().lambda;
         let core = (rb.core_energy - db.core_energy).abs();
         let ground = (r_ground - d_ground).abs();
         let norm = (lambda(&roothaan) - lambda(&davidson)).abs();
-        assert!(splits || !moves, "only a split can move a subspace");
+        assert!(
+            splits_virtual || !moves,
+            "only a split of the virtual class can move a subspace"
+        );
+        // The folded core is doubly occupied orbitals, the same under both.
+        assert!(folded < 1e-6, "{case:?}: cores differ by {folded:.2e}");
+        assert!(core < 1e-8, "{case:?}: core energies differ by {core:.2e}");
         if moves {
             assert!(moved > 1e-3, "{case:?}: subspaces differ by {moved:.2e}");
             assert_ne!(rb.operator_hash, db.operator_hash, "{case:?}");
             assert_ne!(rb.frame_hash, db.frame_hash, "{case:?}");
-            assert!(core > 1e-4, "{case:?}: core energies differ by {core:.2e}");
             assert!(norm > 1e-4, "{case:?}: norms differ by {norm:.2e}");
             assert!(
                 ground > 1e-6,
@@ -952,31 +1000,20 @@ fn a_window_that_splits_a_class_follows_the_rohf_convention() {
             );
         } else {
             assert!(moved < 1e-6, "{case:?}: subspaces differ by {moved:.2e}");
-            assert!(core < 1e-8, "{case:?}: core energies differ by {core:.2e}");
             assert!(
                 ground < 1e-8,
                 "{case:?}: ground energies differ by {ground:.2e}"
             );
         }
-        // The norm belongs to the orbitals, not to the subspace: with nothing
-        // folded and nothing discarded the pairs still rotate among
-        // themselves, and the same operator has a different norm.
-        if rb.core.is_empty() && rb.selected.len() == n {
-            assert!(norm > 1e-4, "{case:?}: norms differ by {norm:.2e}");
+        // The norm belongs to the orbitals, not to the subspace: with the
+        // virtual class kept whole its orbitals still rotate among
+        // themselves, and the same operator has a different norm. In a
+        // minimal basis there is one virtual orbital and nothing to rotate.
+        let rotates = virtual_.iter().filter(|v| rb.selected.contains(v)).count() > 1;
+        if !moves {
+            assert_eq!(norm > 1e-4, rotates, "{case:?}: norms differ by {norm:.2e}");
         }
-        // The figures the manual quotes for hydroxyl, so that it cannot drift
-        // from what the two jobs return.
-        let quoted = |r: f64, d: f64| {
-            (lambda(&roothaan) - r).abs() < 5e-4 && (lambda(&davidson) - d).abs() < 5e-4
-        };
-        if (case.method, case.mult, case.electrons, case.orbitals) == ("X2C-ROHF", 2, 5, 4) {
-            assert!(quoted(55.3212, 55.3521), "{case:?}");
-            assert!((core - 31.5e-3).abs() < 1e-4, "{core:.4e}");
-            assert!((ground - 1.1e-3).abs() < 5e-5, "{ground:.4e}");
-        }
-        if (case.method, case.mult, case.electrons, case.orbitals) == ("X2C-ROHF", 2, 9, 6) {
-            assert!(quoted(250.385, 250.773), "{case:?}");
-        }
+        quoted_in_the_manual(&case, [lambda(&roothaan), lambda(&davidson)], ground);
         assert_eq!(ctx.memory().used(), 0);
     }
 }

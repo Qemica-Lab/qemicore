@@ -235,6 +235,30 @@ pub trait TwoElectron: Sync {
     ) -> Result<Matrix<Self::Value>> {
         self.build_exchange_general(ctx, density)
     }
+    /// `J(P)_pq = Σ_rs (pq|rs) P_rs` and `K(P)_pr = Σ_qs (pq|rs) P_qs` of
+    /// each of several arbitrary densities — no symmetry assumed of any —
+    /// from one traversal of the interaction, when the provider has a
+    /// traversal to share. A matrix that is not asked for comes back zero.
+    ///
+    /// `None` by default, and whenever the provider declines: the consumer
+    /// then calls [`Self::build_j`] on each density's Hermitian part and
+    /// [`Self::build_exchange_general`] on each density, which are the same
+    /// maps one density at a time. A provider that answers must return, for
+    /// every density, what it would return for that density alone: the
+    /// result may not depend on which densities share the call.
+    ///
+    /// # Errors
+    /// Propagates provider validation, resource and cancellation errors.
+    fn build_general_many(
+        &self,
+        _ctx: &Ctx,
+        _densities: &[&Matrix<Self::Value>],
+        _coulomb: bool,
+        _exchange: bool,
+    ) -> Result<Option<Vec<(Matrix<Self::Value>, Matrix<Self::Value>)>>> {
+        Ok(None)
+    }
+
     /// The molecular-orbital blocks `(ai|bj)` and `(ab|ij)` over the given
     /// occupied and virtual coefficients (functions by orbitals), when the
     /// provider can form them for no more memory than it already holds.

@@ -78,12 +78,15 @@ pub fn canonical_spec(
     crate::coupled_cluster::validate_request(spec)?;
     crate::multireference::validate_request(spec)?;
     crate::mean_field::validate_request(spec)?;
+    crate::roks::validate_request(spec)?;
+    crate::reference::validate_request(spec)?;
     crate::environment::validate_request(spec)?;
     crate::dispersion::validate_request(spec)?;
     crate::answers::validate_request(spec)?;
     crate::lattice_model::validate_request(spec)?;
     crate::anharmonic::validate_request(spec)?;
     crate::hessian_controls::validate_request(spec)?;
+    resolve_opt_scf_start(spec)?;
     crate::thermo_extended::validate_request(spec)?;
     crate::force_cost::validate_request(spec)?;
     crate::periodic::plane_wave::refuse_cell_properties(spec)?;
@@ -383,6 +386,8 @@ fn name_of<T: Copy + PartialEq>(table: &[(&'static str, T)], value: T) -> &'stat
     reason = "one resolved setting per line, in the order they depend on one another"
 )]
 pub fn resolve(spec: &JobSpec) -> Result<Resolved> {
+    // A set given by its text is registered before anything looks it up.
+    crate::basis_adapt::admit(spec)?;
     // A learned rung is consulted by its own route, which resolves the job
     // without it; here it would be accepted and ignored.
     crate::learned_rung::refuse_unrouted(spec)?;
@@ -405,6 +410,7 @@ pub fn resolve(spec: &JobSpec) -> Result<Resolved> {
     // over the request as written.
     let certify = crate::certify::resolve(spec)?;
     let hessian_controls = crate::hessian_controls::resolve(spec)?;
+    let opt_carries_scf = resolve_opt_scf_start(spec)?;
     // Refuse incompatible controls before accuracy-based selection can alter the job.
     crate::resource_spectral::canonical(spec)?;
     crate::resource_active_correction::resolve(spec)?;
@@ -505,6 +511,7 @@ pub fn resolve(spec: &JobSpec) -> Result<Resolved> {
     )?;
     canonical.engine.auxiliary_correlation = correlation_auxiliary.map(str::to_string);
     let frozen_core = canonicalize_frozen_core(spec, &mut canonical)?;
+    crate::reference::canonicalize(spec, &mut canonical)?;
     let (fno_threshold, localize) = resolve_orbital_extras(spec, &mut canonical)?;
     let (charges, charge_grid) = resolve_density_diagnostics(spec, &mut canonical)?;
     canonical.task.counterpoise = crate::counterpoise::canonical(spec, scf, frozen_core)?;
@@ -536,6 +543,10 @@ pub fn resolve(spec: &JobSpec) -> Result<Resolved> {
     canonical.engine.hessian = hessian_controls
         .as_ref()
         .map(|c| Box::new(crate::hessian_controls::canonical(c)));
+    // And the carried start of an optimization's SCFs.
+    if opt_carries_scf && let Some(opt) = canonical.engine.opt.as_mut() {
+        opt.scf_start = Some(OPT_SCF_STARTS[1].to_owned());
+    }
     let certify = certify.map(|c| crate::certify::with_stability(c, &scf.stability));
     Ok(Resolved {
         certify,
@@ -657,6 +668,8 @@ fn admit_request(spec: &JobSpec) -> Result<Option<crate::environment::Environmen
     // Likewise for a multireference request and for what only one may carry.
     crate::multireference::validate_request(spec)?;
     crate::mean_field::validate_request(spec)?;
+    crate::roks::validate_request(spec)?;
+    crate::reference::validate_request(spec)?;
     // Likewise for a request that names an environment model.
     let environment = crate::environment::admit(spec)?;
     // And for a dispersion correction, whose door names the routes that do
@@ -1316,6 +1329,17 @@ const DEFAULT_BASIS: &str = "STO-3G";
 /// implemented level meets it.
 pub(crate) fn resolve_contract(spec: &JobSpec) -> Result<Option<crate::contract::Selection>> {
     let Some(target) = spec.task.target.as_deref() else {
+        if let Some(level) = spec.task.level.as_deref() {
+            return Err(QError::InvalidInput {
+                field: "task.level".into(),
+                message: format!(
+                    "a level of {level:?} is the one the accuracy contract reports a claim \
+                     for, and there is no task.target to hold that claim against. Give a \
+                     target, or pin the level as method.method and method.basis to run it \
+                     with no claim"
+                ),
+            });
+        }
         if let Some(budget) = spec.task.budget.as_deref() {
             return Err(QError::InvalidInput {
                 field: "task.budget".into(),
@@ -1369,12 +1393,25 @@ pub(crate) fn resolve_contract(spec: &JobSpec) -> Result<Option<crate::contract:
     let predict = rung_predictor(spec);
     // The spin class is the specification's multiplicity, read before any
     // level is chosen: it keys the reference rung's held-out error model.
-    let selection = crate::contract::select_for(
-        crate::contract::SpinClass::of(spec),
-        crate::contract::parse_target(target)?,
-        budget,
-        &predict,
-    )?;
+    // The row class of its elements keys the composite's, the same way.
+    let class = crate::contract::JobClass::of(spec);
+    let target = crate::contract::parse_target(target)?;
+    let selection = match spec.task.level.as_deref() {
+        // A named level: nothing is chosen, the contract reports on it.
+        Some(level) => {
+            if spec.task.learned.is_some() {
+                return Err(QError::InvalidInput {
+                    field: "task.level".into(),
+                    message: "task.level names the level and task.learned offers the contract \
+                              a correction to choose; give one or the other"
+                        .into(),
+                });
+            }
+            let rung = crate::contract::named_rung(level)?;
+            crate::contract::named(class, rung, target, budget, &predict)?
+        }
+        None => crate::contract::select_in(class, target, budget, &predict)?,
+    };
     // The applicability screen of the input geometry, before any SCF.
     Ok(Some(selection.screened(molecule_of(spec).ok().as_ref())))
 }
@@ -1386,7 +1423,12 @@ pub(crate) fn resolve_contract(spec: &JobSpec) -> Result<Option<crate::contract:
 /// for the molecule predicts infinity, which is what the budget needs to hear.
 pub(crate) fn rung_predictor(spec: &JobSpec) -> impl Fn(&crate::contract::Rung) -> f64 {
     let predict = predictor(spec);
+    // Resolved once: selection asks about every rung several times.
+    let composite = std::cell::OnceCell::new();
     move |rung| {
+        if crate::contract::is_composite(rung) {
+            return *composite.get_or_init(|| composite_seconds(spec));
+        }
         if (spec.mol.mult != 1 && rung.method == "RHF")
             || (spec.engine.grid.is_some() && rung.functional.is_none())
         {
@@ -1395,6 +1437,81 @@ pub(crate) fn rung_predictor(spec: &JobSpec) -> impl Fn(&crate::contract::Rung) 
             predict(rung.model_method(), rung.basis)
         }
     }
+}
+
+/// The predicted seconds of the contract's coupled-cluster composite
+/// ([`crate::contract::COMPOSITE`]) for this job, infinite when the rung is
+/// not eligible for it.
+///
+/// Eligible means the job is the one the rung's error model was measured
+/// on: a closed shell; no `engine.fock` but the fitted route and no
+/// `method.frozen_core` but the conventional one, which the rung writes
+/// itself; no `engine.grid`, which is a functional's; and a size the fitted
+/// coupled-cluster methods admit, by the same count the plan and the run
+/// refuse on. The cost is [`crate::contract::COMPOSITE_SECONDS_PER_O3V3`]
+/// for the coupled-cluster part plus fitted MP2 in the two rungs of the
+/// focal-point ladder.
+fn composite_seconds(spec: &JobSpec) -> f64 {
+    use crate::contract::{COMPOSITE, COMPOSITE_FROZEN_CORE, COMPOSITE_SECONDS_PER_O3V3};
+    use qemicore_common::schema::job::FrozenCoreSpec;
+    let conventional = FrozenCoreSpec::Named(COMPOSITE_FROZEN_CORE.into());
+    if spec.mol.mult != 1
+        || spec.engine.grid.is_some()
+        || spec
+            .engine
+            .fock
+            .as_deref()
+            .is_some_and(|fock| !fock.eq_ignore_ascii_case("df"))
+        || spec
+            .method
+            .frozen_core
+            .as_ref()
+            .is_some_and(|core| *core != conventional)
+    {
+        return f64::INFINITY;
+    }
+    let pinned = crate::contract::pinned(spec, &COMPOSITE);
+    let predicted = || -> Result<f64> {
+        let resolved = resolve(&pinned)?;
+        let mol = molecule_of(&resolved.spec)?;
+        let functions = qemicore_basis::BasisSet::build(COMPOSITE.basis, &mol)?.n_functions();
+        let occupation = mol.occupation()?;
+        let vectors = crate::coupled_cluster::job_vectors(
+            &resolved.spec,
+            resolved.correlation_auxiliary,
+            &mol,
+            functions,
+        )?;
+        crate::coupled_cluster::admit_size(
+            crate::coupled_cluster::Level::CcsdT,
+            None,
+            None,
+            functions,
+            [occupation.alpha, occupation.beta],
+            resolved.frozen_core,
+            vectors.map(|count| count.admitted),
+        )?;
+        #[allow(clippy::cast_precision_loss, reason = "orbital counts")]
+        let (o, v) = (
+            occupation.alpha.saturating_sub(resolved.frozen_core) as f64,
+            functions.saturating_sub(occupation.alpha) as f64,
+        );
+        let second_order = crate::contract::predict_seconds(
+            "MP2",
+            COMPOSITE.focal_point.unwrap_or(COMPOSITE.basis),
+            &|basis| {
+                let functions = qemicore_basis::BasisSet::build(basis, &mol)
+                    .ok()?
+                    .n_functions();
+                Some(crate::contract::Size {
+                    functions,
+                    fitted: true,
+                })
+            },
+        );
+        Ok(COMPOSITE_SECONDS_PER_O3V3 * o.powi(3) * v.powi(3) + second_order)
+    };
+    predicted().unwrap_or(f64::INFINITY)
 }
 
 pub(crate) fn predictor(spec: &JobSpec) -> impl Fn(&str, &str) -> f64 {
@@ -1487,15 +1604,24 @@ pub fn uses_analytic_gradient(spec: &JobSpec) -> bool {
     {
         return false;
     }
+    // The restricted open-shell assembly, Hartree–Fock or Kohn–Sham, reads
+    // exact two-electron integrals: a fitted reference is differenced.
+    let exact_rohf = || {
+        resolve_fock(&spec.engine)
+            .and_then(|fock| fock.map_or_else(|| default_fock(spec, false), Ok))
+            .is_ok_and(|fock| matches!(fock, FockBuild::Dense | FockBuild::Direct))
+    };
     if !spec.method.functional.is_empty() || spec.method.xc.is_some() {
         // Every functional this build has carries its exchange-correlation
-        // gradient, grid response included, on a restricted closed shell and
-        // on an unrestricted reference alike; ROHF has no assembly.
+        // gradient, grid response included, on a restricted closed shell, on
+        // an unrestricted reference and on a restricted open-shell one
+        // (`rohf_gradient::evaluate`) alike.
         let assembled = match spec.method.method.to_ascii_uppercase().as_str() {
             // `HF` is RKS on a closed shell and UKS on an open one: both have
             // the assembly.
             "HF" | "UHF" => true,
             "RHF" => spec.mol.mult == 1,
+            "ROHF" => exact_rohf(),
             _ => false,
         };
         return assembled
@@ -1509,9 +1635,7 @@ pub fn uses_analytic_gradient(spec: &JobSpec) -> bool {
         // assembly; the same reasoning `execute` applies when it picks a flavour.
         "HF" | "UHF" => true,
         "RHF" => spec.mol.mult == 1,
-        "ROHF" => resolve_fock(&spec.engine)
-            .and_then(|fock| fock.map_or_else(|| default_fock(spec, false), Ok))
-            .is_ok_and(|fock| matches!(fock, FockBuild::Dense | FockBuild::Direct)),
+        "ROHF" => exact_rohf(),
         _ => false,
     }
 }
@@ -1747,6 +1871,72 @@ fn probe_value(
     Ok(probe.value(mol))
 }
 
+/// How an optimization's SCFs start, as `engine.opt.scf_start` spells it:
+/// the job's configured guess at every geometry, or the occupied orbitals
+/// of the geometry evaluated before.
+pub(crate) const OPT_SCF_STARTS: [&str; 2] = ["guess", "previous"];
+
+/// Whether each evaluation of an optimization or saddle search starts its
+/// SCF from the orbitals of the geometry evaluated before
+/// (`engine.opt.scf_start = "previous"`). `"guess"`, the default, resolves
+/// to `false` and is not written back, so naming it does not fork a run id.
+///
+/// # Errors
+/// [`QError::InvalidInput`] naming the member for another spelling, and for
+/// `"previous"` on a job whose cycles have no carried start: a
+/// finite-difference gradient, a restricted open-shell determinant, a
+/// provider block, a level the accuracy contract chooses, or a route with an
+/// optimizer of its own.
+pub(crate) fn resolve_opt_scf_start(spec: &JobSpec) -> Result<bool> {
+    let Some(start) = spec
+        .engine
+        .opt
+        .as_ref()
+        .and_then(|o| o.scf_start.as_deref())
+    else {
+        return Ok(false);
+    };
+    let invalid = |message: String| QError::InvalidInput {
+        field: "engine.opt.scf_start".into(),
+        message,
+    };
+    let start = start.trim();
+    if start.eq_ignore_ascii_case(OPT_SCF_STARTS[0]) {
+        return Ok(false);
+    }
+    if !start.eq_ignore_ascii_case(OPT_SCF_STARTS[1]) {
+        return Err(invalid(format!(
+            "expected one of {}; got {start:?}",
+            OPT_SCF_STARTS.join(", ")
+        )));
+    }
+    let own_route = spec.task.target.is_some()
+        || spec.task.budget.is_some()
+        || spec.task.providers.is_some()
+        || crate::learned_rung::requested(spec)
+        || crate::fragmentation::requested(spec)
+        || crate::interaction::requested(spec)
+        || crate::periodic::requested(spec)
+        || crate::x2c::requested(spec)
+        || crate::ecp::requested(spec)
+        || crate::answers::requested(spec).is_some()
+        || crate::lattice_model::requested(spec).is_some();
+    if own_route
+        || !uses_analytic_gradient(spec)
+        || spec.method.method.trim().eq_ignore_ascii_case("ROHF")
+    {
+        return Err(invalid(
+            "\"previous\" starts each evaluation's SCF from the orbitals of the geometry \
+             evaluated before, which the analytic RHF and UHF gradients of an ordinary \
+             molecular job offer; this job's gradient is by finite differences, on a \
+             restricted open-shell determinant, under a provider block or an accuracy \
+             target, or on a route with an optimizer of its own. Remove it"
+                .to_owned(),
+        ));
+    }
+    Ok(true)
+}
+
 pub(crate) fn resolve_opt(spec: &JobSpec) -> Result<Option<qemicore_opt::Settings>> {
     let prop = spec.task.prop.as_str();
     if !optimizes(prop) {
@@ -1961,6 +2151,8 @@ fn apply_contract(canonical: &mut JobSpec, contract: Option<&crate::contract::Se
         // out of the hash. The rationale is recorded on `plan` instead.
         canonical.task.target = None;
         canonical.task.budget = None;
+        // A named level is the same: why this level ran, not what ran.
+        canonical.task.level = None;
     }
 }
 
@@ -2046,7 +2238,12 @@ pub(crate) fn molecule_of(spec: &JobSpec) -> Result<qemicore_mol::Molecule> {
 
 /// The vendored auxiliary sets designed to fit the correlation integrals
 /// `(ia|jb)`, as RI-MP2 consumes them.
-pub(crate) const RI_FITTING_SETS: [&str; 3] = ["cc-pVDZ-RIFIT", "cc-pVTZ-RIFIT", "cc-pVQZ-RIFIT"];
+pub(crate) const RI_FITTING_SETS: [&str; 4] = [
+    "cc-pVDZ-RIFIT",
+    "cc-pVTZ-RIFIT",
+    "cc-pVQZ-RIFIT",
+    "cc-pV5Z-RIFIT",
+];
 
 /// The auxiliary basis for a fitted correlation energy, or `None` when the job
 /// has no fitted correlation energy to use one.
@@ -2205,7 +2402,7 @@ pub struct ActiveSpaceSettings {
     pub electrons: usize,
     /// Active orbital count.
     pub orbitals: usize,
-    /// `"window"`, `"natural"`, `"avas"`, `"entropy"` or `"uno"`.
+    /// `"window"`, `"natural"`, `"avas"`, `"entropy"`, `"uno"` or `"picked"`.
     pub selection: &'static str,
     /// The projection, for `avas`.
     pub avas: Option<AvasSettings>,
@@ -2215,6 +2412,9 @@ pub struct ActiveSpaceSettings {
     /// The distance of a natural occupation from 0 or 2 at or above which
     /// an orbital is active, for `uno`.
     pub uno: Option<f64>,
+    /// The reference columns picked, ascending and zero-based, for `picked`.
+    /// `electrons` and `orbitals` are then the counts the list means.
+    pub picked: Option<Vec<usize>>,
 }
 
 /// An AVAS projection as resolved against the molecule and the largest rung.
@@ -2222,14 +2422,18 @@ pub struct ActiveSpaceSettings {
 pub struct AvasSettings {
     /// The chosen atomic orbitals, canonical spellings.
     pub labels: Vec<String>,
-    /// The basis functions they name, in the largest rung's basis.
+    /// The basis functions they name: in the largest rung's basis, or in
+    /// `reference` when the labels carry principal numbers.
     pub functions: Vec<usize>,
+    /// The minimal basis the functions index (labels such as `"N 2p"`), or
+    /// `None` when they index the working basis (`"N p"`).
+    pub reference: Option<String>,
     /// The overlap threshold.
     pub threshold: f64,
 }
 
 /// The spellings of an active-space selection rule.
-const SELECTIONS: [&str; 5] = ["window", "natural", "avas", "entropy", "uno"];
+const SELECTIONS: [&str; 6] = ["window", "natural", "avas", "entropy", "uno", "picked"];
 /// The AVAS overlap threshold when none is given (Sayfutyarova et al. 2017).
 pub const AVAS_THRESHOLD: f64 = 0.2;
 /// The entropy threshold when none is given, as a fraction of the largest
@@ -2237,15 +2441,123 @@ pub const AVAS_THRESHOLD: f64 = 0.2;
 /// (Stein and Reiher 2016).
 pub const ENTROPY_THRESHOLD: f64 = 0.1;
 
-/// Resolve `"O p"`-style labels to basis functions of the molecule's largest
-/// rung: an element symbol (every atom of it) or a 1-based atom number, and
-/// a shell letter.
-fn resolve_avas_labels(spec: &JobSpec, labels: &[String]) -> Result<(Vec<String>, Vec<usize>)> {
+/// The minimal basis AVAS labels with a principal quantum number are resolved in.
+pub const AVAS_REFERENCE_BASIS: &str = "STO-3G";
+
+/// One AVAS label, parsed: the atoms it names, its canonical atom spelling, the
+/// angular momentum, and the principal quantum number when it carries one.
+struct AvasLabel {
+    atoms: Vec<usize>,
+    spelling: String,
+    l: usize,
+    principal: Option<usize>,
+}
+
+const SHELL_LETTERS: [&str; 5] = ["s", "p", "d", "f", "g"];
+
+/// Parse `"O p"`, `"1 d"` or `"N 2p"`: an element symbol (every atom of it) or a
+/// 1-based atom number, then a shell letter with an optional principal number.
+fn parse_avas_label(mol: &qemicore_mol::Molecule, label: &str) -> Result<AvasLabel> {
+    let invalid = |message: String| QError::InvalidInput {
+        field: "task.active_space.atomic_orbitals".into(),
+        message,
+    };
+    let mut parts = label.split_whitespace();
+    let (Some(atom), Some(shell), None) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(invalid(format!(
+            "{label:?} is not \"<atom> <l>\", e.g. \"O p\", \"1 d\" or \"N 2p\""
+        )));
+    };
+    let digits = shell.chars().take_while(char::is_ascii_digit).count();
+    let (number, letter) = shell.split_at(digits);
+    let Some(l) = SHELL_LETTERS
+        .iter()
+        .position(|s| s.eq_ignore_ascii_case(letter))
+    else {
+        return Err(invalid(format!(
+            "{shell:?} is not a shell: a letter s, p, d, f or g, with a principal number \
+             before it to name a shell of the minimal set, e.g. \"2p\""
+        )));
+    };
+    let principal = if number.is_empty() {
+        None
+    } else {
+        let n = number
+            .parse::<usize>()
+            .map_err(|_| invalid(format!("{number:?} is not a principal quantum number")))?;
+        if n <= l {
+            return Err(invalid(format!(
+                "{shell:?} does not exist: a {} shell starts at n = {}",
+                SHELL_LETTERS[l],
+                l + 1
+            )));
+        }
+        Some(n)
+    };
+    let (atoms, spelling): (Vec<usize>, String) = match atom.parse::<usize>() {
+        Ok(number) if number >= 1 && number <= mol.atoms.len() => {
+            (vec![number - 1], number.to_string())
+        }
+        Ok(number) => {
+            return Err(invalid(format!(
+                "atom {number} is out of range; the molecule has {} atoms",
+                mol.atoms.len()
+            )));
+        }
+        Err(_) => {
+            let matched: Vec<usize> = mol
+                .atoms
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| a.symbol().is_ok_and(|s| s.eq_ignore_ascii_case(atom)))
+                .map(|(i, _)| i)
+                .collect();
+            if matched.is_empty() {
+                return Err(invalid(format!("no atom {atom:?} in the molecule")));
+            }
+            let symbol = mol.atoms[matched[0]].symbol().unwrap_or(atom).to_owned();
+            (matched, symbol)
+        }
+    };
+    Ok(AvasLabel {
+        atoms,
+        spelling,
+        l,
+        principal,
+    })
+}
+
+/// Resolve AVAS labels to basis functions. `"O p"` names every p function of
+/// oxygen in the molecule's largest rung; `"O 2p"` names the 2p shell of the
+/// minimal set [`AVAS_REFERENCE_BASIS`], and the third value is then that
+/// basis, the one the functions index. A job takes one kind of label.
+fn resolve_avas_labels(
+    spec: &JobSpec,
+    labels: &[String],
+) -> Result<(Vec<String>, Vec<usize>, Option<String>)> {
     let invalid = |message: String| QError::InvalidInput {
         field: "task.active_space.atomic_orbitals".into(),
         message,
     };
     let mol = molecule_of(spec)?;
+    let parsed = labels
+        .iter()
+        .map(|label| parse_avas_label(&mol, label))
+        .collect::<Result<Vec<_>>>()?;
+    let minimal = parsed.iter().filter(|l| l.principal.is_some()).count();
+    if minimal != 0 && minimal != parsed.len() {
+        return Err(invalid(
+            "a label with a principal number (\"N 2p\") names a shell of the minimal set and \
+             a bare letter (\"N p\") every such shell of the working basis; a job takes one \
+             kind, so give every label its principal number or none"
+                .into(),
+        ));
+    }
+    if minimal != 0 {
+        crate::multireference::admit_minimal_avas(spec)?;
+        let (canonical, functions) = minimal_avas_functions(&mol, labels, &parsed)?;
+        return Ok((canonical, functions, Some(AVAS_REFERENCE_BASIS.to_owned())));
+    }
     let basis = if crate::ecp::requested(spec) {
         if mol.len() > 4 {
             return Err(invalid(
@@ -2263,59 +2575,93 @@ fn resolve_avas_labels(spec: &JobSpec, labels: &[String]) -> Result<(Vec<String>
         qemicore_basis::BasisSet::build(&largest_rung(&spec.method.basis), &mol)?
     };
     let offsets = basis.shell_offsets();
-    let letters = ["s", "p", "d", "f", "g"];
     let mut canonical = Vec::with_capacity(labels.len());
     let mut functions = Vec::new();
-    for label in labels {
-        let mut parts = label.split_whitespace();
-        let (Some(atom), Some(shell), None) = (parts.next(), parts.next(), parts.next()) else {
-            return Err(invalid(format!(
-                "{label:?} is not \"<atom> <l>\", e.g. \"O p\" or \"1 d\""
-            )));
-        };
-        let Some(l) = letters.iter().position(|s| s.eq_ignore_ascii_case(shell)) else {
-            return Err(invalid(format!(
-                "{shell:?} is not a shell letter s, p, d, f or g"
-            )));
-        };
-        let (atoms, spelling): (Vec<usize>, String) = match atom.parse::<usize>() {
-            Ok(number) if number >= 1 && number <= mol.atoms.len() => {
-                (vec![number - 1], number.to_string())
-            }
-            Ok(number) => {
-                return Err(invalid(format!(
-                    "atom {number} is out of range; the molecule has {} atoms",
-                    mol.atoms.len()
-                )));
-            }
-            Err(_) => {
-                let matched: Vec<usize> = mol
-                    .atoms
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, a)| a.symbol().is_ok_and(|s| s.eq_ignore_ascii_case(atom)))
-                    .map(|(i, _)| i)
-                    .collect();
-                if matched.is_empty() {
-                    return Err(invalid(format!("no atom {atom:?} in the molecule")));
-                }
-                let symbol = mol.atoms[matched[0]].symbol().unwrap_or(atom).to_owned();
-                (matched, symbol)
-            }
-        };
+    for (label, parsed) in labels.iter().zip(&parsed) {
         let before = functions.len();
         for (shell_index, sh) in basis.shells.iter().enumerate() {
-            if sh.l as usize == l && atoms.contains(&sh.atom) {
+            if sh.l as usize == parsed.l && parsed.atoms.contains(&sh.atom) {
                 functions.extend(offsets[shell_index]..offsets[shell_index] + sh.size());
             }
         }
         if functions.len() == before {
             return Err(invalid(format!(
                 "{label:?} names no function in {}: no {} shell on that atom",
-                basis.name, letters[l]
+                basis.name, SHELL_LETTERS[parsed.l]
             )));
         }
-        canonical.push(format!("{spelling} {}", letters[l]));
+        canonical.push(format!("{} {}", parsed.spelling, SHELL_LETTERS[parsed.l]));
+    }
+    functions.sort_unstable();
+    functions.dedup();
+    Ok((canonical, functions, None))
+}
+
+/// The functions of the minimal set that labels with a principal number name.
+///
+/// The minimal set lists an atom's shells in aufbau order, so the k-th shell
+/// of angular momentum `l` on an atom is `n = l + k`: nitrogen's shells are
+/// 1s 2s 2p and iron's run to 4s 3d.
+fn minimal_avas_functions(
+    mol: &qemicore_mol::Molecule,
+    labels: &[String],
+    parsed: &[AvasLabel],
+) -> Result<(Vec<String>, Vec<usize>)> {
+    let invalid = |message: String| QError::InvalidInput {
+        field: "task.active_space.atomic_orbitals".into(),
+        message,
+    };
+    let basis = qemicore_basis::BasisSet::build(AVAS_REFERENCE_BASIS, mol).map_err(|_| {
+        invalid(format!(
+            "a label with a principal number names a shell of the {AVAS_REFERENCE_BASIS} \
+             minimal set, which does not cover every atom of this molecule (it reaches \
+             krypton); name the shells by letter alone (\"Ag d\") to project on the working basis"
+        ))
+    })?;
+    let offsets = basis.shell_offsets();
+    // The principal number of every shell: l + 1 + the earlier shells of that l on its atom.
+    let mut seen = std::collections::BTreeMap::<(usize, usize), usize>::new();
+    let principals: Vec<usize> = basis
+        .shells
+        .iter()
+        .map(|sh| {
+            let earlier = seen.entry((sh.atom, sh.l as usize)).or_insert(0);
+            let n = sh.l as usize + 1 + *earlier;
+            *earlier += 1;
+            n
+        })
+        .collect();
+    let mut canonical = Vec::with_capacity(labels.len());
+    let mut functions = Vec::new();
+    for (label, parsed) in labels.iter().zip(parsed) {
+        let n = parsed.principal.unwrap_or(0);
+        let before = functions.len();
+        for (shell_index, sh) in basis.shells.iter().enumerate() {
+            if sh.l as usize == parsed.l
+                && principals[shell_index] == n
+                && parsed.atoms.contains(&sh.atom)
+            {
+                functions.extend(offsets[shell_index]..offsets[shell_index] + sh.size());
+            }
+        }
+        if functions.len() == before {
+            let present: Vec<String> = basis
+                .shells
+                .iter()
+                .enumerate()
+                .filter(|(_, sh)| sh.atom == parsed.atoms[0])
+                .map(|(i, sh)| format!("{}{}", principals[i], SHELL_LETTERS[sh.l as usize]))
+                .collect();
+            return Err(invalid(format!(
+                "{label:?} is not in the {AVAS_REFERENCE_BASIS} minimal set: that atom's shells \
+                 there are {}",
+                present.join(" ")
+            )));
+        }
+        canonical.push(format!(
+            "{} {n}{}",
+            parsed.spelling, SHELL_LETTERS[parsed.l]
+        ));
     }
     functions.sort_unstable();
     functions.dedup();
@@ -2341,6 +2687,13 @@ pub(crate) fn canonicalize_active_space(
         selection: Some(a.selection.to_string()),
         atomic_orbitals: a.avas.as_ref().map(|v| v.labels.clone()),
         threshold: a.avas.as_ref().map(|v| v.threshold).or(a.entropy).or(a.uno),
+        // One-based and ascending, so two orders of one pick are one job.
+        picked_orbitals: a.picked.as_ref().map(|columns| {
+            columns
+                .iter()
+                .map(|&k| u32::try_from(k + 1).unwrap_or(u32::MAX))
+                .collect()
+        }),
     });
     Ok(active_space)
 }
@@ -2447,11 +2800,10 @@ pub(crate) fn resolve_active_space(spec: &JobSpec) -> Result<Option<ActiveSpaceS
                 message: format!("expected one of {}; got {name:?}", SELECTIONS.join(", ")),
             })?,
     };
-    if selection == "uno" {
-        // Read by one kind of job; every other consumer of an active space
-        // would take the name for a rule it does not have.
-        crate::multireference::admit_uno(spec)?;
-    }
+    // `uno` and `picked` are read by a few kinds of job; every other consumer
+    // of an active space would take the name for a rule it does not have.
+    crate::multireference::admit_rule(spec, selection)?;
+    let (picked, electrons, orbitals) = resolve_picked_rule(spec, requested, selection)?;
     let avas = if selection == "avas" {
         if requested.electrons != 0 || requested.orbitals != 0 {
             return Err(QError::InvalidInput {
@@ -2479,10 +2831,11 @@ pub(crate) fn resolve_active_space(spec: &JobSpec) -> Result<Option<ActiveSpaceS
                 ),
             });
         }
-        let (labels, functions) = resolve_avas_labels(spec, labels)?;
+        let (labels, functions, reference) = resolve_avas_labels(spec, labels)?;
         Some(AvasSettings {
             labels,
             functions,
+            reference,
             threshold,
         })
     } else {
@@ -2504,7 +2857,7 @@ pub(crate) fn resolve_active_space(spec: &JobSpec) -> Result<Option<ActiveSpaceS
                 ),
             });
         }
-        if !matches!(selection, "entropy" | "uno")
+        if !matches!(selection, "entropy" | "uno" | "picked")
             && (requested.electrons == 0 || requested.orbitals == 0)
         {
             return Err(QError::InvalidInput {
@@ -2524,13 +2877,148 @@ pub(crate) fn resolve_active_space(spec: &JobSpec) -> Result<Option<ActiveSpaceS
         hermitian: crate::resource_active_bound::construction_requested(spec),
         enclosed,
         correlated,
-        electrons: requested.electrons as usize,
-        orbitals: requested.orbitals as usize,
+        electrons,
+        orbitals,
         selection,
         avas,
         entropy,
         uno,
+        picked,
     }))
+}
+
+/// A pick as resolved against the molecule: its columns and the electrons
+/// they hold.
+struct PickedSettings {
+    /// Reference columns, ascending and zero-based.
+    columns: Vec<usize>,
+    /// Two for each picked orbital that is occupied.
+    electrons: usize,
+}
+
+/// The pick of a `picked` space with the counts its list means, and for every
+/// other rule — which must not carry the list — `None` with the counts the job
+/// states. A pick's counts are the list's so that every reader of the counts
+/// (the plan, the cost, the canonical document) sees the size of the job.
+///
+/// The caller has admitted the job for the rule
+/// ([`crate::multireference::admit_rule`]).
+fn resolve_picked_rule(
+    spec: &JobSpec,
+    requested: &qemicore_common::schema::job::ActiveSpaceSpec,
+    selection: &str,
+) -> Result<(Option<Vec<usize>>, usize, usize)> {
+    if selection == "picked" {
+        let pick = resolve_picked(spec, requested)?;
+        let orbitals = pick.columns.len();
+        return Ok((Some(pick.columns), pick.electrons, orbitals));
+    }
+    if requested.picked_orbitals.is_some() {
+        return Err(QError::InvalidInput {
+            field: "task.active_space".into(),
+            message: format!(
+                "`picked_orbitals` belongs to the \"picked\" selection; this space is \
+                 {selection:?}"
+            ),
+        });
+    }
+    Ok((
+        None,
+        requested.electrons as usize,
+        requested.orbitals as usize,
+    ))
+}
+
+/// The `picked` rule's list: 1-based orbital numbers, distinct, with at least
+/// one occupied orbital among them. The counts follow from the list and the
+/// molecule's electrons — every occupied orbital not listed is core — and a
+/// job that states them as well must state those.
+///
+/// Whether the numbers fit the basis is known once it is built
+/// ([`crate::multireference::planned_shape`] and `qemicore_corr::active::picked`).
+fn resolve_picked(
+    spec: &JobSpec,
+    requested: &qemicore_common::schema::job::ActiveSpaceSpec,
+) -> Result<PickedSettings> {
+    const LIST: &str = "task.active_space.picked_orbitals";
+    let invalid = |field: &str, message: String| QError::InvalidInput {
+        field: field.into(),
+        message,
+    };
+    let listed = requested
+        .picked_orbitals
+        .as_deref()
+        .filter(|l| !l.is_empty())
+        .ok_or_else(|| {
+            invalid(
+                LIST,
+                "picked needs the orbitals to take, as 1-based numbers of the reference's \
+                 canonical orbitals, e.g. [4, 6]"
+                    .into(),
+            )
+        })?;
+    if requested.atomic_orbitals.is_some() || requested.threshold.is_some() {
+        return Err(invalid(
+            "task.active_space",
+            "`atomic_orbitals` and `threshold` belong to the rules that choose the orbitals \
+             themselves; a \"picked\" space is its list"
+                .into(),
+        ));
+    }
+    if let Some(&zero) = listed.iter().find(|&&n| n == 0) {
+        return Err(invalid(
+            LIST,
+            format!("orbital numbers start at 1; got {zero}"),
+        ));
+    }
+    let mut columns: Vec<usize> = listed.iter().map(|&n| n as usize - 1).collect();
+    columns.sort_unstable();
+    if let Some(pair) = columns.windows(2).find(|pair| pair[0] == pair[1]) {
+        return Err(invalid(
+            LIST,
+            format!("orbital {} is listed twice", pair[0] + 1),
+        ));
+    }
+    let mol = molecule_of(spec)?;
+    let total: i64 =
+        mol.atoms.iter().map(|atom| i64::from(atom.z)).sum::<i64>() - i64::from(spec.mol.charge);
+    if total <= 0 || total % 2 != 0 {
+        return Err(invalid(
+            "task.active_space",
+            format!(
+                "a pick is made from a closed-shell reference, and this molecule has {total} \
+                 electrons"
+            ),
+        ));
+    }
+    let occupied = usize::try_from(total / 2).unwrap_or(usize::MAX);
+    let active_occupied = columns.iter().filter(|&&k| k < occupied).count();
+    if active_occupied == 0 {
+        return Err(invalid(
+            LIST,
+            format!(
+                "every picked orbital is empty (the occupied orbitals are 1 to {occupied}): a \
+                 multireference method needs at least one active electron"
+            ),
+        ));
+    }
+    let electrons = 2 * active_occupied;
+    for (field, stated, meant) in [
+        ("electrons", requested.electrons as usize, electrons),
+        ("orbitals", requested.orbitals as usize, columns.len()),
+    ] {
+        if stated != 0 && stated != meant {
+            return Err(invalid(
+                "task.active_space",
+                format!(
+                    "`{field}` = {stated}, but the picked orbitals mean {meant}: every \
+                     occupied orbital that is not listed is core. Drop `{field}`, or change \
+                     the list"
+                ),
+            ));
+        }
+    }
+    Ok(PickedSettings { columns, electrons })
 }
 
 /// Write the per-property settings into the canonical document.
@@ -2588,6 +3076,18 @@ fn materialize_property_settings(canonical: &mut JobSpec, properties: &PropertyS
         max_step: Some(n.max_step),
     });
     canonical.engine.irc = properties.irc.map(|i| IrcSpec {
+        // Always written, the predictor-only choice as a zero budget: the
+        // corrector is the default, so an absent block would read back as on.
+        corrector: Some(i.corrector.map_or(
+            qemicore_common::schema::job::IrcCorrectorSpec {
+                max_iterations: Some(0),
+                tolerance: None,
+            },
+            |c| qemicore_common::schema::job::IrcCorrectorSpec {
+                max_iterations: u32::try_from(c.max_iterations).ok(),
+                tolerance: Some(c.tolerance),
+            },
+        )),
         endpoint_opt: i.endpoint_opt.map(|o| {
             let mut spec = endpoint_opt_spec(o);
             spec.verify = i.endpoint_verify.map(|_| true);
@@ -2840,7 +3340,8 @@ fn resolve_neb(spec: &JobSpec) -> Result<Option<qemicore_opt::neb::Settings>> {
 /// Same rule as every other property-specific block. The arclength is inside the
 /// identity for a reason worth separating from the others: it does not merely
 /// set how finely a fixed path is sampled, it sets *which* path is walked — a
-/// Gonzalez-Schlegel step of a different length lands somewhere else.
+/// step of a different length lands somewhere else. The corrector is inside
+/// it for the same reason.
 fn resolve_irc(spec: &JobSpec) -> Result<Option<qemicore_opt::irc::Settings>> {
     let prop = spec.task.prop.as_str();
     let requested = spec.engine.irc.as_ref();
@@ -2890,6 +3391,27 @@ fn resolve_irc(spec: &JobSpec) -> Result<Option<qemicore_opt::irc::Settings>> {
         });
     }
     if let Some(spec) = requested {
+        if let Some(requested) = &spec.corrector {
+            let mut corrector = qemicore_opt::irc::Corrector::default();
+            if let Some(v) = requested.tolerance {
+                corrector.tolerance = check(
+                    "irc.corrector.tolerance",
+                    v,
+                    v > 0.0 && v < 1.0,
+                    "a fraction of the arclength in (0, 1)",
+                )?;
+            }
+            // The corrector is the default; a zero budget is the predictor
+            // step alone.
+            settings.corrector = match requested.max_iterations {
+                Some(0) => None,
+                Some(v) => {
+                    corrector.max_iterations = v as usize;
+                    Some(corrector)
+                }
+                None => Some(corrector),
+            };
+        }
         if let Some(v) = spec.max_steps {
             check("irc.max_steps", v, v >= 1, "at least one step")?;
             settings.max_steps = v as usize;
@@ -2929,7 +3451,11 @@ fn resolve_endpoint_opt(spec: &JobSpec, opt: &OptSpec) -> Result<qemicore_opt::S
                 .into(),
         });
     }
-    if opt.constraints.is_some() || opt.follow.is_some() || opt.recompute_hessian.is_some() {
+    if opt.constraints.is_some()
+        || opt.follow.is_some()
+        || opt.recompute_hessian.is_some()
+        || opt.scf_start.is_some()
+    {
         return Err(QError::InvalidInput {
             field: "engine.irc.endpoint_opt".into(),
             message: "endpoint refinement supports cycle, force, displacement, trust and verification controls; use separate jobs for constraints or saddle-only settings".into(),
@@ -3972,6 +4498,9 @@ fn canonicalize(
             // Only when asked: an unverified optimization is the default and
             // must keep the id it had before the field existed.
             verify: verify.then_some(true),
+            // Written by `resolve` when the job carries its orbitals
+            // (`resolve_opt_scf_start`); absent otherwise.
+            scf_start: None,
             recompute_hessian: recompute_hessian.and_then(|n| u32::try_from(n).ok()),
             // Written back with every target resolved, so a coordinate held
             // at the start's own value hashes as the number it held.

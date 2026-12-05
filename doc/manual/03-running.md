@@ -39,6 +39,14 @@ source that records the measurement is named too.
 - [The JSONL progress stream](#the-jsonl-progress-stream)
 - [Cancellation](#cancellation)
 - [Memory limits](#memory-limits)
+- [Running on a cluster](#running-on-a-cluster)
+  - [System requirements](#system-requirements)
+  - [Installing on a cluster](#installing-on-a-cluster)
+  - [Which binary](#which-binary)
+  - [Threads](#threads)
+  - [Memory and wall time](#memory-and-wall-time)
+  - [`qemicore submit`](#qemicore-submit)
+  - [The result store and campaign database on shared file systems](#the-result-store-and-campaign-database-on-shared-file-systems)
 - [Output integrity](#output-integrity)
   - [Hazard 1 — the stale result, and why the file is deleted first](#hazard-1--the-stale-result-and-why-the-file-is-deleted-first)
   - [Hazard 2 — the half-written file, and the clear-then-rename protocol](#hazard-2--the-half-written-file-and-the-clear-then-rename-protocol)
@@ -68,13 +76,14 @@ The table follows `qemicore help` of version 0.1.0.
 | `qemicore codes [--json \| --check <path>]` | Print the stable error-code list with exit codes; `--json` is the versioned artifact (`codes/0.1`), and `--check` compares a committed copy. |
 | `qemicore model-run --request <model.json> --output <result.json> [--memory-gib N] [--cancel-file <path>] [--stream <mode>] [--model-store <models.sqlite>]` | A bounded native ECP model gradient or optimization, with all basis and ECP data embedded in the request and an optional separate local model cache; the usage text labels it unvalidated, with no physical ECP claim ([Effective core potentials](14-ecp.md)). |
 | `qemicore train --store <file.qdb> [--provider guess\|overlap\|planner\|all] [--version <v>] [--out <weights.json \| dir>] [--benchmark]` | Read the finished runs and quantum documents of a store or campaign file and retrain the named providers on the committed data plus the store's; the file is used with `run`, `plan` or `serve` `--weights <site>=<file>` and `--provider <site>=learned:<version>`. |
-| `qemicore worker [--listen <host:port>] [--cancel-file <path>]` | Serve the Fock-build tiles of a job naming this address in `engine.workers`, until cancelled; prints `listening on ADDR` (default `127.0.0.1:0`, a free port). The session token is read from `QEMICORE_DIST_TOKEN`. |
-| `qemicore submit --scheduler <slurm\|pbs> <job.toml\|job.json> [--output <result.json>] [--nodes N] [--time HH:MM:SS] [--partition P \| --queue Q] [--account A] [--memory-gib N] [--worker-port <port>] [--name <name>] [--qemicore <path>] [--script <file.sh>] [--dry-run]` | Write a batch script that runs the job with `qemicore run` and `sbatch` or `qsub` it; with `engine.workers`, `qemicore worker` on every allocated node but the first, their addresses passed with `run --workers`. `--dry-run` prints the script instead. |
+| `qemicore worker [--listen <host:port>] [--memory-gib N] [--cancel-file <path>]` | Serve the Fock-build tiles of a job naming this address in `engine.workers`, until cancelled; prints `listening on ADDR` (default `127.0.0.1:0`, a free port). The session token is read from `QEMICORE_DIST_TOKEN`. `--memory-gib` is the ceiling of its budgeted allocations (none without it). |
+| `qemicore submit --scheduler <slurm\|pbs\|torque> <job.toml\|job.json>... [--output <result.json>] [--nodes N] [--cpus N] [--time HH:MM:SS] [--partition P \| --queue Q] [--account A] [--memory-gib N] [--worker-port <port>] [--name <name>] [--qemicore <path>] [--script <file.sh>] [--dry-run]` | Write a batch script that runs the job with `qemicore run` and `sbatch` or `qsub` it; with `engine.workers`, `qemicore worker` on every allocated node but the first, their addresses passed with `run --workers`. `--cpus` is the cores, and threads, on each node: without it a Slurm job asks for whole nodes (`--exclusive`) and a PBS submission is refused. `--memory-gib` is the ceiling of the run and of each worker; the scheduler is asked for `N + N/8 + 1` GiB per node. Several job files are one array job, an element each. `--dry-run` prints the script instead. See [Running on a cluster](#running-on-a-cluster). |
 | `qemicore jobs status --scheduler <slurm\|pbs> [--user U] [--from <file>] [--json]` | The scheduler's queue (`squeue`, `qstat`) read back as rows: id, name, state, time, nodes, reason or queue; `--from` reads a saved listing. |
 | `qemicore explain --db <f.qdb> --run <id> [--json]` \| `--code <CODE>` \| `--result <result.json>` | A finished calculation from a store by its run id (its report, or with `--json` what was asked, what ran, why, what was refused or warned, the uncertainty report and the stored document); an error, warning or guardrail code (meaning, conditions, exit code, the way through); or the same explanation of a result file. [The agent surface](04-commands.md#the-agent-surface). |
 | `qemicore query --db <f.qdb> [--max-error E] [--level L] [--method M] [--basis B] [--formula F] [--experiment K] [--status S] [--dominant kind] [--confidence c] [--origin o] [--after n] [--has-block name] [--limit N] [--json]` | Finished results out of a store or campaign, filtered on their columns, the error budget among them ([Campaigns and the result store](04-commands.md#campaigns-and-the-result-store)). |
 | `qemicore manual [--json \| --check <path>]` | The structured manual — commands, tools, job fields with types, defaults and doc comments, properties, methods and codes — generated from the build; committed as `doc/qemicore-manual.json`, and `--check` byte-compares a copy ([The agent surface](04-commands.md#the-agent-surface)). |
 | `qemicore answer-species --db <f.qdb> --run <id> --label <name> [--role r] [--coefficient n]` | A species record for an answer job's `answer` block, filled from a stored `frequencies` result ([The method table](02-capabilities.md#the-method-table)). |
+| `qemicore trajectory --request <job.json> --result <result.json> [--extxyz <file>] [--continue <job.json>] [--steps n]` | What is done with a finished MD job: `--extxyz` writes its stored frames as extended XYZ (species, positions in Å, forces in eV/Å, energy in eV), `--continue` writes the job that carries the trajectory on from `md.final_state` ([MD: files and continuation](16-derivatives.md#md-trajectory-files-and-continuation)) |
 | `qemicore plan --request <file> [--memory-gib N]` | What the request would run, without running it: the run id (the same content hash the run carries), the canonical spec, the level and its rationale with the contract's accounting, the basis size, and whether the two-electron representation the spec resolved to fits the ceiling. Refuses exactly what the run would refuse. The document carries a cost estimate (`cost.seconds`, with the model stated and `confidence: "heuristic"`) and the `uncertainty_report`. Also takes `--provider <site=name>` and `--weights [<site>=]<file>` as `run` does, and `plan --graph <file>` prices a workflow graph. |
 | `qemicore capabilities [--json]` | The engine as data: methods with parameters, defaults, ranges and budget terms from the method cards; properties; basis and auxiliary sets; Fock builds; schema ids; the error catalogue. Assembled at run time from the tables the engine dispatches on, so it cannot describe an older engine. |
 | `qemicore serve [--max-seconds S] [--max-session-seconds S] [--max-jobs N] [--max-jobs-per-minute N] [--max-requests-per-minute N] [--max-concurrent-calls N] [--memory-gib N] [--call-memory-gib N] [--max-call-disk-mib N] [--max-disk-mib N] [--limits f.json] [--store f.qdb] [--http <127.0.0.1:PORT> [--allow-remote]] [--weights [<site>=]<file>]` | The same operations over the Model Context Protocol, JSON-RPC 2.0 on stdin/stdout one message per line: tools `capabilities`, `codes`, `manual`, `session`, `plan`, `run`, `graph`, `quantum`, `explain`, `query`. With `--http`, over HTTP instead (`POST /mcp`, one JSON-RPC message per request, a session per client sharing the store), loopback only unless `--allow-remote`, every request carrying `Authorization: Bearer` with `QEMICORE_SERVE_TOKEN` or the token printed at start. Each tool returns its document as text and as `structuredContent`; a refusal is a failed result document with its `remediation`, `isError = true`. Every guardrail has a finite default and refuses with a typed report ([The agent surface](04-commands.md#the-agent-surface)); session and rate ceilings take `unlimited` to lift them explicitly. Only stdout carries protocol messages; progress goes to stderr. |
@@ -219,12 +228,13 @@ Full parser detail: [XYZ](06-molecules-and-basis.md#xyz).
 | `prop` | string | `"energy"` | one of the properties `qemicore capabilities` lists: `energy`, `gradient`, `polarizability`, `hyperpolarizability`, `dipole`, `optimize`, `saddle`, `frequencies`, `anharmonic`, `irc`, `neb`, `md`, `resource`, `dynamics`, `excitations`, `nmr`, `hyperfine`, `gshift`, `soc`, `gw`, the cell properties `bands`, `dos`, `downfold`, `phonons`, `dielectric`, `qdet`, the model-Hamiltonian jobs `crossover`, `dmft`, and the answer jobs `rate`, `equilibrium`, `pka`, `redox` |
 | `counterpoise` | optional object | absent | Explicit `fragments`, each with zero-based `atoms`, integer `charge` and `multiplicity`. Native fixed-geometry own/full-basis calculations for single-basis energy jobs; separate root `counterpoise` result, with ordinary complex energy and uncertainty unchanged |
 | `target` | optional string | absent | engages the accuracy contract: the cheapest ladder level whose calibrated error meets it, e.g. `"25 kcal/mol"` (also kJ/mol, eV, mHa, Ha); contradicts a pinned method; cleared from the identity once the level is chosen, the level staying in it |
+| `level` | optional string | absent | a rung of the contract's ladder by its key (`MP2/cc-pVTZ`, `PBE0/6-31G*`; `CCSD(T)/cc-pVDZ` is the coupled-cluster composite); needs a `target`. The contract then chooses nothing: it runs that level, reports its claim against the target (`plan.contract.met`, false before anything runs when the claim is over it) and never climbs to another. For running every species of one relative energy at one level. Refused for a level that is not a rung, one with no error model for the job's spin class, one the job is not eligible for, and beside `task.learned`; provenance like the target, so the job has the pinned level's run id |
 | `budget` | optional string | absent | the contract's compute ceiling, e.g. `"60 s"`, `"10 min"`, `"2 h"`; needs a `target`; the level chosen must also be predicted to finish within it by the stated cost model, else `TARGET_UNREACHABLE` names both numbers; provenance like the target |
 | `learned` | optional `{rung}` or `{model_file}`, optional `descriptor` | absent | a learned Δ-rung beside `task.target`: the `learned-rung/1` object inline, or in a job file the path of one (relative to the job file, at most 96 MiB), read into `rung` before the run id is taken; never both. `descriptor`: absent for the reference `coulomb-eigenvalues` spectrum, or `pair-power-means:<composition>` (e.g. `pair-power-means:1x2,8x1` for water), which must be the rung's and the molecule's. Energy, gradient and optimisation; no frequencies. See [Learned Δ-rungs in the contract](21-accuracy-contract.md#learned-δ-rungs-in-the-contract) |
 | `intent` | optional string | absent | the caller's reason for the job; recorded under `run.intent`, never hashed |
 | `experiment` | optional string | absent | the experiment or campaign the job belongs to; recorded under `run.experiment`, never hashed |
-| `cubes` | optional list | empty | any of `"density"`, `"spin-density"`, `"esp"`, `"homo"`, `"lumo"` and `"mo:<n>"`, and for an open-shell reference `"alpha-homo"`, `"alpha-lumo"`, `"beta-homo"`, `"beta-lumo"`, `"alpha:<n>"`, `"beta:<n>"` (ROHF: the four frontier names and `"mo:<n>"`): render each as a Gaussian cube file. Part of the identity; the *directory* is not, and is given as `--cube-dir` |
-| `molden` | optional bool | false | write the basis and every orbital as a molden file; set by `--molden <file>` as well, which also names the file. Part of the identity |
+| `cubes` | optional list | empty | any of `"density"`, `"spin-density"`, `"esp"`, `"homo"`, `"lumo"` and `"mo:<n>"`, and for an open-shell reference `"alpha-homo"`, `"alpha-lumo"`, `"beta-homo"`, `"beta-lumo"`, `"alpha:<n>"`, `"beta:<n>"` (ROHF: the four frontier names and `"mo:<n>"`): render each as a Gaussian cube file. On a CASSCF, NEVPT2 or CASPT2 energy: `"density"`, `"spin-density"`, `"esp"` and `"mo:<n>"` of the job's own orbitals, the active ones natural. Part of the identity; the *directory* is not, and is given as `--cube-dir` |
+| `molden` | optional bool | false | write the basis and every orbital as a molden file; set by `--molden <file>` as well, which also names the file. On a CASSCF, NEVPT2 or CASPT2 energy the orbitals are the job's own: optimised core and external orbitals and the natural orbitals of the active space with their occupations ([Orbitals of a multireference job](17-correlation.md#orbitals-of-a-multireference-job-taskmolden-taskcubes)). Part of the identity |
 | `fcidump` | optional bool | false | write the active-space Hamiltonian the job used as an FCIDUMP (`NORB`/`NELEC`/`MS2` of the active sector; the core-energy record is the folded core plus the nuclear repulsion); set by `--fcidump <file>` as well, which also names the file. Part of the identity. Multireference jobs and dense closed-shell resource estimates with `active_space` only ([The method table](02-capabilities.md#the-method-table)) |
 | `operators` | optional block | absent | write property operators over the active orbitals of the FCIDUMP: `families` (required; any of `electrons`, `spin_z`, `dipole`, `quadrupole`, `mulliken`, `lowdin`), `origin` (bohr; absent is the centre of nuclear charge), `units` (`atomic`, the default, always written; or `debye`). Set by `--operators <file>` to the default families when absent. Part of the identity; requires `fcidump` ([The method table](02-capabilities.md#the-method-table)) |
 | `fchk` | optional bool | false | write the orbitals as a formatted checkpoint file; set by `--fchk <file>` as well, which also names the file. Part of the identity. Single-point HF, RHF and UHF jobs only ([The method table](02-capabilities.md#the-method-table)) |
@@ -238,7 +248,7 @@ Full parser detail: [XYZ](06-molecules-and-basis.md#xyz).
 | `bader` | optional object | `{spacing:0.2, padding:5.0, association_radius:0.5}` only for Bader | Positive lengths serialized as Bohr numbers. Independent uniform grid and geometric association policy; requires `charges = "bader"`. Not an accuracy target; does not change `engine.grid` |
 | `bader_convergence` | optional object | absent | Explicit `population_tolerance`, `count_tolerance` (electrons), `expansion_cells`, `max_rounds` (1–8) and `consecutive_rounds` (1–max_rounds). Requires Bader charges; tests independent box/spacing stability. Omitted/null preserves fixed-grid identity. Implemented under verification |
 | `localize` | optional string | absent | `"boys"` or `"pipek-mezey"`: localise the occupied orbitals after the SCF and report them under `props.localized` (centroid, spread and per-atom Mulliken population of each); a restricted closed-shell reference only; part of the identity, the energy untouched |
-| `active_space` | optional `{electrons, orbitals, selection, atomic_orbitals, threshold}` | absent (every orbital) | resource and dynamics jobs, and `CASSCF`, `NEVPT2`, `CASPT2` and `SCI` energies (required by the first three; [The method table](02-capabilities.md#the-method-table)), part of their identity and refused on every other job; a multireference energy is computed in the space, with an open shell (`mol.mult > 1`) offered for the `window` selection only and the `diagnostic` and `construction` members refused; `selection` is `"window"` (default) or `"natural"`; a resource or dynamics estimate is made for the core-embedded Hamiltonian of the space and the MP2 correlation outside it becomes the `active_space` budget term; `selection` is `"window"` (canonical orbitals nearest the Fermi level), `"natural"` (MP2 natural orbitals by occupation) or `"avas"` (projection onto the atomic orbitals named in `atomic_orbitals`, each `"<element or 1-based atom> <s\|p\|d\|f\|g>"`, active above `threshold`, default 0.2; the counts are then decided by the run and must be absent) or `"entropy"` (every MP2 natural orbital whose single-orbital entropy reaches `threshold` times the largest, default 0.1, Stein and Reiher's rule; counts decided by the run); `"uno"` (the natural orbitals of a symmetry-broken UHF determinant occupied within `[threshold, 2 − threshold]`, default 0.02; counts decided by the run) is read by an all-electron closed-shell `CASSCF` energy only and refused on every other job; on the systems measured it supplied the size of the space, not better orbitals than a window of that size ([§ Active space by UHF natural orbitals](17-correlation.md#active-space-by-uhf-natural-orbitals-taskactive_spaceselection--uno)) |
+| `active_space` | optional `{electrons, orbitals, selection, atomic_orbitals, threshold, picked_orbitals}` | absent (every orbital) | resource and dynamics jobs, and `CASSCF`, `NEVPT2`, `CASPT2` and `SCI` energies (required by the first three; [The method table](02-capabilities.md#the-method-table)), part of their identity and refused on every other job; a multireference energy is computed in the space, with an open shell (`mol.mult > 1`) offered for the `window` selection only and the `diagnostic` and `construction` members refused; `selection` is `"window"` (default) or `"natural"`; a resource or dynamics estimate is made for the core-embedded Hamiltonian of the space and the MP2 correlation outside it becomes the `active_space` budget term; `selection` is `"window"` (canonical orbitals nearest the Fermi level), `"natural"` (MP2 natural orbitals by occupation) or `"avas"` (projection onto the atomic orbitals named in `atomic_orbitals`, each `"<element or 1-based atom> <s\|p\|d\|f\|g>"` for every such shell of the working basis or, with its principal number (`"N 2p"`), that shell of the STO-3G minimal set, one kind per job; active above `threshold`, default 0.2; the counts are then decided by the run and must be absent) or `"entropy"` (every MP2 natural orbital whose single-orbital entropy reaches `threshold` times the largest, default 0.1, Stein and Reiher's rule; counts decided by the run); `"uno"` (the natural orbitals of a symmetry-broken UHF determinant occupied within `[threshold, 2 − threshold]`, default 0.02; counts decided by the run) is read by an all-electron closed-shell `CASSCF` energy only and refused on every other job; on the systems measured it supplied the size of the space, not better orbitals than a window of that size ([§ Active space by UHF natural orbitals](17-correlation.md#active-space-by-uhf-natural-orbitals-taskactive_spaceselection--uno)) |
 | `symmetry_shift` | optional string | absent ⇒ `"off"` | resource jobs only: `"particle_number"` subtracts an operator that vanishes on the electron-number sector from the Hamiltonian before it is costed, lowering the one-norm; reported under `resource.symmetry_shift`; written back only when it names the shift; refused by name with tensor hypercontraction, on cell and retained-interaction Hamiltonians and with every allocation search ([the particle-number symmetry shift](20-resource-estimation.md#the-particle-number-symmetry-shift-tasksymmetry_shift)) |
 
 Ordinary `hirshfeld`/`cm5` jobs use the DFT grid when a functional is selected,
@@ -265,14 +275,15 @@ continue to apply.
 |---|---|---|---|
 | `method` | string | `"HF"` | see [The method table](02-capabilities.md#the-method-table) |
 | `functional` | string | `""` (empty ⇒ Hartree–Fock) | see [Exchange–correlation functionals](02-capabilities.md#exchangecorrelation-functionals) |
-| `basis` | string | `"STO-3G"` | |
+| `basis` | string | `"STO-3G"` | a vendored set, a ladder such as `cc-pV[DT]Z`, or `"auto"`: the engine chooses the treatment, freezes the conventional core of an MP2 or coupled-cluster job that names no `frozen_core`, and reports both under `basis_selection` ([The engine chooses the basis treatment](06-molecules-and-basis.md#the-engine-chooses-the-basis-treatment-methodbasis--auto)) |
+| `basis_auto` | optional object `{"tolerance": …}` | absent | read only with `basis = "auto"`: `tolerance` (a number and a unit, e.g. `"1 mHa"`) makes the engine climb successively larger basis treatments until its estimate of the basis-set error of the energy is within it, or the largest it can hold, reported under `basis_selection.climb`; energy jobs only; not part of the identity of the job that runs ([Climbing to a tolerance](06-molecules-and-basis.md#climbing-to-a-tolerance-methodbasis_autotolerance)) |
 | `solvent` | string | `""` (gas phase) | the solvation **model**: `"cpcm"` (also `"c-pcm"`), `"cosmo"` or `"smd"`, case-insensitive, resolved to lower case; anything else ⇒ `INVALID_INPUT`. C-PCM and COSMO need `dielectric`; SMD needs `smd_solvent` or `smd`. HF/KS energies, and HF gradients and optimisations in C-PCM and COSMO; see [The method table](02-capabilities.md#the-method-table) |
 | `dielectric` | number ≥ 1 | absent | the solvent's static dielectric constant; with `cpcm` and `cosmo` required unless `solvent_name` gives it (then written back, and another number refused), refused without a model; `1` is vacuum. With `smd_solvent = "water"` it overrides 78.36 (written back as 78.36 when absent); refused beside `smd` and beside a non-water `smd_solvent` |
 | `solvent_name` | optional string | absent | a C-PCM or COSMO solvent from the Minnesota Solvent Descriptor Database by name or alias; written back as the table's name with its `dielectric` (and, on an excitation job, its `n²` as `optical_dielectric`); refused on SMD and without a model |
 | `smd_solvent` | optional string | absent | SMD's solvent by name or alias from the same table; refused without `solvent = "smd"` |
 | `smd_radii` | optional string | absent ⇒ `"smd"` | `"smd"` (2009 Table 3) or `"smd18"` (Br 2.60 Å, I 2.74 Å); written back only as `"smd18"`; energies, gradients and the certificate, not with a solver or diagonal control |
 | `optical_dielectric` | number in [1, ε] | absent | `n²` of a C-PCM or COSMO excitation job's solvent; required there unless `solvent_name` gives it; written back resolved; refused on every other job |
-| `continuum` | optional object | absent | opt-in continuum controls, every member written back only when not its default: `solver` (`"dense"` default, `"automatic"`, `"krylov"`) with `krylov` {`tolerance` 1e-10, `max_iterations` 2000, `restart` 60}; `ief_diagonal` (`"row_sum"` default, `"self_field"`; SMD with IEF-PCM); `sccs` {the molecular SCCS continuum, in place of `method.solvent`: `preset`, `permittivity`, `rho_min`, `rho_max`, `surface_tension_dyn_cm`, `pressure_gpa`, `grid` {`spacing_bohr` 0.25, `margin_bohr` 7}, `tolerance` 1e-13; written back fully resolved; energies only}; `elements` (`"refuse"` default, `"fallback"`; SMD); `outlying` (`"none"` default, `"renormalise"`); `certificate` {`relative_sigma` 0.05, `fallback_relative_sigma` 0.16, `grouping` `"per_element"`/`"per_atom"`, `secant_check` false}; `conductor` {`averaging_radius` 0.5 Å, `export_cosmo` false, `cosmosac` {COSMO-SAC on the surface: `variant`, `parameters`, `temperature`, `sigma_scale_relative`, `bond_tolerance`, `min_segment_area`, `log_p`, `mixture`, `vapour_pressure`, `solvent_molar_volume`}; C-PCM and COSMO}; `correction` {`model` `"freesolv-smd-rhf-631gs-water/1"`; the learned residual correction of an SMD water energy at its stamp only}. Refused without a model |
+| `continuum` | optional object | absent | opt-in continuum controls, every member written back only when not its default: `solver` (`"dense"` default, `"automatic"`, `"krylov"`) with `krylov` {`tolerance` 1e-10, `max_iterations` 2000, `restart` 60}; `potentials` (`"stored"` default, `"direct"`: no table of the surface elements' potential integrals, which each SCF iteration then evaluates twice; energies only, not beside `certificate`, `conductor`, `outlying`, `correction`, `elements = "fallback"` or `smd_radii = "smd18"`); `ief_diagonal` (`"row_sum"` default, `"self_field"`; SMD with IEF-PCM); `sccs` {the molecular SCCS continuum, in place of `method.solvent`: `preset`, `permittivity`, `rho_min`, `rho_max`, `surface_tension_dyn_cm`, `pressure_gpa`, `grid` {`spacing_bohr` 0.25, `margin_bohr` 7}, `tolerance` 1e-13; written back fully resolved; energies only}; `elements` (`"refuse"` default, `"fallback"`; SMD); `outlying` (`"none"` default, `"renormalise"`); `certificate` {`relative_sigma` 0.05, `fallback_relative_sigma` 0.16, `grouping` `"per_element"`/`"per_atom"`, `secant_check` false}; `conductor` {`averaging_radius` 0.5 Å, `export_cosmo` false, `cosmosac` {COSMO-SAC on the surface: `variant`, `parameters`, `temperature`, `sigma_scale_relative`, `bond_tolerance`, `min_segment_area`, `log_p`, `mixture`, `vapour_pressure`, `solvent_molar_volume`}; C-PCM and COSMO}; `correction` {`model` `"freesolv-smd-rhf-631gs-water/1"`; the learned residual correction of an SMD water energy at its stamp only}. Refused without a model |
 | `smd` | optional `{dielectric, refractive_index, acidity, basicity, surface_tension, aromatic_carbon_fraction, halogen_fraction}` | absent | SMD's solvent by its seven descriptors, all required (surface tension in cal mol⁻¹ Å⁻²); exclusive with `smd_solvent` |
 | `smd_electrostatics` | optional string | absent ⇒ `"iefpcm"` on an SMD job | `"iefpcm"` or `"cpcm"`; written back on an SMD job, refused on every other |
 | `dispersion` | optional string | absent | `"d3bj"`, `"d3bj-atm"` or `"d4"` on a PBE, PBE0, B3LYP (or B3LYP-G), BLYP, SCAN, r²SCAN-family or Hartree–Fock job; resolved to `"d4"` without being asked, and written back, on `wB97X-D4` and `B97M-D4`, whose name carries the model; energy, gradient, optimize, frequencies, saddle, irc, neb and anharmonic, gas phase or in an environment; see [The method table](02-capabilities.md#the-method-table) |
@@ -655,6 +666,9 @@ lists them all, and `qemicore explain --code <CODE>` explains any one.
 | `SPIN_CONTAMINATION` | warning | `scf` | $\langle S^2\rangle - S(S+1) > 0.1$ |
 | `SCF_UNSTABLE` | warning | `scf` | the converged solution is a saddle at `DEFAULT_THRESHOLD = 1e-6` |
 | `SCF_FOLLOWED_INSTABILITY` | info | `scf` | `--stability follow` descended past one or more instabilities |
+| `SCF_SPIN_FLIP_LOWER` | info | `scf` | an open shell (`mol.mult > 1`) whose only negative class is spin-flip: a minimum among determinants of the kind requested. For ROHF the class is negative whenever the UHF energy is lower; otherwise a determinant of lower spin projection lies below |
+| `SCF_REFERENCE_UNSTABLE` | info | `scf` | the Hartree–Fock reference of a CASSCF, NEVPT2, CASPT2 or SCI job is a saddle point; the method goes beyond the determinant |
+| `ACTIVE_SPACE_MOVED` | warning | `corr` | a CASSCF converged to an active space that no longer holds an orbital it started from: an entry of `multireference.casscf.start_retained` is under 0.1 |
 | `FREQ_NOT_STATIONARY` | warning | `frequencies` | the residual gradient exceeds the optimizer's own `max_force`, so the harmonic expansion has a linear term and the wavenumbers are not vibrations |
 | `OPT_CHARACTER` | warning | `optimize/verify` | the Hessian computed at the converged structure has a different count of imaginary modes than the search sought: a minimum reached at a saddle, or a saddle search that landed elsewhere. The forces converged either way; this is the only check that tells them apart. Displace along the imaginary mode and optimize again, or search for a saddle if that was meant |
 | `THERMO_LOW_FREQUENCY` | warning | `thermo` | a mode below 100 cm⁻¹ under the harmonic model, whose entropy diverges as the frequency goes to zero. Names `engine.thermo.entropy = "quasi-rrho"`, and is not emitted under it |
@@ -664,12 +678,23 @@ lists them all, and `qemicore explain --code <CODE>` explains any one.
 | `IRC_NOT_STATIONARY` | warning | `irc` | the path starts where the gradient is above what a converged search leaves, so the unstable mode there is not a reaction coordinate |
 | `IRC_ENDPOINTS_COINCIDE` | warning | `irc` | the two directions ended at the same structure, so the barrier is between a structure and itself |
 | `IRC_INCOMPLETE` | warning | `irc` | a direction ran out of steps while still descending; the connectivity is a guess and that barrier a lower bound |
+| `IRC_CORRECTOR_UNCONVERGED` | warning | `irc` | on some path steps the Gonzalez–Schlegel corrector ran out of iterations above its tolerance; those points are the last ones evaluated, not constrained minima on their spheres |
 | `NEB_NOT_CONVERGED` | warning | `neb` | the band ran out of iterations with a perpendicular force still above the threshold; its highest image is a poorer guess than the numbers suggest |
 | `NEB_NO_CLIMBING_IMAGE` | warning | `neb` | no image climbed to the saddle, so the band only brackets it and the barrier is a lower bound |
 | `NEB_ENDPOINT_NOT_CONVERGED` | warning | `neb/endpoint-opt` | a requested endpoint optimization exhausted its cycle budget; the band uses its last evaluated geometry, not a converged or verified minimum |
 | `NEB_ENDPOINT_CHARACTER` | warning | `neb/endpoint-verify` | a converged optimized endpoint has imaginary non-rigid modes in its fresh native Hessian; the endpoint and band are retained, but minimum character is not established |
 | `NEB_SPACING_UNRESOLVED` | warning | `neb/adaptive` | the final geometric spacing exceeds the requested threshold; increase the image cap/iteration ceiling or inspect the initial path; force convergence is independent |
 | `NEB_ENERGY_GAP_UNRESOLVED` | warning | `neb/adaptive` | the final absolute adjacent-image energy gap exceeds the requested threshold; increase the image cap/iteration ceiling or inspect the path; neither gap nor force convergence bounds the barrier error |
+
+`SCF_UNSTABLE` is raised for a saddle point of the method requested. Two reports
+that are not one are notes instead (`crates/qemicore-workflow/src/execute/instability.rs`):
+the spin-flip class alone on an open shell, whose rotations leave the
+determinants of the requested kind — OH at ROHF/STO-3G has −8.8e-3 there
+because its UHF energy is 1.1 mEh lower, the nitrogen atom, where the two
+coincide, +6e-17, and a triplet H₂ at the singlet's bond length −1.2 because
+the singlet lies below — and any instability of the reference of a
+multireference job. Neither sets the status to `warn`; `diag.stability` carries
+the same eigenvalue either way.
 
 `SCF_UNSTABLE` chooses its remedy text by instability class, because the classes
 differ in whether anything can be done — and two of the four name a solution
@@ -679,7 +704,7 @@ this engine cannot reach:
 |---|---|
 | `spin` | "spin symmetry wants to break, which a restricted method cannot follow: rerun as UHF" |
 | `complex` | "complex orbitals lie lower; this engine carries real orbitals only, so the reported energy is above the true Hartree-Fock minimum" |
-| `spin-flip` | "a non-collinear (GHF) solution lies lower; this engine carries collinear spins only, so the reported energy is above the true Hartree-Fock minimum" |
+| `spin-flip` (a closed shell, or an open shell with another class negative too) | "a non-collinear (GHF) solution, or a determinant of another spin projection, lies lower; this engine carries collinear spins at the requested multiplicity only" |
 | `real` (other) | "rerun with `--stability follow` to descend to the lower solution" |
 
 ## The published error codes
@@ -781,7 +806,11 @@ iteration, with `stage` one of `root/scf` (RHF), `root/uhf` or `root/rohf`,
 so for a Hartree–Fock single point the default stream is **one line per SCF
 iteration**, as in the worked run. Other stages emit events of their own:
 about 180 source files in sixteen crates now call `Ctx::progress`, the
-optimisation, correlated, periodic and resource modules among them.
+optimisation, correlated, periodic and resource modules among them. A
+linear-response excitation solve emits one per Rayleigh–Ritz step, under
+`root/excitations/tda` or `root/excitations/tddft`, with the largest residual
+norm of the requested roots, in Hartree, as its `value`: it falls to
+`task.excitations.tolerance`, where the solve stops.
 `--stream partial` adds typed partial results (SCF residuals, gradient
 components, ladder rungs, optimization cycles) and stage enter/leave edges;
 `--stream summary`, the default, is byte-identical to the stream before
@@ -928,6 +957,270 @@ stockholder partition was refused at the 4 GiB default; it now plans 1.83e9
 on a 14-thread machine, against a measured peak of 1.69e9 bytes resident
 (cc-pVTZ: 0.23e9 planned, 0.14e9 resident). The plan grows by roughly 16 MB
 per worker for that basis (1.62e9 on one thread, 2.63e9 on 64).
+
+## Running on a cluster
+
+What has been run, on 2026-11-21, all in containers on one 64-bit ARM
+machine and none of it on a production cluster:
+
+- the static binary on Alpine 3.24, Debian 13, CentOS 7 (glibc 2.17) and
+  Rocky Linux 8 and 9;
+- `qemicore submit --scheduler slurm` against Slurm 24.11 with one node: a
+  job with `--cpus`, a whole-node job, a three-element array, a memory
+  request the node could not meet (refused by `sbatch`, reported with its
+  message), and a running job cancelled with `scancel`, which left a `fail`
+  result with code `CANCELLED`;
+- a distributed Hartree–Fock energy between two containers, the worker
+  started five seconds after the run: every tile computed by the worker, the
+  run id and properties those of the in-process run.
+
+Not run: PBS Pro and Torque (their scripts are tested as text and as shell
+syntax only), a Slurm allocation of more than one node, any x86-64 machine,
+and the `linux-static` CI job and release workflow that build the archives
+below.
+
+### System requirements
+
+| | Needed | Notes |
+|---|---|---|
+| CPU | x86-64 or 64-bit ARM | on x86-64, AVX2 and FMA (Intel Haswell, AMD Zen, or later) for the faster build; any x86-64 for the portable one ([Which binary](#which-binary)) |
+| Operating system | Linux, kernel 3.2 or later | the minimum of the Rust standard library. CentOS/RHEL 7, 8 and 9 and their rebuilds, SLES, Debian, Ubuntu and Alpine all qualify; CentOS 6 (kernel 2.6.32) does not |
+| C library | none for the static binary | it carries musl. A binary built for `*-linux-gnu` needs glibc 2.17 or later |
+| Other software | none | no MPI, BLAS or LAPACK, no Python, no environment module, no runtime data directory: the basis sets, pseudopotentials and parameter tables are compiled into the executable |
+| Privileges | none | one file, run from wherever it is copied; no installer, no root |
+| Disk | a few hundred megabytes for the executable | the static builds made for the tests in this section were 160–170 MB, with debug symbols left out |
+| Memory | set per run | `--memory-gib`, 4 GiB of budgeted arrays by default ([Memory limits](#memory-limits)) |
+| Network | none to run | a distributed Hartree–Fock job needs TCP between its nodes on one port; building from source needs crates.io |
+| File system | any for results | job files and the executable must be at the same absolute path on the submitting node and the compute nodes for `qemicore submit`; see the last subsection for the SQLite store |
+| Scheduler | optional | `qemicore submit` writes scripts for Slurm, PBS Professional and Torque; `qemicore run` needs none |
+
+What of this has been run is listed above: the static executable on Alpine
+3.24, Debian 13, CentOS 7 and Rocky Linux 8 and 9, all on 64-bit ARM. The
+kernel floor and x86-64 are stated from the toolchain's documentation and the
+build configuration, not from a run.
+
+### Installing on a cluster
+
+There is one file to install. Either take it from a release or build it.
+
+**1. From a release archive.** No release has been tagged yet, so this is
+what the release workflow is written to publish, not something that has been
+downloaded. Each tag carries, per target, `qemicore-<target>.tar.gz`, a
+`.sha256` beside it, an SBOM and a build-provenance attestation. Pick the
+archive from the table in [Which binary](#which-binary), then:
+
+```sh
+sha256sum -c qemicore-x86_64-unknown-linux-musl-x86-64-v3.sha256
+tar xzf qemicore-x86_64-unknown-linux-musl-x86-64-v3.tar.gz
+install -m 755 qemicore-x86_64-unknown-linux-musl-x86-64-v3/qemicore "$HOME/bin/"
+```
+
+Put it on a file system the compute nodes mount. The `data/` directories in
+the archive are licence texts and provenance for the embedded tables; the
+executable does not read them.
+
+**2. Build the static binary in a container, and copy it.** This is the
+route used for every Linux test in this section. It needs a machine with a
+container runtime and the same CPU architecture as the cluster — a
+workstation, or a login node with Podman or Apptainer — and network access to
+crates.io:
+
+```sh
+git clone https://github.com/Qemica-Lab/qemicore && cd qemicore
+docker run --rm -v "$PWD:/src" -w /src rust:1-alpine sh -c \
+  'apk add --no-cache musl-dev && cargo build --release --locked -p qemicore-cli'
+scp target/release/qemicore cluster:bin/
+```
+
+Alpine's own C library is musl, so the result is the static binary with no
+cross-compiler to set up. (The builds made here mounted the source read-only
+and kept `CARGO_TARGET_DIR` in a container volume; the command above writes
+`target/` into the checkout instead, which is the simpler form and was not
+itself run.) The pinned toolchain (`rust-toolchain.toml`) is
+fetched on the first `cargo` call. The builds made here took about ten minutes
+on eight cores with link-time optimisation turned off
+(`CARGO_PROFILE_RELEASE_LTO=off`); the release profile's thin LTO takes longer
+and was not timed. For compute nodes with AVX2 and FMA add
+`-e RUSTFLAGS="-C target-cpu=x86-64-v3"` to the `docker run` line (not built
+or run here).
+
+**3. Build on the cluster itself.** With no container runtime, install the
+toolchain in the home directory (no root) and build with the system compiler:
+
+```sh
+curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+. "$HOME/.cargo/env"
+git clone https://github.com/Qemica-Lab/qemicore && cd qemicore
+cargo build --release --locked -p qemicore-cli
+cp target/release/qemicore "$HOME/bin/"
+```
+
+This needs `gcc` (SQLite is compiled from C) and glibc 2.17 or later, and it
+produces a binary linked against the cluster's glibc. Such a build was made
+here on a glibc 2.17 image and ran on CentOS 7 through Debian 13. It is as
+fast as the static one, and its results are the same at every thread count
+on one system; its last digits differ between systems with different glibc
+versions ([Which binary](#which-binary) has the measurement). Use it when
+the numbers only need to agree within one cluster. For the static binary
+without a container the build needs a musl C compiler (`musl-gcc`) and
+`rustup target add x86_64-unknown-linux-musl`, then `--target
+x86_64-unknown-linux-musl`; most clusters do not have one installed.
+
+**Check the installation**, on a login node and then inside a job:
+
+```sh
+qemicore about                      # version, release identity, platform
+cat > h2o.toml <<'JOB'
+[mol]
+geom = """
+O 0.0 0.0 0.0
+H 0.0 0.757 0.587
+H 0.0 -0.757 0.587
+"""
+
+[method]
+method = "HF"
+basis = "STO-3G"
+JOB
+qemicore run --request h2o.toml --output h2o.json --threads 4
+qemicore submit --scheduler slurm h2o.toml --cpus 4 --time 00:05:00 --dry-run
+```
+
+The run exits 0 and writes `h2o.json` with `"status": "ok"`. The last line
+prints the batch script without submitting it; drop `--dry-run` to submit. An
+"Illegal instruction" from the first command means the x86-64-v3 build is on
+a CPU without AVX2: use the portable archive.
+
+### Which binary
+
+A release carries three Linux archives, all statically linked against musl,
+so none depends on the node's C library, on a module, or on MPI or BLAS:
+
+| Archive | Runs on | Use it for |
+|---|---|---|
+| `qemicore-x86_64-unknown-linux-musl` | any x86-64 CPU | login nodes, old hardware, anything |
+| `qemicore-x86_64-unknown-linux-musl-x86-64-v3` | x86-64 with AVX2 and FMA (Intel Haswell, AMD Zen, and later) | compute nodes |
+| `qemicore-aarch64-unknown-linux-musl` | 64-bit ARM | ARM clusters and cloud nodes |
+
+The first is compiled for the x86-64 baseline, which has no fused
+multiply-add instruction. The fused matrix kernel (`qemicore_tensor::gemm`,
+under the fitted and seminumerical Fock builds, the blocked
+exchange-correlation quadrature and the coupled-cluster contractions) then
+calls the C library for every `mul_add`, and the loops around it vectorise
+two wide instead of four. Prefer the second archive wherever
+`grep -q avx2 /proc/cpuinfo` succeeds; on a CPU without those instructions it
+stops with an illegal-instruction signal. The two are meant to give the same
+bits — Rust never fuses a multiply and an add on its own, and the hardware
+instruction rounds as the library routine does — and the release workflow
+replays the recorded sample with each to hold that.
+
+A build from source needs the pinned Rust toolchain and a C compiler (SQLite
+is compiled in). `RUSTFLAGS="-C target-cpu=native"` builds for the node it is
+compiled on, by the same argument.
+
+**Build for the musl target, not the default one, if results are to be the
+same on every node.** `exp`, `erf` and the other elementary functions come
+from the C library. The static musl binary carries its own copy; a binary
+built for `*-linux-gnu` uses the node's, and glibc's differ between versions
+in the last digit. Measured with one such binary (built against glibc 2.17)
+and one job, benzene B3LYP/cc-pVDZ, total energy in Hartree:
+
+| Where it ran | Total energy |
+|---|---|
+| CentOS 7 (glibc 2.17) | `-232.10831704231416` |
+| Rocky Linux 8 (glibc 2.28) | `-232.10831704231455` |
+| Rocky Linux 9 (glibc 2.34) | `-232.10831704231342` |
+| Debian 13 (glibc 2.41) | `-232.10831704231387` |
+| the static musl binary, on all of them | `-232.10831704231234` |
+
+Each of these is the same at every thread count; they differ from one
+another by about 1e-12 Hartree. That is far below any chemical meaning and it
+is not bitwise reproducibility across machines, which only the static binary
+gives.
+
+The static binary does not use musl's own memory allocator, which takes a
+lock for every allocation and so serialises threads that allocate at once; it
+is linked with mimalloc. Measured on 14 cores of the ARM machine above,
+benzene/cc-pVDZ, wall seconds (single timings in a virtual machine):
+
+| Job | static, musl's allocator | static, mimalloc (what ships) | glibc build |
+|---|---|---|---|
+| HF, stored integrals | 7.35 | 2.49 | 2.23 |
+| HF, density-fitted | 16.72 | 12.24 | 12.90 |
+| B3LYP | 9.92 | 6.12 | 4.30 |
+| MP2 | 8.93 | 2.57 | 2.88 |
+
+On one thread the three take the same time. The energies and properties of
+all four jobs are the same bits with either allocator, at 1, 4, 8 and 14
+threads. The allocator is in the `qemicore` executable built for a
+`*-linux-musl` target only; other targets, the library crates, the Python
+module and the separate `qemicore-dist-worker` binary keep the system one.
+
+### Threads
+
+Every command computes on one thread pool. Its size is, in order: `--threads
+<N>` (a flag of any command), `RAYON_NUM_THREADS`, and otherwise every CPU the
+process may use — on Linux the cores a scheduler's cgroup or affinity mask
+leaves it, so a job confined to 16 cores of a 64-core node runs 16 threads
+without being told. The count never changes a result.
+
+Two things the default does not do:
+
+- It counts hardware threads. On a node with two threads per core, give the
+  number of cores.
+- It does not place threads or memory on NUMA domains. On a multi-socket node
+  the scheduler's binding (`srun --cpu-bind=cores`) or `numactl
+  --interleave=all` is the caller's to choose; neither has been measured here.
+
+### Memory and wall time
+
+`--memory-gib` is the ceiling of the allocations the run budgets (the large
+arrays), not of the process; ask the scheduler for more than it. `qemicore
+submit` asks for `N + N/8 + 1` GiB per node. A scheduler that ends a job at
+its wall time sends `SIGTERM` first: the run then stops at its next check and
+writes a `fail` result with code `CANCELLED` ([Cancellation](#cancellation)),
+if it gets there before the scheduler's kill follows (Slurm's `KillWait`, 30 s
+by default).
+
+### `qemicore submit`
+
+`qemicore submit --scheduler <slurm|pbs|torque> <job>...` writes a batch
+script and submits it (`sbatch`, `qsub`); `--dry-run` prints it.
+
+| What | Slurm | PBS Pro (`pbs`) | Torque |
+|---|---|---|---|
+| cores, `--cpus C` | `--cpus-per-task=C` | `select=N:ncpus=C` | `nodes=N:ppn=C` |
+| no `--cpus` | whole nodes, `--exclusive` | refused | refused |
+| memory, `--memory-gib M` | `--mem=` per node | `:mem=` per node | `mem=`, the whole job's |
+| several job files | `--array=0-K` | `-J 0-K` | `-t 0-K` |
+
+With `--cpus` the script also exports `RAYON_NUM_THREADS`, so the thread count
+is the request even where the site does not confine a job to its cores.
+
+Several job files make one array job: one element per file, each a `qemicore
+run` on one node with the cores, memory and wall time given, each result
+written beside its job as `<job>.result.json`. That is the form for many
+independent calculations; there is no limit on how many elements run at once.
+
+A job with `engine.workers` (a distributed Hartree–Fock energy) is submitted
+alone, on its coordinator's node and one node per worker. The script starts
+`qemicore worker` on the other nodes and the run waits for each: a worker that
+is not listening yet is tried again until the job's connect timeout
+(`engine.worker_timeouts`, 10 s by default); one that never listens fails the
+run by name. The workers listen on `--worker-port`, or on 47000 plus the batch
+job's number modulo 1000. They accept any peer that knows the session token,
+which travels in clear text: use this on a cluster's private network only.
+
+### The result store and campaign database on shared file systems
+
+`--store <file.qdb>` and `campaign --db` are SQLite files in write-ahead-log
+mode. That mode shares state between processes through memory, so every
+process that has the file open must be on the same node. Keep the file on a
+node-local disk, or on a shared file system opened from one node at a time;
+several nodes writing one file over NFS, Lustre or GPFS can corrupt it.
+Lustre additionally needs to be mounted with `flock` for SQLite's locks to
+work at all. The `result.json` of each run is an ordinary file and has no such
+constraint.
 
 ## Output integrity
 
@@ -1222,6 +1515,8 @@ All from `run::execute`, each refusal carrying a hint that names the path forwar
 | any multireference method with `engine.fock = "direct"` and no `engine.cholesky_threshold`, with `"df"` and a threshold together, with a correlation-fitting set as `engine.auxiliary`, or on a factorised route with `evaluation = "frame"` or a `natural`/`entropy` selection | `UNSUPPORTED` | the factorised routes are `engine.fock = "df"` and `engine.cholesky_threshold`; the result's `multireference.factorization` block states the factors and their heuristic error terms |
 | a multireference method with `method.fno_threshold`, a basis-set ladder, a functional, a solvent, an `embedding` block, `method.ecp`, `method.nuclei`, a `cell`, `engine.interaction`, `task.counterpoise` or a density analysis or export | `UNSUPPORTED` | names the method and the field; see [The method table](02-capabilities.md#the-method-table) |
 | an open-shell multireference job with a `natural`, `avas` or `entropy` selection | `UNSUPPORTED` | an open shell starts from ROHF orbitals and is offered with the `window` selection only |
+| `task.active_space.selection = "picked"` on anything but an all-electron closed-shell `CASSCF`, `NEVPT2`, `CASPT2` or `SCI` energy of the lowest state over the dense integrals: `MC-PDFT`, the `ECP-` methods, a resource or dynamics estimate, any `task.prop` but `energy`, `mol.mult > 1`, `method.multireference.states`, `target` or `selected`, `engine.fock = "df"`, `engine.cholesky_threshold`, `task.fcidump`, `task.operators`, `method.frozen_core`, a named `task.providers.active_space` | `UNSUPPORTED` | the rule takes the canonical orbitals listed in `picked_orbitals` (1-based, the numbering of a `mo:<n>` cube) with every other occupied orbital as core, by moving the reference's columns; it was run on those four energies only. A derivative would select again at every displaced geometry, and a pick names orbitals by their place in the energy order |
+| `selection = "picked"` with no `picked_orbitals`, an orbital listed twice, numbered 0 or past the basis, a list with no occupied orbital, `electrons` or `orbitals` that are not the list's, or `atomic_orbitals` or `threshold`; `picked_orbitals` on another selection | `INVALID_INPUT` | the list is the space: two electrons for each listed orbital that is occupied; names `task.active_space.picked_orbitals` or `task.active_space` |
 | `task.active_space.selection = "uno"` on anything but an all-electron closed-shell `CASSCF` energy over the dense integrals: `NEVPT2`, `CASPT2`, `MC-PDFT`, `SCI`, the `ECP-` methods, a resource or dynamics estimate, any `task.prop` but `energy`, `mol.mult > 1`, `method.multireference.states`, `target` or `selected`, `engine.fock = "df"`, `engine.cholesky_threshold`, `engine.eri_kernel`, `task.fcidump`, `task.operators`, `method.frozen_core`, a named `task.providers.active_space` or `.initial_guess` | `UNSUPPORTED` | names `task.active_space.selection = "uno"` and what it met; none of the combinations was run |
 | `selection = "uno"` with `electrons` or `orbitals`, or a `threshold` outside (0, 1) | `INVALID_INPUT` | the counts are the rule's; names `task.active_space` or `task.active_space.threshold` |
 | `selection = "uno"` on a molecule whose UHF determinant keeps spin symmetry | `NUMERIC` | no natural orbital is fractionally occupied, so the rule selects nothing; the message carries ⟨S²⟩, `E(UHF) − E(RHF)`, the lowest stability eigenvalue and the follows, and no window is substituted |
@@ -1237,6 +1532,8 @@ All from `run::execute`, each refusal carrying a hint that names the path forwar
 | `task.operators` or `task.fchk` in the document without its flag | `INVALID_INPUT` on `--operators` / `--fchk` | the engine will not choose a file name |
 | open-shell `CCSD` or `CCSD(T)` (UCCSD on UHF) with a PNO method, EOM-CCSD, `engine.fock = "direct"` without `engine.cholesky_threshold`, `method.naf_threshold`, `engine.rohf_convention`, a frozen core above the β occupation, more than 96 correlated orbitals of one spin over the dense array, or a factorised workspace above its ceiling | `UNSUPPORTED` | names coupled cluster and what the unrestricted route lacks |
 | open-shell `CCSD`/`CCSD(T)` from factors (`engine.fock = "df"` or `engine.cholesky_threshold`), or `ROHF-CCSD`/`ROHF-CCSD(T)`, with a property other than the energy, `method.fno_threshold`, `method.focal_point` or a basis-set ladder; `ROHF-CCSD`/`ROHF-CCSD(T)` at `mol.mult = 1` | `UNSUPPORTED` | names the route (from three-index factors, or on an ROHF reference) and the member |
+| `method.reference` other than `"uhf"` | `INVALID_INPUT` (`method.reference`) | names the value the member takes and where the ROHF-referenced methods are named |
+| `method.reference = "uhf"` on a method other than `MP2`, `CCSD`, `CCSD(T)`; on an open shell; or with a `task.prop` other than `energy`, a basis-set ladder, `method.fno_threshold`, `method.naf_threshold`, `method.focal_point`, an environment, a dispersion correction, counterpoise, the contract or a density analysis | `UNSUPPORTED` | names the member of the request the route is not wired with; the hint says what it runs with |
 | `CCSD` or `CCSD(T)` with a `task.prop` other than `energy`, `gradient`, `optimize`, `saddle`, `irc`, `frequencies`, `dipole`, `polarizability` and (`CCSD`) `excitations`: `hyperpolarizability`, `anharmonic`, `neb`, `md`, `resource`, `dynamics`, … | `UNSUPPORTED` | names the property; no analytic coupled-cluster gradient, response or relaxed density exists; the derivatives are central differences of the total energy ([§ Numerical derivatives of correlated energies](15-geometry-optimization.md#correlated-energies)) and the dipole and polarizability finite-field derivatives of it ([§ Numerical derivatives and field properties of multireference energies](15-geometry-optimization.md#multireference-energies-and-field-properties)) |
 | a numerical derivative or finite-field property of `MP2`, `CCSD` or `CCSD(T)` with a PNO method, `method.fno_threshold`, coupled cluster on a factorised route (`engine.fock = "df"`, `engine.cholesky_threshold`), `task.target` or `task.budget`, a basis-set ladder, an environment, `engine.ir_response`, `engine.raman_field`, `engine.raman_intensity` or `engine.hessian_response = "analytic"`; `engine.ir_step` or `engine.raman_step` off a frequency job | `UNSUPPORTED` | names the derivative and the combination; MP2 with `engine.fock = "df"` runs |
 | `CCSD` or `CCSD(T)` with `engine.fock = "direct"` and no `engine.cholesky_threshold`, with `"df"` and a threshold together, or with `engine.auxiliary_correlation` and no `"df"`; a PNO method on the dense route (neither `"df"` nor a threshold) | `UNSUPPORTED` | names the route that is missing or doubled; `"df"` alone and `engine.cholesky_threshold` alone run the factorised routes |
@@ -1251,7 +1548,7 @@ All from `run::execute`, each refusal carrying a hint that names the path forwar
 | dense `CCSD` or `CCSD(T)` over more than 128 correlated orbitals | `UNSUPPORTED` | names the ceiling and the counts; `engine.fock = "df"` or `engine.cholesky_threshold`, a smaller basis or a frozen core |
 | `RHF` with an open shell | `INVALID_INPUT` | names the multiplicity and the unpaired count; "use UHF or ROHF" |
 | `method.solvent = "smd"` with an unknown `smd_solvent`, `method.cavity.radius_scale`, a `task.prop` other than energy, gradient, optimize, frequencies, saddle and irc, or an element outside SMD's table without the fallback | `UNSUPPORTED` | names SMD and the field; the element check is at plan time |
-| `method.continuum` controls the model cannot take: `ief_diagonal` off IEF-PCM, `elements` off SMD, `conductor` on SMD, `conductor.cosmosac` on a charged solute or a range-separated functional, a certificate with `self_field`, a solver or diagonal with the fallback or SMD18 | `UNSUPPORTED` | names the control and the model |
+| `method.continuum` controls the model cannot take: `ief_diagonal` off IEF-PCM, `elements` off SMD, `conductor` on SMD, `conductor.cosmosac` on a charged solute or a range-separated functional, a certificate with `self_field`, a solver or diagonal with the fallback or SMD18, `potentials = "direct"` with a `task.prop` other than `energy` or beside `certificate`, `conductor`, `outlying`, `correction`, the fallback or SMD18 | `UNSUPPORTED` | names the control and the model |
 | `method.continuum.correction` off its model's stamp: on C-PCM or COSMO, a property other than the energy, a method other than RHF, a basis other than 6-31G*, a charged or open-shell solute, a dispersion correction, SMD18 radii, the fallback, a solver other than `"automatic"` at its defaults or the self-field diagonal, another solvent, dielectric constant, electrostatics or cavity frequency, a density-fitted reference or an external field; an unknown `model` is `INVALID_INPUT` | `UNSUPPORTED` | names the field and what differs; the plan refuses it too |
 | an unknown spelling or out-of-range number in `method.continuum`; `krylov` with the dense solver | `INVALID_INPUT` (that member) | lists the spellings or the range |
 | SMD without its solvent, with both `smd_solvent` and `smd`, with `method.dielectric` beside `smd`, or an unknown `smd_electrostatics`; an SMD control without `solvent = "smd"` | `INVALID_INPUT` (that field) | name the solvent or its descriptors; drop the stray control |
@@ -1264,7 +1561,9 @@ All from `run::execute`, each refusal carrying a hint that names the path forwar
 | `embedding` with more than 4096 charges | `UNSUPPORTED` | names the count and the ceiling |
 | `embedding` with a charge within `1e-6` Bohr of a nucleus | `INVALID_INPUT` (`embedding.charges`), as a failed result under the job's id | names the charge and the atom |
 | `method.solvent` together with `embedding` | `UNSUPPORTED` | the two terms would not polarise one another |
-| `method.solvent` or `embedding` with any `task.prop` but `energy`, `gradient` and `optimize`; a gradient or optimisation with a functional, `task.step` or `engine.fock = "df"` | `UNSUPPORTED` | names the model and the property; only the Hartree–Fock analytic gradient of the environment is wired |
+| `method.solvent` or `embedding` with any `task.prop` but the energy, its derivatives (`gradient`, `optimize`, `frequencies`, `saddle`, `irc`) and, in C-PCM or COSMO, `excitations`; a derivative with a range-separated functional or `task.step` | `UNSUPPORTED` | names the model and the property; the analytic gradient of the environment is wired for Hartree–Fock and LDA, GGA and global-hybrid Kohn–Sham references, exact or density-fitted |
+| `engine.opt.scf_start` other than `guess` or `previous`; `previous` on a finite-difference gradient, `ROHF`, a provider block, an accuracy target or a route with an optimizer of its own (ECP, X2C, interaction, periodic) | `INVALID_INPUT` (`engine.opt.scf_start`) | the carried start is the guided RHF/UHF driver's, behind the analytic gradient of an ordinary molecular job |
+| a member of `engine.hessian` other than `seeded` on a frequency job in an environment | `INVALID_INPUT` (that member) | in an environment the block reads `seeded` alone |
 | an `embedding` block in which some charges carry an `exponent` and others do not, or an exponent that is not positive and finite | `INVALID_INPUT` (`embedding.charges`) | every charge of a block is a Gaussian charge or none is |
 | `method.dispersion` other than `d3bj`/`d3bj-atm`/`d4`, on a composed `xc`, `wB97M-V`, `wB97X-V`, `B97M-V` or any functional but PBE, PBE0, B3LYP, BLYP, SCAN and the r²SCAN family (Hartree–Fock has a row; `wB97X-D4` and `B97M-D4` take `d4` alone), or with a response, excited-state, dynamics or resource `task.prop`, rotor scans or isotopologue spectra, a cell, the contract, a correlated method or ROHF | `INVALID_INPUT` / `UNSUPPORTED` | names the dispersion correction and the field |
 | `method.dispersion_parameters` without `method.dispersion`, with a negative or non-finite value, or with fewer than `s6`, `s8`, `a1`, `a2` on a functional that has no vendored row | `INVALID_INPUT` (`method.dispersion_parameters`) / `UNSUPPORTED` | names the field; a complete override needs no row |
@@ -1284,7 +1583,7 @@ All from `run::execute`, each refusal carrying a hint that names the path forwar
 | `engine.eri_kernel = "matrix"` with any `task.prop` but `energy`; with `engine.fock = "df"`, named or resolved (above 120 basis functions when `fock` is absent); with a range-separated hybrid, B97M-V or a double hybrid; with a correlated method on `engine.fock = "direct"`; with any method but HF, RHF, UHF, ROHF, MP2, CCSD, CCSD(T) and CASSCF; with an ECP, X2C, cell, solvent or embedding; with `engine.auxiliary`, `.cholesky_threshold`, `.exchange`, `.cosx`, `.screening`, `.coulomb`, `.certify` or `.workers`; with a ladder, the contract or any member outside its positive list | `UNSUPPORTED` | names `engine.eri_kernel` and the member; an unknown spelling is `INVALID_INPUT` under `engine.eri_kernel` |
 | `method.multireference.selected` with `states`, with `optimizer = "second-order"`, on `engine.fock = "df"` or `engine.cholesky_threshold`, on an `ECP-` or X2C method, on an open shell, with a `task.active_space.selection` other than `"window"`, with any `task.prop` but `energy`, with `task.fcidump` or `task.operators` | `UNSUPPORTED` | names `method.multireference.selected` and the member; the block on `NEVPT2`, `CASPT2`, `MC-PDFT` or `SCI`, a negative `epsilon1` or `epsilon2`, an unknown `criterion`, `max_selections = 0` and `max_determinants = 0` are `INVALID_INPUT` naming the member |
 | `method.pno.extrapolation` with `method.pno.cut_pno`, thresholds that do not tighten, or a factor outside `[0, 2]` | `INVALID_INPUT` | names the member |
-| `method.solvent` or `embedding` with `MP2`, `CCSD`, `CCSD(T)` or `ROHF` | `UNSUPPORTED` | names the model and the method |
+| `method.solvent` or `embedding` with `ROHF`, `MP2` or coupled cluster and any `task.prop` but `energy`; with coupled cluster and `method.fno_threshold` or `method.focal_point` | `UNSUPPORTED` | names the model and the method |
 | `method.solvent` or `embedding` with an ECP or X2C method, `method.ecp`, `method.nuclei`, a `cell`, `engine.interaction`, `task.counterpoise`, `task.target`/`task.budget`, a basis-set ladder, `task.active_space`, the resource controls, `task.split_calibration`, `task.resp_ensemble` or `task.irreps` | `UNSUPPORTED` | names the model and the field; see [The method table](02-capabilities.md#the-method-table) |
 | `method.solvent` or `embedding` with `engine.stability` in any mode but `"off"`, or with `engine.cholesky_threshold` | `UNSUPPORTED` | names the model; the drivers decline the analysis when a Fock contribution is present |
 | functional outside `SVWN`/`LDA`/`LSDA`/`PW92`/`PBE`/`PBE0`/`B3LYP`/`B3LYP-G`/`B3LYPG`/`BLYP`/`SCAN`/`r2SCAN`/`r2SCANh`/`r2SCAN0`/`r2SCAN50`/`wB97M-V`/`wB97X-V`/`wB97X-D4`/`B97M-V`/`B97M-D4` and the double hybrids | `UNSUPPORTED` | lists the available names and the `xc` block |

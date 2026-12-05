@@ -194,7 +194,12 @@ fn no_rung_claims_to_beat_the_reference_in_any_class() {
         let floor = reference_error_for(class);
         assert!(floor.is_finite() && floor > 0.0);
         assert_eq!(effective_error_for(top, class).to_bits(), floor.to_bits());
-        for rung in LADDER.iter().filter(|rung| *rung != top) {
+        // The rungs measured against the reference: every one but the
+        // reference itself and the composite, which has its own model.
+        for rung in LADDER
+            .iter()
+            .filter(|rung| *rung != top && !crate::contract::is_composite(rung))
+        {
             // The rung's band against the reference, straight from its
             // calibration file, plus the class's reference figure.
             let model = calibration_for(rung)
@@ -470,7 +475,7 @@ fn a_class_without_a_model_takes_the_pooled_one_by_name_or_is_refused() {
         "{why}"
     );
     assert!(why.contains("9 calibration formula groups"), "{why}");
-    let recorded = reason(open, OPEN);
+    let recorded = reason(open, OPEN, FILE);
     for part in [
         "the job is open-shell",
         "the held-out pooled model is applied because",
@@ -480,7 +485,7 @@ fn a_class_without_a_model_takes_the_pooled_one_by_name_or_is_refused() {
         assert!(recorded.contains(part), "{part}: {recorded}");
     }
     // The closed-shell record names no fallback.
-    assert!(!reason(closed, CLOSED).contains("because"));
+    assert!(!reason(closed, CLOSED, FILE).contains("because"));
     // A stored fallback term is found under the class that asked for it.
     assert_eq!(models.find(&open.term, Class::OpenShell), Some(open));
     assert_eq!(models.find(&open.term, Class::Pooled), Some(pooled));
@@ -627,7 +632,10 @@ fn a_bundle_from_another_set_or_at_another_coverage_is_not_loaded() {
     assert!(message.contains("nominal coverage 0.8"), "{message}");
     assert!(message.contains("must be at one level"), "{message}");
     // Every band a class figure is added to is at the binary 0.9.
-    for rung in LADDER.iter().filter(|rung| *rung != reference_rung()) {
+    for rung in LADDER
+        .iter()
+        .filter(|rung| *rung != reference_rung() && !crate::contract::is_composite(rung))
+    {
         let band = calibration_for(rung)
             .model(rung.model_method(), rung.basis)
             .expect("a ladder model");
@@ -712,23 +720,30 @@ fn a_refusal_names_the_model_it_was_refused_on() {
     for part in [
         "MP2/cc-pV[DT]Z is the most accurate eligible level",
         "held-out open-shell model",
-        "No level of this build claims less than the reference rung's own model",
-        "CCSD(T)",
-        "not built yet",
+        "The coupled-cluster composite (CCSD(T)/cc-pVDZ with the MP2 focal-point correction",
+        "is not eligible for this job: it runs on closed-shell molecules",
         "Pin a method explicitly",
     ] {
         assert!(message.contains(part), "{part}: {message}");
     }
     assert!(!message.contains("Chemical accuracy needs"), "{message}");
 
-    // With the reference rung itself out of reach, the most accurate
-    // eligible level is one measured against it: its claim is its band plus
-    // the class's reference model, and is described as that.
+    // With the reference rung and the composite above it out of reach, the
+    // most accurate eligible level is one measured against the reference:
+    // its claim is its band plus the class's reference model, and is
+    // described as that.
     let top = reference_rung();
-    let without_top = |rung: &Rung| if rung == top { f64::INFINITY } else { 0.0 };
+    let measured_alone = |rung: &Rung| rung == top || crate::contract::is_composite(rung);
+    let without_top = |rung: &Rung| {
+        if measured_alone(rung) {
+            f64::INFINITY
+        } else {
+            0.0
+        }
+    };
     let tightest = LADDER
         .iter()
-        .filter(|rung| *rung != top)
+        .filter(|rung| !measured_alone(rung))
         .min_by(|a, b| effective_error_for(a, CLOSED).total_cmp(&effective_error_for(b, CLOSED)))
         .expect("a lower rung");
     let tight = parse_target("1 kcal/mol").expect("target");
@@ -775,9 +790,11 @@ fn a_stored_contract_from_before_the_class_models_is_recomputed() {
     assert!(!contract.coverage_verified);
     let stored = contract.reference.as_ref().expect("reference term");
     let info = stored.calibration.as_ref().expect("record");
+    // H2 is a closed shell of the first row: the reference term is that row
+    // class's model.
     assert_eq!(
         info.estimator.as_ref().expect("estimator").system_class,
-        Class::ClosedShell.system_class()
+        qemicore_uq::calibration::closed_row::system_class(crate::contract::Row::FirstRow)
     );
     assert!(info.split_artifact.is_some());
     assert!(
@@ -837,7 +854,11 @@ fn a_stored_contract_from_before_the_class_models_is_recomputed() {
                 .as_mut()
                 .expect("record")
                 .reasons
-                .retain(|reason| !reason.starts_with(MARKER)),
+                .retain(|reason| {
+                    // The job's reference term is its row class's model, whose
+                    // record is the row reader's.
+                    !reason.starts_with(MARKER) && !reason.starts_with("row-class model")
+                }),
             3 => term.calibration.as_mut().expect("record").split_artifact = None,
             _ => term.plus = f64::from_bits(term.plus.to_bits() - 1),
         }
@@ -933,19 +954,33 @@ fn remediations_suggest_targets_the_job_s_own_class_meets() {
         }
         let resolved = crate::settings::resolve(&job(&example)).expect("the patch resolves");
         assert_eq!(resolved.contract.expect("contract").class, class);
-        // An unreachable target: the loosened one is the class's own floor.
+        // An unreachable target: the loosened one is the class's own floor,
+        // which for a closed shell is the coupled-cluster composite's model
+        // and for an open shell, which has no composite, the reference
+        // rung's.
+        let (floor, top) = if class == CLOSED {
+            // The composite's model for the job's row class as well.
+            (
+                crate::contract::effective_error_in(
+                    &crate::contract::COMPOSITE,
+                    crate::contract::JobClass::of(&job("1 kcal/mol")),
+                ),
+                crate::contract::COMPOSITE,
+            )
+        } else {
+            (reference_error_for(class), *reference_rung())
+        };
         let tight = job("1 kcal/mol");
         let refusal = crate::settings::resolve(&tight).err().expect("unreachable");
         assert_eq!(refusal.code(), "TARGET_UNREACHABLE");
         let loosened = target_of(&crate::remediation::for_error(&refusal, &tight));
         let parsed = crate::contract::parse_target(&loosened).expect("a readable target");
-        assert!(parsed >= reference_error_for(class), "{loosened}");
+        assert!(parsed >= floor, "{loosened}");
         assert!(
-            parsed - reference_error_for(class)
-                < crate::contract::parse_target("0.3 kcal/mol").expect("target"),
+            parsed - floor < crate::contract::parse_target("0.3 kcal/mol").expect("target"),
             "{loosened} is the class's floor, rounded up"
         );
         let resolved = crate::settings::resolve(&job(&loosened)).expect("the patch resolves");
-        assert_eq!(resolved.contract.expect("contract").rung, *reference_rung());
+        assert_eq!(resolved.contract.expect("contract").rung, top);
     }
 }

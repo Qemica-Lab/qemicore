@@ -25,8 +25,8 @@
 //!   is for is validation and the study of an algorithm apart from
 //!   product-formula error.
 //! - `Trotter` — the product formula of `qemicore_qir::trotter` for
-//!   `e^{-iH·time}`, in its native controlled form. A circuit, simulated
-//!   gate by gate. Powers repeat the same step, so `⟨ψ|U^m|ψ⟩` is exactly
+//!   `e^{-iH·time}`, in its native controlled form. A circuit, every gate
+//!   of which is applied. Powers repeat the same step, so `⟨ψ|U^m|ψ⟩` is exactly
 //!   `Σ_k p_k e^{-imθ_k}` for the eigenphases `θ_k` of the *formula*: an
 //!   algorithm run on it estimates the formula's effective Hamiltonian, and
 //!   the distance to `H` is a separate, labelled term
@@ -41,14 +41,35 @@
 //! `⟨ψ|V|ψ⟩ = ⟨U^back ψ|P|U^power ψ⟩` — the matrix elements a Krylov method
 //! needs. The depth of a word is `power + back` controlled applications.
 //!
+//! # How a circuit's expectation value is computed
+//!
+//! The right-hand side of that identity is what [`Engine::amplitude`]
+//! evaluates for a circuit unitary: the base unitary is lowered once more
+//! without its control, its gates are applied to the system (and the
+//! unitary's own registers) with no ancilla, and the states `U^m|ψ⟩` so
+//! reached are kept and shared by every word — `d` states for a Krylov space
+//! of `d` vectors whatever the number of strings, and each state of a power
+//! series from the one before. Every gate of the product formula or of the
+//! walk is still applied; what is not repeated is the ancilla, the control
+//! on every gate, and the run from `|ψ⟩` for every word and every string.
+//! Until 2026-12-03 each word was the test's own circuit simulated from the
+//! start — 62 s for a three-vector Krylov space of twelve qubits, 353 s for a
+//! robust phase estimation of them — and that route stays as
+//! [`Engine::simulated_amplitude`], which the other agrees with to rounding
+//! and not to the bit (`tests/hadamard_test.rs`).
+//!
 //! # Sampling
 //!
-//! In circuit mode the ancilla's probability of reading `1` is taken from
-//! the simulated final state and `shots` outcomes are drawn from it with the
-//! seeded generator; the other qubits are not measured. In oracle mode the
+//! In circuit mode the ancilla's probability of reading `1` is
+//! `(1 − μ)/2` for the quadrature `μ` of that expectation value, and `shots`
+//! outcomes are drawn from it with the seeded generator; the other qubits
+//! are not measured. In oracle mode the
 //! same draw is made from the exact probability. Every measurement has its
 //! own stream ([`crate::measure::derive_seed`]), so results do not depend on
 //! the order in which measurements are made.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use qemicore_common::ctx::Ctx;
 use qemicore_common::{QError, Result};
@@ -69,6 +90,9 @@ use crate::solver::{Cost, System, TrotterTerm};
 
 /// Most controlled applications of the base unitary in one circuit.
 pub const MAX_DEPTH: u64 = 1 << 20;
+
+/// Most instructions of a circuit [`Engine::circuit`] writes out.
+pub const MAX_CIRCUIT_INSTRUCTIONS: u64 = 1 << 22;
 
 /// Stream label of the real-quadrature shots.
 const STREAM_REAL: u64 = 0x4841_4452;
@@ -161,6 +185,15 @@ impl Word {
     }
 }
 
+/// Which part of `⟨ψ|V|ψ⟩` one circuit of the test reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quadrature {
+    /// `Re ⟨ψ|V|ψ⟩`: the ancilla is measured after `H`.
+    Real,
+    /// `Im ⟨ψ|V|ψ⟩`: the ancilla is measured after `S†`, `H`.
+    Imaginary,
+}
+
 /// How the ancilla is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Readout {
@@ -224,15 +257,58 @@ struct Oracle<'a> {
     spectrum: &'a Spectrum,
     levels: Vec<Level>,
     time: f64,
+    /// `U^m|ψ⟩` for the powers already asked for: a Krylov matrix reads the
+    /// same few powers under every string of the Hamiltonian, and each is
+    /// two dense products with the eigenvectors. A kept state is the one the
+    /// product returned, so a word's amplitude is the same bits kept or not.
+    evolved: Arc<Mutex<BTreeMap<u64, Arc<Vec<Complex>>>>>,
 }
+
+/// Most powers of the exact evolution an engine keeps the state of: one more
+/// than the largest Krylov dimension.
+const ORACLE_KEPT_STATES: usize = 65;
+
+/// Most bytes of kept states, whatever their number.
+const ORACLE_KEPT_BYTES: usize = 64 << 20;
 
 /// The circuit side of an engine.
 #[derive(Debug, Clone)]
 struct Gates {
     ancilla: usize,
+    /// What prepares the registers of the unitary before the test: the
+    /// selection register of a walk operator.
+    prefix: Option<Circuit>,
     step: Circuit,
     inverse: Circuit,
     initial: Statevector,
+    /// The same unitary without its control, and the states it has reached.
+    plain: Plain,
+}
+
+/// The base unitary lowered without a control, on the registers it needs
+/// and no ancilla, with the powers of it already applied to the start.
+///
+/// `⟨ψ|(U†)^back P U^power|ψ⟩ = ⟨U^back ψ|P|U^power ψ⟩`, so a word needs the
+/// two states and a product, and the states are shared by every word: a
+/// Krylov matrix reads `d` of them under every string of the Hamiltonian,
+/// and a power series each from the one before.
+#[derive(Debug, Clone)]
+struct Plain {
+    step: Circuit,
+    /// `U^0`: the system's state, the unitary's own registers prepared.
+    start: Arc<Statevector>,
+    kept: Arc<Mutex<Reached>>,
+}
+
+/// What [`Plain`] has computed.
+#[derive(Debug, Default)]
+struct Reached {
+    /// `U^m` of the start for small `m`, as many as [`ORACLE_KEPT_BYTES`]
+    /// and [`ORACLE_KEPT_STATES`] allow.
+    low: BTreeMap<u64, Arc<Statevector>>,
+    /// The last state reached beyond those, and its power: a series of
+    /// growing powers continues from it.
+    last: Option<(u64, Arc<Statevector>)>,
 }
 
 /// One base unitary on one system, ready to be tested many times.
@@ -288,9 +364,99 @@ impl Oracle<'_> {
                 acc + phase(-level.energy * net * self.time).scale(level.weight)
             }));
         };
-        let right = self.spectrum.evolve(state, word.power as f64 * self.time)?;
-        let left = self.spectrum.evolve(state, word.back as f64 * self.time)?;
+        let right = self.evolved(state, word.power)?;
+        let left = self.evolved(state, word.back)?;
         Ok(inner(&left, &apply_string(&string, &right)))
+    }
+
+    /// `U^power|ψ⟩`, from the kept states or computed and kept.
+    fn evolved(&self, state: &[Complex], power: u64) -> Result<Arc<Vec<Complex>>> {
+        let kept = |cache: &BTreeMap<u64, Arc<Vec<Complex>>>| cache.get(&power).map(Arc::clone);
+        if let Some(found) = kept(&self.evolved.lock().unwrap_or_else(PoisonError::into_inner)) {
+            return Ok(found);
+        }
+        let computed = Arc::new(self.spectrum.evolve(state, power as f64 * self.time)?);
+        let room = (ORACLE_KEPT_BYTES / (16 * state.len().max(1))).clamp(2, ORACLE_KEPT_STATES);
+        let mut cache = self.evolved.lock().unwrap_or_else(PoisonError::into_inner);
+        if cache.len() < room {
+            cache.insert(power, Arc::clone(&computed));
+        }
+        Ok(computed)
+    }
+}
+
+impl Plain {
+    /// `U^power` of the start.
+    fn reach(&self, ctx: &Ctx, power: u64) -> Result<Arc<Statevector>> {
+        if power == 0 {
+            return Ok(Arc::clone(&self.start));
+        }
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(found) = kept.low.get(&power) {
+            return Ok(Arc::clone(found));
+        }
+        if let Some((at, found)) = &kept.last
+            && *at == power
+        {
+            return Ok(Arc::clone(found));
+        }
+        // The nearest state at or below the power: a kept low one, or the
+        // last one reached.
+        let (mut at, mut state) = kept
+            .low
+            .range(..power)
+            .next_back()
+            .map_or((0, Arc::clone(&self.start)), |(m, s)| (*m, Arc::clone(s)));
+        if let Some((last, found)) = &kept.last
+            && *last > at
+            && *last < power
+        {
+            (at, state) = (*last, Arc::clone(found));
+        }
+        let each = copy_bytes(self.start.qubits());
+        let room = usize::try_from(ORACLE_KEPT_BYTES as u64 / each.max(1))
+            .unwrap_or(usize::MAX)
+            .clamp(2, ORACLE_KEPT_STATES);
+        let mut current = (*state).clone();
+        drop(state);
+        while at < power {
+            ctx.check_cancelled()?;
+            current = simulate(ctx, current, &self.step)?;
+            at += 1;
+            if at < power && at <= ORACLE_KEPT_STATES as u64 && kept.low.len() < room {
+                kept.low.insert(at, Arc::new(current.clone()));
+            }
+        }
+        let reached = Arc::new(current);
+        if power <= ORACLE_KEPT_STATES as u64 && kept.low.len() < room {
+            kept.low.insert(power, Arc::clone(&reached));
+        } else {
+            kept.last = Some((power, Arc::clone(&reached)));
+        }
+        Ok(reached)
+    }
+
+    /// `⟨U^back ψ|P|U^power ψ⟩`.
+    fn amplitude(&self, ctx: &Ctx, word: &Word) -> Result<Complex> {
+        let _memory = Reservation::new(ctx, 3 * copy_bytes(self.start.qubits()))?;
+        let right = self.reach(ctx, word.power)?;
+        let left = self.reach(ctx, word.back)?;
+        let Some(string) = word.pauli else {
+            return left.inner(&right);
+        };
+        let mut applied = (*right).clone();
+        let mut bits = string.x | string.z;
+        while bits != 0 {
+            let q = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            let gate = match string.at(q) {
+                Pauli::X => Gate::X,
+                Pauli::Y => Gate::Y,
+                Pauli::Z | Pauli::I => Gate::Z,
+            };
+            applied.apply_gate(gate, &[q])?;
+        }
+        left.inner(&applied)
     }
 }
 
@@ -307,7 +473,9 @@ impl Gates {
         ))
     }
 
-    fn amplitude(&self, ctx: &Ctx, word: &Word) -> Result<Complex> {
+    /// The two ancilla quadratures of the test's circuit, every gate of it
+    /// applied: what [`Plain::amplitude`] is held to.
+    fn simulated(&self, ctx: &Ctx, word: &Word) -> Result<Complex> {
         let _memory = Reservation::new(ctx, 3 * copy_bytes(self.initial.qubits()))?;
         let mut state = self.initial.clone();
         for _ in 0..word.power {
@@ -362,12 +530,14 @@ impl<'a> Engine<'a> {
                     spectrum,
                     levels: spectrum.levels(amplitudes)?,
                     time,
+                    evolved: Arc::default(),
                 })
             }
             (Unitary::Trotter { time, .. }, Some(spectrum)) => Some(Oracle {
                 spectrum,
                 levels: spectrum.levels(amplitudes)?,
                 time,
+                evolved: Arc::default(),
             }),
             _ => None,
         };
@@ -382,7 +552,12 @@ impl<'a> Engine<'a> {
                 )?;
                 let step = formula.lower(ctx, true)?;
                 let ancilla = system.qubits();
-                Some(Self::gates(ctx, system, step, ancilla, None)?)
+                let plain = Plain {
+                    step: formula.lower(ctx, false)?,
+                    start: Arc::new(system.state().clone()),
+                    kept: Arc::default(),
+                };
+                Some(Self::gates(ctx, system, step, ancilla, None, plain)?)
             }
             Unitary::Walk => {
                 let walk = QubitizationWalk::new(LcuBlockEncoding::new(system.hamiltonian())?);
@@ -398,7 +573,33 @@ impl<'a> Engine<'a> {
                 walk.encoding()
                     .prepare()
                     .emit(ctx, &mut prefix, &selection, false)?;
-                Some(Self::gates(ctx, system, step, ancilla, Some(&prefix))?)
+                // The walk without its control: its own layout, the
+                // selection register prepared in it the same way.
+                let bare = walk.layout(false);
+                let mut prepared = Circuit::new(bare.qubits(), 0)?;
+                walk.encoding().prepare().emit(
+                    ctx,
+                    &mut prepared,
+                    &bare.qubits_of(Role::Selection),
+                    false,
+                )?;
+                let plain = Plain {
+                    step: walk.lower(ctx, false)?,
+                    start: Arc::new(simulate(
+                        ctx,
+                        Self::padded(ctx, system, bare.qubits())?,
+                        &prepared,
+                    )?),
+                    kept: Arc::default(),
+                };
+                Some(Self::gates(
+                    ctx,
+                    system,
+                    step,
+                    ancilla,
+                    Some(&prefix),
+                    plain,
+                )?)
             }
         };
         Ok(Self {
@@ -410,12 +611,23 @@ impl<'a> Engine<'a> {
         })
     }
 
+    /// The system's state on a register of `register` qubits, the others
+    /// zero.
+    fn padded(ctx: &Ctx, system: &System, register: usize) -> Result<Statevector> {
+        let _memory = Reservation::new(ctx, copy_bytes(register))?;
+        let mut padded = vec![Complex::ZERO; 1usize << register];
+        let amplitudes = system.state().amplitudes();
+        padded[..amplitudes.len()].copy_from_slice(amplitudes);
+        Statevector::from_amplitudes(register, padded)
+    }
+
     fn gates(
         ctx: &Ctx,
         system: &System,
         step: Circuit,
         ancilla: usize,
         prefix: Option<&Circuit>,
+        plain: Plain,
     ) -> Result<Gates> {
         let register = step.qubits();
         if register > MAX_QUBITS {
@@ -439,9 +651,11 @@ impl<'a> Engine<'a> {
         let inverse = step.adjoint()?;
         Ok(Gates {
             ancilla,
+            prefix: prefix.cloned(),
             step,
             inverse,
             initial,
+            plain,
         })
     }
 
@@ -502,8 +716,95 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
-    /// `⟨ψ|V|ψ⟩` for the word `V`, without shot noise: from the ancilla
-    /// probabilities of the two simulated circuits, or from the oracle.
+    /// The circuit of one quadrature of the test of `word`, as the engine
+    /// simulates it, with the measurement of the ancilla into classical bit
+    /// zero that the simulation replaces by a probability.
+    ///
+    /// The circuit is on [`Self::register`] qubits and **does not prepare the
+    /// system**: it is to be run on a register whose system qubits (the
+    /// first [`System::qubits`]) hold `|ψ⟩` and whose other qubits are zero.
+    /// In order: the preparation of the unitary's own registers (the
+    /// selection register of a walk), `H` on the ancilla, `power` controlled
+    /// applications of the base unitary, the Pauli string controlled on the
+    /// ancilla, `back` applications of the controlled inverse, `S†` for the
+    /// imaginary quadrature, `H`, and the measurement. A shot reads `0` for
+    /// `+1` and `1` for `−1`.
+    ///
+    /// # Errors
+    /// [`QError::Unsupported`] for the exact-evolution oracle, which has no
+    /// circuit, above [`MAX_DEPTH`], and for a circuit of more than
+    /// [`MAX_CIRCUIT_INSTRUCTIONS`] instructions; [`QError::InvalidInput`]
+    /// for a Pauli string outside the system.
+    pub fn circuit(&self, word: &Word, quadrature: Quadrature) -> Result<Circuit> {
+        self.check(word)?;
+        let gates = self.gates.as_ref().ok_or_else(|| QError::Unsupported {
+            what: "the circuit of a Hadamard test on the exact-evolution oracle".into(),
+            hint: Some(
+                "exact evolution is applied by diagonalisation and has no circuit; a product \
+                 formula or the walk operator has one"
+                    .into(),
+            ),
+        })?;
+        let length = |circuit: &Circuit| circuit.len() as u64;
+        let instructions = gates
+            .prefix
+            .as_ref()
+            .map_or(0, length)
+            .saturating_add(word.power.saturating_mul(length(&gates.step)))
+            .saturating_add(word.back.saturating_mul(length(&gates.inverse)))
+            .saturating_add(self.system.qubits() as u64 + 4);
+        if instructions > MAX_CIRCUIT_INSTRUCTIONS {
+            return Err(QError::Unsupported {
+                what: format!("a Hadamard-test circuit of about {instructions} instructions"),
+                hint: Some(format!(
+                    "at most {MAX_CIRCUIT_INSTRUCTIONS} are written out; one application of \
+                     the base unitary is {} instructions, and a deeper word repeats it",
+                    gates.step.len()
+                )),
+            });
+        }
+        let mut circuit = Circuit::new(gates.initial.qubits(), 1)?;
+        if let Some(prefix) = &gates.prefix {
+            circuit.append(prefix)?;
+        }
+        circuit.gate(Gate::H, &[gates.ancilla])?;
+        for _ in 0..word.power {
+            circuit.append(&gates.step)?;
+        }
+        if let Some(string) = word.pauli {
+            let mut bits = string.x | string.z;
+            while bits != 0 {
+                let q = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                let gate = match string.at(q) {
+                    Pauli::X => Gate::Cx,
+                    Pauli::Y => Gate::Cy,
+                    Pauli::Z | Pauli::I => Gate::Cz,
+                };
+                circuit.gate(gate, &[gates.ancilla, q])?;
+            }
+        }
+        for _ in 0..word.back {
+            circuit.append(&gates.inverse)?;
+        }
+        if quadrature == Quadrature::Imaginary {
+            circuit.gate(Gate::Sdg, &[gates.ancilla])?;
+        }
+        circuit.gate(Gate::H, &[gates.ancilla])?;
+        circuit.measure(gates.ancilla, 0)?;
+        Ok(circuit)
+    }
+
+    /// The ancilla of the test's circuit; `None` for the oracle.
+    #[must_use]
+    pub fn ancilla(&self) -> Option<usize> {
+        self.gates.as_ref().map(|g| g.ancilla)
+    }
+
+    /// `⟨ψ|V|ψ⟩` for the word `V`, without shot noise: for a circuit unitary
+    /// `⟨U^back ψ|P|U^power ψ⟩` from the states its gates reach, which is
+    /// what the ancilla of the test's circuit reads
+    /// ([`Self::simulated_amplitude`]); or from the oracle.
     ///
     /// # Errors
     /// [`QError::Unsupported`] above [`MAX_DEPTH`]; [`QError::InvalidInput`]
@@ -513,7 +814,7 @@ impl<'a> Engine<'a> {
         ctx.check_cancelled()?;
         self.check(word)?;
         match (&self.gates, &self.oracle) {
-            (Some(gates), _) => gates.amplitude(ctx, word),
+            (Some(gates), _) => gates.plain.amplitude(ctx, word),
             (None, Some(oracle)) => oracle.amplitude(self.system.state().amplitudes(), word),
             (None, None) => Err(QError::Internal {
                 location: "qemicore_estim::hadamard_test".into(),
@@ -522,29 +823,37 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// `⟨ψ|U^m|ψ⟩` for `m = 0..=max_power`, the circuit advanced one
-    /// application at a time.
+    /// `⟨ψ|V|ψ⟩` for the word `V` from the test's own circuit: the two
+    /// quadratures of the ancilla after every gate of the controlled circuit
+    /// has been applied to the register with the ancilla in it. `None` for
+    /// the oracle, which has no circuit.
+    ///
+    /// [`Self::amplitude`] reads the same number from the states the base
+    /// unitary reaches without its control, which every word shares; this is
+    /// the circuit a device would run, a word at a time from the start, and
+    /// the reference the other is held to (they agree to rounding).
+    ///
+    /// # Errors
+    /// As [`Self::amplitude`].
+    pub fn simulated_amplitude(&self, ctx: &Ctx, word: &Word) -> Result<Option<Complex>> {
+        ctx.check_cancelled()?;
+        self.check(word)?;
+        self.gates
+            .as_ref()
+            .map(|gates| gates.simulated(ctx, word))
+            .transpose()
+    }
+
+    /// `⟨ψ|U^m|ψ⟩` for `m = 0..=max_power`, each state reached from the one
+    /// before.
     ///
     /// # Errors
     /// As [`Self::amplitude`].
     pub fn series(&self, ctx: &Ctx, max_power: u64) -> Result<Vec<Complex>> {
         self.check(&Word::power(max_power))?;
-        let Some(gates) = &self.gates else {
-            return (0..=max_power)
-                .map(|m| self.amplitude(ctx, &Word::power(m)))
-                .collect();
-        };
-        let _memory = Reservation::new(ctx, 3 * copy_bytes(gates.initial.qubits()))?;
-        let mut state = gates.initial.clone();
-        let mut out = Vec::new();
-        for m in 0..=max_power {
-            ctx.check_cancelled()?;
-            if m > 0 {
-                state = simulate(ctx, state, &gates.step)?;
-            }
-            out.push(gates.quadratures(&state)?);
-        }
-        Ok(out)
+        (0..=max_power)
+            .map(|m| self.amplitude(ctx, &Word::power(m)))
+            .collect()
     }
 
     /// What exact evolution gives for the same word: the reference a product

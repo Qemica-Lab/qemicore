@@ -31,6 +31,9 @@ __all__ = [
     "AutomaticSymmetrySpec",
     "BaderConvergenceSpec",
     "BaderSpec",
+    "BasisAdaptObjective",
+    "BasisAdaptSpec",
+    "BasisAutoSpec",
     "BasisCorrectionSpec",
     "BseSpec",
     "CalibrationInfo",
@@ -140,6 +143,7 @@ __all__ = [
     "InteractionSpecAutomatic",
     "InteractionSpecSpectral",
     "InteractionSpecThc",
+    "IrcCorrectorSpec",
     "IrcSpec",
     "IsotopeRamanSpec",
     "IsotopeSpec",
@@ -334,6 +338,10 @@ class ActiveSpaceSpec(_rt.Model):
         atomic_orbitals: For `"avas"`: the atomic orbitals to project on, each `"<atom> <l>"` —
             an element symbol (every atom of it) or a 1-based atom number, and a
             shell letter `s`, `p`, `d`, `f` — e.g. `["O p"]` or `["1 d", "2 d"]`.
+            A bare letter names every such shell of the working basis; a letter
+            with its principal number (`["N 2p"]`, `["Fe 3d"]`) names that shell of
+            the STO-3G minimal set, so the space does not grow with the basis. A
+            job takes one kind.
 
             Optional; `None` means absent.
         construction: Omitted/`"legacy"` preserves the existing operator. Explicit
@@ -352,15 +360,27 @@ class ActiveSpaceSpec(_rt.Model):
             Optional; `None` means absent.
         electrons: Electrons in the active orbitals; even, for a closed-shell reference.
             Absent (zero) only for `"avas"`, `"entropy"` and `"uno"`, which
-            decide the count themselves.
+            decide the count themselves, and for `"picked"`, whose list does.
 
             Optional; `None` means absent, and the engine then uses `0`.
-        orbitals: Active orbital count. Absent (zero) only for `"avas"`, `"entropy"`
-            and `"uno"`.
+        orbitals: Active orbital count. Absent (zero) only for `"avas"`, `"entropy"`,
+            `"uno"` and `"picked"`.
 
             Optional; `None` means absent, and the engine then uses `0`.
-        selection: `"window"`, `"natural"`, `"avas"`, `"entropy"` or `"uno"`; `"window"`
-            when absent. `"uno"` is read by an all-electron closed-shell `CASSCF`
+        picked_orbitals: For `"picked"`: the active orbitals, as 1-based numbers of the
+            reference's canonical orbitals in energy order (the numbering of a
+            `mo:<n>` cube), in any order, e.g. `[4, 6]`. They need not be
+            adjacent. Every occupied orbital not listed is core, so the active
+            electrons are two for each listed orbital that is occupied; `electrons`
+            and `orbitals` may be left out, and are refused when they disagree.
+
+            Optional; `None` means absent.
+        selection: `"window"`, `"natural"`, `"avas"`, `"entropy"`, `"uno"` or `"picked"`;
+            `"window"` when absent. `"picked"` takes the canonical orbitals named
+            in `picked_orbitals` and is read by an all-electron closed-shell
+            `CASSCF`, `NEVPT2`, `CASPT2` or `SCI` energy on the dense integrals
+            only.
+            `"uno"` is read by an all-electron closed-shell `CASSCF`
             energy on the dense integrals only and refused everywhere else: it
             converges a UHF determinant with the job's SCF settings, following
             its instabilities, and takes the natural orbitals of its charge
@@ -382,6 +402,7 @@ class ActiveSpaceSpec(_rt.Model):
     diagnostic: str | None = None
     electrons: int | None = None
     orbitals: int | None = None
+    picked_orbitals: list[int] | None = None
     selection: str | None = None
     threshold: float | None = None
 
@@ -391,6 +412,7 @@ class ActiveSpaceSpec(_rt.Model):
         _rt.Field("diagnostic", "diagnostic", _rt.Opt(_rt.STR), required=False, emitted=False),
         _rt.Field("electrons", "electrons", _rt.Int(0, 4294967295), required=False, emitted=True),
         _rt.Field("orbitals", "orbitals", _rt.Int(0, 4294967295), required=False, emitted=True),
+        _rt.Field("picked_orbitals", "picked_orbitals", _rt.Opt(_rt.Arr(_rt.Int(0, 4294967295))), required=False, emitted=False),
         _rt.Field("selection", "selection", _rt.Opt(_rt.STR), required=False, emitted=False),
         _rt.Field("threshold", "threshold", _rt.Opt(_rt.FLOAT), required=False, emitted=False),
     ))
@@ -1234,6 +1256,94 @@ numerical controls, not a population-accuracy target.
         _rt.Field("association_radius", "association_radius", _rt.Ref("Length"), required=False, emitted=True),
         _rt.Field("padding", "padding", _rt.Ref("Length"), required=False, emitted=True),
         _rt.Field("spacing", "spacing", _rt.Ref("Length"), required=False, emitted=True),
+    ))
+
+
+BasisAdaptObjective = Literal["hartree_fock", "mp2"]
+"""What `method.basis_adapt` adapts the set to."""
+_rt.alias("BasisAdaptObjective", _rt.Lit(("hartree_fock", "mp2",)))
+
+
+@_rt.model
+@dataclass(kw_only=True)
+class BasisAdaptSpec(_rt.Model):
+    """Re-contract the job's basis set for its molecule before the job runs
+(`qemicore_scf::basis_adapt`): the primitives and the number of functions
+stay those of `method.basis`, and the contraction coefficients are moved
+to minimise the closed-shell Hartree–Fock energy of this molecule.
+
+The job then runs in the adapted set, whose text is written into the
+result's echoed job as `method.basis_definition`.
+
+    Attributes:
+        exponents: Also move the exponents of the primitives down the energy, the
+            coefficients re-optimised after every move. Absent or `false` keeps
+            the published exponents.
+
+            Optional; `None` means absent.
+        max_exponent_iterations: Most accepted moves of the exponents; read with `exponents`. Absent
+            takes the method's default (`100`).
+
+            Optional; `None` means absent.
+        max_iterations: Most accepted steps of the minimisation. Absent takes the method's
+            default (`100`).
+
+            Optional; `None` means absent.
+        objective: What the set is adapted to. Absent is `hartree_fock`.
+
+            Optional; `None` means absent.
+        shared_with: Other molecules to adapt the set for together with the job's own: one
+            set, minimising the sum of the Hartree–Fock energies of all of them.
+            The job runs on its own molecule in that set; a job on another of the
+            species names the set by `method.basis` and gives its text as
+            `method.basis_definition`, both from this job's result. Use it for the
+            species of a reaction, whose basis-set errors then cancel as in one
+            published set. Closed shells; the Hartree–Fock objective.
+
+            Optional; `None` means absent.
+        tolerance: Energy change, in Hartree, below which the minimisation stops.
+            Absent takes the method's default (`1e-6`).
+
+            Optional; `None` means absent.
+    """
+
+    exponents: bool | None = None
+    max_exponent_iterations: int | None = None
+    max_iterations: int | None = None
+    objective: BasisAdaptObjective | None = None
+    shared_with: list[MoleculeSpec] | None = None
+    tolerance: float | None = None
+
+    __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=True, fields=(
+        _rt.Field("exponents", "exponents", _rt.Opt(_rt.BOOL), required=False, emitted=False),
+        _rt.Field("max_exponent_iterations", "max_exponent_iterations", _rt.Opt(_rt.Int(0, 4294967295)), required=False, emitted=False),
+        _rt.Field("max_iterations", "max_iterations", _rt.Opt(_rt.Int(0, 4294967295)), required=False, emitted=False),
+        _rt.Field("objective", "objective", _rt.Opt(_rt.Ref("BasisAdaptObjective")), required=False, emitted=False),
+        _rt.Field("shared_with", "shared_with", _rt.Arr(_rt.Ref("MoleculeSpec")), required=False, emitted=False),
+        _rt.Field("tolerance", "tolerance", _rt.Opt(_rt.FLOAT), required=False, emitted=False),
+    ))
+
+
+@_rt.model
+@dataclass(kw_only=True)
+class BasisAutoSpec(_rt.Model):
+    """Controls of `method.basis = "auto"` ([`MethodSpec::basis_auto`]).
+
+    Attributes:
+        tolerance: The basis-set error of the energy the job accepts, as a number and a
+            unit (`"1 mHa"`, `"0.5 kcal/mol"`; also kJ/mol, eV, Ha). The engine
+            runs the job in successively larger treatments and stops at the first
+            whose estimated basis-set error is within it, or at the largest the
+            machine holds, saying which. Energy jobs only. Absent: the fixed
+            policy chooses one treatment.
+
+            Optional; `None` means absent.
+    """
+
+    tolerance: str | None = None
+
+    __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=True, fields=(
+        _rt.Field("tolerance", "tolerance", _rt.Opt(_rt.STR), required=False, emitted=False),
     ))
 
 
@@ -2888,6 +2998,12 @@ before the block existed.
             and electronic renormalisation to Gauss's law).
 
             Optional; `None` means absent.
+        potentials: Whether the potential integrals of the surface elements are kept:
+            `"stored"` (the default; one table of `K·n(n+1)/2` numbers for `K`
+            elements and `n` functions) or `"direct"` (no table; each SCF
+            iteration evaluates them twice). Energies only.
+
+            Optional; `None` means absent.
         sccs: The self-consistent continuum (SCCS) of the plane-wave engine as a
             molecular continuum (`qemicore_solv::sccs::molecular`): a dielectric
             switched by the molecule's own electron density on a uniform box,
@@ -2911,6 +3027,7 @@ before the block existed.
     ief_diagonal: str | None = None
     krylov: KrylovSpec | None = None
     outlying: str | None = None
+    potentials: str | None = None
     sccs: SccsContinuumSpec | None = None
     solver: str | None = None
 
@@ -2922,6 +3039,7 @@ before the block existed.
         _rt.Field("ief_diagonal", "ief_diagonal", _rt.Opt(_rt.STR), required=False, emitted=False),
         _rt.Field("krylov", "krylov", _rt.Opt(_rt.Ref("KrylovSpec")), required=False, emitted=False),
         _rt.Field("outlying", "outlying", _rt.Opt(_rt.STR), required=False, emitted=False),
+        _rt.Field("potentials", "potentials", _rt.Opt(_rt.STR), required=False, emitted=False),
         _rt.Field("sccs", "sccs", _rt.Opt(_rt.Ref("SccsContinuumSpec")), required=False, emitted=False),
         _rt.Field("solver", "solver", _rt.Opt(_rt.STR), required=False, emitted=False),
     ))
@@ -4039,7 +4157,12 @@ this whole struct exists to prevent.
             Optional; `None` means absent.
         rohf_convention: X2C or retained-interaction ROHF diagonal convention: `roothaan` (default) or
             `davidson`. Changes the convention-dependent orbital spectrum and the
-            calculation identity. Refused on other job methods.
+            calculation identity. Refused on other job methods. `roothaan` puts
+            `½(F_α + F_β)` on all three diagonal blocks; `davidson` puts the
+            average on the closed block and `F_α` on the open and virtual ones,
+            the set published under Davidson's name (until 2026-11-30 it put
+            `F_β`, the average and `F_α` there, which is no published set; the
+            energy is the same either way).
 
             Optional; `None` means absent.
         screening: `"density"` for density-weighted Schwarz screening of an
@@ -5547,7 +5670,11 @@ a route that does not read it is refused by name.
             Optional; `None` means absent.
         seeded: Start every displaced SCF from the reference orbitals carried to the
             displaced overlap, `C' = C (Cᵀ S' C)^(-1/2)`, instead of the
-            configured guess. Analytic-gradient RHF/UHF/RKS/UKS only. Default false.
+            configured guess: the Hessian's displaced gradients, and the dipole
+            SCFs of finite-difference IR intensities (`engine.ir_step`) after
+            them. A seeded Kohn-Sham SCF iterates the functional itself, without
+            the coarse-grid warm-up. Analytic-gradient RHF/UHF/RKS/UKS only.
+            Default false.
 
             Optional; `None` means absent.
         solver: Solve all `3N` analytic response equations in one shared block
@@ -5950,6 +6077,32 @@ class InteractionSpecThc(InteractionSpec):
 
 @_rt.model
 @dataclass(kw_only=True)
+class IrcCorrectorSpec(_rt.Model):
+    """Gonzalez–Schlegel corrector iterations of a reaction-path step.
+
+    Attributes:
+        max_iterations: Corrector solves allowed per path step, at one gradient each when
+            taken. Absent means the compiled default; 0 takes the predictor step
+            alone, with no corrector.
+
+            Optional; `None` means absent.
+        tolerance: A corrector displacement shorter than this fraction of the arclength
+            ends a step's iterations; in `(0, 1)`. Absent means the compiled default.
+
+            Optional; `None` means absent.
+    """
+
+    max_iterations: int | None = None
+    tolerance: float | None = None
+
+    __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=True, fields=(
+        _rt.Field("max_iterations", "max_iterations", _rt.Opt(_rt.Int(0, 4294967295)), required=False, emitted=False),
+        _rt.Field("tolerance", "tolerance", _rt.Opt(_rt.FLOAT), required=False, emitted=False),
+    ))
+
+
+@_rt.model
+@dataclass(kw_only=True)
 class IrcSpec(_rt.Model):
     """Reaction-path step control.
 
@@ -5960,6 +6113,15 @@ class IrcSpec(_rt.Model):
         complete_hessians: Fill all missing trajectory Hessians after propagation, including endpoints.
             Uses `engine.hessian_step`, implies retention, and adds 6N gradients per
             missing point without changing either path. Absent/false disables this pass.
+
+            Optional; `None` means absent.
+        corrector: Gonzalez–Schlegel corrector, on by default: after each step's
+            constrained minimum on the local quadratic model, the solve is repeated
+            about the point reached, with its own gradient, until it stops moving,
+            so the true gradient lies along the radius from the step's pivot.
+            Absent or empty takes the default budget and tolerance;
+            `{"max_iterations": 0}` takes the predictor step alone, the default
+            before 2026-11-30. Each iteration taken costs one gradient.
 
             Optional; `None` means absent.
         endpoint_opt: Opt-in separate unconstrained endpoint refinement. An empty object enables
@@ -5986,6 +6148,7 @@ class IrcSpec(_rt.Model):
 
     arclength: float | None = None
     complete_hessians: bool | None = None
+    corrector: IrcCorrectorSpec | None = None
     endpoint_opt: OptSpec | None = None
     gradient_threshold: float | None = None
     max_steps: int | None = None
@@ -5995,6 +6158,7 @@ class IrcSpec(_rt.Model):
     __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=True, fields=(
         _rt.Field("arclength", "arclength", _rt.Opt(_rt.FLOAT), required=False, emitted=False),
         _rt.Field("complete_hessians", "complete_hessians", _rt.Opt(_rt.BOOL), required=False, emitted=False),
+        _rt.Field("corrector", "corrector", _rt.Opt(_rt.Ref("IrcCorrectorSpec")), required=False, emitted=False),
         _rt.Field("endpoint_opt", "endpoint_opt", _rt.Opt(_rt.Ref("OptSpec")), required=False, emitted=False),
         _rt.Field("gradient_threshold", "gradient_threshold", _rt.Opt(_rt.FLOAT), required=False, emitted=False),
         _rt.Field("max_steps", "max_steps", _rt.Opt(_rt.Int(0, 4294967295)), required=False, emitted=False),
@@ -6549,6 +6713,14 @@ class MdSpec(_rt.Model):
 values are written back.
 
     Attributes:
+        constraints: Bond lengths held fixed along the trajectory: `"h-bonds"` holds every
+            bond between a hydrogen and a heavier atom at its starting length
+            (RATTLE), which removes the fastest vibrations and allows a time
+            step several times longer. `md.constraints` lists the pairs.
+            `"nve"` and `"bussi"` only. Absent or `"none"`, nothing is held.
+            Written back only when `"h-bonds"`.
+
+            Optional; `None` means absent.
         dipoles: Record the SCF dipole (nuclear term included, about the coordinate
             origin) at every step, from the same SCF as the gradient, and report
             the series. Written back only when true; `ir` implies it.
@@ -6557,11 +6729,31 @@ values are written back.
         dt_fs: Time step, femtoseconds. `0.5` when absent.
 
             Optional; `None` means absent.
+        equilibration: Where the decorrelated sample (`md.samples`) starts: `"fraction"`
+            (the first fifth of the stored frames is discarded, the default) or
+            `"auto"` (the start that leaves the most statistically independent
+            frames, never fewer than the default's; `md.samples.discarded` says
+            which). Changes only the sample, not the trajectory. Written back
+            only when `"auto"`.
+
+            Optional; `None` means absent.
+        final_state: Report the positions and velocities the trajectory ended with
+            (`md.final_state`), which a continuation starts from. Written back
+            only when true.
+
+            Optional; `None` means absent.
         friction_per_fs: Langevin friction, inverse femtoseconds; read by `"langevin"` only.
             `0.01` when absent.
 
             Optional; `None` means absent.
         ir: The infrared spectrum of the dipole series. Absent, not computed.
+
+            Optional; `None` means absent.
+        scf_start: How the SCF of each step starts: `"guess"` (the job's configured
+            guess at every step, the default) or `"previous"` (the occupied
+            orbitals the step before converged to, re-orthonormalized in the new
+            geometry's metric). Analytic RHF and UHF gradients only. Written back
+            only when `"previous"`.
 
             Optional; `None` means absent.
         seed: Seed of the velocity and thermostat stream: the job's `rng_seed`
@@ -6587,30 +6779,46 @@ values are written back.
             when absent.
 
             Optional; `None` means absent.
+        velocities: Start from these velocities, one per atom, in bohr per atomic unit of
+            time, instead of drawing them at `temperature_k`: a continuation.
+            They are used unchanged — no rigid motion is removed and nothing is
+            rescaled. Written back when given.
+
+            Optional; `None` means absent.
     """
 
+    constraints: str | None = None
     dipoles: bool | None = None
     dt_fs: float | None = None
+    equilibration: str | None = None
+    final_state: bool | None = None
     friction_per_fs: float | None = None
     ir: MdInfraredSpec | None = None
+    scf_start: str | None = None
     seed: int | None = None
     steps: int | None = None
     stride: int | None = None
     temperature_k: float | None = None
     thermostat: str | None = None
     time_constant_fs: float | None = None
+    velocities: list[list[float]] | None = None
 
     __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=True, fields=(
+        _rt.Field("constraints", "constraints", _rt.Opt(_rt.STR), required=False, emitted=False),
         _rt.Field("dipoles", "dipoles", _rt.Opt(_rt.BOOL), required=False, emitted=False),
         _rt.Field("dt_fs", "dt_fs", _rt.Opt(_rt.FLOAT), required=False, emitted=False),
+        _rt.Field("equilibration", "equilibration", _rt.Opt(_rt.STR), required=False, emitted=False),
+        _rt.Field("final_state", "final_state", _rt.Opt(_rt.BOOL), required=False, emitted=False),
         _rt.Field("friction_per_fs", "friction_per_fs", _rt.Opt(_rt.FLOAT), required=False, emitted=False),
         _rt.Field("ir", "ir", _rt.Opt(_rt.Ref("MdInfraredSpec")), required=False, emitted=False),
+        _rt.Field("scf_start", "scf_start", _rt.Opt(_rt.STR), required=False, emitted=False),
         _rt.Field("seed", "seed", _rt.Opt(_rt.Int(0, 18446744073709551615)), required=False, emitted=False),
         _rt.Field("steps", "steps", _rt.Opt(_rt.Int(0, 18446744073709551615)), required=False, emitted=False),
         _rt.Field("stride", "stride", _rt.Opt(_rt.Int(0, 18446744073709551615)), required=False, emitted=False),
         _rt.Field("temperature_k", "temperature_k", _rt.Opt(_rt.FLOAT), required=False, emitted=False),
         _rt.Field("thermostat", "thermostat", _rt.Opt(_rt.STR), required=False, emitted=False),
         _rt.Field("time_constant_fs", "time_constant_fs", _rt.Opt(_rt.FLOAT), required=False, emitted=False),
+        _rt.Field("velocities", "velocities", _rt.Opt(_rt.Arr(_rt.Arr(_rt.FLOAT, 3, 3))), required=False, emitted=False),
     ))
 
 
@@ -6625,6 +6833,23 @@ class MethodSpec(_rt.Model):
             every aligned request on the default basis.
 
             Optional; `None` means absent, and the engine then uses `"STO-3G"`.
+        basis_adapt: Re-contract `basis` for this molecule before the job runs: the same
+            primitives and the same number of functions, with contraction
+            coefficients that minimise the molecule's closed-shell Hartree–Fock
+            energy. Closed-shell molecular jobs on a vendored set only; refused
+            with a basis ladder, an accuracy target or `basis_definition`.
+
+            Additive and optional: absent from every document that does not name
+            it, whose identity is what it was before the member existed.
+
+            Optional; `None` means absent.
+        basis_auto: Controls of `basis = "auto"`: with a `tolerance`, the engine climbs
+            the basis sets until its estimate of the basis-set error of the energy
+            is within it. Read only with `basis = "auto"`, and refused without it.
+
+            Additive and optional, as above.
+
+            Optional; `None` means absent.
         basis_correction: The density-based basis-set correction added to a closed-shell MP2,
             CCSD or CCSD(T) energy on dense integrals.
 
@@ -6632,6 +6857,15 @@ class MethodSpec(_rt.Model):
             document that does not ask for it, whose identity is therefore what
             it was before the block existed, and resolved and written back on a
             job that does.
+
+            Optional; `None` means absent.
+        basis_definition: A basis set by its text: a `.qbas` document that is not vendored —
+            an adapted set written by an earlier job. `basis` must then be the
+            name the document's content determines (`adapted-` and the first
+            sixteen hex digits of its content hash), so a name never stands for
+            two sets; the document is verified as a vendored file is.
+
+            Additive and optional, as above.
 
             Optional; `None` means absent.
         cavity: How the solute cavity of an implicit-solvent job is built.
@@ -6842,6 +7076,20 @@ class MethodSpec(_rt.Model):
             `nonlocal_grid` are refused and none is written back.
 
             Optional; `None` means absent.
+        reference: The determinant a correlated method runs on, when it is not the one
+            the multiplicity selects: `"uhf"`, on an `MP2`, `CCSD` or `CCSD(T)`
+            job of a closed shell (`mol.mult = 1`), runs unrestricted MP2, UCCSD
+            or UCCSD(T) on the UHF determinant in place of the closed-shell method
+            on RHF. With `engine.stability.mode = "follow"` that determinant is
+            the broken-symmetry one where the restricted solution is unstable; on
+            a stable closed shell it is the RHF determinant and the energies are
+            the closed-shell method's. A single-point energy only. Refused on
+            every other method — a self-consistent-field job names its reference
+            as `method.method` — and on an open shell, which already runs on UHF.
+            Written back in lower case; absent from every document that does not
+            name it, whose identity is therefore unchanged.
+
+            Optional; `None` means absent.
         rpa: Controls of `method.method = "RPA"`: the direct random-phase
             approximation on the job's Hartree–Fock or Kohn–Sham reference, or a
             σ-functional for the job's functional.
@@ -6912,7 +7160,10 @@ class MethodSpec(_rt.Model):
     """
 
     basis: str | None = None
+    basis_adapt: BasisAdaptSpec | None = None
+    basis_auto: BasisAutoSpec | None = None
     basis_correction: BasisCorrectionSpec | None = None
+    basis_definition: str | None = None
     cavity: CavitySpec | None = None
     continuum: ContinuumSpec | None = None
     density: str | None = None
@@ -6935,6 +7186,7 @@ class MethodSpec(_rt.Model):
     optical_dielectric: float | None = None
     pno: PnoSpec | None = None
     range_separated: RangeSeparatedSpec | None = None
+    reference: str | None = None
     rpa: RpaSpec | None = None
     smd: SmdSolventSpec | None = None
     smd_electrostatics: str | None = None
@@ -6946,7 +7198,10 @@ class MethodSpec(_rt.Model):
 
     __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=True, fields=(
         _rt.Field("basis", "basis", _rt.STR, required=False, emitted=True),
+        _rt.Field("basis_adapt", "basis_adapt", _rt.Opt(_rt.Ref("BasisAdaptSpec")), required=False, emitted=False),
+        _rt.Field("basis_auto", "basis_auto", _rt.Opt(_rt.Ref("BasisAutoSpec")), required=False, emitted=False),
         _rt.Field("basis_correction", "basis_correction", _rt.Opt(_rt.Ref("BasisCorrectionSpec")), required=False, emitted=False),
+        _rt.Field("basis_definition", "basis_definition", _rt.Opt(_rt.STR), required=False, emitted=False),
         _rt.Field("cavity", "cavity", _rt.Opt(_rt.Ref("CavitySpec")), required=False, emitted=False),
         _rt.Field("continuum", "continuum", _rt.Opt(_rt.Ref("ContinuumSpec")), required=False, emitted=False),
         _rt.Field("density", "density", _rt.Opt(_rt.STR), required=False, emitted=False),
@@ -6969,6 +7224,7 @@ class MethodSpec(_rt.Model):
         _rt.Field("optical_dielectric", "optical_dielectric", _rt.Opt(_rt.FLOAT), required=False, emitted=False),
         _rt.Field("pno", "pno", _rt.Opt(_rt.Ref("PnoSpec")), required=False, emitted=False),
         _rt.Field("range_separated", "range_separated", _rt.Opt(_rt.Ref("RangeSeparatedSpec")), required=False, emitted=False),
+        _rt.Field("reference", "reference", _rt.Opt(_rt.STR), required=False, emitted=False),
         _rt.Field("rpa", "rpa", _rt.Opt(_rt.Ref("RpaSpec")), required=False, emitted=False),
         _rt.Field("smd", "smd", _rt.Opt(_rt.Ref("SmdSolventSpec")), required=False, emitted=False),
         _rt.Field("smd_electrostatics", "smd_electrostatics", _rt.Opt(_rt.STR), required=False, emitted=False),
@@ -8109,6 +8365,16 @@ recorded — the same trap `task.step` and `task.precision` are kept out of.
         rms_force: Root-mean-square gradient that counts as converged, Hartree per Bohr.
 
             Optional; `None` means absent.
+        scf_start: How the SCF of each evaluation starts: `guess` (the default: the
+            job's configured guess at every geometry) or opt-in `previous` (the
+            occupied orbitals the geometry evaluated before converged to, carried
+            to this geometry's overlap). The analytic RHF/UHF/RKS/UKS gradients
+            of an ordinary molecular job, in the gas phase or in an environment;
+            refused by name elsewhere. Part of the identity when `previous`: the
+            converged state at each geometry is the same to the SCF threshold,
+            the path to it and the last bits are not.
+
+            Optional; `None` means absent.
         trust_radius: Initial trust radius, Bohr.
 
             Optional; `None` means absent.
@@ -8135,6 +8401,7 @@ recorded — the same trap `task.step` and `task.precision` are kept out of.
     reset_interval: int | None = None
     rms_displacement: float | None = None
     rms_force: float | None = None
+    scf_start: str | None = None
     trust_radius: float | None = None
     verify: bool | None = None
 
@@ -8153,6 +8420,7 @@ recorded — the same trap `task.step` and `task.precision` are kept out of.
         _rt.Field("reset_interval", "reset_interval", _rt.Opt(_rt.Int(0, 4294967295)), required=False, emitted=False),
         _rt.Field("rms_displacement", "rms_displacement", _rt.Opt(_rt.FLOAT), required=False, emitted=False),
         _rt.Field("rms_force", "rms_force", _rt.Opt(_rt.FLOAT), required=False, emitted=False),
+        _rt.Field("scf_start", "scf_start", _rt.Opt(_rt.STR), required=False, emitted=False),
         _rt.Field("trust_radius", "trust_radius", _rt.Opt(_rt.FLOAT), required=False, emitted=False),
         _rt.Field("verify", "verify", _rt.Opt(_rt.BOOL), required=False, emitted=False),
     ))
@@ -11343,6 +11611,22 @@ class TaskSpec(_rt.Model):
             target job.
 
             Optional; `None` means absent.
+        level: The level the accuracy contract reports on, named instead of chosen:
+            a rung of the contract's ladder by its key (`MP2/cc-pVTZ`,
+            `PBE0/6-31G*`, `MP2/cc-pV[DT]Z`; `CCSD(T)/cc-pVDZ` is the
+            coupled-cluster composite). Needs a `target`. The contract then
+            selects nothing: it runs that level, reports its claim on a relative
+            energy against the target, and never climbs to another one — a run
+            whose claim with its own terms is over the target is delivered marked
+            `met = false`. It is how every species of one relative energy is run
+            at one level, which is what the claim is a claim about: a target
+            alone can land two molecules on two levels. Refused for a level that
+            is not a rung, one with no error model for the job's spin class, one
+            the job is not eligible for, and beside `task.learned`. Like the
+            target it is provenance: cleared from the identity once the level is
+            written, so the job has the run id of that level pinned.
+
+            Optional; `None` means absent.
         localize: Localise the occupied orbitals after the SCF and report them under
             `props.localized`: `"boys"` (Foster–Boys, minimal spread) or
             `"pipek-mezey"` (maximal Mulliken locality). A restricted closed-shell
@@ -11358,6 +11642,11 @@ class TaskSpec(_rt.Model):
             Optional; `None` means absent.
         molden: Write the converged orbitals — basis, coefficients, energies and
             occupations — as a molden file, the form every orbital viewer reads.
+
+            On a CASSCF, NEVPT2 or CASPT2 energy the orbitals are the
+            job's own: the optimised core and external orbitals and the natural
+            orbitals of the active space with their occupations; the energies are
+            Fock expectation values, not eigenvalues.
 
             Part of the identity for the same reason `cubes` is: a job that
             produces the file is not the job that does not. The path is given as
@@ -11492,6 +11781,7 @@ class TaskSpec(_rt.Model):
     intent: str | None = None
     irreps: bool | None = None
     learned: LearnedRungSpec | None = None
+    level: str | None = None
     localize: str | None = None
     md: MdSpec | None = None
     molden: bool | None = None
@@ -11537,6 +11827,7 @@ class TaskSpec(_rt.Model):
         _rt.Field("intent", "intent", _rt.Opt(_rt.STR), required=False, emitted=False),
         _rt.Field("irreps", "irreps", _rt.BOOL, required=False, emitted=False),
         _rt.Field("learned", "learned", _rt.Opt(_rt.Ref("LearnedRungSpec")), required=False, emitted=False),
+        _rt.Field("level", "level", _rt.Opt(_rt.STR), required=False, emitted=False),
         _rt.Field("localize", "localize", _rt.Opt(_rt.STR), required=False, emitted=False),
         _rt.Field("md", "md", _rt.Opt(_rt.Ref("MdSpec")), required=False, emitted=False),
         _rt.Field("molden", "molden", _rt.BOOL, required=False, emitted=False),

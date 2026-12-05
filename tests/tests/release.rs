@@ -457,9 +457,10 @@ fn packaged_basis_notices_cover_the_embedded_registry() {
     let manifest = std::fs::read_to_string(dir.join("manifest.toml")).unwrap();
     let files = qemicore_basis::library::vendored_files();
     // Fourteen families as an H-Ar file and a K-Kr `-row4` file, 6-311G**
-    // and 6-311++G** as H-Ne, Na-Ar (`-row3`) and `-row4` files, and four
-    // def2 orbital families, each one H-Kr file.
-    assert_eq!(files.len(), 38);
+    // and 6-311++G** as H-Ne, Na-Ar (`-row3`) and `-row4` files, four
+    // def2 orbital families, each one H-Kr file, and cc-pV5Z with its
+    // cc-pV5Z-RIFIT, each one H-Ar file.
+    assert_eq!(files.len(), 40);
     for (relative, embedded) in files {
         assert_eq!(Path::new(relative).parent(), Some(Path::new("data/basis")));
         let text = std::fs::read_to_string(root().join(relative)).unwrap();

@@ -247,6 +247,13 @@ pub struct RhfResult {
     /// What density fitting produced, when the Fock builds were fitted
     /// (`ScfSettings::fock`); `None` for the exact dense path.
     pub fitting: Option<FittingInfo>,
+    /// The fitted tensor the Fock builds read and the inverse root of the
+    /// fitting metric it absorbed, when the caller asked to keep them
+    /// (`ScfSettings::keep_fit`) and the builds were fitted. What the
+    /// analytic gradient of the fitted energy is assembled from
+    /// ([`crate::grad::analytic::two_electron_term_with`]); shared, so a
+    /// clone of the result does not copy the tensor.
+    pub fit: Option<std::sync::Arc<qemicore_ints::df::FitFactors>>,
 }
 
 impl RhfResult {
@@ -364,8 +371,16 @@ pub(crate) fn iterate(
     // Only the native owner can export its exact integrals. Move them once,
     // in the storage they were built in, without teaching the shared
     // iteration about Gaussian storage or cloning nbf^4.
-    if settings.keep_integrals {
-        result.eri = prep.eri.into_exact();
+    match (prep.eri, prep.fit_root) {
+        // The fit, in the storage the Fock builds read, for its gradient.
+        (qemicore_ints::Repulsion::FittedPacked(fitted), Some(root)) if settings.keep_fit => {
+            result.fit = Some(std::sync::Arc::new(qemicore_ints::df::FitFactors {
+                fitted,
+                root,
+            }));
+        }
+        (eri, _) if settings.keep_integrals => result.eri = eri.into_exact(),
+        _ => {}
     }
     Ok(result)
 }
@@ -405,8 +420,12 @@ pub(crate) fn iterate_operators(
     let mut follows = 0_u32;
     // A Hartree–Fock prelude and a cheaper evaluation of the term before the
     // term itself, when the term offers them (`crate::warmup`).
-    let mut stages =
-        crate::warmup::Stages::new(contribution, settings.warmup, settings.convergence);
+    let mut stages = crate::warmup::Stages::new(
+        contribution,
+        settings.warmup,
+        settings.carried_start,
+        settings.convergence,
+    );
 
     for iteration in 1..=settings.max_iterations {
         ctx.check_cancelled()?;
@@ -888,6 +907,7 @@ fn finish(
         // The native owner attaches its kept integrals in `iterate`.
         eri: None,
         fitting,
+        fit: None,
     }
 }
 

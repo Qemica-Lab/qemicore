@@ -32,6 +32,7 @@ pub(in crate::interaction) fn validate_request(spec: &JobSpec) -> Result<()> {
             || o.reset_interval.is_some()
             || o.verify == Some(true)
             || o.follow.is_some()
+            || o.scf_start.is_some()
             || o.recompute_hessian.is_some()
             || o.max_cycles.is_some_and(|n| n as usize > super::MAX_CYCLES)
             || o.constraints.as_ref().is_some_and(|rows| {

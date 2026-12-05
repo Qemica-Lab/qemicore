@@ -125,7 +125,17 @@ __all__ = [
     "BandImage",
     "BaselineEntry",
     "Basin",
+    "BasisAdaptationBlock",
+    "BasisAdaptationCorrelated",
+    "BasisAdaptationInfo",
+    "BasisAdaptationShared",
+    "BasisAdaptationSpecies",
     "BasisCorrectionInfo",
+    "BasisSelectionCandidate",
+    "BasisSelectionClimb",
+    "BasisSelectionInfo",
+    "BasisSelectionResidual",
+    "BasisSelectionStep",
     "BeckeResult",
     "BeckeResultComputed",
     "BeckeResultUnavailable",
@@ -491,6 +501,7 @@ __all__ = [
     "InternalPrimitiveInfoDirection",
     "IonicReference",
     "IrcBlock",
+    "IrcCorrectorSettings",
     "IrcEndpoint",
     "IrcPoint",
     "IrcRefinement",
@@ -540,11 +551,13 @@ __all__ = [
     "LowestModesBlock",
     "MdBandGap",
     "MdDiagnostics",
+    "MdFinalState",
     "MdFrame",
     "MdInfrared",
     "MdPeak",
     "MdResult",
     "MdSamples",
+    "MdScf",
     "MeanFieldInfo",
     "ModeStrengthInfo",
     "ModeUncertaintyBlock",
@@ -2169,6 +2182,11 @@ class AnswerClimb(_rt.Model):
     """An answer job's climb of the accuracy contract (`answer.climb`).
 
     Attributes:
+        abandoned: Levels every species was run at and that were abandoned together,
+            cheapest first, when the runs' own terms pushed the relation past
+            its tolerance.
+
+            Optional; `None` means absent.
         after: The verdict on the answer this block sits on, once the species were
             re-run.
 
@@ -2177,32 +2195,41 @@ class AnswerClimb(_rt.Model):
         climbed: Whether the species were re-run.
         coefficients: The coefficient of each species in the governing free energy.
         first_answer: The answer of the first pass.
+        level: The level every species was run at, when the species were re-run.
+
+            Optional; `None` means absent.
         reason: Why nothing was re-run, when nothing was.
 
             Optional; `None` means absent.
-        rule: The rule that splits the tolerance between the species, and why.
+        rule: The rule the climb follows, and why: one level for every species of
+            the relation, its claim taken once.
         species: The species, re-run or refused.
 
             Optional; `None` means absent.
-        species_tolerance: Each species' share of the tolerance, in Hartree.
+        species_tolerance: The tolerance every species' single point is held against, in
+            Hartree: the relation's own, not a share of it.
     """
 
+    abandoned: list[str] | None = None
     after: ContractCheck | None = None
     before: ContractCheck
     climbed: bool
     coefficients: dict[str, int]
     first_answer: AnswerValue
+    level: str | None = None
     reason: str | None = None
     rule: str
     species: list[ClimbedSpecies] | None = None
     species_tolerance: float
 
     __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
+        _rt.Field("abandoned", "abandoned", _rt.Arr(_rt.STR), required=False, emitted=False),
         _rt.Field("after", "after", _rt.Opt(_rt.Ref("ContractCheck")), required=False, emitted=False),
         _rt.Field("before", "before", _rt.Ref("ContractCheck"), required=True, emitted=True),
         _rt.Field("climbed", "climbed", _rt.BOOL, required=True, emitted=True),
         _rt.Field("coefficients", "coefficients", _rt.Map(_rt.Int(-2147483648, 2147483647)), required=True, emitted=True),
         _rt.Field("first_answer", "first_answer", _rt.Ref("AnswerValue"), required=True, emitted=True),
+        _rt.Field("level", "level", _rt.Opt(_rt.STR), required=False, emitted=False),
         _rt.Field("reason", "reason", _rt.Opt(_rt.STR), required=False, emitted=False),
         _rt.Field("rule", "rule", _rt.STR, required=True, emitted=True),
         _rt.Field("species", "species", _rt.Arr(_rt.Ref("ClimbedSpecies")), required=False, emitted=False),
@@ -2334,6 +2361,9 @@ target.
             budget.
         method_error: The contract's expected error of the rung on a relative energy, in
             Hartree, taken as one method source on the governing free energy.
+            `NaN` (JSON `null`) for a rung with no figure when no job is in hand:
+            the coupled-cluster composite, whose model is of closed-shell
+            molecules, where an answer's species carry no spin class.
         predicted: The governing free energy's half-width with the species' own method
             terms replaced by that source, every other source unchanged, in
             Hartree. `NaN` (JSON `null`) for a rung with no usable figure.
@@ -2341,13 +2371,13 @@ target.
 
     level: str
     met: bool
-    method_error: float
+    method_error: float | None
     predicted: float | None
 
     __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
         _rt.Field("level", "level", _rt.STR, required=True, emitted=True),
         _rt.Field("met", "met", _rt.BOOL, required=True, emitted=True),
-        _rt.Field("method_error", "method_error", _rt.FLOAT, required=True, emitted=True),
+        _rt.Field("method_error", "method_error", _rt.Opt(_rt.FLOAT), required=True, emitted=True),
         _rt.Field("predicted", "predicted", _rt.Opt(_rt.FLOAT), required=True, emitted=True),
     ))
 
@@ -3692,6 +3722,213 @@ class Basin(_rt.Model):
 
 @_rt.model
 @dataclass(kw_only=True)
+class BasisAdaptationBlock(_rt.Model):
+    """One block of an adapted basis set.
+
+    Attributes:
+        adapted: Whether the block was re-contracted; `false` when it was carried over
+            as published (already uncontracted, or a Cartesian block above `p`).
+        functions: Functions of the block.
+        l: Angular momentum.
+        primitives: Primitives of the block.
+        z: Atomic number.
+    """
+
+    adapted: bool
+    functions: int
+    l: int
+    primitives: int
+    z: int
+
+    __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
+        _rt.Field("adapted", "adapted", _rt.BOOL, required=True, emitted=True),
+        _rt.Field("functions", "functions", _rt.Int(0, 18446744073709551615), required=True, emitted=True),
+        _rt.Field("l", "l", _rt.Int(0, 4294967295), required=True, emitted=True),
+        _rt.Field("primitives", "primitives", _rt.Int(0, 18446744073709551615), required=True, emitted=True),
+        _rt.Field("z", "z", _rt.Int(0, 4294967295), required=True, emitted=True),
+    ))
+
+
+@_rt.model
+@dataclass(kw_only=True)
+class BasisAdaptationCorrelated(_rt.Model):
+    """The MP2 total energies (RHF plus all-electron MP2 correlation, in Hartree)
+of the molecule in the candidate contractions of an MP2-objective
+adaptation (`qemicore_corr::basis_natural`), and which was kept.
+
+    Attributes:
+        energy_hartree_fock_adapted: In the contraction adapted to the Hartree–Fock energy.
+        energy_natural: In the molecule's MP2 natural functions.
+        energy_primitive: In the primitives: the value a contraction of them approaches. MP2
+            is not variational, so this is not a bound.
+        energy_published: In the published contraction.
+        kept: The contraction kept, the lowest in MP2 total energy: `mp2-natural`,
+            `hartree-fock-adapted` or `published`.
+    """
+
+    energy_hartree_fock_adapted: float
+    energy_natural: float
+    energy_primitive: float
+    energy_published: float
+    kept: str
+
+    __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
+        _rt.Field("energy_hartree_fock_adapted", "energy_hartree_fock_adapted", _rt.FLOAT, required=True, emitted=True),
+        _rt.Field("energy_natural", "energy_natural", _rt.FLOAT, required=True, emitted=True),
+        _rt.Field("energy_primitive", "energy_primitive", _rt.FLOAT, required=True, emitted=True),
+        _rt.Field("energy_published", "energy_published", _rt.FLOAT, required=True, emitted=True),
+        _rt.Field("kept", "kept", _rt.STR, required=True, emitted=True),
+    ))
+
+
+@_rt.model
+@dataclass(kw_only=True)
+class BasisAdaptationInfo(_rt.Model):
+    """What re-contracting the basis set for the molecule did
+(`method.basis_adapt`, `qemicore_scf::basis_adapt`).
+
+    Attributes:
+        base: The published set the adaptation started from.
+        blocks: One entry per `(element, l)` block.
+        converged: Whether the energy criterion was met within the iteration limit. A
+            set that did not is still a valid set at the energy stated.
+        correlated: The MP2 total energies the choice of contraction was made on, when
+            the objective was the MP2 total energy.
+
+            Optional; `None` means absent.
+        definition: The adapted set as `.qbas` text.
+        energy_adapted: Hartree–Fock energy in the adapted set, in Hartree: never above
+            `energy_published` when the Hartree–Fock energy was the objective.
+            With the MP2 objective it is the Hartree–Fock energy in the kept set,
+            which that objective does not bound.
+        energy_coefficients: Hartree–Fock energy after the coefficients alone were adapted, at the
+            published exponents, in Hartree; `energy_adapted` when the exponents
+            were not moved.
+
+            Optional; `None` means absent, and the engine then uses `0.0`.
+        energy_primitive: Hartree–Fock energy in the primitives of the adapted set, in Hartree:
+            a lower bound on `energy_adapted`, so their difference bounds what
+            any re-contraction of these primitives could still gain at this
+            level. With `exponents_adapted` the primitives are the moved ones.
+        energy_published: Hartree–Fock energy in the published contraction, in Hartree.
+        exponent_steps: Accepted moves of the exponents; zero when they were not adapted.
+
+            Optional; `None` means absent, and the engine then uses `0`.
+        exponents_adapted: Whether the exponents were adapted as well as the coefficients.
+
+            Optional; `None` means absent, and the engine then uses `false`.
+        functions: Functions of the published and of the adapted set on the molecule.
+        iterations: Accepted steps of the coefficients at the published exponents, plus
+            the accepted moves of the exponents.
+        name: The name the adapted set is known by: `adapted-` and the first
+            sixteen hex digits of its content hash. The job ran in this set, and
+            its text is `method.basis_definition` of the job the result echoes.
+        objective: What the set was adapted to: `closed-shell Hartree-Fock energy`, or
+            `closed-shell MP2 total energy` (then see `correlated`).
+        primitive_functions: Functions of the set's primitives on the molecule.
+        scf_runs: Self-consistent calculations the adaptation ran.
+        shared: The species the set was adapted for together, when the job named
+            others (`method.basis_adapt.shared_with`). The energies above are
+            then those of the job's own molecule in the shared set, and
+            `energy_adapted` may be above `energy_published`: the sum over the
+            species is what was lowered.
+
+            Optional; `None` means absent.
+        tolerance: The energy criterion, in Hartree.
+    """
+
+    base: str
+    blocks: list[BasisAdaptationBlock]
+    converged: bool
+    correlated: BasisAdaptationCorrelated | None = None
+    definition: str
+    energy_adapted: float
+    energy_coefficients: float | None = None
+    energy_primitive: float
+    energy_published: float
+    exponent_steps: int | None = None
+    exponents_adapted: bool | None = None
+    functions: int
+    iterations: int
+    name: str
+    objective: str
+    primitive_functions: int
+    scf_runs: int
+    shared: BasisAdaptationShared | None = None
+    tolerance: float
+
+    __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
+        _rt.Field("base", "base", _rt.STR, required=True, emitted=True),
+        _rt.Field("blocks", "blocks", _rt.Arr(_rt.Ref("BasisAdaptationBlock")), required=True, emitted=True),
+        _rt.Field("converged", "converged", _rt.BOOL, required=True, emitted=True),
+        _rt.Field("correlated", "correlated", _rt.Opt(_rt.Ref("BasisAdaptationCorrelated")), required=False, emitted=False),
+        _rt.Field("definition", "definition", _rt.STR, required=True, emitted=True),
+        _rt.Field("energy_adapted", "energy_adapted", _rt.FLOAT, required=True, emitted=True),
+        _rt.Field("energy_coefficients", "energy_coefficients", _rt.FLOAT, required=False, emitted=True),
+        _rt.Field("energy_primitive", "energy_primitive", _rt.FLOAT, required=True, emitted=True),
+        _rt.Field("energy_published", "energy_published", _rt.FLOAT, required=True, emitted=True),
+        _rt.Field("exponent_steps", "exponent_steps", _rt.Int(0, 18446744073709551615), required=False, emitted=True),
+        _rt.Field("exponents_adapted", "exponents_adapted", _rt.BOOL, required=False, emitted=True),
+        _rt.Field("functions", "functions", _rt.Int(0, 18446744073709551615), required=True, emitted=True),
+        _rt.Field("iterations", "iterations", _rt.Int(0, 18446744073709551615), required=True, emitted=True),
+        _rt.Field("name", "name", _rt.STR, required=True, emitted=True),
+        _rt.Field("objective", "objective", _rt.STR, required=True, emitted=True),
+        _rt.Field("primitive_functions", "primitive_functions", _rt.Int(0, 18446744073709551615), required=True, emitted=True),
+        _rt.Field("scf_runs", "scf_runs", _rt.Int(0, 18446744073709551615), required=True, emitted=True),
+        _rt.Field("shared", "shared", _rt.Opt(_rt.Ref("BasisAdaptationShared")), required=False, emitted=False),
+        _rt.Field("tolerance", "tolerance", _rt.FLOAT, required=True, emitted=True),
+    ))
+
+
+@_rt.model
+@dataclass(kw_only=True)
+class BasisAdaptationShared(_rt.Model):
+    """One set adapted for several molecules together
+(`method.basis_adapt.shared_with`).
+
+    Attributes:
+        energy_adapted: The same sum in the shared set: never above `energy_published`.
+        energy_published: Sum of the species' Hartree–Fock energies in the published set, as
+            the adaptation computed it on the species together, in Hartree.
+        separation: Distance, in Bohr, the species were set apart for the adaptation.
+        species: Each species alone, the job's molecule first, then `shared_with` in
+            its order.
+    """
+
+    energy_adapted: float
+    energy_published: float
+    separation: float
+    species: list[BasisAdaptationSpecies]
+
+    __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
+        _rt.Field("energy_adapted", "energy_adapted", _rt.FLOAT, required=True, emitted=True),
+        _rt.Field("energy_published", "energy_published", _rt.FLOAT, required=True, emitted=True),
+        _rt.Field("separation", "separation", _rt.FLOAT, required=True, emitted=True),
+        _rt.Field("species", "species", _rt.Arr(_rt.Ref("BasisAdaptationSpecies")), required=True, emitted=True),
+    ))
+
+
+@_rt.model
+@dataclass(kw_only=True)
+class BasisAdaptationSpecies(_rt.Model):
+    """One species of a shared adaptation, run alone.
+
+    Attributes:
+        energy_adapted: Hartree–Fock energy in the shared set, in Hartree.
+        energy_published: Hartree–Fock energy in the published set, in Hartree.
+    """
+
+    energy_adapted: float
+    energy_published: float
+
+    __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
+        _rt.Field("energy_adapted", "energy_adapted", _rt.FLOAT, required=True, emitted=True),
+        _rt.Field("energy_published", "energy_published", _rt.FLOAT, required=True, emitted=True),
+    ))
+
+
+@_rt.model
+@dataclass(kw_only=True)
 class BasisCorrectionInfo(_rt.Model):
     """What the basis-set correction of a job was, energies in Hartree.
 
@@ -3761,6 +3998,188 @@ class BasisCorrectionInfo(_rt.Model):
         _rt.Field("total", "total", _rt.FLOAT, required=True, emitted=True),
         _rt.Field("uncorrected_points", "uncorrected_points", _rt.Int(0, 18446744073709551615), required=True, emitted=True),
         _rt.Field("uncorrected_total", "uncorrected_total", _rt.FLOAT, required=True, emitted=True),
+    ))
+
+
+@_rt.model
+@dataclass(kw_only=True)
+class BasisSelectionCandidate(_rt.Model):
+    """One treatment considered for `method.basis = "auto"`.
+
+    Attributes:
+        basis: The set or ladder.
+        chosen: Whether it was taken.
+        functions: Basis functions of its largest set on the molecule, when the job with
+            it could be planned.
+
+            Optional; `None` means absent.
+        reason: Why it was taken, or why it was passed over: the refusal of the job
+            naming it, its size against the policy's limit, or memory.
+    """
+
+    basis: str
+    chosen: bool
+    functions: int | None = None
+    reason: str
+
+    __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
+        _rt.Field("basis", "basis", _rt.STR, required=True, emitted=True),
+        _rt.Field("chosen", "chosen", _rt.BOOL, required=True, emitted=True),
+        _rt.Field("functions", "functions", _rt.Opt(_rt.Int(0, 18446744073709551615)), required=False, emitted=False),
+        _rt.Field("reason", "reason", _rt.STR, required=True, emitted=True),
+    ))
+
+
+@_rt.model
+@dataclass(kw_only=True)
+class BasisSelectionClimb(_rt.Model):
+    """A climb through basis treatments to a tolerance on the basis-set error
+of the energy (`method.basis_auto.tolerance`).
+
+    Attributes:
+        estimate: The estimate at the treatment the job ran in, in Hartree; absent when
+            only one treatment could be run, which leaves nothing to estimate from.
+
+            Optional; `None` means absent.
+        estimator: How the estimate is made: the ladder's extrapolation residual, or the
+            last increment between successive sets.
+        met: Whether the estimate at the treatment the job ran in is within it.
+            `false` when the climb ended at the largest treatment the job admits
+            and the machine holds with the estimate still above the tolerance.
+        steps: The treatments run, smallest first; the last is the job's.
+        tolerance: The tolerance, in Hartree.
+    """
+
+    estimate: float | None = None
+    estimator: str
+    met: bool
+    steps: list[BasisSelectionStep]
+    tolerance: float
+
+    __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
+        _rt.Field("estimate", "estimate", _rt.Opt(_rt.FLOAT), required=False, emitted=False),
+        _rt.Field("estimator", "estimator", _rt.STR, required=True, emitted=True),
+        _rt.Field("met", "met", _rt.BOOL, required=True, emitted=True),
+        _rt.Field("steps", "steps", _rt.Arr(_rt.Ref("BasisSelectionStep")), required=True, emitted=True),
+        _rt.Field("tolerance", "tolerance", _rt.FLOAT, required=True, emitted=True),
+    ))
+
+
+@_rt.model
+@dataclass(kw_only=True)
+class BasisSelectionInfo(_rt.Model):
+    """The basis treatment the engine chose for a job that named none
+(`method.basis = "auto"`, `qemicore_basis::auto::select`).
+
+    Attributes:
+        candidates: The treatments considered, best first, up to and including the chosen
+            one.
+        chosen: What `method.basis` became: a vendored set or a ladder. The job ran
+            as the job naming this set, and has that job's run id.
+        class_: How the method's energy converges in the basis set, which decides the
+            list: `reference` or `correlated`.
+
+            JSON key `class`.
+        climb: The climb to `method.basis_auto.tolerance`, when the job gave one.
+
+            Optional; `None` means absent.
+        frozen_core: Orbitals of the conventional core that `"auto"` froze: the job said
+            nothing of its core, its method is MP2 or coupled cluster, and every
+            set offered is a valence set without core functions. The job ran as
+            the job naming this count as `method.frozen_core`. Absent when the
+            job named its core treatment (`"none"` keeps all electrons), has no
+            core, or is of another method.
+
+            Optional; `None` means absent.
+        rationale: Why the chosen treatment stands where it does in the list.
+        requested: What the job asked for: `auto`.
+        residual: The last increment of the basis-set sequence, when it was measured:
+            a single set, an energy job, and a smaller set of the family that the
+            job admits.
+
+            Optional; `None` means absent.
+        residual_note: Where the basis-set error of the result is stated when `residual` is
+            absent, or why it was not estimated.
+
+            Optional; `None` means absent.
+    """
+
+    candidates: list[BasisSelectionCandidate]
+    chosen: str
+    class_: str
+    climb: BasisSelectionClimb | None = None
+    frozen_core: int | None = None
+    rationale: str
+    requested: str
+    residual: BasisSelectionResidual | None = None
+    residual_note: str | None = None
+
+    __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
+        _rt.Field("candidates", "candidates", _rt.Arr(_rt.Ref("BasisSelectionCandidate")), required=True, emitted=True),
+        _rt.Field("chosen", "chosen", _rt.STR, required=True, emitted=True),
+        _rt.Field("class", "class_", _rt.STR, required=True, emitted=True),
+        _rt.Field("climb", "climb", _rt.Opt(_rt.Ref("BasisSelectionClimb")), required=False, emitted=False),
+        _rt.Field("frozen_core", "frozen_core", _rt.Opt(_rt.Int(0, 18446744073709551615)), required=False, emitted=False),
+        _rt.Field("rationale", "rationale", _rt.STR, required=True, emitted=True),
+        _rt.Field("requested", "requested", _rt.STR, required=True, emitted=True),
+        _rt.Field("residual", "residual", _rt.Opt(_rt.Ref("BasisSelectionResidual")), required=False, emitted=False),
+        _rt.Field("residual_note", "residual_note", _rt.Opt(_rt.STR), required=False, emitted=False),
+    ))
+
+
+@_rt.model
+@dataclass(kw_only=True)
+class BasisSelectionResidual(_rt.Model):
+    """The last increment of the basis-set sequence at the chosen set.
+
+    Attributes:
+        confidence: What the estimate is: always `heuristic` — one increment, no second
+            to check it against.
+        energy_lower: Total energy of the same job in that set, in Hartree.
+        estimate: `|increment|`, in Hartree: the estimate of what the chosen set still
+            misses. Both convergence laws (exponential for a one-determinant
+            energy, `X⁻³` for a correlation energy) leave less than the last step.
+        increment: `energy(chosen) − energy(lower)`, in Hartree.
+        lower: The next smaller set of the family.
+    """
+
+    confidence: str
+    energy_lower: float
+    estimate: float
+    increment: float
+    lower: str
+
+    __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
+        _rt.Field("confidence", "confidence", _rt.STR, required=True, emitted=True),
+        _rt.Field("energy_lower", "energy_lower", _rt.FLOAT, required=True, emitted=True),
+        _rt.Field("estimate", "estimate", _rt.FLOAT, required=True, emitted=True),
+        _rt.Field("increment", "increment", _rt.FLOAT, required=True, emitted=True),
+        _rt.Field("lower", "lower", _rt.STR, required=True, emitted=True),
+    ))
+
+
+@_rt.model
+@dataclass(kw_only=True)
+class BasisSelectionStep(_rt.Model):
+    """One treatment of a climb.
+
+    Attributes:
+        basis: The set or ladder.
+        energy: Total energy of the job in it, in Hartree.
+        estimate: The estimated basis-set error at this step, in Hartree; absent at the
+            first set of a sequence of single sets.
+
+            Optional; `None` means absent.
+    """
+
+    basis: str
+    energy: float
+    estimate: float | None = None
+
+    __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
+        _rt.Field("basis", "basis", _rt.STR, required=True, emitted=True),
+        _rt.Field("energy", "energy", _rt.FLOAT, required=True, emitted=True),
+        _rt.Field("estimate", "estimate", _rt.Opt(_rt.FLOAT), required=False, emitted=False),
     ))
 
 
@@ -4367,9 +4786,17 @@ class CalcResult(_rt.Model, _rt.MarkdownReport):
             in the same way.
 
             Optional; `None` means absent.
+        basis_adaptation: What `method.basis_adapt` did to the basis set, when the job asked
+            for it. Additive: absent, key and all, from every other result.
+
+            Optional; `None` means absent.
         basis_correction: The density-based basis-set correction added to the correlated
             energy (`method.basis_correction`). Absent, key and all, from every
             other job.
+
+            Optional; `None` means absent.
+        basis_selection: What `method.basis = "auto"` chose, when the job asked for the
+            choice. Additive: absent, key and all, from every other result.
 
             Optional; `None` means absent.
         cache_audit: Invocation-local sampled native cache verification, when requested.
@@ -4550,7 +4977,9 @@ class CalcResult(_rt.Model, _rt.MarkdownReport):
 
     anharmonic: AnharmonicInfo | None = None
     answer: AnswerInfo | None = None
+    basis_adaptation: BasisAdaptationInfo | None = None
     basis_correction: BasisCorrectionInfo | None = None
+    basis_selection: BasisSelectionInfo | None = None
     cache_audit: CacheAudit | None = None
     cell: CellResult | None = None
     correlation: CorrelationInfo | None = None
@@ -4604,7 +5033,9 @@ class CalcResult(_rt.Model, _rt.MarkdownReport):
     __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
         _rt.Field("anharmonic", "anharmonic", _rt.Opt(_rt.Ref("AnharmonicInfo")), required=False, emitted=False),
         _rt.Field("answer", "answer", _rt.Opt(_rt.Ref("AnswerInfo")), required=False, emitted=False),
+        _rt.Field("basis_adaptation", "basis_adaptation", _rt.Opt(_rt.Ref("BasisAdaptationInfo")), required=False, emitted=False),
         _rt.Field("basis_correction", "basis_correction", _rt.Opt(_rt.Ref("BasisCorrectionInfo")), required=False, emitted=False),
+        _rt.Field("basis_selection", "basis_selection", _rt.Opt(_rt.Ref("BasisSelectionInfo")), required=False, emitted=False),
         _rt.Field("cache_audit", "cache_audit", _rt.Opt(_rt.Ref("CacheAudit")), required=False, emitted=False),
         _rt.Field("cell", "cell", _rt.Opt(_rt.Ref("CellResult")), required=False, emitted=False),
         _rt.Field("correlation", "correlation", _rt.Opt(_rt.Ref("CorrelationInfo")), required=False, emitted=False),
@@ -4754,6 +5185,19 @@ class CasscfInfo(_rt.Model):
             Optional; `None` means absent.
         spin_squared: `⟨S²⟩` of the state the orbitals were optimised for: the lowest state
             of the sector, whatever its multiplicity.
+        start_retained: For each orbital of the active space the optimisation **started** from,
+            in the order of that space (ascending reference orbital for a window
+            or a pick), the fraction of it that lies in the optimised active
+            space: `Σ_u ⟨φ_t(start)|φ_u(optimised)⟩²`, between 0 and 1. One says
+            the orbital is still in the space, however the active orbitals rotated
+            among themselves. A canonical virtual orbital is routinely replaced in
+            part by the correlating one; a value near zero says the optimisation
+            converged to a space that no longer contains the orbital — the energy
+            is then that other space's — and the warning `ACTIVE_SPACE_MOVED` is
+            raised under one tenth. Empty on the factorised routes and for a
+            selected wavefunction.
+
+            Optional; `None` means absent.
         states: The states of a state average (`method.multireference.states`),
             lowest first; empty for a state-specific CASSCF. When present,
             `energy_total`, `energy_active` and `natural_occupations` above are
@@ -4777,6 +5221,7 @@ class CasscfInfo(_rt.Model):
     saddle_escapes: int | None = None
     selected: SelectedCasscfInfo | None = None
     spin_squared: float
+    start_retained: list[float] | None = None
     states: list[CasscfState] | None = None
 
     __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
@@ -4794,6 +5239,7 @@ class CasscfInfo(_rt.Model):
         _rt.Field("saddle_escapes", "saddle_escapes", _rt.Opt(_rt.Int(0, 4294967295)), required=False, emitted=False),
         _rt.Field("selected", "selected", _rt.Opt(_rt.Ref("SelectedCasscfInfo")), required=False, emitted=False),
         _rt.Field("spin_squared", "spin_squared", _rt.FLOAT, required=True, emitted=True),
+        _rt.Field("start_retained", "start_retained", _rt.Arr(_rt.FLOAT), required=False, emitted=False),
         _rt.Field("states", "states", _rt.Arr(_rt.Ref("CasscfState")), required=False, emitted=False),
     ))
 
@@ -5893,14 +6339,15 @@ class ClimbedSpecies(_rt.Model):
         claim: The contract's calibrated error for that level, in Hartree.
 
             Optional; `None` means absent.
-        contract_met: Whether the single point met its share once its own terms were
-            known (`plan.contract.met`).
+        contract_met: Whether that level's claim for this species is within the tolerance
+            its single point carried (`plan.contract.met`).
 
             Optional; `None` means absent.
         escalated_from: Levels the executor abandoned on the way, cheapest first.
 
             Optional; `None` means absent.
-        level: The level the contract chose, as the single point's plan names it.
+        level: The level it ran at — the one its relation, or in a graph its group
+            of targets, runs at — as the single point's plan names it.
 
             Optional; `None` means absent.
         name: The species.
@@ -5925,8 +6372,9 @@ class ClimbedSpecies(_rt.Model):
 
             Optional; `None` means absent.
         target: The `task.target` its single point carried.
-        tolerance: Its share of the tolerance, in Hartree: the tightest over the targets
-            it was climbed for.
+        tolerance: The tolerance its single point was held against, in Hartree: in a
+            graph the tightest over the targets it was climbed for; on an answer
+            job the relation's own tolerance. Not divided between the species.
     """
 
     cached: bool | None = None
@@ -6488,12 +6936,25 @@ level each species' energy came from.
 
     Attributes:
         achieved: The budget's half-width on that energy, in Hartree; absent for an
-            incomplete budget.
+            incomplete budget. Under the one-level rule, once the species have
+            been re-run: `Σ |ν| ×` each run's own terms — what its run added
+            that its level's measured interval does not already hold — as the
+            job-level contract counts them.
 
             Optional; `None` means absent.
-        claimed: `Σ |ν| × claim` over the species of the governing energy, each claim
-            the contract's calibrated error for the level its energy came from,
-            in Hartree; absent when a species' energy carries no claim.
+        claimed: The claim, on a relative energy, of the one level every species ran
+            at, taken once: the widest over the species' classes. In Hartree;
+            absent when a species' energy carries no claim or the species ran at
+            more than one level. (Under the split rule a network's climb followed
+            until 2026-11-29: `Σ |ν| × claim` over the species.)
+
+            Optional; `None` means absent.
+        level: The one level every species' energy came from. Absent when a species
+            is unclaimed, and when the species ran at more than one level.
+
+            Optional; `None` means absent.
+        levels: The distinct levels, when the species ran at more than one. A claim is of a relative energy at one level, so
+            nothing is claimed for such a relation and it is not met.
 
             Optional; `None` means absent.
         met: Whether `achieved + claimed` is within the tolerance, every species
@@ -6507,6 +6968,8 @@ level each species' energy came from.
 
     achieved: float | None = None
     claimed: float | None = None
+    level: str | None = None
+    levels: list[str] | None = None
     met: bool
     tolerance: float
     unclaimed: list[str] | None = None
@@ -6514,6 +6977,8 @@ level each species' energy came from.
     __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
         _rt.Field("achieved", "achieved", _rt.Opt(_rt.FLOAT), required=False, emitted=False),
         _rt.Field("claimed", "claimed", _rt.Opt(_rt.FLOAT), required=False, emitted=False),
+        _rt.Field("level", "level", _rt.Opt(_rt.STR), required=False, emitted=False),
+        _rt.Field("levels", "levels", _rt.Arr(_rt.STR), required=False, emitted=False),
         _rt.Field("met", "met", _rt.BOOL, required=True, emitted=True),
         _rt.Field("tolerance", "tolerance", _rt.FLOAT, required=True, emitted=True),
         _rt.Field("unclaimed", "unclaimed", _rt.Arr(_rt.STR), required=False, emitted=False),
@@ -12529,6 +12994,11 @@ excitation energy measured from it.
             Hartree–Fock or Kohn–Sham reference.
 
             Optional; `None` means absent.
+        symmetry_group: The abelian point group the states' `symmetry` labels belong to (the
+            largest abelian subgroup of the molecule's); absent when the job did
+            not ask for labels (`task.irreps`).
+
+            Optional; `None` means absent.
         tolerance: The residual tolerance the states were converged to, in Hartree.
         virtuals: Virtual orbitals excited into.
     """
@@ -12551,6 +13021,7 @@ excitation energy measured from it.
     spin: str
     states: list[ExcitedStateInfo]
     sum_rule: SumRuleInfo | None = None
+    symmetry_group: str | None = None
     tolerance: float
     virtuals: int
 
@@ -12573,6 +13044,7 @@ excitation energy measured from it.
         _rt.Field("spin", "spin", _rt.STR, required=True, emitted=True),
         _rt.Field("states", "states", _rt.Arr(_rt.Ref("ExcitedStateInfo")), required=True, emitted=True),
         _rt.Field("sum_rule", "sum_rule", _rt.Opt(_rt.Ref("SumRuleInfo")), required=False, emitted=False),
+        _rt.Field("symmetry_group", "symmetry_group", _rt.Opt(_rt.STR), required=False, emitted=False),
         _rt.Field("tolerance", "tolerance", _rt.FLOAT, required=True, emitted=True),
         _rt.Field("virtuals", "virtuals", _rt.Int(0, 18446744073709551615), required=True, emitted=True),
     ))
@@ -12618,6 +13090,14 @@ class ExcitedStateInfo(_rt.Model):
         spin_forbidden: Whether the transition from the singlet ground state is
             spin-forbidden. Such a state carries no oscillator strength and no
             transition moment.
+        symmetry: The irreducible representation of the state's spatial part, in the
+            abelian group `excitations.symmetry_group` names: the product of the
+            irreps of the occupied and the virtual orbital of every pair listed in
+            `contributions`, when all of them agree. `"?"` when they do not or an
+            orbital has no label (a mixed degenerate pair of a non-abelian
+            molecule); absent when the job did not ask (`task.irreps`).
+
+            Optional; `None` means absent.
         transition_dipole: Transition dipole `⟨0|μ|n⟩` of a linear-response state, `x, y, z`, in
             atomic units.
 
@@ -12650,6 +13130,7 @@ class ExcitedStateInfo(_rt.Model):
     solvent: ExcitedStateSolvent | None = None
     spin: str
     spin_forbidden: bool
+    symmetry: str | None = None
     transition_dipole: list[float] | None = None
     transition_moments: TransitionMoments | None = None
     wavelength_nm: float | None = None
@@ -12669,6 +13150,7 @@ class ExcitedStateInfo(_rt.Model):
         _rt.Field("solvent", "solvent", _rt.Opt(_rt.Ref("ExcitedStateSolvent")), required=False, emitted=False),
         _rt.Field("spin", "spin", _rt.STR, required=True, emitted=True),
         _rt.Field("spin_forbidden", "spin_forbidden", _rt.BOOL, required=True, emitted=True),
+        _rt.Field("symmetry", "symmetry", _rt.Opt(_rt.STR), required=False, emitted=False),
         _rt.Field("transition_dipole", "transition_dipole", _rt.Opt(_rt.Arr(_rt.FLOAT, 3, 3)), required=False, emitted=False),
         _rt.Field("transition_moments", "transition_moments", _rt.Opt(_rt.Ref("TransitionMoments")), required=False, emitted=False),
         _rt.Field("wavelength_nm", "wavelength_nm", _rt.Opt(_rt.FLOAT), required=False, emitted=False),
@@ -18233,6 +18715,12 @@ mode identify no reaction.
             happens when the starting structure was not a saddle or the transition
             vector was misidentified — and it means the barrier below is a barrier
             between a structure and itself.
+        corrector: Resolved Gonzalez–Schlegel corrector, the default. Absent for the
+            predictor-only propagation (`engine.irc.corrector.max_iterations = 0`:
+            one constrained step on the local quadratic model per path step) and
+            in results written before 2026-11-30, which are all predictor-only.
+
+            Optional; `None` means absent.
         endpoint_opt: Resolved settings for separate endpoint optimization, when requested.
 
             Optional; `None` means absent.
@@ -18254,6 +18742,7 @@ mode identify no reaction.
     arclength: float
     complete_hessians: bool | None = None
     connects: bool
+    corrector: IrcCorrectorSettings | None = None
     endpoint_opt: IrcRefinementSettings | None = None
     forward: IrcEndpoint
     recompute_hessian: int | None = None
@@ -18267,6 +18756,7 @@ mode identify no reaction.
         _rt.Field("arclength", "arclength", _rt.FLOAT, required=True, emitted=True),
         _rt.Field("complete_hessians", "complete_hessians", _rt.Opt(_rt.BOOL), required=False, emitted=False),
         _rt.Field("connects", "connects", _rt.BOOL, required=True, emitted=True),
+        _rt.Field("corrector", "corrector", _rt.Opt(_rt.Ref("IrcCorrectorSettings")), required=False, emitted=False),
         _rt.Field("endpoint_opt", "endpoint_opt", _rt.Opt(_rt.Ref("IrcRefinementSettings")), required=False, emitted=False),
         _rt.Field("forward", "forward", _rt.Ref("IrcEndpoint"), required=True, emitted=True),
         _rt.Field("recompute_hessian", "recompute_hessian", _rt.Opt(_rt.Int(0, 18446744073709551615)), required=False, emitted=False),
@@ -18280,12 +18770,41 @@ mode identify no reaction.
 
 @_rt.model
 @dataclass(kw_only=True)
+class IrcCorrectorSettings(_rt.Model):
+    """Resolved corrector controls of a reaction path.
+
+    Attributes:
+        max_iterations: Corrector solves allowed per path step.
+        tolerance: Displacement, as a fraction of the arclength, below which a step's
+            iterations end.
+    """
+
+    max_iterations: int
+    tolerance: float
+
+    __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
+        _rt.Field("max_iterations", "max_iterations", _rt.Int(0, 18446744073709551615), required=True, emitted=True),
+        _rt.Field("tolerance", "tolerance", _rt.FLOAT, required=True, emitted=True),
+    ))
+
+
+@_rt.model
+@dataclass(kw_only=True)
 class IrcEndpoint(_rt.Model):
     """One end of a reaction path.
 
     Attributes:
         arclength: Path length travelled, in `√mₑ·a₀`.
         barrier: `E(saddle) − E(here)`, Hartree: the barrier from this side.
+        corrector_evaluations: Gradients spent on corrector iterations, beyond the one per step; their
+            geometries are not trajectory points. Present when the corrector ran,
+            including zero.
+
+            Optional; `None` means absent.
+        corrector_unconverged: Steps whose corrector displacement was still above the tolerance when
+            the iteration budget ran out. Present when the corrector ran.
+
+            Optional; `None` means absent.
         energy: Energy there, Hartree.
         geometry: Coordinates in Bohr, in input order.
         hessian_completions: Extra Hessians built after propagation to fill missing samples. Present
@@ -18315,6 +18834,8 @@ class IrcEndpoint(_rt.Model):
 
     arclength: float
     barrier: float
+    corrector_evaluations: int | None = None
+    corrector_unconverged: int | None = None
     energy: float
     geometry: list[list[float]]
     hessian_completions: int | None = None
@@ -18328,6 +18849,8 @@ class IrcEndpoint(_rt.Model):
     __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
         _rt.Field("arclength", "arclength", _rt.FLOAT, required=True, emitted=True),
         _rt.Field("barrier", "barrier", _rt.FLOAT, required=True, emitted=True),
+        _rt.Field("corrector_evaluations", "corrector_evaluations", _rt.Opt(_rt.Int(0, 18446744073709551615)), required=False, emitted=False),
+        _rt.Field("corrector_unconverged", "corrector_unconverged", _rt.Opt(_rt.Int(0, 18446744073709551615)), required=False, emitted=False),
         _rt.Field("energy", "energy", _rt.FLOAT, required=True, emitted=True),
         _rt.Field("geometry", "geometry", _rt.Arr(_rt.Arr(_rt.FLOAT, 3, 3)), required=True, emitted=True),
         _rt.Field("hessian_completions", "hessian_completions", _rt.Opt(_rt.Int(0, 18446744073709551615)), required=False, emitted=False),
@@ -20060,6 +20583,29 @@ class MdDiagnostics(_rt.Model):
 
 @_rt.model
 @dataclass(kw_only=True)
+class MdFinalState(_rt.Model):
+    """The state a trajectory ended in (`task.md.final_state`): what a
+continuation starts from.
+
+    Attributes:
+        positions: Positions after the last step, bohr, in the input's atom order.
+        time_fs: Simulated time of the last step, fs.
+        velocities: Velocities after the last step, bohr per atomic unit of time.
+    """
+
+    positions: list[list[float]]
+    time_fs: float
+    velocities: list[list[float]]
+
+    __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
+        _rt.Field("positions", "positions", _rt.Arr(_rt.Arr(_rt.FLOAT, 3, 3)), required=True, emitted=True),
+        _rt.Field("time_fs", "time_fs", _rt.FLOAT, required=True, emitted=True),
+        _rt.Field("velocities", "velocities", _rt.Arr(_rt.Arr(_rt.FLOAT, 3, 3)), required=True, emitted=True),
+    ))
+
+
+@_rt.model
+@dataclass(kw_only=True)
 class MdFrame(_rt.Model):
     """One stored frame of a trajectory. Positions in Bohr, energies in
 Hartree, gradients in Hartree/Bohr.
@@ -20182,6 +20728,10 @@ class MdResult(_rt.Model):
     """What a `task.prop = "md"` job computed (`CalcResult::md`).
 
     Attributes:
+        constraints: The pairs of atoms (indices in input order) whose distance was held
+            at its starting value, when `task.md.constraints` asked.
+
+            Optional; `None` means absent.
         degrees_of_freedom: Degrees of freedom the temperature divides by.
         diagnostics: Integration and sampling diagnostics.
         dipoles: The dipole at every evaluation (one per step), e·bohr, when
@@ -20190,6 +20740,9 @@ class MdResult(_rt.Model):
             Optional; `None` means absent.
         dt_fs: Time step, fs.
         evaluations: Gradient evaluations made.
+        final_state: Where the trajectory ended, when `task.md.final_state` asked.
+
+            Optional; `None` means absent.
         frames: Stored frames, frame 0 first.
         gradient_error: The force error each evaluation claimed, Hartree/Bohr: the SCF
             convergence threshold, stated as the source's estimate.
@@ -20200,6 +20753,10 @@ class MdResult(_rt.Model):
         masses_u: Masses used, unified atomic mass units.
         samples: The decorrelated sample; absent when the run is too short for the
             blocking analysis (the reason is in `warnings`).
+
+            Optional; `None` means absent.
+        scf: What the SCFs of the trajectory cost, when `task.md.scf_start` is
+            `"previous"`.
 
             Optional; `None` means absent.
         seed: The seed of the random stream.
@@ -20216,17 +20773,20 @@ class MdResult(_rt.Model):
             Optional; `None` means absent.
     """
 
+    constraints: list[list[int]] | None = None
     degrees_of_freedom: int
     diagnostics: MdDiagnostics
     dipoles: list[list[float]] | None = None
     dt_fs: float
     evaluations: int
+    final_state: MdFinalState | None = None
     frames: list[MdFrame]
     gradient_error: float
     infrared: MdInfrared | None = None
     invariance: str
     masses_u: list[float]
     samples: MdSamples | None = None
+    scf: MdScf | None = None
     seed: int
     steps: int
     stride: int
@@ -20236,17 +20796,20 @@ class MdResult(_rt.Model):
     warnings: list[str] | None = None
 
     __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
+        _rt.Field("constraints", "constraints", _rt.Opt(_rt.Arr(_rt.Arr(_rt.Int(0, 18446744073709551615), 2, 2))), required=False, emitted=False),
         _rt.Field("degrees_of_freedom", "degrees_of_freedom", _rt.Int(0, 18446744073709551615), required=True, emitted=True),
         _rt.Field("diagnostics", "diagnostics", _rt.Ref("MdDiagnostics"), required=True, emitted=True),
         _rt.Field("dipoles", "dipoles", _rt.Opt(_rt.Arr(_rt.Arr(_rt.FLOAT, 3, 3))), required=False, emitted=False),
         _rt.Field("dt_fs", "dt_fs", _rt.FLOAT, required=True, emitted=True),
         _rt.Field("evaluations", "evaluations", _rt.Int(0, 18446744073709551615), required=True, emitted=True),
+        _rt.Field("final_state", "final_state", _rt.Opt(_rt.Ref("MdFinalState")), required=False, emitted=False),
         _rt.Field("frames", "frames", _rt.Arr(_rt.Ref("MdFrame")), required=True, emitted=True),
         _rt.Field("gradient_error", "gradient_error", _rt.FLOAT, required=True, emitted=True),
         _rt.Field("infrared", "infrared", _rt.Opt(_rt.Ref("MdInfrared")), required=False, emitted=False),
         _rt.Field("invariance", "invariance", _rt.STR, required=True, emitted=True),
         _rt.Field("masses_u", "masses_u", _rt.Arr(_rt.FLOAT), required=True, emitted=True),
         _rt.Field("samples", "samples", _rt.Opt(_rt.Ref("MdSamples")), required=False, emitted=False),
+        _rt.Field("scf", "scf", _rt.Opt(_rt.Ref("MdScf")), required=False, emitted=False),
         _rt.Field("seed", "seed", _rt.Int(0, 18446744073709551615), required=True, emitted=True),
         _rt.Field("steps", "steps", _rt.Int(0, 18446744073709551615), required=True, emitted=True),
         _rt.Field("stride", "stride", _rt.Int(0, 18446744073709551615), required=True, emitted=True),
@@ -20264,6 +20827,10 @@ class MdSamples(_rt.Model):
 
     Attributes:
         correlation_time_fs: Integrated autocorrelation time of the potential energy, fs.
+        discarded: Stored frames discarded from the start as equilibration, when
+            `task.md.equilibration = "auto"` chose it.
+
+            Optional; `None` means absent.
         interval: Spacing in stored frames.
         mean_potential: Mean potential energy of the retained frames, Hartree.
         standard_error: Its blocking standard error, Hartree.
@@ -20271,6 +20838,7 @@ class MdSamples(_rt.Model):
     """
 
     correlation_time_fs: float
+    discarded: int | None = None
     interval: int
     mean_potential: float
     standard_error: float
@@ -20278,10 +20846,37 @@ class MdSamples(_rt.Model):
 
     __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
         _rt.Field("correlation_time_fs", "correlation_time_fs", _rt.FLOAT, required=True, emitted=True),
+        _rt.Field("discarded", "discarded", _rt.Opt(_rt.Int(0, 18446744073709551615)), required=False, emitted=False),
         _rt.Field("interval", "interval", _rt.Int(0, 18446744073709551615), required=True, emitted=True),
         _rt.Field("mean_potential", "mean_potential", _rt.FLOAT, required=True, emitted=True),
         _rt.Field("standard_error", "standard_error", _rt.FLOAT, required=True, emitted=True),
         _rt.Field("steps", "steps", _rt.Arr(_rt.Int(0, 18446744073709551615)), required=True, emitted=True),
+    ))
+
+
+@_rt.model
+@dataclass(kw_only=True)
+class MdScf(_rt.Model):
+    """The SCFs of a trajectory whose steps start from the previous step's
+orbitals (`task.md.scf_start = "previous"`).
+
+    Attributes:
+        first_iterations: SCF iterations of the first evaluation, started from the job's guess.
+        later_evaluations: Later evaluations.
+        later_iterations: SCF iterations summed over every later evaluation.
+        start: `"previous"`.
+    """
+
+    first_iterations: int
+    later_evaluations: int
+    later_iterations: int
+    start: str
+
+    __qemicore__: ClassVar[_rt.Struct] = _rt.Struct(closed=False, fields=(
+        _rt.Field("first_iterations", "first_iterations", _rt.Int(0, 4294967295), required=True, emitted=True),
+        _rt.Field("later_evaluations", "later_evaluations", _rt.Int(0, 18446744073709551615), required=True, emitted=True),
+        _rt.Field("later_iterations", "later_iterations", _rt.Int(0, 18446744073709551615), required=True, emitted=True),
+        _rt.Field("start", "start", _rt.STR, required=True, emitted=True),
     ))
 
 
@@ -20542,10 +21137,13 @@ class ModelDmft(_rt.Model):
             loop also converges on it.
 
             Optional; `None` means absent.
-        energy_per_site: `kinetic_energy + U · double_occupancy`.
+        energy_per_site: `kinetic_energy + U · double_occupancy + mean_level · occupation`: the
+            energy per site of the band as given. Results written before
+            2026-11-30 left the last term out; it is zero when `mean_level` is.
         energy_uncertainty: The stated uncertainty of `energy_per_site`: the last energy change
             carried to the fixed point, the discrete bath's kinetic energy against
-            the lattice's, and the truncation of the lattice's Matsubara sum,
+            the lattice's, the truncation of the lattice's Matsubara sum, and
+            `|mean_level|` times the impurity's occupation against the lattice's,
             added linearly. Measured, not a bound.
 
             Optional; `None` means absent.
@@ -20558,7 +21156,8 @@ class ModelDmft(_rt.Model):
         fit_frequencies: Frequencies the bath was fitted on.
         fit_residual: `√χ²` of the last bath fit.
         impurity_green: `G_imp(iω_n)` as `[re, im]`.
-        kinetic_energy: Kinetic energy per site, as half the impurity's hybridisation energy.
+        kinetic_energy: Kinetic energy per site, measured from `mean_level`, as half the
+            impurity's hybridisation energy.
         lattice: Where the band came from: `"tight_binding"`, `"chain"` or
             `"rectangle"`.
         lattice_kinetic_energy: Kinetic energy per site from the lattice side,
@@ -22014,8 +22613,13 @@ short of a fresh run.
 
     Attributes:
         reference: `restricted` (one set, occupations 2 or 0), `unrestricted` (an alpha
-            and a beta set, occupations 1 or 0) or `restricted-open` (one set,
-            occupations 2, 1 or 0).
+            and a beta set, occupations 1 or 0), `restricted-open` (one set,
+            occupations 2, 1 or 0) or `natural` (the one set of a multireference
+            job: core orbitals at 2, the natural orbitals of the active space by
+            descending occupation, external orbitals at 0, **not** in ascending
+            energy; the energies are expectation values of the mean-field Fock
+            operator of the job's density and `homo` is the last orbital holding
+            one electron or more).
         sets: One set for a restricted or restricted-open reference, alpha then beta
             for an unrestricted one.
     """
@@ -27808,10 +28412,10 @@ class ReplacedTermInfo(_rt.Model):
     ))
 
 
-ReportedEnergy = Literal["solvated"]
+ReportedEnergy = Literal["solvated", "solvated_correlated"]
 """Which state of the molecule the result's [`Energies`] describe, when a job
 computed more than one."""
-_rt.alias("ReportedEnergy", _rt.Lit(("solvated",)))
+_rt.alias("ReportedEnergy", _rt.Lit(("solvated", "solvated_correlated",)))
 
 
 Representation = Literal["single", "double", "thc"]
@@ -36089,7 +36693,10 @@ class X2cRohf(_rt.Model):
 
     Attributes:
         diagonal_convention: Effective-Fock diagonal convention: `roothaan` or `davidson`.
-        effective_orbital_energies: Effective-Fock eigenvalues in ascending order, in Hartree.
+        effective_orbital_energies: Effective-Fock eigenvalues in Hartree, in orbital order (closed, open,
+            virtual). `roothaan`: ascending across all of them. `davidson`:
+            ascending within each space; an open level, an eigenvalue of the
+            `F_α` block, may lie below a closed one.
         orbital_energy_interpretation: `effective-fock-not-ionization-energies` in this build.
     """
 

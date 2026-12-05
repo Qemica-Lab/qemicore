@@ -208,6 +208,7 @@ fn default_identity_aliases_and_native_partition_limits_are_explicit() {
         construction: None,
         atomic_orbitals: None,
         threshold: None,
+        picked_orbitals: None,
     });
     let count = Arc::new(Count::default());
     let ctx = Ctx::new().with_progress(count.clone());

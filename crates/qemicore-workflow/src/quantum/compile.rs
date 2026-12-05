@@ -913,18 +913,28 @@ pub(super) fn compile(ctx: &Ctx, request: &Compile) -> Result<(CompileData, Opti
         )?),
         _ => None,
     };
-    let built = build(
+    let mut built = build(
         ctx,
         &request.construction,
         hamiltonian.as_ref().map(|h| &h.sum),
     )?;
-    let (lowered, preparation, extra) = match &request.initial_state {
+    // The construction's circuit is handed on, not copied: what is read of
+    // `built` after this is its layout, counts and readout. (A copy of it
+    // was held to the end of the request: a quarter of the 3.6 GB a phase
+    // estimation of six million gates took.)
+    let (preparation, extra, prepended) = match &request.initial_state {
         Some(state) => {
             let (circuit, doc, extra) = prepend(ctx, &built, state, fermion.as_ref())?;
-            (circuit, Some(doc), extra)
+            (Some(doc), extra, Some(circuit))
         }
-        None => (built.lowered.circuit.clone(), None, None),
+        None => (None, None, None),
     };
+    let emptied = Circuit::new(
+        built.lowered.circuit.qubits(),
+        built.lowered.circuit.clbits(),
+    )?;
+    let constructed = std::mem::replace(&mut built.lowered.circuit, emptied);
+    let lowered = prepended.unwrap_or(constructed);
     ctx.check_cancelled()?;
 
     let gates_before = optimize::gate_counts(&lowered);

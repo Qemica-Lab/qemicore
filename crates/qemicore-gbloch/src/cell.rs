@@ -269,6 +269,13 @@ impl<'a> Cell<'a> {
         lattice_points(&self.vectors, &self.dual, centre, radius)
     }
 
+    /// The lattice vectors and their duals, as [`lattice_points`] reads them:
+    /// what [`Self::translations`] is computed from, for a caller that
+    /// outlives the cell's borrow.
+    pub(crate) fn lattice(&self) -> ([[f64; 3]; 3], [[f64; 3]; 3]) {
+        (self.vectors, self.dual)
+    }
+
     /// Reciprocal lattice vectors `G` with `|G − centre| ≤ radius`.
     pub(crate) fn reciprocal_points(&self, centre: [f64; 3], radius: f64) -> Result<Vec<[f64; 3]>> {
         let dual = self.vectors.map(|v| v.map(|x| x / std::f64::consts::TAU));
@@ -362,7 +369,7 @@ fn index(value: f64) -> Result<i64> {
 ///
 /// `dual` satisfies `basisᵢ · dualⱼ = δᵢⱼ`, so `nᵢ = v · dualᵢ` and the sphere
 /// bounds each index by `radius · |dualᵢ|` about `centre · dualᵢ`.
-fn lattice_points(
+pub(crate) fn lattice_points(
     basis: &[[f64; 3]; 3],
     dual: &[[f64; 3]; 3],
     centre: [f64; 3],

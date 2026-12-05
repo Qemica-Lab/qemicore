@@ -45,11 +45,24 @@
 //! includes physical spin-Fock cross blocks, not effective orbital energies;
 //! neither of the canonical-energy formulas below is a substitute for it.
 //!
+//! # A density-fitted reference
+//!
+//! A reference converged on fitted integrals (`RhfResult::fitting`) minimised
+//! the fitted two-electron energy, and its gradient takes the two-electron
+//! term of that energy ([`qemicore_ints::df_gradient`]): three-centre and
+//! metric derivatives contracted with the fit, not the exact four-centre
+//! derivatives contracted with the fitted density. Until 2026-11-22 it took
+//! the latter, which is not the derivative of the energy the SCF reported
+//! (2e-5 Eh/bohr on water in def2-SVP). [`two_electron_term`] is the one
+//! place the choice is made, for Hartree–Fock here and for the Kohn–Sham
+//! assembly in the job layer.
+//!
 //! DFT is still absent from both: the exchange-correlation term needs the
 //! derivative of the atom-centred *grid weights* as well as of the basis, and
 //! `numerical.rs` documents at length what happens when a grid is held fixed
 //! while a nucleus moves.
 
+use crate::driver::FittingInfo;
 use crate::rhf::RhfResult;
 use crate::uhf::UhfResult;
 use qemicore_basis::BasisSet;
@@ -87,6 +100,95 @@ pub fn energy_weighted_density(result: &RhfResult) -> Matrix<f64> {
     w
 }
 
+/// The two-electron term of the gradient for the integrals the reference
+/// converged on: the exact four-centre derivatives, or — for a
+/// density-fitted reference — the derivative of the fitted energy over the
+/// auxiliary set it was fitted with.
+///
+/// `alpha` and `beta` are the spin densities (a closed shell hands half its
+/// total density twice) and `exact_exchange` the fraction of Hartree–Fock
+/// exchange. With `fitting` absent this is
+/// [`qemicore_ints::gradient::two_electron_scaled`], call for call.
+///
+/// # Errors
+/// As the integral layer's two gradients, and as the auxiliary set's
+/// construction.
+pub fn two_electron_term(
+    ctx: &Ctx,
+    mol: &Molecule,
+    basis: &BasisSet,
+    alpha: &Matrix<f64>,
+    beta: &Matrix<f64>,
+    exact_exchange: f64,
+    fitting: Option<&FittingInfo>,
+) -> Result<Vec<[f64; 3]>> {
+    two_electron_term_with(ctx, mol, basis, alpha, beta, exact_exchange, fitting, None)
+}
+
+/// [`two_electron_term`], on the fit the reference kept when it kept one
+/// (`ScfSettings::keep_fit`, `RhfResult::fit`): the fitted tensor its Fock
+/// builds read and the fitting metric's inverse root. With it the gradient
+/// evaluates no three-centre integral and diagonalises no metric a second
+/// time; without it, or for an exact reference, this is
+/// [`two_electron_term`] call for call.
+///
+/// # Errors
+/// As [`two_electron_term`].
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the reference's densities and what it was converged on"
+)]
+pub fn two_electron_term_with(
+    ctx: &Ctx,
+    mol: &Molecule,
+    basis: &BasisSet,
+    alpha: &Matrix<f64>,
+    beta: &Matrix<f64>,
+    exact_exchange: f64,
+    fitting: Option<&FittingInfo>,
+    fit: Option<&qemicore_ints::df::FitFactors>,
+) -> Result<Vec<[f64; 3]>> {
+    match fitting {
+        None => {
+            qemicore_ints::gradient::two_electron_scaled(ctx, basis, alpha, beta, exact_exchange)
+        }
+        Some(info) => {
+            // The set the SCF fitted over, built as the SCF built it.
+            let auxiliary = qemicore_ints::autoaux::fitting_basis(ctx, mol, basis, info.auxiliary)?;
+            match fit {
+                Some(factors) => qemicore_ints::df_gradient::two_electron_from_fit(
+                    ctx,
+                    basis,
+                    &auxiliary,
+                    factors,
+                    alpha,
+                    beta,
+                    exact_exchange,
+                ),
+                None => qemicore_ints::df_gradient::two_electron(
+                    ctx,
+                    basis,
+                    &auxiliary,
+                    alpha,
+                    beta,
+                    exact_exchange,
+                ),
+            }
+        }
+    }
+}
+
+/// Half a closed shell's total density: one spin's.
+fn half(density: &Matrix<f64>) -> Matrix<f64> {
+    let mut out = Matrix::zeros(density.rows(), density.cols());
+    for mu in 0..density.rows() {
+        for nu in 0..density.cols() {
+            out.set(mu, nu, 0.5 * density.get(mu, nu));
+        }
+    }
+    out
+}
+
 /// Analytic nuclear gradient of a converged closed-shell Hartree–Fock energy.
 ///
 /// Returns `dE/dR` per atom in Hartree per Bohr, in the molecule's atom order —
@@ -120,7 +222,23 @@ pub fn gradient(
         &result.density,
     )?;
     let overlap = one_electron(scoped, mol, basis, OneElectron::Overlap, &w)?;
-    let coulomb = two_electron(scoped, basis, &result.density)?;
+    let coulomb = match result.fitting.as_ref() {
+        // The exact path, as it always was.
+        None => two_electron(scoped, basis, &result.density)?,
+        fitted => {
+            let spin = half(&result.density);
+            two_electron_term_with(
+                scoped,
+                mol,
+                basis,
+                &spin,
+                &spin,
+                1.0,
+                fitted,
+                result.fit.as_deref(),
+            )?
+        }
+    };
     let repulsion = mol.nuclear_repulsion_gradient()?;
 
     let mut out = vec![[0.0; 3]; mol.len()];
@@ -198,8 +316,20 @@ pub fn gradient_unrestricted(
     let kinetic = one_electron(scoped, mol, basis, OneElectron::Kinetic, &total)?;
     let nuclear = one_electron(scoped, mol, basis, OneElectron::NuclearAttraction, &total)?;
     let overlap = one_electron(scoped, mol, basis, OneElectron::Overlap, &w)?;
-    let coulomb =
-        two_electron_unrestricted(scoped, basis, &result.alpha.density, &result.beta.density)?;
+    let coulomb = match result.fitting.as_ref() {
+        None => {
+            two_electron_unrestricted(scoped, basis, &result.alpha.density, &result.beta.density)?
+        }
+        fitted => two_electron_term(
+            scoped,
+            mol,
+            basis,
+            &result.alpha.density,
+            &result.beta.density,
+            1.0,
+            fitted,
+        )?,
+    };
     let repulsion = mol.nuclear_repulsion_gradient()?;
 
     let mut out = vec![[0.0; 3]; mol.len()];

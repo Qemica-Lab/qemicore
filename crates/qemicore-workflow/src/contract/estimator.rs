@@ -104,7 +104,7 @@ pub(super) fn current(ctx: &Ctx, term: &ErrorTerm, correlation: Option<f64>) -> 
     // estimator below; an explicit `task.split_calibration` term is held to
     // its own artifact before it reaches here.
     if info.split_artifact.is_some() {
-        return super::classes::is_current(term);
+        return super::classes::is_current(term) || super::rows::is_current(term);
     }
     let Some(record) = &info.estimator else {
         return false;

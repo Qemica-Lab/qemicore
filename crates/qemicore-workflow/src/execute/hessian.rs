@@ -41,6 +41,10 @@ pub(super) struct Controlled {
     pub hessian: Hessian,
     pub modes: Vibrations,
     pub report: HessianReport,
+    /// The reference orbitals the displaced SCFs were seeded from
+    /// (`engine.hessian.seeded`), for the displaced SCFs that follow the
+    /// Hessian: the dipoles of finite-difference IR intensities.
+    pub seed: Option<ReferenceOrbitals>,
 }
 
 fn masses<'a>(evaluator: &Evaluator<'a>) -> Option<&'a [f64]> {
@@ -71,6 +75,18 @@ fn reference_orbitals(
     mol: &Molecule,
 ) -> Result<ReferenceOrbitals> {
     let spec = evaluator.spec;
+    // In an environment the reference is the field converged in it.
+    if let Some(orbitals) = super::environment_orbitals(
+        ctx,
+        spec,
+        mol,
+        evaluator.settings,
+        evaluator.grid,
+        evaluator.flavour,
+        evaluator.engine,
+    )? {
+        return Ok(orbitals);
+    }
     let basis = BasisSet::build(&spec.method.basis, mol)?;
     let xc = select_functional(spec, &mut Vec::new())?
         .map(|(_, functional)| {
@@ -129,6 +145,21 @@ fn seeded_gradient(
     mol: &Molecule,
     provider: &ReferenceOrbitals,
 ) -> Result<(f64, Vec<[f64; 3]>)> {
+    // In an environment the gradient is the environment's own assembly, as
+    // `gradient_at` dispatches it, with the field started from the carried
+    // orbitals.
+    if let Some((energy, found, _)) = super::environment_gradient_from(
+        ctx,
+        evaluator.spec,
+        mol,
+        evaluator.settings,
+        evaluator.grid,
+        evaluator.flavour,
+        evaluator.engine,
+        Some(provider),
+    )? {
+        return Ok((energy, found.total));
+    }
     let found = super::analytic_gradient(
         ctx,
         evaluator.spec,
@@ -366,6 +397,7 @@ pub(super) fn controlled(
         hessian,
         modes,
         report,
+        seed: oracle.seed,
     })
 }
 
@@ -510,6 +542,15 @@ pub(super) fn lowest_modes(
     Ok((found, block))
 }
 
+/// A frequency job's Hessian, its modes, the report of the controls it ran
+/// under and the reference orbitals its displaced SCFs were seeded from.
+pub(super) type Frequency = (
+    Hessian,
+    Vibrations,
+    Option<Box<HessianReport>>,
+    Option<ReferenceOrbitals>,
+);
+
 /// The Hessian of a frequency job: under `engine.hessian` when it is set,
 /// otherwise exactly [`super::hessian_at`].
 pub(super) fn frequency(
@@ -518,10 +559,15 @@ pub(super) fn frequency(
     mol: &Molecule,
     step: f64,
     warnings: &mut Vec<Warning>,
-) -> Result<(Hessian, Vibrations, Option<Box<HessianReport>>)> {
+) -> Result<Frequency> {
     if let Some(controls) = crate::hessian_controls::resolve(evaluator.spec)? {
         let built = controlled(ctx, evaluator, mol, step, &controls, warnings)?;
-        return Ok((built.hessian, built.modes, Some(Box::new(built.report))));
+        return Ok((
+            built.hessian,
+            built.modes,
+            Some(Box::new(built.report)),
+            built.seed,
+        ));
     }
     let Evaluator {
         spec,
@@ -542,7 +588,7 @@ pub(super) fn frequency(
         engine,
         step,
     )?;
-    Ok((hessian, modes, None))
+    Ok((hessian, modes, None, None))
 }
 
 /// What an optimizer's verification found.
@@ -586,7 +632,7 @@ pub(super) fn verify(
             })
         }
         None => {
-            let (hessian, modes, _) = frequency(ctx, evaluator, mol, step, warnings)?;
+            let (hessian, modes, _, _) = frequency(ctx, evaluator, mol, step, warnings)?;
             Ok(Verified {
                 imaginary: modes.imaginary,
                 wavenumbers: modes.wavenumbers,

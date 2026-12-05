@@ -186,6 +186,166 @@ fn site_derivatives_match_central_differences() {
     }
 }
 
+/// The contracted pass gives the potentials of [`site_potential::potentials`]
+/// and the site derivatives of [`site_potential::gradient`], which forms the
+/// derivative blocks, for both kernels and a non-symmetric density.
+#[test]
+fn the_fields_are_the_gradients_site_part_and_the_potentials_are_unchanged() {
+    let b = basis(&ATOMS);
+    let p = density(b.n_functions());
+    let points = sites();
+    let ctx = Ctx::new();
+    let unit = [1.0; 5];
+    for kernel in kernels() {
+        let (values, fields) =
+            site_potential::potentials_and_fields(&ctx, &b, &p, &points, kernel).unwrap();
+        let alone = site_potential::potentials(&ctx, &b, &p, &points, kernel).unwrap();
+        let blocks = site_potential::gradient(&ctx, &b, 3, &p, &points, kernel, &unit).unwrap();
+        assert_eq!(values.len(), points.len());
+        assert_eq!(fields.len(), points.len());
+        for k in 0..points.len() {
+            assert!(
+                (values[k] - alone[k]).abs() < 1e-13 * alone[k].abs().max(1.0),
+                "{kernel:?} site {k}: {} against {}",
+                values[k],
+                alone[k]
+            );
+            for (axis, (&got, &want)) in fields[k].iter().zip(&blocks.sites[k]).enumerate() {
+                assert!(
+                    (got - want).abs() < 1e-12 * want.abs().max(1.0),
+                    "{kernel:?} site {k} axis {axis}: {got} against {want}"
+                );
+            }
+        }
+    }
+}
+
+/// `Tr(P M)` of the weighted field matrix is `Σ_k [w_k V_k + v_k·∇_C V_k]`,
+/// it is the weighted matrix when every vector is zero, and its field part
+/// is the central difference of weighted matrices at displaced sites.
+#[test]
+fn the_weighted_field_matrix_is_the_adjoint_of_the_potentials_and_fields() {
+    let b = basis(&ATOMS);
+    let n = b.n_functions();
+    let p = density(n);
+    let points = sites();
+    let ctx = Ctx::new();
+    let vectors: Vec<[f64; 3]> = (0..points.len())
+        .map(|k| {
+            let k = k as f64;
+            [0.3 - 0.2 * k, -0.5 + 0.15 * k, 0.1 * k * k - 0.4]
+        })
+        .collect();
+    for kernel in kernels() {
+        let matrix =
+            site_potential::weighted_field_matrix(&ctx, &b, &points, kernel, &WEIGHTS, &vectors)
+                .unwrap();
+        let mut trace = 0.0;
+        for i in 0..n {
+            for j in 0..n {
+                trace += p.get(i, j) * matrix.get(i, j);
+                assert_eq!(matrix.get(i, j).to_bits(), matrix.get(j, i).to_bits());
+            }
+        }
+        let (values, fields) =
+            site_potential::potentials_and_fields(&ctx, &b, &p, &points, kernel).unwrap();
+        let direct: f64 = (0..points.len())
+            .map(|k| {
+                WEIGHTS[k] * values[k] + (0..3).map(|a| vectors[k][a] * fields[k][a]).sum::<f64>()
+            })
+            .sum();
+        assert!(
+            (trace - direct).abs() < 1e-12 * direct.abs().max(1.0),
+            "{kernel:?}: {trace} against {direct}"
+        );
+
+        let still = vec![[0.0; 3]; points.len()];
+        let plain = site_potential::weighted_matrix(&ctx, &b, &points, kernel, &WEIGHTS).unwrap();
+        let zeroed =
+            site_potential::weighted_field_matrix(&ctx, &b, &points, kernel, &WEIGHTS, &still)
+                .unwrap();
+        assert!(plain.axpy(-1.0, &zeroed).unwrap().max_abs() < 1e-13);
+
+        // The field part alone, against sites displaced along their vectors.
+        let none = [0.0; 5];
+        let field =
+            site_potential::weighted_field_matrix(&ctx, &b, &points, kernel, &none, &vectors)
+                .unwrap();
+        let h = 1e-3;
+        let displaced = |step: f64| {
+            let moved: Vec<[f64; 3]> = points
+                .iter()
+                .zip(&vectors)
+                .map(|(c, v)| {
+                    let size = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                    std::array::from_fn(|a| c[a] + step * h * v[a] / size)
+                })
+                .collect();
+            let sizes: Vec<f64> = vectors
+                .iter()
+                .map(|v| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt())
+                .collect();
+            site_potential::weighted_matrix(&ctx, &b, &moved, kernel, &sizes).unwrap()
+        };
+        let (up, down, up2, down2) = (
+            displaced(1.0),
+            displaced(-1.0),
+            displaced(2.0),
+            displaced(-2.0),
+        );
+        for i in 0..n {
+            for j in 0..n {
+                let numerical = (8.0 * (up.get(i, j) - down.get(i, j))
+                    - (up2.get(i, j) - down2.get(i, j)))
+                    / (12.0 * h);
+                assert!(
+                    (numerical - field.get(i, j)).abs() < 1e-8,
+                    "{kernel:?} ({i}, {j}): {} against {numerical}",
+                    field.get(i, j)
+                );
+            }
+        }
+    }
+}
+
+/// Primitive pairs that do not overlap are not evaluated, and what that drops
+/// is below the rounding of what is kept: two atoms far apart give the sum of
+/// each alone, the cross pairs being the ones dropped.
+#[test]
+fn distant_primitive_pairs_are_dropped_without_a_trace() {
+    let far = [[0.0, 0.0, 0.0], [40.0, 0.0, 0.0], [-1.3, 0.9, 0.6]];
+    let b = basis(&far);
+    let n = b.n_functions();
+    let ctx = Ctx::new();
+    let points = sites();
+    // Block-diagonal over the two atoms: the cross blocks multiply integrals
+    // of order exp(−μ·1600), which no arithmetic can see.
+    let offsets = b.shell_offsets();
+    let split = offsets[2];
+    let full = density(n);
+    let mut diagonal = Matrix::zeros(n, n);
+    for i in 0..n {
+        for j in 0..n {
+            if (i < split) == (j < split) {
+                diagonal.set(i, j, full.get(i, j));
+            }
+        }
+    }
+    for kernel in kernels() {
+        let with_cross = site_potential::potentials(&ctx, &b, &full, &points, kernel).unwrap();
+        let without = site_potential::potentials(&ctx, &b, &diagonal, &points, kernel).unwrap();
+        for (a, c) in with_cross.iter().zip(&without) {
+            assert_eq!(a.to_bits(), c.to_bits(), "{kernel:?}");
+        }
+        let matrix = site_potential::weighted_matrix(&ctx, &b, &points, kernel, &WEIGHTS).unwrap();
+        for i in split..n {
+            for j in 0..split {
+                assert!(matrix.get(i, j) == 0.0, "{kernel:?} ({i}, {j})");
+            }
+        }
+    }
+}
+
 #[test]
 fn basis_centre_derivatives_match_central_differences() {
     let b = basis(&ATOMS);
@@ -369,15 +529,22 @@ fn a_narrowing_gaussian_converges_to_the_point_charge_at_first_order() {
 fn results_are_bitwise_identical_at_one_two_and_eight_threads() {
     let b = basis(&ATOMS);
     let p = density(b.n_functions());
-    // More sites than one chunk, so the fold over chunks is exercised.
-    let points: Vec<[f64; 3]> = (0..150)
+    // More sites than one chunk of either pass, so the fold over chunks is
+    // exercised.
+    let points: Vec<[f64; 3]> = (0..600)
         .map(|k| {
             let t = f64::from(k) * 0.1;
-            [2.0 * t.cos(), 1.5 * t.sin(), 0.02 * f64::from(k) - 1.0]
+            [2.0 * t.cos(), 1.5 * t.sin(), 0.005 * f64::from(k) - 1.0]
         })
         .collect();
-    let weights: Vec<f64> = (0..150).map(|k| 0.3 - 0.01 * f64::from(k)).collect();
-    let exponents: Vec<f64> = (0..150).map(|k| 0.5 + 0.03 * f64::from(k)).collect();
+    let weights: Vec<f64> = (0..600).map(|k| 0.3 - 0.0025 * f64::from(k)).collect();
+    let exponents: Vec<f64> = (0..600).map(|k| 0.5 + 0.0075 * f64::from(k)).collect();
+    let vectors: Vec<[f64; 3]> = (0..600)
+        .map(|k| {
+            let t = f64::from(k) * 0.07;
+            [t.sin(), 0.5 * t.cos(), 0.2 - 0.001 * f64::from(k)]
+        })
+        .collect();
     let run = |threads: usize, kernel: Kernel<'_>| {
         rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
@@ -390,13 +557,20 @@ fn results_are_bitwise_identical_at_one_two_and_eight_threads() {
                     site_potential::weighted_matrix(&ctx, &b, &points, kernel, &weights).unwrap();
                 let g =
                     site_potential::gradient(&ctx, &b, 3, &p, &points, kernel, &weights).unwrap();
-                let mut bits: Vec<u64> = v.iter().map(|x| x.to_bits()).collect();
+                let (fv, ff) =
+                    site_potential::potentials_and_fields(&ctx, &b, &p, &points, kernel).unwrap();
+                let fm = site_potential::weighted_field_matrix(
+                    &ctx, &b, &points, kernel, &weights, &vectors,
+                )
+                .unwrap();
+                let mut bits: Vec<u64> = v.iter().chain(&fv).map(|x| x.to_bits()).collect();
                 for i in 0..m.rows() {
                     for j in 0..m.cols() {
                         bits.push(m.get(i, j).to_bits());
+                        bits.push(fm.get(i, j).to_bits());
                     }
                 }
-                for c in g.centres.iter().chain(&g.sites) {
+                for c in g.centres.iter().chain(&g.sites).chain(&ff) {
                     bits.extend(c.iter().map(|x| x.to_bits()));
                 }
                 bits

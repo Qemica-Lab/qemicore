@@ -26,17 +26,18 @@
 //! one plane-wave ground state per step is the cost the module was built
 //! not to hide), correlated methods (their gradients are not analytic
 //! here), solvent, embedding, X2C, ECPs, fragmentation, retained
-//! interactions, density fitting and Cholesky factorisation of the
-//! reference, distributed builds, the accuracy contract, basis ladders, and
+//! interactions, Cholesky factorisation of the reference, distributed
+//! builds, the accuracy contract, basis ladders, and
 //! `task.md` on any other job.
 
+use std::sync::Mutex;
 use std::time::Instant;
 
 use qemicore_common::ctx::Ctx;
 use qemicore_common::schema::job::JobSpec;
 use qemicore_common::schema::md::{
-    MdBandGap, MdDiagnostics, MdFrame, MdInfrared, MdInfraredSpec, MdPeak, MdReferenceBand,
-    MdResult, MdSamples, MdSpec,
+    MdBandGap, MdDiagnostics, MdFinalState, MdFrame, MdInfrared, MdInfraredSpec, MdPeak,
+    MdReferenceBand, MdResult, MdSamples, MdScf, MdSpec,
 };
 use qemicore_common::schema::plan::PlanDocument;
 use qemicore_common::schema::remediation::{PatchOp, Remediation};
@@ -45,6 +46,7 @@ use qemicore_common::{QError, Result};
 use qemicore_ints::MdEngine;
 use qemicore_opt::md::infrared;
 use qemicore_opt::md::{self, Evaluation, Invariance, Thermostat};
+use qemicore_scf::guess::guided::ReferenceOrbitals;
 
 use crate::execute::{Exports, flavour_for};
 use crate::post_reference::{
@@ -54,6 +56,19 @@ use crate::post_reference::{
 
 /// The property.
 pub const PROPERTY: &str = "md";
+
+/// How each step's SCF starts, as `task.md.scf_start` spells it: the job's
+/// configured guess (the default), or the orbitals of the step before.
+pub const SCF_STARTS: [&str; 2] = ["guess", "previous"];
+
+/// Where the decorrelated sample starts, as `task.md.equilibration` spells
+/// it: after a fixed fraction of the frames (the default), or where the rest
+/// is worth the most independent samples.
+pub const EQUILIBRATIONS: [&str; 2] = ["fraction", "auto"];
+
+/// What `task.md.constraints` may hold fixed: nothing (the default), or
+/// every bond between a hydrogen and a heavier atom.
+pub const CONSTRAINTS: [&str; 2] = ["none", "h-bonds"];
 
 /// The thermostats, as `task.md.thermostat` spells them.
 pub const THERMOSTATS: [&str; 3] = ["nve", "langevin", "bussi"];
@@ -65,7 +80,7 @@ const SUBJECT: &str = "Born-Oppenheimer molecular dynamics (task.prop = \"md\")"
 
 const HINT: &str = "molecular dynamics here samples the analytic or finite-difference gradient \
     surface of a Hartree-Fock or Kohn-Sham reference of an isolated all-electron molecule in \
-    the gas phase on exact integrals; drop the member";
+    the gas phase on exact or density-fitted integrals; drop the member";
 
 /// Whether the job asks for molecular dynamics.
 pub(crate) fn requested(spec: &JobSpec) -> bool {
@@ -89,11 +104,23 @@ const CORRECTIONS: [(&str, infrared::QuantumCorrection); 2] = [
 
 /// A request resolved against its defaults.
 #[derive(Debug, Clone)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "four independent opt-in members of task.md, each read where it applies"
+)]
 struct Controls {
     settings: md::Settings,
     written: MdSpec,
     /// Whether every step records its dipole.
     dipoles: bool,
+    /// Whether each step's SCF starts from the orbitals of the step before.
+    carry: bool,
+    /// Whether the decorrelated sample chooses its own start.
+    automatic: bool,
+    /// Velocities to start from, when the job gives them.
+    velocities: Option<Vec<[f64; 3]>>,
+    /// Whether the result reports the state the trajectory ended in.
+    final_state: bool,
     /// The spectrum, when asked: its settings, the reference bands and the
     /// matching tolerance.
     infrared: Option<Infrared>,
@@ -329,7 +356,31 @@ fn controls(spec: &JobSpec) -> Result<Controls> {
             ));
         }
     };
+    let held = match block.constraints.as_deref().map(str::trim) {
+        None => Vec::new(),
+        Some(rule) if rule.eq_ignore_ascii_case(CONSTRAINTS[0]) => Vec::new(),
+        Some(rule) if rule.eq_ignore_ascii_case(CONSTRAINTS[1]) => {
+            let bonds = md::constraints::hydrogen_bonds(&crate::settings::molecule_of(spec)?)?;
+            if bonds.is_empty() {
+                return Err(invalid(
+                    "task.md.constraints",
+                    "the structure has no bond between a hydrogen and a heavier atom to hold; \
+                     remove the member"
+                        .to_owned(),
+                ));
+            }
+            bonds
+        }
+        Some(other) => {
+            return Err(invalid(
+                "task.md.constraints",
+                format!("expected one of {}; got {other:?}", CONSTRAINTS.join(", ")),
+            ));
+        }
+    };
+    let constrained = !held.is_empty();
     let settings = md::Settings {
+        constraints: held,
         steps,
         dt_fs: block.dt_fs.unwrap_or(defaults.dt_fs),
         thermostat,
@@ -382,7 +433,46 @@ fn controls(spec: &JobSpec) -> Result<Controls> {
             ),
         ));
     }
+    let carry = match block.scf_start.as_deref().map(str::trim) {
+        None => false,
+        Some(start) if start.eq_ignore_ascii_case(SCF_STARTS[0]) => false,
+        Some(start) if start.eq_ignore_ascii_case(SCF_STARTS[1]) => true,
+        Some(other) => {
+            return Err(invalid(
+                "task.md.scf_start",
+                format!("expected one of {}; got {other:?}", SCF_STARTS.join(", ")),
+            ));
+        }
+    };
+    let automatic = match block.equilibration.as_deref().map(str::trim) {
+        None => false,
+        Some(rule) if rule.eq_ignore_ascii_case(EQUILIBRATIONS[0]) => false,
+        Some(rule) if rule.eq_ignore_ascii_case(EQUILIBRATIONS[1]) => true,
+        Some(other) => {
+            return Err(invalid(
+                "task.md.equilibration",
+                format!(
+                    "expected one of {}; got {other:?}",
+                    EQUILIBRATIONS.join(", ")
+                ),
+            ));
+        }
+    };
+    if let Some(given) = block.velocities.as_ref()
+        && !given.iter().flatten().all(|c| c.is_finite())
+    {
+        return Err(invalid(
+            "task.md.velocities",
+            "every component must be finite, in bohr per atomic unit of time".to_owned(),
+        ));
+    }
+    let final_state = block.final_state == Some(true);
     let written = MdSpec {
+        velocities: block.velocities.clone(),
+        final_state: final_state.then_some(true),
+        scf_start: carry.then(|| SCF_STARTS[1].to_owned()),
+        equilibration: automatic.then(|| EQUILIBRATIONS[1].to_owned()),
+        constraints: constrained.then(|| CONSTRAINTS[1].to_owned()),
         dipoles: dipoles.then_some(true),
         ir: infrared.as_ref().map(|(_, written)| written.clone()),
         steps: Some(settings.steps),
@@ -404,6 +494,10 @@ fn controls(spec: &JobSpec) -> Result<Controls> {
         settings,
         written,
         dipoles,
+        carry,
+        automatic,
+        velocities: block.velocities,
+        final_state,
         infrared: infrared.map(|(resolved, _)| resolved),
     })
 }
@@ -435,7 +529,15 @@ pub(crate) fn validate_request(spec: &JobSpec) -> Result<()> {
              molecule, or relax the cell with task.prop = \"optimize\"",
         ));
     }
-    refuse_other_hamiltonians(spec, SUBJECT, HINT)?;
+    // A density-fitted reference has its own analytic gradient
+    // (`qemicore_ints::df_gradient`), so `engine.fock = "df"` is admitted
+    // here; the shared door refuses it for the routes that read exact
+    // integrals, and is asked about everything else.
+    let mut beyond_fitting = spec.clone();
+    if beyond_fitting.engine.fock.as_deref() == Some("df") {
+        beyond_fitting.engine.fock = None;
+    }
+    refuse_other_hamiltonians(&beyond_fitting, SUBJECT, HINT)?;
     refuse_correlated_methods(
         spec,
         SUBJECT,
@@ -452,7 +554,35 @@ pub(crate) fn validate_request(spec: &JobSpec) -> Result<()> {
                 .to_owned(),
         ));
     }
-    controls(spec)?;
+    let controls = controls(spec)?;
+    if let Some(given) = controls.velocities.as_ref() {
+        let atoms = crate::settings::molecule_of(spec)?.atoms.len();
+        if given.len() != atoms {
+            return Err(invalid(
+                "task.md.velocities",
+                format!(
+                    "one velocity per atom: {} given for {atoms} atoms",
+                    given.len()
+                ),
+            ));
+        }
+    }
+    if controls.carry {
+        // The carried start is the guided RHF/UHF driver's, behind the
+        // analytic gradient; nothing else has one.
+        let gradient = gradient_spec(spec);
+        if !crate::settings::uses_analytic_gradient(&gradient)
+            || spec.method.method.trim().eq_ignore_ascii_case("ROHF")
+        {
+            return Err(invalid(
+                "task.md.scf_start",
+                "\"previous\" starts each SCF from the orbitals of the step before, which the \
+                 analytic RHF and UHF gradients offer; this job's gradient is by finite \
+                 differences or on a restricted open-shell determinant. Remove it"
+                    .to_owned(),
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -579,7 +709,15 @@ fn compute(ctx: &Ctx, resolved: &Resolved) -> Result<MdResult> {
     )?;
     let _rohf_storage = crate::rohf_gradient::admit(ctx, spec, &mol)?;
     let engine = MdEngine::new();
-    let scf = settled.scf;
+    // A stability analysis that only reports is not repeated at every step:
+    // nothing in a trajectory reads it, the forces are the same without it,
+    // and on a fitted reference it costs several times the SCF it follows.
+    // The job's own single point still analyses the starting structure, and
+    // `follow`, which changes the solution, runs at every step as asked.
+    let mut scf = settled.scf;
+    if scf.stability.mode == qemicore_scf::stability::StabilityMode::Check {
+        scf.stability.mode = qemicore_scf::stability::StabilityMode::Off;
+    }
     let grid = settled.grid;
     let step = settled.step;
     let gradient_error = scf.convergence;
@@ -592,6 +730,18 @@ fn compute(ctx: &Ctx, resolved: &Resolved) -> Result<MdResult> {
             gradient_error,
         })
     };
+    if resolved.controls.carry {
+        return carried(
+            ctx,
+            resolved,
+            spec,
+            &mol,
+            flavour,
+            scf,
+            grid,
+            gradient_error,
+        );
+    }
     // With dipoles, the same surface from the same SCF, the dipole recorded
     // beside each evaluation; the integrator is the same.
     let (trajectory, series) = if resolved.controls.dipoles {
@@ -612,7 +762,7 @@ fn compute(ctx: &Ctx, resolved: &Resolved) -> Result<MdResult> {
         let (trajectory, series) = infrared::run_with_dipoles(
             ctx,
             &mol,
-            None,
+            resolved.controls.velocities.as_deref(),
             None,
             &resolved.controls.settings,
             &recording,
@@ -620,17 +770,136 @@ fn compute(ctx: &Ctx, resolved: &Resolved) -> Result<MdResult> {
         (trajectory, Some(series))
     } else {
         (
-            md::run(ctx, &mol, None, &resolved.controls.settings, &source)?,
+            md::run_from(
+                ctx,
+                &mol,
+                resolved.controls.velocities.as_deref(),
+                None,
+                &resolved.controls.settings,
+                &source,
+            )?,
             None,
         )
     };
+    report(ctx, resolved, &trajectory, series, gradient_error, None)
+}
+
+/// The trajectory with each step's SCF started from the orbitals of the
+/// step before (`task.md.scf_start = "previous"`): the same surface, the
+/// same integrator, and the iterations the SCFs took.
+///
+/// The orbitals pass from one evaluation to the next through a lock: the
+/// integrator calls its source once per step, in order, so the trajectory
+/// is as deterministic as the plain one.
+#[allow(clippy::too_many_arguments)] // The resolved job, unpacked as `compute` holds it.
+fn carried(
+    ctx: &Ctx,
+    resolved: &Resolved,
+    spec: &JobSpec,
+    mol: &qemicore_mol::Molecule,
+    flavour: crate::execute::Flavour,
+    scf: qemicore_scf::ScfSettings,
+    grid: Option<qemicore_dft::grid::GridSettings>,
+    gradient_error: f64,
+) -> Result<MdResult> {
+    let engine = MdEngine::new();
+    let dipoles = resolved.controls.dipoles;
+    let state: Mutex<(Option<ReferenceOrbitals>, Vec<u32>)> = Mutex::new((None, Vec::new()));
+    let evaluate = |ctx: &Ctx, structure: &qemicore_mol::Molecule| {
+        let previous = state.lock().map_err(|_| poisoned())?.0.take();
+        let found = crate::execute::carried_surface_at(
+            ctx,
+            spec,
+            structure,
+            scf,
+            grid,
+            flavour,
+            engine,
+            previous.as_ref(),
+            dipoles,
+        )?;
+        let mut held = state.lock().map_err(|_| poisoned())?;
+        held.0 = Some(found.orbitals);
+        held.1.push(found.iterations);
+        Ok((
+            Evaluation {
+                energy: found.energy,
+                gradient: found.gradient,
+                gradient_error,
+            },
+            found.dipole,
+        ))
+    };
+    let (trajectory, series) = if dipoles {
+        let recording =
+            |ctx: &Ctx, structure: &qemicore_mol::Molecule| -> Result<(Evaluation, [f64; 3])> {
+                let (evaluation, dipole) = evaluate(ctx, structure)?;
+                Ok((evaluation, dipole.unwrap_or_default()))
+            };
+        let (trajectory, series) = infrared::run_with_dipoles(
+            ctx,
+            mol,
+            resolved.controls.velocities.as_deref(),
+            None,
+            &resolved.controls.settings,
+            &recording,
+        )?;
+        (trajectory, Some(series))
+    } else {
+        let source = |ctx: &Ctx, structure: &qemicore_mol::Molecule| -> Result<Evaluation> {
+            evaluate(ctx, structure).map(|(evaluation, _)| evaluation)
+        };
+        (
+            md::run_from(
+                ctx,
+                mol,
+                resolved.controls.velocities.as_deref(),
+                None,
+                &resolved.controls.settings,
+                &source,
+            )?,
+            None,
+        )
+    };
+    let iterations = state.into_inner().map_err(|_| poisoned())?.1;
+    let scf = iterations.split_first().map(|(first, later)| MdScf {
+        start: SCF_STARTS[1].to_owned(),
+        first_iterations: *first,
+        later_iterations: later.iter().map(|&n| u64::from(n)).sum(),
+        later_evaluations: later.len(),
+    });
+    report(ctx, resolved, &trajectory, series, gradient_error, scf)
+}
+
+fn poisoned() -> QError {
+    QError::Internal {
+        location: "md::carried".into(),
+        message: "the carried-orbital lock was poisoned by a panicking evaluation".into(),
+    }
+}
+
+/// The result block of a finished trajectory.
+fn report(
+    ctx: &Ctx,
+    resolved: &Resolved,
+    trajectory: &md::Trajectory,
+    series: Option<infrared::DipoleSeries>,
+    gradient_error: f64,
+    scf: Option<MdScf>,
+) -> Result<MdResult> {
     let spectrum = match (resolved.controls.infrared.as_ref(), series.as_ref()) {
         (Some(ir), Some(series)) => Some(spectrum(ctx, ir, series, &resolved.controls)?),
         _ => None,
     };
     let mut warnings = trajectory.warnings.clone();
-    let samples = match md::samples(&trajectory, &md::SampleSettings::default()) {
+    let automatic = resolved.controls.automatic;
+    let rule = md::SampleSettings {
+        automatic,
+        ..md::SampleSettings::default()
+    };
+    let samples = match md::samples(trajectory, &rule) {
         Ok(s) => Some(MdSamples {
+            discarded: automatic.then_some(s.discarded),
             steps: s.frames.iter().map(|f| f.step).collect(),
             interval: s.interval,
             correlation_time_fs: s.correlation_time_fs,
@@ -669,6 +938,8 @@ fn compute(ctx: &Ctx, resolved: &Resolved) -> Result<MdResult> {
         .into(),
         degrees_of_freedom: trajectory.degrees_of_freedom,
         masses_u: trajectory.masses_u.clone(),
+        constraints: Some(resolved.controls.settings.constraints.clone())
+            .filter(|held| !held.is_empty()),
         evaluations: trajectory.evaluations,
         gradient_error,
         frames: trajectory
@@ -700,6 +971,12 @@ fn compute(ctx: &Ctx, resolved: &Resolved) -> Result<MdResult> {
         warnings,
         dipoles: series.map(|s| s.dipoles),
         infrared: spectrum.map(Box::new),
+        scf,
+        final_state: resolved.controls.final_state.then(|| MdFinalState {
+            positions: trajectory.final_positions.clone(),
+            velocities: trajectory.final_velocities.clone(),
+            time_fs: trajectory.dt_fs * resolved.controls.settings.steps as f64,
+        }),
     })
 }
 
@@ -751,6 +1028,135 @@ fn spectrum(
     })
 }
 
+fn trajectory_of(result: &CalcResult) -> Result<&MdResult> {
+    result.md.as_deref().ok_or_else(|| {
+        invalid(
+            "result",
+            "the result holds no trajectory: it is not of a task.prop = \"md\" job".to_owned(),
+        )
+    })
+}
+
+/// The stored frames of an MD result as extended XYZ: one block per frame
+/// with the species, positions in ångström and forces in eV/Å, and the
+/// potential energy in eV, the step and the time in fs on the comment line
+/// — the layout atomistic machine-learning tools read. `spec` is the job
+/// the result is of; it supplies the elements.
+///
+/// The frames are those the job stored (`task.md.stride`); the forces are
+/// minus the stored gradients.
+///
+/// # Errors
+/// [`QError::InvalidInput`] for a result without a trajectory or one whose
+/// frames do not have the job's atom count.
+pub fn extxyz(spec: &JobSpec, result: &CalcResult) -> Result<String> {
+    use qemicore_common::units::{BOHR_PER_ANGSTROM, HARTREE_PER_EV};
+    use std::fmt::Write as _;
+    let md = trajectory_of(result)?;
+    let mol = crate::settings::molecule_of(spec)?;
+    let symbols: Vec<&str> = mol
+        .atoms
+        .iter()
+        .map(qemicore_mol::Atom::symbol)
+        .collect::<Result<_>>()?;
+    let mut text = String::new();
+    for frame in &md.frames {
+        if frame.positions.len() != symbols.len() || frame.gradient.len() != symbols.len() {
+            return Err(invalid(
+                "result",
+                format!(
+                    "frame {} has {} atoms and the job {}: the result is of another job",
+                    frame.step,
+                    frame.positions.len(),
+                    symbols.len()
+                ),
+            ));
+        }
+        // Infallible: writing to a String.
+        let _ = writeln!(text, "{}", symbols.len());
+        let _ = writeln!(
+            text,
+            "Properties=species:S:1:pos:R:3:forces:R:3 energy={:.12} step={} time={:.6} \
+             pbc=\"F F F\"",
+            frame.potential / HARTREE_PER_EV,
+            frame.step,
+            frame.time_fs
+        );
+        for ((symbol, position), gradient) in
+            symbols.iter().zip(&frame.positions).zip(&frame.gradient)
+        {
+            let [x, y, z] = position.map(|c| c / BOHR_PER_ANGSTROM);
+            let [fx, fy, fz] = gradient.map(|g| -g / HARTREE_PER_EV * BOHR_PER_ANGSTROM);
+            let _ = writeln!(
+                text,
+                "{symbol:<2} {x:18.10} {y:18.10} {z:18.10} {fx:18.10} {fy:18.10} {fz:18.10}"
+            );
+        }
+    }
+    Ok(text)
+}
+
+/// The job that continues an MD job from where its result ended: the same
+/// document with the geometry and `task.md.velocities` of
+/// `md.final_state`, `steps` further steps (the job's own count when
+/// absent), and the seed moved on by one so a thermostat does not replay
+/// the noise of the run it continues.
+///
+/// The continued run is the dynamics carried on, not the uninterrupted
+/// run to the bit: the geometry passes through ångström text, the
+/// thermostat's stream starts anew, and the conserved quantity and the
+/// sampling statistics are those of the new job alone.
+///
+/// # Errors
+/// [`QError::InvalidInput`] for a result without a trajectory or without
+/// `md.final_state` (the job must ask with `task.md.final_state = true`),
+/// and for a state that is not of this job's atoms.
+pub fn continuation(spec: &JobSpec, result: &CalcResult, steps: Option<usize>) -> Result<JobSpec> {
+    use qemicore_common::units::BOHR_PER_ANGSTROM;
+    use std::fmt::Write as _;
+    let md = trajectory_of(result)?;
+    let state = md.final_state.as_ref().ok_or_else(|| {
+        invalid(
+            "result",
+            "the result does not report where the trajectory ended; run the job with \
+             task.md.final_state = true"
+                .to_owned(),
+        )
+    })?;
+    let mol = crate::settings::molecule_of(spec)?;
+    if state.positions.len() != mol.atoms.len() || state.velocities.len() != mol.atoms.len() {
+        return Err(invalid(
+            "result",
+            format!(
+                "the final state has {} atoms and the job {}: the result is of another job",
+                state.positions.len(),
+                mol.atoms.len()
+            ),
+        ));
+    }
+    let mut geom = String::new();
+    for (atom, position) in mol.atoms.iter().zip(&state.positions) {
+        let [x, y, z] = position.map(|c| c / BOHR_PER_ANGSTROM);
+        // Seventeen significant digits: the text reads back to the same
+        // doubles, so only the unit conversion rounds.
+        let _ = writeln!(geom, "{} {x:.17e} {y:.17e} {z:.17e}", atom.symbol()?);
+    }
+    let mut next = spec.clone();
+    next.mol.geom = geom;
+    // The new geometry is plain `symbol x y z` lines whatever the job gave.
+    next.mol.format = None;
+    let mut block = next.task.md.as_deref().cloned().unwrap_or_default();
+    block.velocities = Some(state.velocities.clone());
+    block.final_state = Some(true);
+    block.seed = Some(md.seed.wrapping_add(1));
+    if let Some(steps) = steps {
+        block.steps = Some(steps);
+    }
+    next.task.md = Some(Box::new(block));
+    validate_request(&next)?;
+    Ok(next)
+}
+
 /// The ways through this module's refusals.
 pub(crate) fn remediation(error: &QError, spec: &JobSpec) -> Option<Vec<Remediation>> {
     if !requested(spec) {
@@ -789,6 +1195,8 @@ pub(crate) fn capabilities() -> serde_json::Value {
             "time_constant_fs": md::BUSSI_TIME_CONSTANT_FS
         },
         "max_steps": MAX_STEPS,
+        "constraints": "task.md.constraints = \"none\" (the default) | \"h-bonds\" (every bond between a hydrogen and a heavier atom is held at its starting length by RATTLE, one degree of freedom removed each; md.constraints lists the pairs; nve and bussi only); measured on water and methanol, a 1.5 fs step with them conserves energy as a 0.5 fs step does without",
+        "equilibration": "task.md.equilibration = \"fraction\" (the default: md.samples starts after the first fifth of the stored frames) | \"auto\" (it starts where the rest of the potential-energy series is worth the most independent samples, never fewer than the default's; md.samples.discarded reports the start); the trajectory is the same either way",
         "dipoles": "task.md.dipoles = true records the SCF dipole (nuclear term, coordinate origin) of every step from the same SCF as its gradient; md.dipoles",
         "ir": {
             "request": "task.md.ir = {window = hann | rectangular, max_lag_fraction, padding, quantum_correction = none | harmonic, blocks, max_wavenumber, min_wavenumber, peak_threshold, reference = [{label, wavenumber}], match_tolerance}",
@@ -797,6 +1205,7 @@ pub(crate) fn capabilities() -> serde_json::Value {
             "result": "md.infrared: spectrum, peaks with block standard errors, resolution, Nyquist limit; with reference bands, the gaps and one heuristic Method error term per matched band (classical MD has no zero-point energy)",
             "reference": "supplied bands (an MD job computes no frequencies of its own)"
         },
+        "scf_start": "task.md.scf_start = \"guess\" (the default: the job's configured guess at every step) | \"previous\" (the occupied orbitals of the step before, re-orthonormalized in the new geometry's metric; analytic RHF and UHF gradients only); md.scf reports the iterations",
         "max_dt_fs": md::MAX_DT_FS,
         "max_temperature_k": md::MAX_TEMPERATURE_K,
         "method": "qemicore_opt::md: velocity Verlet (NVE), BAOAB Langevin, Bussi stochastic rescaling; one gradient of the job's own surface per step; centre-of-mass and rigid rotation removed",
@@ -804,7 +1213,9 @@ pub(crate) fn capabilities() -> serde_json::Value {
         "result": "md.{thermostat, temperature_k, dt_fs, steps, stride, seed, invariance, degrees_of_freedom, masses_u, evaluations, gradient_error, frames[{step, time_fs, positions, gradient, potential, kinetic, temperature_k, conserved}], samples, diagnostics, warnings}; energy and gradient are the starting structure's",
         "identity": "the gradient job's canonical document with task.prop and the resolved task.md (seed included) written back",
         "references": ["RHF", "UHF", "ROHF", "RKS", "UKS"],
-        "refused": "cells (plane-wave MD by name), correlated methods, solvent, embedding, X2C/ECP, fragmentation, retained interactions, density fitting or Cholesky factorisation of the reference, distributed builds, the accuracy contract, basis ladders",
-        "not_here": "restart files, trajectory formats, barostats, constraints, path integrals, extended-Lagrangian propagation"
+        "refused": "cells (plane-wave MD by name), correlated methods, solvent, embedding, X2C/ECP, fragmentation, retained interactions, Cholesky factorisation of the reference, distributed builds, the accuracy contract, basis ladders",
+        "fitted": "engine.fock = \"df\" is admitted: the forces are the analytic gradient of the density-fitted energy",
+        "continuation": "task.md.final_state = true reports md.final_state (positions, velocities, time); task.md.velocities starts from given velocities, unchanged; `qemicore trajectory --request --result --continue` writes the job that carries a finished trajectory on, and `--extxyz` its stored frames as extended XYZ with energies and forces",
+        "not_here": "checkpoints during a run (a continuation starts from a finished job), barostats, constraints, path integrals, extended-Lagrangian propagation"
     })
 }

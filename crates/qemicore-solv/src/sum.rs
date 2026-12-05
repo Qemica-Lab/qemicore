@@ -28,15 +28,48 @@
 //! `qemicore-scf`. It is here because this crate is where a second
 //! contribution first exists; moving it down is a rename.
 
+use std::sync::Mutex;
+
 use qemicore_common::ctx::Ctx;
 use qemicore_common::{QError, Result};
-use qemicore_scf::fock::{Contribution, Density, Evaluated, FockContribution};
+use qemicore_scf::fock::{Contribution, Density, Evaluated, FockContribution, Warmup};
 use qemicore_tensor::dense::Matrix;
 
 /// The sum of several contributions.
 pub struct Sum<'a> {
     terms: Vec<&'a dyn FockContribution>,
     exact_exchange: f64,
+    /// Whether one member's warm-up is offered as the sum's
+    /// ([`Sum::forwarding_warmup`]).
+    forward: bool,
+    /// The members without a warm-up, at the density they were last
+    /// evaluated at: a refresh of the warm-up evaluates the sum and its
+    /// cheaper twin at one density, and these members are in both.
+    rest: Mutex<Option<Remembered>>,
+}
+
+/// The summed evaluation of the members a warm-up leaves as they are, and
+/// the density it belongs to.
+struct Remembered {
+    density: Vec<Matrix<f64>>,
+    energy: f64,
+    fock: Option<Contribution>,
+}
+
+fn spins<'a>(density: &'a Density<'a>) -> Vec<&'a Matrix<f64>> {
+    match density {
+        Density::Restricted(total) => vec![total],
+        Density::Unrestricted { alpha, beta } => vec![alpha, beta],
+    }
+}
+
+fn same_bits(a: &Matrix<f64>, b: &Matrix<f64>) -> bool {
+    a.rows() == b.rows()
+        && a.cols() == b.cols()
+        && a.as_slice()
+            .iter()
+            .zip(b.as_slice())
+            .all(|(x, y)| x.to_bits() == y.to_bits())
 }
 
 impl std::fmt::Debug for Sum<'_> {
@@ -85,7 +118,86 @@ impl<'a> Sum<'a> {
         Ok(Self {
             terms,
             exact_exchange,
+            forward: false,
+            rest: Mutex::new(None),
         })
+    }
+
+    /// Offer the warm-up of the one member that has one as the sum's own.
+    ///
+    /// The cheaper evaluation is that member's with every other member
+    /// beside it unchanged, so the defect correction is the member's own and
+    /// the others are in every iteration's operator, as they are without a
+    /// warm-up. A prelude is not forwarded: it leaves the term out, and here
+    /// that would leave the others out with it. A sum in which no member, or
+    /// more than one, offers a warm-up offers none.
+    ///
+    /// For members that cost little beside the one with the warm-up — a
+    /// reaction field of surface charges beside a functional. A warm-up
+    /// takes more iterations than the plain iteration and fewer of the
+    /// expensive evaluation; a member dearer than that evaluation pays for
+    /// every one of them.
+    #[must_use]
+    pub fn forwarding_warmup(mut self) -> Self {
+        self.forward = true;
+        self
+    }
+
+    /// The summed evaluation of the members at `skip` left out, remembered
+    /// for the density it was last asked at.
+    fn others(
+        &self,
+        ctx: &Ctx,
+        density: &Density<'_>,
+        skip: usize,
+    ) -> Result<(f64, Option<Contribution>)> {
+        let given = spins(density);
+        if let Ok(guard) = self.rest.lock()
+            && let Some(kept) = guard.as_ref()
+            && kept.density.len() == given.len()
+            && kept
+                .density
+                .iter()
+                .zip(&given)
+                .all(|(a, b)| same_bits(a, b))
+        {
+            return Ok((kept.energy, kept.fock.clone()));
+        }
+        let mut energy = 0.0;
+        let mut fock = None;
+        for (index, term) in self.terms.iter().enumerate() {
+            if index == skip {
+                continue;
+            }
+            ctx.check_cancelled()?;
+            let evaluated = term.evaluate(ctx, density)?;
+            energy += evaluated.energy;
+            if let Some(extra) = evaluated.fock {
+                fock = Some(add(fock, extra)?);
+            }
+        }
+        if let Ok(mut guard) = self.rest.lock() {
+            *guard = Some(Remembered {
+                density: given.into_iter().cloned().collect(),
+                energy,
+                fock: fock.clone(),
+            });
+        }
+        Ok((energy, fock))
+    }
+
+    /// The member whose warm-up the sum forwards, if it forwards one.
+    fn warming(&self) -> Option<usize> {
+        if !self.forward {
+            return None;
+        }
+        let mut offering = self
+            .terms
+            .iter()
+            .enumerate()
+            .filter(|(_, term)| term.warmup().is_some_and(|w| w.approximate.is_some()));
+        let (index, _) = offering.next()?;
+        offering.next().is_none().then_some(index)
     }
 
     /// The members' names, in evaluation order: what provenance should record
@@ -122,6 +234,9 @@ impl FockContribution for Sum<'_> {
     }
 
     fn evaluate(&self, ctx: &Ctx, density: &Density<'_>) -> Result<Evaluated> {
+        if let Some(index) = self.warming() {
+            return with_others(self, ctx, density, index, self.terms[index]);
+        }
         let mut energy = 0.0;
         let mut fock = None;
         for term in &self.terms {
@@ -133,6 +248,74 @@ impl FockContribution for Sum<'_> {
             }
         }
         Ok(Evaluated { energy, fock })
+    }
+
+    fn warmup(&self) -> Option<Warmup<'_>> {
+        let index = self.warming()?;
+        let offered = self.terms[index].warmup()?;
+        let (approximate, threshold) = offered.approximate?;
+        Some(Warmup {
+            prelude: None,
+            approximate: Some((
+                Box::new(Approximated {
+                    sum: self,
+                    index,
+                    approximate,
+                }),
+                threshold,
+            )),
+            budget: offered.budget,
+        })
+    }
+}
+
+/// `member` at `density` with the sum's other members beside it: the member
+/// first, then the others' remembered sum.
+fn with_others(
+    sum: &Sum<'_>,
+    ctx: &Ctx,
+    density: &Density<'_>,
+    index: usize,
+    member: &dyn FockContribution,
+) -> Result<Evaluated> {
+    ctx.check_cancelled()?;
+    let own = member.evaluate(ctx, density)?;
+    let (energy, others) = sum.others(ctx, density, index)?;
+    let fock = match (own.fock, others) {
+        (Some(own), Some(others)) => Some(add(Some(own), others)?),
+        (own, others) => own.or(others),
+    };
+    Ok(Evaluated {
+        energy: own.energy + energy,
+        fock,
+    })
+}
+
+/// A sum with one member replaced by its cheaper evaluation
+/// ([`Sum::forwarding_warmup`]).
+struct Approximated<'a> {
+    sum: &'a Sum<'a>,
+    index: usize,
+    approximate: Box<dyn FockContribution + 'a>,
+}
+
+impl FockContribution for Approximated<'_> {
+    fn name(&self) -> &'static str {
+        "sum"
+    }
+
+    fn exact_exchange(&self) -> f64 {
+        self.sum.exact_exchange
+    }
+
+    fn evaluate(&self, ctx: &Ctx, density: &Density<'_>) -> Result<Evaluated> {
+        with_others(
+            self.sum,
+            ctx,
+            density,
+            self.index,
+            self.approximate.as_ref(),
+        )
     }
 }
 
@@ -225,6 +408,135 @@ mod tests {
                 .fock
                 .is_none()
         );
+    }
+
+    /// A term that counts its evaluations and offers a cheaper twin of
+    /// itself as its warm-up, as a functional with a coarse grid does.
+    struct Warming {
+        own: Fixed,
+        cheap_energy: f64,
+        calls: std::sync::atomic::AtomicUsize,
+        prelude: Option<f64>,
+    }
+
+    impl FockContribution for Warming {
+        fn name(&self) -> &'static str {
+            self.own.name
+        }
+        fn exact_exchange(&self) -> f64 {
+            self.own.exchange
+        }
+        fn evaluate(&self, ctx: &Ctx, density: &Density<'_>) -> Result<Evaluated> {
+            self.calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.own.evaluate(ctx, density)
+        }
+        fn warmup(&self) -> Option<Warmup<'_>> {
+            Some(Warmup {
+                prelude: self.prelude,
+                approximate: Some((
+                    Box::new(Fixed {
+                        name: "cheap",
+                        energy: self.cheap_energy,
+                        fock: Some(Contribution::Restricted(filled(0.5))),
+                        exchange: self.own.exchange,
+                    }),
+                    1e-3,
+                )),
+                budget: Some(7),
+            })
+        }
+    }
+
+    fn warming(prelude: Option<f64>, exchange: f64) -> Warming {
+        Warming {
+            own: Fixed {
+                name: "functional",
+                energy: -2.0,
+                fock: Some(Contribution::Restricted(filled(1.0))),
+                exchange,
+            },
+            cheap_energy: -1.75,
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            prelude,
+        }
+    }
+
+    #[test]
+    fn a_forwarding_sum_offers_its_members_warm_up_with_the_others_beside_it() {
+        /// A member that counts through a `Warming` and offers no warm-up.
+        struct Other<'a>(&'a Warming);
+        impl FockContribution for Other<'_> {
+            fn name(&self) -> &'static str {
+                "other"
+            }
+            fn evaluate(&self, ctx: &Ctx, density: &Density<'_>) -> Result<Evaluated> {
+                self.0.evaluate(ctx, density)
+            }
+        }
+
+        let functional = warming(Some(1e-1), 0.2);
+        let field = warming(None, 1.0);
+        let p = filled(0.25);
+        let density = Density::Restricted(&p);
+        let ctx = Ctx::new();
+
+        // Asked for, with one member offering: no prelude, the member's
+        // threshold and budget, and the cheaper member beside the others.
+        let quiet = Fixed {
+            name: "field",
+            energy: 0.25,
+            fock: Some(Contribution::Restricted(filled(10.0))),
+            exchange: 1.0,
+        };
+        let plain = Sum::new(vec![&functional, &quiet]).unwrap();
+        assert!(plain.warmup().is_none());
+        let exact_plain = plain.evaluate(&ctx, &density).unwrap();
+        let sum = Sum::new(vec![&functional, &quiet])
+            .unwrap()
+            .forwarding_warmup();
+        let offered = sum.warmup().expect("a warm-up");
+        assert!(offered.prelude.is_none());
+        assert_eq!(offered.budget, Some(7));
+        let (approximate, threshold) = offered.approximate.expect("a cheaper evaluation");
+        assert!((threshold - 1e-3).abs() < f64::EPSILON);
+        assert!((approximate.exact_exchange() - 0.2).abs() < f64::EPSILON);
+        let cheap = approximate.evaluate(&ctx, &density).unwrap();
+        assert!((cheap.energy - (-1.75 + 0.25)).abs() < 1e-15);
+        assert!((cheap.fock.unwrap().alpha().get(0, 1) - 10.5).abs() < 1e-15);
+        let exact = sum.evaluate(&ctx, &density).unwrap();
+        assert!((exact.energy - exact_plain.energy).abs() < 1e-15);
+        assert!((exact.fock.unwrap().alpha().get(1, 0) - 11.0).abs() < 1e-15);
+
+        let both = Sum::new(vec![&functional, &field])
+            .unwrap()
+            .forwarding_warmup();
+        // Two members offering: none is forwarded, and nothing is skipped.
+        assert!(both.warmup().is_none());
+        let before = field.calls.load(std::sync::atomic::Ordering::Relaxed);
+        both.evaluate(&ctx, &density).unwrap();
+        both.evaluate(&ctx, &density).unwrap();
+        assert_eq!(
+            field.calls.load(std::sync::atomic::Ordering::Relaxed),
+            before + 2
+        );
+
+        // A member without a warm-up is evaluated once for the two
+        // evaluations of a refresh, and again at another density.
+        let counting = warming(None, 1.0);
+        let other = Other(&counting);
+        let sum = Sum::new(vec![&functional, &other])
+            .unwrap()
+            .forwarding_warmup();
+        let (approximate, _) = sum.warmup().unwrap().approximate.unwrap();
+        sum.evaluate(&ctx, &density).unwrap();
+        approximate.evaluate(&ctx, &density).unwrap();
+        assert_eq!(counting.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+        let q = filled(0.5);
+        approximate
+            .evaluate(&ctx, &Density::Restricted(&q))
+            .unwrap();
+        assert_eq!(counting.calls.load(std::sync::atomic::Ordering::Relaxed), 2);
     }
 
     #[test]

@@ -486,7 +486,9 @@ fn apply_one(
         z[0] *= v;
         z[1] *= v;
     }
-    let back = grid.transform(ctx, &real, Direction::Forward)?;
+    // The product is read at the plane waves alone: only their lines of the
+    // transform back are completed.
+    let back = grid.transform_kept(ctx, &real, Direction::Forward, sphere.keep())?;
     let mut out: Vec<Complex> = sphere
         .grid_index()
         .iter()
@@ -536,7 +538,7 @@ fn apply_one(
                 z[0] *= v;
                 z[1] *= v;
             }
-            let back = grid.transform(ctx, &real, Direction::Forward)?;
+            let back = grid.transform_kept(ctx, &real, Direction::Forward, sphere.keep())?;
             for ((o, &index), q) in out.iter_mut().zip(sphere.grid_index()).zip(sphere.q()) {
                 *o += Complex::from_pair(back[index]).scale(0.5 * q[axis]);
             }

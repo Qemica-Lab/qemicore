@@ -31,6 +31,7 @@ use qemicore_mol::{Molecule, symmetry};
 use qemicore_scf::{rhf, rohf, uhf};
 
 mod hessian;
+mod instability;
 pub(crate) mod population;
 
 /// Per-mode error bars in their schema form, for the analytic route
@@ -269,6 +270,21 @@ pub struct Exports {
 /// the reference that ran — an orbital cube spelled for another kind of
 /// reference, an orbital index past the basis, or a basis molden cannot spell.
 pub fn execute_with_exports(ctx: &Ctx, spec: &JobSpec) -> Result<(CalcResult, Exports)> {
+    // A job leaving the basis set to the engine is the choice and then the
+    // job naming the chosen set, with the choice reported on the result.
+    if let Some(outcome) = crate::basis_auto::run(ctx, spec, execute_with_exports)? {
+        return Ok(outcome);
+    }
+    // A job asking for its basis set to be re-contracted for the molecule
+    // is that adaptation and then the job rewritten to run in the adapted
+    // set, with what the adaptation did reported on the result.
+    if let Some((adapted, info)) = crate::basis_adapt::prepare(ctx, spec)? {
+        let (mut result, exports) = execute_with_exports(ctx, &adapted)?;
+        result.basis_adaptation = Some(info);
+        return Ok((result, exports));
+    }
+    // A set given by its text is registered before anything looks it up.
+    crate::basis_adapt::admit(spec)?;
     // A provider named in the job: consulted by the route the job takes and
     // installed under that name by the entry point, or refused here. A block
     // naming only defaults is the job without it.
@@ -339,6 +355,8 @@ pub fn execute_with_exports(ctx: &Ctx, spec: &JobSpec) -> Result<(CalcResult, Ex
     // Hamiltonian the job does not have.
     crate::multireference::validate_request(spec)?;
     crate::mean_field::validate_request(spec)?;
+    crate::roks::validate_request(spec)?;
+    crate::reference::validate_request(spec)?;
     // And a formatted checkpoint of a wavefunction the file cannot hold.
     crate::fchk_export::validate_request(spec)?;
     // And an environment model, for everything it cannot be combined with.
@@ -355,6 +373,8 @@ pub fn execute_with_exports(ctx: &Ctx, spec: &JobSpec) -> Result<(CalcResult, Ex
     crate::anharmonic::validate_request(spec)?;
     // And the opt-in Hessian controls, on every job and route they do not steer.
     crate::hessian_controls::validate_request(spec)?;
+    // And an optimization's carried SCF start, likewise.
+    crate::settings::resolve_opt_scf_start(spec)?;
     // And the extended thermochemistry, on every route it is not wired on.
     crate::thermo_extended::validate_request(spec)?;
     // And the quantum-force cost model, on every job that is not a resource
@@ -502,6 +522,8 @@ fn execute_on(
     crate::numerical_derivatives::validate_request(spec)?;
     crate::multireference::validate_request(spec)?;
     crate::mean_field::validate_request(spec)?;
+    crate::roks::validate_request(spec)?;
+    crate::reference::validate_request(spec)?;
     crate::fchk_export::validate_request(spec)?;
     crate::environment::validate_request(spec)?;
     crate::dispersion::validate_request(spec)?;
@@ -609,11 +631,11 @@ fn execute_ordinary_with_exports(
         correction,
     )?;
     if let Some(selection) = resolved.contract.as_ref() {
-        result = escalate_if_missed(
+        escalate_if_missed(
             ctx,
             spec,
             selection,
-            result,
+            &mut result,
             started,
             &mut exports,
             &mut population_memory,
@@ -656,12 +678,14 @@ fn execute_ordinary_with_exports(
     crate::contract::warn_applicability(&mut result);
     crate::counterpoise::attach(ctx, &resolved, &mut result)?;
     // The focal-point composite: the MP2 part in the larger basis, and the
-    // energy assembled from the two.
+    // energy assembled from the two. A contracted composite's was assembled
+    // with its level (`escalate_if_missed`); the request names none, so
+    // this is then a no-op.
     crate::focal_point::attach(ctx, spec, &mut result)?;
     crate::raman_intensity::attach(ctx, &resolved.spec, &mut result)?;
     crate::isotopes::attach(ctx, &resolved.spec, &mut result)?;
     if resolved.spec.task.counterpoise.is_some()
-        || crate::focal_point::requested(&resolved.spec)
+        || crate::focal_point::attached(&result)
         || crate::raman_intensity::requested(&resolved.spec)
         || crate::isotopes::requested(&resolved.spec)
     {
@@ -712,7 +736,7 @@ fn dft_gradient(
     converged: &qemicore_scf::rhf::RhfResult,
     xc: &XcContribution,
 ) -> Result<Vec<[f64; 3]>> {
-    use qemicore_ints::gradient::{OneElectron, one_electron, two_electron_scaled};
+    use qemicore_ints::gradient::{OneElectron, one_electron};
     use qemicore_scf::fock::FockContribution;
     let nbf = basis.n_functions();
     let mut half = qemicore_tensor::dense::Matrix::zeros(nbf, nbf);
@@ -731,7 +755,16 @@ fn dft_gradient(
         &converged.density,
     )?;
     let overlap = one_electron(ctx, mol, basis, OneElectron::Overlap, &weighted)?;
-    let coulomb = two_electron_scaled(ctx, basis, &half, &half, xc.exact_exchange())?;
+    let coulomb = qemicore_scf::grad::analytic::two_electron_term_with(
+        ctx,
+        mol,
+        basis,
+        &half,
+        &half,
+        xc.exact_exchange(),
+        converged.fitting.as_ref(),
+        converged.fit.as_deref(),
+    )?;
     let exchange_correlation = xc.gradient(ctx, basis, &half, &half)?;
     let repulsion = mol.nuclear_repulsion_gradient()?;
     Ok((0..mol.len())
@@ -758,19 +791,21 @@ fn dft_gradient_unrestricted(
     converged: &qemicore_scf::uhf::UhfResult,
     xc: &XcContribution,
 ) -> Result<Vec<[f64; 3]>> {
-    use qemicore_ints::gradient::{OneElectron, one_electron, two_electron_scaled};
+    use qemicore_ints::gradient::{OneElectron, one_electron};
     use qemicore_scf::fock::FockContribution;
     let total = sum_spins(&converged.alpha.density, &converged.beta.density);
     let weighted = qemicore_scf::grad::analytic::energy_weighted_density_unrestricted(converged);
     let kinetic = one_electron(ctx, mol, basis, OneElectron::Kinetic, &total)?;
     let nuclear = one_electron(ctx, mol, basis, OneElectron::NuclearAttraction, &total)?;
     let overlap = one_electron(ctx, mol, basis, OneElectron::Overlap, &weighted)?;
-    let coulomb = two_electron_scaled(
+    let coulomb = qemicore_scf::grad::analytic::two_electron_term(
         ctx,
+        mol,
         basis,
         &converged.alpha.density,
         &converged.beta.density,
         xc.exact_exchange(),
+        converged.fitting.as_ref(),
     )?;
     let exchange_correlation = xc.gradient(
         ctx,
@@ -892,18 +927,44 @@ fn differentiate(
     ctx: &Ctx,
     spec: &JobSpec,
     mol: &qemicore_mol::Molecule,
-    settings: qemicore_scf::ScfSettings,
+    mut settings: qemicore_scf::ScfSettings,
     grid: Option<qemicore_dft::grid::GridSettings>,
     flavour: Flavour,
     step: Option<f64>,
     engine: MdEngine,
+    converged: Option<Converged<'_>>,
 ) -> Result<qemicore_common::schema::result::GradientBlock> {
+    // A stability analysis that only reports is not repeated here: the job's
+    // single point has analysed this reference at this geometry, and nothing
+    // reads the answer of the SCF runs the gradient makes (one for an
+    // analytic gradient, 6N for finite differences). `follow`, which changes
+    // the solution the gradient must be taken on, still runs.
+    if settings.stability.mode == qemicore_scf::stability::StabilityMode::Check {
+        settings.stability.mode = qemicore_scf::stability::StabilityMode::Off;
+    }
     // An embedded job also reports the gradient on its charges.
     if let Some((_, found)) = environment_gradient(ctx, spec, mol, settings, grid, flavour, engine)?
     {
         let mut block = gradient_block(found.total, "analytic", None);
         block.charges = found.charges;
         return Ok(block);
+    }
+    // The job's single point is the reference at this geometry: its gradient
+    // is assembled from it, not from a second convergence of the same SCF.
+    if let Some(converged) = converged
+        && crate::settings::uses_analytic_gradient(spec)
+    {
+        let found = analytic_gradient(
+            ctx,
+            spec,
+            mol,
+            settings,
+            grid,
+            flavour,
+            engine,
+            ScfStart::Converged(converged),
+        )?;
+        return Ok(gradient_block(found.components, "analytic", None));
     }
     let (_, components, taken_by, step_used) =
         gradient_at(ctx, spec, mol, settings, grid, flavour, step, engine)?;
@@ -919,7 +980,7 @@ fn differentiate(
 /// ([`analytic_gradient`]), so its construction is admitted the same way.
 ///
 /// # Errors
-/// As [`crate::environment::gradient`]; [`QError::Internal`] for an ROHF
+/// As [`crate::environment::gradient_from`]; [`QError::Internal`] for an ROHF
 /// reference, which the door refuses.
 #[allow(clippy::too_many_arguments)] // The resolved job, unpacked as every caller holds it.
 fn environment_gradient(
@@ -931,26 +992,61 @@ fn environment_gradient(
     flavour: Flavour,
     engine: MdEngine,
 ) -> Result<Option<(f64, qemicore_solv::gradient::EnvironmentGradient)>> {
+    Ok(
+        environment_gradient_from(ctx, spec, mol, settings, grid, flavour, engine, None)?
+            .map(|(energy, found, _)| (energy, found)),
+    )
+}
+
+/// Whether an environment job's determinant is unrestricted.
+fn environment_unrestricted(flavour: Flavour) -> Result<bool> {
+    match flavour {
+        Flavour::Rhf => Ok(false),
+        Flavour::Uhf => Ok(true),
+        Flavour::Rohf => Err(QError::Internal {
+            location: "execute::environment_gradient".into(),
+            message: "an ROHF job in an environment reached its gradient; \
+                      `environment::validate_request` refuses it"
+                .into(),
+        }),
+    }
+}
+
+/// [`environment_gradient`] with the field started from `start` — the
+/// occupied orbitals a nearby geometry converged to in the same environment
+/// — when there are some, and the field's own occupied orbitals returned
+/// beside the energy and gradient: the displaced gradients of a seeded
+/// Hessian in an environment (`engine.hessian.seeded`, [`hessian`]). With
+/// `start` absent it is [`environment_gradient`] call for call.
+///
+/// # Errors
+/// As [`environment_gradient`].
+#[allow(clippy::too_many_arguments)] // The resolved job, unpacked as every caller holds it.
+fn environment_gradient_from(
+    ctx: &Ctx,
+    spec: &JobSpec,
+    mol: &qemicore_mol::Molecule,
+    settings: qemicore_scf::ScfSettings,
+    grid: Option<qemicore_dft::grid::GridSettings>,
+    flavour: Flavour,
+    engine: MdEngine,
+    start: Option<&qemicore_scf::guess::guided::ReferenceOrbitals>,
+) -> Result<
+    Option<(
+        f64,
+        qemicore_solv::gradient::EnvironmentGradient,
+        qemicore_scf::guess::guided::ReferenceOrbitals,
+    )>,
+> {
     let Some(environment) = crate::environment::resolve(spec)? else {
         return Ok(None);
     };
-    let unrestricted = match flavour {
-        Flavour::Rhf => false,
-        Flavour::Uhf => true,
-        Flavour::Rohf => {
-            return Err(QError::Internal {
-                location: "execute::environment_gradient".into(),
-                message: "an ROHF job in an environment reached its gradient; \
-                          `environment::validate_request` refuses it"
-                    .into(),
-            });
-        }
-    };
+    let unrestricted = environment_unrestricted(flavour)?;
     let basis = BasisSet::build(&spec.method.basis, mol)?;
     let xc = select_functional(spec, &mut Vec::new())?
         .map(|(_, f)| XcContribution::new(ctx, mol, &basis, f, grid.unwrap_or_default()))
         .transpose()?;
-    let (energy, mut found) = crate::environment::gradient(
+    let (energy, mut found, orbitals) = crate::environment::gradient_from(
         ctx,
         &environment,
         mol,
@@ -959,6 +1055,7 @@ fn environment_gradient(
         settings,
         unrestricted,
         xc.as_ref(),
+        start,
     )?;
     // A dispersion correction joins the environment's energy and gradient by
     // addition: it depends on the nuclear positions alone and does not couple
@@ -977,7 +1074,43 @@ fn environment_gradient(
         }
         None => energy,
     };
-    Ok(Some((energy, found)))
+    Ok(Some((energy, found, orbitals)))
+}
+
+/// The occupied orbitals of the field converged in the job's environment at
+/// `mol`, from the configured guess; `None` for a job in no environment.
+/// What a seeded Hessian's displaced fields start from.
+///
+/// # Errors
+/// As [`crate::environment::orbitals`].
+fn environment_orbitals(
+    ctx: &Ctx,
+    spec: &JobSpec,
+    mol: &qemicore_mol::Molecule,
+    settings: qemicore_scf::ScfSettings,
+    grid: Option<qemicore_dft::grid::GridSettings>,
+    flavour: Flavour,
+    engine: MdEngine,
+) -> Result<Option<qemicore_scf::guess::guided::ReferenceOrbitals>> {
+    let Some(environment) = crate::environment::resolve(spec)? else {
+        return Ok(None);
+    };
+    let unrestricted = environment_unrestricted(flavour)?;
+    let basis = BasisSet::build(&spec.method.basis, mol)?;
+    let xc = select_functional(spec, &mut Vec::new())?
+        .map(|(_, f)| XcContribution::new(ctx, mol, &basis, f, grid.unwrap_or_default()))
+        .transpose()?;
+    crate::environment::orbitals(
+        ctx,
+        &environment,
+        mol,
+        &basis,
+        &engine,
+        settings,
+        unrestricted,
+        xc.as_ref(),
+    )
+    .map(Some)
 }
 
 /// Everything needed to evaluate an energy and a gradient for one job.
@@ -1100,6 +1233,7 @@ impl Evaluator<'_> {
             self.flavour,
             self.engine,
             [0.0; 3],
+            None,
         )?;
         Ok((energy, gradient, about_origin(dipole)))
     }
@@ -1185,10 +1319,20 @@ fn single_point_energy(
     let energy = match flavour {
         Flavour::Rhf => rhf::run_with(ctx, mol, &basis, &engine, settings, term)?.energy_total,
         Flavour::Uhf => uhf::run_with(ctx, mol, &basis, &engine, settings, term)?.energy_total,
-        // ROHF takes no Fock contribution, which is why DFT with ROHF is
-        // refused before this point rather than silently dropping the
-        // functional here.
-        Flavour::Rohf => rohf::run(ctx, mol, &basis, &engine, settings)?.energy_total,
+        // With a functional this is the ROKS energy: the same driver with the
+        // term in its two spin operators.
+        Flavour::Rohf => {
+            rohf::run_with_contribution(
+                ctx,
+                mol,
+                &basis,
+                &engine,
+                settings,
+                rohf::Convention::default(),
+                term,
+            )?
+            .energy_total
+        }
     };
     // The dispersion correction at this geometry: a numerical gradient
     // differences corrected energies.
@@ -1350,6 +1494,8 @@ fn correlated_energy(
                     pno: None,
                     excitations: None,
                     fno: None,
+                    field: None,
+                    irreps: None,
                 },
                 &mut Vec::new(),
             )?;
@@ -1371,6 +1517,8 @@ fn correlated_energy(
                     pno: None,
                     excitations: None,
                     fno: None,
+                    field: None,
+                    irreps: None,
                 },
                 &mut Vec::new(),
             )?;
@@ -1562,6 +1710,7 @@ pub(crate) fn field_energy(
                 multiplicity: spec.mol.mult,
                 fcidump: false,
                 operators: None,
+                orbitals: false,
                 scf: None,
             };
             let supplied = crate::multireference::Supplied {
@@ -1626,6 +1775,7 @@ fn multireference_energy(
         multiplicity: spec.mol.mult,
         fcidump: false,
         operators: None,
+        orbitals: false,
         scf: None,
     };
     let settings = qemicore_scf::ScfSettings {
@@ -1866,10 +2016,17 @@ fn dipole_in_field(
     engine: MdEngine,
     field: [f64; 3],
 ) -> Result<[f64; 3]> {
-    Ok(dipole_at_field(ctx, spec, mol, settings, grid, flavour, engine, field)?.au)
+    Ok(dipole_at_field(ctx, spec, mol, settings, grid, flavour, engine, field, None)?.au)
 }
 
 /// Retain the dipole origin so geometry derivatives can hold it fixed for ions.
+///
+/// With `seed`, the SCF starts from those reference orbitals carried to this
+/// geometry's overlap, the warm-up at its corrected stage (see
+/// [`restricted_reference`]): the displaced SCFs of finite-difference
+/// IR intensities after a seeded Hessian. The resolver refuses a seeded
+/// Hessian on ROHF, which therefore never has one.
+#[allow(clippy::too_many_arguments)] // The resolved job, unpacked as every caller holds it.
 fn dipole_at_field(
     ctx: &Ctx,
     spec: &JobSpec,
@@ -1879,8 +2036,10 @@ fn dipole_at_field(
     flavour: Flavour,
     engine: MdEngine,
     field: [f64; 3],
+    seed: Option<&qemicore_scf::guess::guided::ReferenceOrbitals>,
 ) -> Result<qemicore_props::dipole::Dipole> {
     settings.electric_field = field;
+    settings.carried_start = seed.is_some();
     let basis = BasisSet::build(&spec.method.basis, mol)?;
     // As in `single_point_energy`: the advisory was emitted once for the
     // unperturbed job, and six repetitions of it would be noise.
@@ -1898,14 +2057,34 @@ fn dipole_at_field(
     let term = contribution
         .as_ref()
         .map(|c| c as &dyn qemicore_scf::fock::FockContribution);
-    let density = match flavour {
-        Flavour::Rhf => rhf::run_with(ctx, mol, &basis, &engine, settings, term)?.density,
-        Flavour::Uhf => {
+    let density = match (flavour, seed) {
+        (Flavour::Rhf, Some(provider)) => {
+            qemicore_scf::guess::guided::rhf(ctx, mol, &basis, &engine, settings, term, provider)?
+                .result
+                .density
+        }
+        (Flavour::Rhf, None) => rhf::run_with(ctx, mol, &basis, &engine, settings, term)?.density,
+        (Flavour::Uhf, Some(provider)) => {
+            let r = qemicore_scf::guess::guided::uhf(
+                ctx, mol, &basis, &engine, settings, term, provider,
+            )?
+            .result;
+            sum_spins(&r.alpha.density, &r.beta.density)
+        }
+        (Flavour::Uhf, None) => {
             let r = uhf::run_with(ctx, mol, &basis, &engine, settings, term)?;
             sum_spins(&r.alpha.density, &r.beta.density)
         }
-        Flavour::Rohf => {
-            let r = rohf::run(ctx, mol, &basis, &engine, settings)?;
+        (Flavour::Rohf, _) => {
+            let r = rohf::run_with_contribution(
+                ctx,
+                mol,
+                &basis,
+                &engine,
+                settings,
+                rohf::Convention::default(),
+                term,
+            )?;
             sum_spins(&r.density_alpha, &r.density_beta)
         }
     };
@@ -1919,6 +2098,41 @@ fn dipole_at_field(
 enum ScfStart<'a> {
     Fresh,
     Seeded(&'a qemicore_scf::guess::guided::ReferenceOrbitals),
+    /// No SCF at all: the reference is already converged at this geometry.
+    Converged(Converged<'a>),
+}
+
+/// An SCF solution already converged at the geometry its gradient is asked
+/// at — the single point of a gradient job — with the exchange-correlation
+/// term it converged under. The gradient assembled from it is the gradient
+/// of the energy the job reports, without a second convergence.
+#[derive(Clone, Copy)]
+struct Converged<'a> {
+    reference: ConvergedReference<'a>,
+    /// The Kohn–Sham term of the SCF, `None` for Hartree–Fock.
+    xc: Option<&'a XcContribution>,
+}
+
+/// The determinant of a [`Converged`] solution.
+#[derive(Clone, Copy)]
+enum ConvergedReference<'a> {
+    Restricted(&'a rhf::RhfResult),
+    Unrestricted(&'a uhf::UhfResult),
+}
+
+/// The single point of a gradient job, kept for its gradient.
+enum KeptReference {
+    Restricted(rhf::RhfResult),
+    Unrestricted(uhf::UhfResult),
+}
+
+impl KeptReference {
+    fn borrowed(&self) -> ConvergedReference<'_> {
+        match self {
+            Self::Restricted(found) => ConvergedReference::Restricted(found),
+            Self::Unrestricted(found) => ConvergedReference::Unrestricted(found),
+        }
+    }
 }
 
 /// One analytic SCF gradient, dispersion included.
@@ -1931,6 +2145,204 @@ struct AnalyticGradient {
     /// property of the same SCF; `None` on ROHF, whose gradient driver keeps
     /// no density.
     density: Option<(BasisSet, qemicore_tensor::dense::Matrix<f64>)>,
+    /// The converged occupied orbitals, to start the SCF of a nearby
+    /// geometry from, and the iterations this SCF took; `None` on ROHF.
+    carried: Option<(qemicore_scf::guess::guided::ReferenceOrbitals, u32)>,
+}
+
+/// One evaluation of a trajectory whose SCFs start from the step before
+/// ([`carried_surface_at`]).
+pub(crate) struct CarriedSurface {
+    /// Total energy, Hartree.
+    pub(crate) energy: f64,
+    /// Nuclear gradient, Hartree/bohr.
+    pub(crate) gradient: Vec<[f64; 3]>,
+    /// The SCF dipole about the coordinate origin, when asked.
+    pub(crate) dipole: Option<[f64; 3]>,
+    /// The converged occupied orbitals: the next evaluation's start.
+    pub(crate) orbitals: qemicore_scf::guess::guided::ReferenceOrbitals,
+    /// Iterations the SCF took.
+    pub(crate) iterations: u32,
+}
+
+/// The energy and analytic gradient of a job's surface at `mol`, with the
+/// SCF started from `previous` — the occupied orbitals a nearby geometry
+/// converged to — or from the job's guess when there are none. What an MD
+/// step evaluates under `task.md.scf_start = "previous"` ([`crate::md`]).
+///
+/// The start is the guided driver's: the carried orbitals are
+/// Löwdin-orthonormalized in this geometry's metric, held to the never-worse
+/// check, and replaced by the configured guess when they fail it or the SCF
+/// from them does not converge.
+///
+/// # Errors
+/// As the SCF and the gradient assembly; [`QError::Internal`] on a job
+/// without an analytic RHF or UHF gradient, which the door refuses.
+#[allow(clippy::too_many_arguments)] // The resolved job, unpacked as every caller holds it.
+pub(crate) fn carried_surface_at(
+    ctx: &Ctx,
+    spec: &JobSpec,
+    mol: &qemicore_mol::Molecule,
+    settings: qemicore_scf::ScfSettings,
+    grid: Option<qemicore_dft::grid::GridSettings>,
+    flavour: Flavour,
+    engine: MdEngine,
+    previous: Option<&qemicore_scf::guess::guided::ReferenceOrbitals>,
+    dipole: bool,
+) -> Result<CarriedSurface> {
+    let internal = |message: &str| QError::Internal {
+        location: "execute::carried_surface_at".into(),
+        message: message.into(),
+    };
+    if !crate::settings::uses_analytic_gradient(spec) {
+        return Err(internal(
+            "a carried SCF start was asked of a finite-difference gradient",
+        ));
+    }
+    let start = previous.map_or(ScfStart::Fresh, ScfStart::Seeded);
+    let found = analytic_gradient(ctx, spec, mol, settings, grid, flavour, engine, start)?;
+    let (orbitals, iterations) = found
+        .carried
+        .ok_or_else(|| internal("the gradient came back without its orbitals"))?;
+    let dipole = if dipole {
+        let (basis, density) = found
+            .density
+            .ok_or_else(|| internal("the gradient came back without its density"))?;
+        let found = qemicore_props::dipole(ctx, &engine, mol, &basis, &density)?;
+        Some(std::array::from_fn(|a| {
+            found.au[a] + f64::from(mol.charge) * found.origin[a]
+        }))
+    } else {
+        None
+    };
+    Ok(CarriedSurface {
+        energy: found.energy,
+        gradient: found.components,
+        dipole,
+        orbitals,
+        iterations,
+    })
+}
+
+/// The energy and analytic gradient at `mol` with the SCF started from
+/// `previous` — the occupied orbitals a nearby geometry converged to — or
+/// from the job's guess when there are none, and the orbitals this SCF
+/// converged to: what one evaluation of an optimization costs under
+/// `engine.opt.scf_start = "previous"` ([`optimize`]). In an environment
+/// the gradient is the environment's own assembly, as [`gradient_at`]
+/// dispatches it; in the gas phase it is [`analytic_gradient`].
+///
+/// # Errors
+/// As the SCF and the gradient assembly; [`QError::Internal`] on a job
+/// without an analytic RHF or UHF gradient, which the door refuses.
+#[allow(clippy::too_many_arguments)] // The resolved job, unpacked as every caller holds it.
+fn carried_gradient_at(
+    ctx: &Ctx,
+    spec: &JobSpec,
+    mol: &qemicore_mol::Molecule,
+    settings: qemicore_scf::ScfSettings,
+    grid: Option<qemicore_dft::grid::GridSettings>,
+    flavour: Flavour,
+    engine: MdEngine,
+    previous: Option<&qemicore_scf::guess::guided::ReferenceOrbitals>,
+) -> Result<(
+    f64,
+    Vec<[f64; 3]>,
+    qemicore_scf::guess::guided::ReferenceOrbitals,
+)> {
+    if let Some((energy, found, orbitals)) =
+        environment_gradient_from(ctx, spec, mol, settings, grid, flavour, engine, previous)?
+    {
+        return Ok((energy, found.total, orbitals));
+    }
+    let start = previous.map_or(ScfStart::Fresh, ScfStart::Seeded);
+    let found = analytic_gradient(ctx, spec, mol, settings, grid, flavour, engine, start)?;
+    let (orbitals, _) = found.carried.ok_or_else(|| QError::Internal {
+        location: "execute::carried_gradient_at".into(),
+        message: "the gradient came back without its orbitals; the door refuses a carried \
+                  start on the references that keep none"
+            .into(),
+    })?;
+    Ok((found.energy, found.components, orbitals))
+}
+
+/// A converged reference of another determinant than the job's.
+fn mismatched_reference() -> QError {
+    QError::Internal {
+        location: "execute::analytic_gradient".into(),
+        message: "a converged reference of another determinant than the job's reached its \
+                  gradient"
+            .into(),
+    }
+}
+
+/// The closed-shell reference a gradient is assembled from: converged here
+/// from the job's guess or from carried orbitals, or the one handed over.
+fn restricted_reference<'a>(
+    ctx: &Ctx,
+    mol: &qemicore_mol::Molecule,
+    basis: &BasisSet,
+    engine: MdEngine,
+    settings: qemicore_scf::ScfSettings,
+    term: Option<&dyn qemicore_scf::fock::FockContribution>,
+    start: ScfStart<'a>,
+) -> Result<std::borrow::Cow<'a, rhf::RhfResult>> {
+    use std::borrow::Cow;
+    // A fitted reference keeps its fit for the gradient assembled from it,
+    // which then evaluates no three-centre integral and diagonalises no
+    // metric of its own. What is kept changes no number of the SCF.
+    let settings = qemicore_scf::ScfSettings {
+        keep_fit: true,
+        ..settings
+    };
+    Ok(match start {
+        ScfStart::Fresh => Cow::Owned(rhf::run_with(ctx, mol, basis, &engine, settings, term)?),
+        ScfStart::Seeded(provider) => {
+            // The carried orbitals are near the solution: the warm-up starts
+            // at its corrected stage (`ScfSettings::carried_start`). The state
+            // is the term's own either way; the path and the last bits differ.
+            let settings = qemicore_scf::ScfSettings {
+                carried_start: true,
+                ..settings
+            };
+            Cow::Owned(
+                qemicore_scf::guess::guided::rhf(
+                    ctx, mol, basis, &engine, settings, term, provider,
+                )?
+                .result,
+            )
+        }
+        ScfStart::Converged(Converged {
+            reference: ConvergedReference::Restricted(found),
+            ..
+        }) => Cow::Borrowed(found),
+        ScfStart::Converged(_) => return Err(mismatched_reference()),
+    })
+}
+
+/// As [`restricted_reference`], for an unrestricted determinant.
+fn unrestricted_reference<'a>(
+    ctx: &Ctx,
+    mol: &qemicore_mol::Molecule,
+    basis: &BasisSet,
+    engine: MdEngine,
+    settings: qemicore_scf::ScfSettings,
+    term: Option<&dyn qemicore_scf::fock::FockContribution>,
+    start: ScfStart<'a>,
+) -> Result<std::borrow::Cow<'a, uhf::UhfResult>> {
+    use std::borrow::Cow;
+    Ok(match start {
+        ScfStart::Fresh => Cow::Owned(uhf::run_with(ctx, mol, basis, &engine, settings, term)?),
+        ScfStart::Seeded(provider) => Cow::Owned(
+            qemicore_scf::guess::guided::uhf(ctx, mol, basis, &engine, settings, term, provider)?
+                .result,
+        ),
+        ScfStart::Converged(Converged {
+            reference: ConvergedReference::Unrestricted(found),
+            ..
+        }) => Cow::Borrowed(found),
+        ScfStart::Converged(_) => return Err(mismatched_reference()),
+    })
 }
 
 /// The analytic energy and gradient at `mol`: one SCF, its gradient assembly
@@ -1954,61 +2366,79 @@ fn analytic_gradient(
     engine: MdEngine,
     start: ScfStart<'_>,
 ) -> Result<AnalyticGradient> {
+    use std::borrow::Cow;
     let basis = BasisSet::build(&spec.method.basis, mol)?;
-    let xc = match flavour {
-        Flavour::Rhf | Flavour::Uhf => select_functional(spec, &mut Vec::new())?
+    // The term the reference converged under when it is handed over, built
+    // here otherwise.
+    let handed = match start {
+        ScfStart::Converged(converged) => converged.xc,
+        ScfStart::Fresh | ScfStart::Seeded(_) => None,
+    };
+    let built = match start {
+        ScfStart::Converged(_) => None,
+        ScfStart::Fresh | ScfStart::Seeded(_) => select_functional(spec, &mut Vec::new())?
             .map(|(_, f)| XcContribution::new(ctx, mol, &basis, f, grid.unwrap_or_default()))
             .transpose()?,
-        Flavour::Rohf => None,
     };
-    let term = xc
-        .as_ref()
-        .map(|x| x as &dyn qemicore_scf::fock::FockContribution);
-    let (energy, components, density) = match flavour {
+    let xc = handed.or(built.as_ref());
+    let term = xc.map(|x| x as &dyn qemicore_scf::fock::FockContribution);
+    let (energy, components, density, carried) = match flavour {
         Flavour::Rhf => {
-            let converged = match start {
-                ScfStart::Fresh => rhf::run_with(ctx, mol, &basis, &engine, settings, term)?,
-                ScfStart::Seeded(provider) => {
-                    qemicore_scf::guess::guided::rhf(
-                        ctx, mol, &basis, &engine, settings, term, provider,
-                    )?
-                    .result
-                }
-            };
-            let components = match xc.as_ref() {
+            let converged = restricted_reference(ctx, mol, &basis, engine, settings, term, start)?;
+            let components = match xc {
                 Some(xc) => dft_gradient(ctx, mol, &basis, &converged, xc)?,
                 None => qemicore_scf::grad::analytic::gradient(ctx, mol, &basis, &converged)?,
             };
-            (converged.energy_total, components, Some(converged.density))
+            let carried = qemicore_scf::guess::guided::ReferenceOrbitals::restricted(
+                &converged.coefficients,
+                converged.n_occupied,
+            )?;
+            let (energy, iterations) = (converged.energy_total, converged.iterations);
+            let density = match converged {
+                Cow::Owned(found) => found.density,
+                Cow::Borrowed(found) => found.density.clone(),
+            };
+            (
+                energy,
+                components,
+                Some(density),
+                Some((carried, iterations)),
+            )
         }
         Flavour::Uhf => {
-            let converged = match start {
-                ScfStart::Fresh => uhf::run_with(ctx, mol, &basis, &engine, settings, term)?,
-                ScfStart::Seeded(provider) => {
-                    qemicore_scf::guess::guided::uhf(
-                        ctx, mol, &basis, &engine, settings, term, provider,
-                    )?
-                    .result
-                }
-            };
-            let components = match xc.as_ref() {
+            let converged =
+                unrestricted_reference(ctx, mol, &basis, engine, settings, term, start)?;
+            let components = match xc {
                 Some(xc) => dft_gradient_unrestricted(ctx, mol, &basis, &converged, xc)?,
                 None => qemicore_scf::grad::analytic::gradient_unrestricted(
                     ctx, mol, &basis, &converged,
                 )?,
             };
             let density = sum_spins(&converged.alpha.density, &converged.beta.density);
-            (converged.energy_total, components, Some(density))
+            let carried = qemicore_scf::guess::guided::ReferenceOrbitals::unrestricted(
+                (&converged.alpha.coefficients, converged.alpha.n_occupied),
+                (&converged.beta.coefficients, converged.beta.n_occupied),
+            )?;
+            (
+                converged.energy_total,
+                components,
+                Some(density),
+                Some((carried, converged.iterations)),
+            )
         }
         Flavour::Rohf => {
-            if matches!(start, ScfStart::Seeded(_)) {
+            if !matches!(start, ScfStart::Fresh) {
                 return Err(QError::Internal {
                     location: "execute::analytic_gradient".into(),
-                    message: "a seeded gradient dispatched on ROHF; the resolver refuses it".into(),
+                    message: "a seeded or handed-over gradient dispatched on ROHF; the resolver \
+                              refuses the first and nothing keeps the second"
+                        .into(),
                 });
             }
-            let (energy, components) = crate::rohf_gradient::evaluate(ctx, mol, &basis, settings)?;
-            (energy, components, None)
+            // With a functional, the gradient of the ROKS energy.
+            let (energy, components) =
+                crate::rohf_gradient::evaluate(ctx, mol, &basis, settings, xc)?;
+            (energy, components, None, None)
         }
     };
     // A dispersion correction at this geometry, energy and gradient both:
@@ -2033,6 +2463,7 @@ fn analytic_gradient(
         energy,
         components,
         density: density.map(|d| (basis, d)),
+        carried,
     })
 }
 
@@ -2223,12 +2654,39 @@ fn optimize(
         correction,
     } = search;
 
+    // `engine.opt.scf_start = "previous"`: each evaluation's SCF starts from
+    // the occupied orbitals of the geometry evaluated before — an accepted
+    // step, a rejected trial or a displaced geometry of a saddle search's
+    // Hessian alike, each a neighbour of the last. The slot is behind a lock
+    // so the closure stays shareable; evaluations are sequential.
+    let carry = crate::settings::resolve_opt_scf_start(spec)?;
+    let carried: std::sync::Mutex<Option<qemicore_scf::guess::guided::ReferenceOrbitals>> =
+        std::sync::Mutex::new(None);
     let evaluate = |ctx: &Ctx, mol: &qemicore_mol::Molecule| {
-        let (energy, components, _, _) =
-            gradient_at(ctx, spec, mol, settings, grid, flavour, step, engine)?;
-        let energy = match energy {
-            Some(value) => value,
-            None => single_point_energy(ctx, spec, mol, settings, grid, flavour, engine)?,
+        let (energy, components) = if carry {
+            let previous = carried.lock().ok().and_then(|slot| slot.clone());
+            let (energy, components, orbitals) = carried_gradient_at(
+                ctx,
+                spec,
+                mol,
+                settings,
+                grid,
+                flavour,
+                engine,
+                previous.as_ref(),
+            )?;
+            if let Ok(mut slot) = carried.lock() {
+                *slot = Some(orbitals);
+            }
+            (energy, components)
+        } else {
+            let (energy, components, _, _) =
+                gradient_at(ctx, spec, mol, settings, grid, flavour, step, engine)?;
+            let energy = match energy {
+                Some(value) => value,
+                None => single_point_energy(ctx, spec, mol, settings, grid, flavour, engine)?,
+            };
+            (energy, components)
         };
         match correction {
             Some(correction) => add_correction(ctx, correction, mol, energy, components),
@@ -2614,7 +3072,8 @@ fn frequencies(
         .fold(0.0_f64, |m, c| m.max(c.abs()));
     frequency_stationarity_warning(residual, warnings);
 
-    let (hessian, modes, report) = hessian::frequency(ctx, evaluator, mol, hessian_step, warnings)?;
+    let (hessian, modes, report, seed) =
+        hessian::frequency(ctx, evaluator, mol, hessian_step, warnings)?;
 
     let infrared = spec
         .engine
@@ -2634,7 +3093,15 @@ fn frequencies(
                     .map(|block| block.au);
                 }
                 let dipole = dipole_at_field(
-                    c, spec, displaced, settings, grid, flavour, engine, [0.0; 3],
+                    c,
+                    spec,
+                    displaced,
+                    settings,
+                    grid,
+                    flavour,
+                    engine,
+                    [0.0; 3],
+                    seed.as_ref(),
                 )?;
                 // mu(0) = mu(O) + Q*O. The charge centre moves during a vibration;
                 // differentiating mu(O(R)) without this term is wrong for ions.
@@ -3003,6 +3470,10 @@ fn thermochemistry_route(
 /// tolerance would apply a symmetry the structure does not have — the
 /// near-symmetry advisory exists to tell a user their geometry is nearly `C2v`,
 /// not to let a free energy assume it is.
+///
+/// The rotor is another matter. A structure within an optimizer's residue of a
+/// line is linear for the frequencies and for the rotor whatever its strict
+/// group (`qemicore_opt::project::is_linear`), and the result says so.
 fn thermochemistry(
     ctx: &Ctx,
     mol: &qemicore_mol::Molecule,
@@ -3017,6 +3488,7 @@ fn thermochemistry(
         .thermo
         .as_ref()
         .and_then(|t| t.masses_u.as_deref());
+    let group = symmetry::detect_with_ctx(ctx, mol)?.group;
     let thermo = if let Some(masses) = masses_u {
         qemicore_opt::thermo::run_with_masses(
             ctx,
@@ -3027,9 +3499,31 @@ fn thermochemistry(
             masses,
         )?
     } else {
-        let group = symmetry::detect_with_ctx(ctx, mol)?.group;
         qemicore_opt::thermo::run(ctx, mol, group, wavenumbers, multiplicity, conditions)?
     };
+    if thermo.shape == qemicore_opt::thermo::Shape::Linear
+        && qemicore_opt::thermo::Shape::of(group) != qemicore_opt::thermo::Shape::Linear
+    {
+        warnings.push(Warning {
+            code: "GEOMETRY_TREATED_AS_LINEAR".into(),
+            // Info: nothing is degraded. The numbers are those of the linear
+            // molecule the structure is; the note is why they are not those of
+            // the point group reported beside them.
+            severity: qemicore_common::error::Severity::Info,
+            stage: "thermo".into(),
+            message: format!(
+                "the structure is {} at the strict symmetry tolerance and lies within {:.0e} \
+                 of a line by its moments of inertia, so it is treated as a linear molecule: \
+                 3N-5 vibrational modes, both components of each bend among them, and a \
+                 two-axis rotor whose symmetry number is 2 when the structure turns end over \
+                 end onto itself at the strict tolerance and 1 otherwise. This is what an \
+                 optimization that ends on a linear structure leaves. For a molecule that is \
+                 meant to be bent, the structure is not at its minimum",
+                group.label(),
+                qemicore_opt::project::LINEAR_MOMENT_RATIO,
+            ),
+        });
+    }
 
     let solvation = crate::thermo_extended::solvation_block(ctx, spec, mol, &thermo)?;
     Ok(thermo_block(
@@ -3190,7 +3684,28 @@ fn reaction_path(
         });
     }
 
+    let unconverged = path.forward.corrector_unconverged + path.reverse.corrector_unconverged;
+    if unconverged > 0 {
+        warnings.push(Warning {
+            code: "IRC_CORRECTOR_UNCONVERGED".into(),
+            severity: qemicore_common::error::Severity::Warning,
+            stage: "irc".into(),
+            message: format!(
+                "on {unconverged} path step(s) the Gonzalez-Schlegel corrector ran out of \
+                 iterations with its last displacement still above the tolerance, so those \
+                 points are the last ones evaluated, not constrained minima on their spheres. \
+                 Raise engine.irc.corrector.max_iterations or shorten engine.irc.arclength"
+            ),
+        });
+    }
+
     Ok(IrcBlock {
+        corrector: irc
+            .corrector
+            .map(|c| qemicore_common::schema::result::IrcCorrectorSettings {
+                max_iterations: c.max_iterations,
+                tolerance: c.tolerance,
+            }),
         endpoint_opt: irc.endpoint_opt.map(|o| {
             qemicore_common::schema::result::IrcRefinementSettings {
                 verify: irc.endpoint_verify.map(|_| true),
@@ -3236,6 +3751,8 @@ fn irc_endpoint(
         hessian_recomputations: settings
             .recompute_hessian
             .map(|_| end.hessian_recomputations),
+        corrector_evaluations: settings.corrector.map(|_| end.corrector_evaluations),
+        corrector_unconverged: settings.corrector.map(|_| end.corrector_unconverged),
         symbols,
         geometry: end
             .molecule
@@ -3622,7 +4139,9 @@ pub(crate) fn contract_info(
         predicted_seconds: selection.predicted_seconds,
         cost_model: crate::contract::COST_MODEL.to_string(),
         escalated_from: selection.escalated_from.clone(),
-        met: true,
+        // A chosen level always meets its target on its calibrated claim; a
+        // named one (`task.level`) may not, and says so before it runs.
+        met: selection.calibrated_error() <= selection.target,
         coverage_verified: false,
         learned: None,
     }
@@ -3632,13 +4151,44 @@ pub(crate) fn contract_info(
 /// running: every term but the method and basis heuristics, which the level's
 /// calibrated interval already covers (it was measured with the same method,
 /// basis and extrapolation). Summed linearly, the conservative reading.
-fn own_terms(budget: &qemicore_common::schema::error_term::Budget) -> f64 {
+///
+/// The composite's interval was measured on the fitted job the rung writes
+/// ([`crate::contract::COMPOSITE`]), so its factorisation terms are inside
+/// the measurement too and are not added to it a second time.
+pub(crate) fn own_terms(
+    budget: &qemicore_common::schema::error_term::Budget,
+    rung: &crate::contract::Rung,
+) -> f64 {
+    let measured_fitted = crate::contract::is_composite(rung);
     budget
         .terms
         .iter()
         .filter(|term| !matches!(term.kind, TermKind::Method | TermKind::Basis))
+        .filter(|term| !(measured_fitted && term.kind == TermKind::Factorization))
         .map(|term| term.minus.max(term.plus))
         .sum()
+}
+
+/// A contracted level's focal-point correction, when it has one (the
+/// composite): part of the level, so it is assembled before the contract's
+/// second look reads the budget, and from the level as a pinned job — the
+/// request itself names no level and no correction. A no-op for every other
+/// rung.
+///
+/// Its own frame, and called from the executor's and not from inside the
+/// second look where a first run is still held: the correction runs a whole
+/// second job, and a debug build's frames are large.
+#[inline(never)]
+fn attach_level(
+    ctx: &Ctx,
+    spec: &JobSpec,
+    rung: &crate::contract::Rung,
+    result: &mut CalcResult,
+) -> Result<()> {
+    if rung.focal_point.is_none() {
+        return Ok(());
+    }
+    crate::focal_point::attach(ctx, &crate::contract::pinned(spec, rung), result)
 }
 
 /// The contract's second look, once the run's own error terms are known.
@@ -3652,67 +4202,122 @@ fn own_terms(budget: &qemicore_common::schema::error_term::Budget) -> f64 {
 /// nothing above can be run, the result is delivered marked `met = false`
 /// with a warning that says so, because a number with an honest error bar is
 /// worth more than a refusal after the work is done.
+///
+/// The result is replaced in place. This function's frame holds no result
+/// and no resolved job — the verdict and the re-run are in frames of their
+/// own — because a composite's correction runs a whole second job beneath
+/// it, and a debug build's frames are large.
 fn escalate_if_missed(
     ctx: &Ctx,
     spec: &JobSpec,
     selection: &crate::contract::Selection,
-    mut result: CalcResult,
+    result: &mut CalcResult,
     started: Instant,
     exports: &mut Exports,
     population_memory: &mut population::Memory,
-) -> Result<CalcResult> {
-    let predict = crate::settings::rung_predictor(spec);
-    let kcal = |h: f64| qemicore_common::units::Energy::hartree(h).as_kcal_per_mol();
-    let mut selection = selection.clone();
+) -> Result<()> {
+    let mut selection = Box::new(selection.clone());
     loop {
-        if result.error.is_some() || !result.diag.converged {
-            return Ok(result);
-        }
-        let own = own_terms(&result.unc);
-        let calibrated = selection.calibrated_error();
-        if calibrated + own <= selection.target {
-            return Ok(result);
-        }
-        let Some(next) = crate::contract::escalate(&selection, own, &result.run.id, &predict)
-        else {
-            if let Some(info) = result.plan.contract.as_mut() {
-                info.met = false;
-            }
-            result.warnings.push(Warning {
-                code: "TARGET_MISSED".into(),
-                severity: qemicore_common::error::Severity::Warning,
-                stage: "contract".into(),
-                message: format!(
-                    "{}/{} claims {:.2} kcal/mol with this run's own terms ({:.2}) on top \
-                     of its calibrated {:.1}, over the target {:.2}, and no level above it \
-                     meets the target{}; the result is delivered with that error bar",
-                    selection.rung.model_method(),
-                    selection.rung.basis,
-                    kcal(calibrated + own),
-                    kcal(own),
-                    kcal(calibrated),
-                    kcal(selection.target),
+        // A composite's correction is part of its level: assembled before
+        // the budget is read.
+        attach_level(ctx, spec, &selection.rung, result)?;
+        let Some(next) = second_look(spec, &selection, result) else {
+            return Ok(());
+        };
+        rerun_at(
+            ctx,
+            spec,
+            &next,
+            result,
+            started,
+            exports,
+            population_memory,
+        )?;
+        selection = next;
+    }
+}
+
+/// The verdict of [`escalate_if_missed`] on one run: `None` when the run
+/// stands — it met its target, it failed, or nothing above can be run, in
+/// which case it is marked — and the level to climb to otherwise.
+#[inline(never)]
+fn second_look(
+    spec: &JobSpec,
+    selection: &crate::contract::Selection,
+    result: &mut CalcResult,
+) -> Option<Box<crate::contract::Selection>> {
+    if result.error.is_some() || !result.diag.converged {
+        return None;
+    }
+    let kcal = |h: f64| qemicore_common::units::Energy::hartree(h).as_kcal_per_mol();
+    let own = own_terms(&result.unc, &selection.rung);
+    let calibrated = selection.calibrated_error();
+    if calibrated + own <= selection.target {
+        return None;
+    }
+    // A level the request named is reported on and never climbed from.
+    let next = if selection.named {
+        None
+    } else {
+        let predict = crate::settings::rung_predictor(spec);
+        crate::contract::escalate(selection, own, &result.run.id, &predict)
+    };
+    if let Some(next) = next {
+        return Some(Box::new(next));
+    }
+    if let Some(info) = result.plan.contract.as_mut() {
+        info.met = false;
+    }
+    result.warnings.push(Warning {
+        code: "TARGET_MISSED".into(),
+        severity: qemicore_common::error::Severity::Warning,
+        stage: "contract".into(),
+        message: format!(
+            "{}/{} claims {:.2} kcal/mol with this run's own terms ({:.2}) on top of its \
+             calibrated {:.1}, over the target {:.2}, and {}; the result is delivered with \
+             that error bar",
+            selection.rung.model_method(),
+            selection.rung.basis,
+            kcal(calibrated + own),
+            kcal(own),
+            kcal(calibrated),
+            kcal(selection.target),
+            if selection.named {
+                "the level was named by task.level, so no other is tried".to_owned()
+            } else {
+                format!(
+                    "no level above it meets the target{}",
                     match selection.budget_seconds {
                         Some(budget) => format!(" within the {budget:.0} s budget"),
                         None => String::new(),
                     }
-                ),
-            });
-            return Ok(result);
-        };
-        let mut pinned = spec.clone();
-        pinned.task.target = None;
-        pinned.task.budget = None;
-        next.rung.apply_to(&mut pinned);
-        let mut resolved = crate::settings::resolve(&pinned)?;
-        resolved.contract = Some(next.clone());
-        // The files of the level being abandoned are not the files of the
-        // answer. Cleared rather than appended to, so a caller that escalates
-        // twice gets one set and it belongs to the run it keeps.
-        *exports = Exports::default();
-        result = run_resolved(ctx, &resolved, started, exports, population_memory, None)?;
-        selection = next;
-    }
+                )
+            }
+        ),
+    });
+    None
+}
+
+/// Run the job again at the level [`second_look`] climbed to.
+#[inline(never)]
+fn rerun_at(
+    ctx: &Ctx,
+    spec: &JobSpec,
+    next: &crate::contract::Selection,
+    result: &mut CalcResult,
+    started: Instant,
+    exports: &mut Exports,
+    population_memory: &mut population::Memory,
+) -> Result<()> {
+    let pinned = crate::contract::pinned(spec, &next.rung);
+    let mut resolved = crate::settings::resolve(&pinned)?;
+    resolved.contract = Some(next.clone());
+    // The files of the level being abandoned are not the files of the
+    // answer. Cleared rather than appended to, so a caller that escalates
+    // twice gets one set and it belongs to the run it keeps.
+    *exports = Exports::default();
+    *result = run_resolved(ctx, &resolved, started, exports, population_memory, None)?;
+    Ok(())
 }
 
 /// A complete-basis-set estimate assembled from a ladder.
@@ -4031,6 +4636,8 @@ fn cluster_rung(
         pno: None,
         excitations: None,
         fno: None,
+        field: None,
+        irreps: None,
     };
     let dense = |ctx: &Ctx| {
         engine
@@ -4145,7 +4752,10 @@ fn execute_identified(
     // job with no functional to evaluate.
     let charge_grid = grid.unwrap_or_default();
     let population_grid = resolved.charge_grid.unwrap_or(charge_grid);
-    let wants_exports = !resolved.cubes.is_empty() || resolved.molden || resolved.fchk;
+    // A multireference job writes its own orbitals after its stage
+    // (`multireference::orbitals`), never the reference's.
+    let wants_exports = (!resolved.cubes.is_empty() || resolved.molden || resolved.fchk)
+        && !crate::multireference::is_requested(spec);
     let wants_spin_cube = resolved.cubes.contains(&crate::cubes::Field::SpinDensity);
     let wants_irreps = resolved.irreps;
     // A named format is authoritative; an absent one is classified from the
@@ -4427,8 +5037,10 @@ fn execute_identified(
     let occ = mol.occupation()?;
 
     // Which flavour runs is decided by the requested method *and* the
-    // multiplicity, because "HF" alone is ambiguous for an open shell.
-    let flavour = flavour_for(&method, spec.mol.mult, &occ)?;
+    // multiplicity, because "HF" alone is ambiguous for an open shell — and
+    // by `method.reference`, which names the UHF determinant of a closed
+    // shell under a correlated method.
+    let flavour = flavour_of(spec, &occ)?;
     // An orbital cube spelled for another kind of reference is refused here,
     // from the flavour and the electron count, rather than after the SCF it
     // could never have been drawn from.
@@ -4448,7 +5060,7 @@ fn execute_identified(
                         environment,
                         Some(crate::environment::Environment::Solvent(_))
                     )))
-            || flavour == Flavour::Rohf)
+            || (flavour == Flavour::Rohf && spec.task.prop != "energy"))
     {
         return Err(QError::Internal {
             location: "execute::environment".into(),
@@ -4690,7 +5302,7 @@ fn execute_identified(
             resolved.pno.as_ref(),
             cc_fno,
             basis.n_functions(),
-            [occ.alpha, occ.beta],
+            crate::coupled_cluster::Occupied::of(spec, [occ.alpha, occ.beta])?,
             resolved.frozen_core,
             vectors.map(|count| count.admitted),
         )?;
@@ -4755,7 +5367,7 @@ fn execute_identified(
     // The contract's rationale wins when there was one: "pinned" would be false
     // for a level the user did not choose, and the *reason* a level was picked
     // is the whole point of reporting the decision and its rationale.
-    let rationale = plan_rationale(contract, &method, occ.is_closed_shell());
+    let rationale = rationale_of(spec, contract, &method, occ.is_closed_shell())?;
 
     // The exchange-correlation term, if any. A hand-composed `xc` block wins
     // over a named functional: a caller who wrote out coefficients meant them.
@@ -4798,16 +5410,9 @@ fn execute_identified(
         });
     }
 
-    if functional.is_some() && flavour == Flavour::Rohf {
-        return Err(QError::Unsupported {
-            what: "density-functional theory with ROHF".into(),
-            hint: Some(
-                "the ROHF driver does not yet take a Fock contribution; \
-                 run the open-shell case as UHF"
-                    .into(),
-            ),
-        });
-    }
+    // Restricted open-shell Kohn–Sham: the ROHF driver with the functional's
+    // term in its two spin operators, admitted as a single-point energy by
+    // `roks::validate_request` at the door the planner shares.
     let wants_ks_raman = crate::ks_response::raman_requested(spec);
     let _ir_storage = crate::infrared_response::admit(ctx, spec, &mol, &basis, settings)?;
     let _frequency_storage = crate::frequency_response::admit(ctx, spec, &mol, &basis)?;
@@ -4930,7 +5535,19 @@ fn execute_identified(
         .map(|e| crate::environment::prepare(ctx, e, &mol, &basis, &engine))
         .transpose()?;
     let combined = match (gas_term, environment_term.as_ref()) {
-        (Some(xc), Some(e)) => Some(qemicore_solv::sum::Sum::new(vec![xc, e.contribution()])?),
+        (Some(xc), Some(e)) => {
+            let sum = qemicore_solv::sum::Sum::new(vec![xc, e.contribution()])?;
+            // A reaction field of surface charges costs a contraction beside
+            // the functional's quadrature, so the functional's warm-up is
+            // the sum's. Not the SCCS continuum's, whose every evaluation is
+            // dearer than the quadrature a warm-up saves, nor point charges',
+            // left as they were.
+            let cheap = matches!(
+                e,
+                crate::environment::Term::Solvent(..) | crate::environment::Term::Smd(..)
+            );
+            Some(if cheap { sum.forwarding_warmup() } else { sum })
+        }
         _ => None,
     };
     let term: Option<&dyn qemicore_scf::fock::FockContribution> =
@@ -4942,6 +5559,24 @@ fn execute_identified(
     // What the environment reports for the converged density, taken inside
     // each flavour's closure, where that density is in scope.
     let mut environment_report: Option<crate::environment::Report> = None;
+    // A continuum job converges two fields at one geometry in one basis: the
+    // gas phase its free energy is measured against, and the field in the
+    // continuum. The closed-shell and unrestricted drivers take them as a
+    // pair (`guided::rhf_after_reference`): the gas phase first, from the
+    // configured guess, and the continuum's from its orbitals, both on one
+    // preparation of the integrals. Not with a guess provider, which decides
+    // the start itself, nor on another integral kernel; those jobs, the
+    // restricted open shell and the routes that bring their own reference
+    // converge the gas phase after the fact, as every such job did.
+    let pairs_with_gas = matches!(
+        environment_term.as_ref(),
+        Some(term) if !matches!(term, crate::environment::Term::Embedding(_))
+    ) && crate::providers::initial_guess().is_none()
+        && !crate::eri_kernel::requested(spec);
+    let mut gas_reference: Option<(
+        crate::environment::Gas,
+        Option<qemicore_tensor::dense::Matrix<f64>>,
+    )> = None;
     let stability_threshold = settings.stability.threshold;
     // The residual correction of an SMD free energy reads both converged
     // densities; kept only when it was asked for.
@@ -4998,6 +5633,17 @@ fn execute_identified(
     // matrices and a plain single point should not clone them to throw them
     // away.
     let mut export_inputs: Option<ExportInputs> = None;
+    // The single point of a gradient job, kept so its gradient is assembled
+    // from it instead of from a second convergence. Only where the gradient's
+    // own SCF would be this one: the job's basis (no ladder), the product
+    // grid the gradient's term is built on, no environment (whose gradient
+    // has its own assembly) and a determinant with a density-based assembly.
+    let keeps_gradient_reference = wants_gradient
+        && crate::settings::uses_analytic_gradient(spec)
+        && ladder.is_none()
+        && environment.is_none()
+        && grid_scheme == qemicore_dft::grid::GridScheme::Product;
+    let mut gradient_reference: Option<KeptReference> = None;
     let mut rhf_reference: Option<qemicore_scf::rhf::RhfResult> = None;
     let mut uhf_reference: Option<qemicore_scf::uhf::UhfResult> = None;
     let mut rohf_reference: Option<qemicore_scf::rohf::RohfResult> = None;
@@ -5266,6 +5912,28 @@ fn execute_identified(
                 // Every Fock build on the workers; the door admitted a
                 // closed-shell Hartree-Fock energy and nothing else.
                 crate::distributed::run_rhf(ctx, &mol, &basis, &engine, settings, request)
+            } else if pairs_with_gas {
+                qemicore_scf::guess::guided::rhf_after_reference(
+                    ctx,
+                    &ctx.child("gas-phase"),
+                    &mol,
+                    &basis,
+                    &engine,
+                    settings,
+                    gas_term,
+                    term,
+                )
+                .map(|(gas, solvated)| {
+                    gas_reference = Some((
+                        crate::environment::Gas {
+                            energy: gas.energy_total,
+                            iterations: gas.iterations,
+                            residual: gas.residual,
+                        },
+                        wants_correction.then_some(gas.density),
+                    ));
+                    solvated.result
+                })
             } else {
                 crate::providers::rhf(ctx, &mol, &basis, field_engine, settings, term)
             })
@@ -5303,6 +5971,11 @@ fn execute_identified(
                     || held_functional.is_some()
                 {
                     rhf_reference = Some(r.clone());
+                }
+                if keeps_gradient_reference {
+                    // After the integrals were taken out above: orbitals,
+                    // density and energies only.
+                    gradient_reference = Some(KeptReference::Restricted(r.clone()));
                 }
                 props = population_memory.accept(population_analysis(
                     ctx,
@@ -5387,6 +6060,28 @@ fn execute_identified(
                     certify_info = Some(crate::certify::info(&certified));
                     certified.state
                 })
+            } else if pairs_with_gas {
+                qemicore_scf::guess::guided::uhf_after_reference(
+                    ctx,
+                    &ctx.child("gas-phase"),
+                    &mol,
+                    &basis,
+                    &engine,
+                    settings,
+                    gas_term,
+                    term,
+                )
+                .map(|(gas, solvated)| {
+                    gas_reference = Some((
+                        crate::environment::Gas {
+                            energy: gas.energy_total,
+                            iterations: gas.iterations,
+                            residual: gas.residual,
+                        },
+                        None,
+                    ));
+                    solvated.result
+                })
             } else {
                 crate::providers::uhf(ctx, &mol, &basis, field_engine, settings, term)
             })
@@ -5398,6 +6093,9 @@ fn execute_identified(
                     || held_functional.is_some()
                 {
                     uhf_reference = Some(r.clone());
+                }
+                if keeps_gradient_reference {
+                    gradient_reference = Some(KeptReference::Unrestricted(r.clone()));
                 }
                 if let Some((_, c)) = contribution.as_ref() {
                     xc_electrons = c
@@ -5474,8 +6172,8 @@ fn execute_identified(
                 Ok(Outcome::from(r))
             }),
             Flavour::Rohf => {
-                // No `term` here: a functional with ROHF was refused above,
-                // before the grid was built.
+                // With a term this is ROKS, which the door above admitted
+                // as a single-point energy only.
                 (if let Some(reference) = nuclear_reference
                     .as_ref()
                     .and_then(crate::frequency_response::Reference::rohf)
@@ -5484,6 +6182,8 @@ fn execute_identified(
                         kept_eri = reference.repulsion().to_exact();
                     }
                     Ok(reference.state().clone())
+                } else if let Some(term) = term {
+                    crate::providers::roks(ctx, &mol, &basis, field_engine, settings, term)
                 } else {
                     crate::providers::rohf(ctx, &mol, &basis, field_engine, settings)
                 })
@@ -5494,6 +6194,16 @@ fn execute_identified(
                         || crate::infrared_response::requested(spec)
                     {
                         rohf_reference = Some(r.clone());
+                    }
+                    let spins = qemicore_scf::fock::Density::Unrestricted {
+                        alpha: &r.density_alpha,
+                        beta: &r.density_beta,
+                    };
+                    if let Some((_, c)) = contribution.as_ref() {
+                        xc_electrons = c.electrons(ctx, &spins).ok();
+                    }
+                    if let Some(e) = environment_term.as_ref() {
+                        environment_report = Some(e.report(ctx, &mol, &basis, &spins)?);
                     }
                     let spin = wants_spin_cube
                         .then(|| {
@@ -5697,7 +6407,7 @@ fn execute_identified(
     // picture and gets a silent result file has no way to tell that it did not
     // work, which is the failure mode the whole engine contract exists to
     // prevent.
-    let orbital_table = export_inputs.as_ref().map(orbitals_block);
+    let mut orbital_table = export_inputs.as_ref().map(orbitals_block);
     if let Some(inputs) = export_inputs.as_ref() {
         if !resolved.cubes.is_empty() {
             let grid = qemicore_props::cube::CubeGrid::around(
@@ -5826,51 +6536,19 @@ fn execute_identified(
                 // still warned against the default, so the warning could
                 // disagree with the analysis that produced it.
                 let threshold = stability_threshold;
-                if report.is_unstable(threshold) {
-                    let (class, lowest) = report.worst();
-                    // The remedy is chosen by class, because the classes differ
-                    // in whether anything can be done. Two of the four name a
-                    // solution this engine cannot reach, and saying so is more
-                    // use than a suggestion that leads nowhere.
-                    let remedy = match class {
-                        "spin" => {
-                            "spin symmetry wants to break, which a restricted method \
-                             cannot follow: rerun as UHF"
-                        }
-                        "complex" => {
-                            "complex orbitals lie lower; this engine carries real \
-                             orbitals only, so the reported energy is above the true \
-                             Hartree-Fock minimum"
-                        }
-                        "spin-flip" => {
-                            "a non-collinear (GHF) solution lies lower; this engine \
-                             carries collinear spins only, so the reported energy is \
-                             above the true Hartree-Fock minimum"
-                        }
-                        _ => "rerun with --stability follow to descend to the lower solution",
-                    };
-                    warnings.push(Warning {
-                        code: "SCF_UNSTABLE".into(),
-                        severity: qemicore_common::error::Severity::Warning,
-                        stage: "scf".into(),
-                        message: format!(
-                            "the converged solution is a saddle point, not a minimum: \
-                             the lowest {class} Hessian eigenvalue is {lowest:.4e} — \
-                             {remedy}"
-                        ),
-                    });
-                } else if report.follows > 0 {
-                    warnings.push(Warning {
-                        code: "SCF_FOLLOWED_INSTABILITY".into(),
-                        severity: qemicore_common::error::Severity::Info,
-                        stage: "scf".into(),
-                        message: format!(
-                            "stability analysis found and descended past {} unstable \
-                             solution(s); this energy is below the one a plain SCF \
-                             would have reported",
-                            report.follows
-                        ),
-                    });
+                // What it says, and how loudly, depends on the kind of job
+                // (`instability`): a spin-flip value on an open shell and the
+                // reference of a multireference job are notes, not warnings.
+                if let Some(found) = instability::warning(
+                    &report,
+                    threshold,
+                    instability::Context {
+                        open_shell: spec.mol.mult > 1,
+                        restricted_open: flavour == Flavour::Rohf,
+                        multireference: multireference.map(crate::multireference::Method::label),
+                    },
+                ) {
+                    warnings.push(found);
                 }
             }
 
@@ -5878,7 +6556,7 @@ fn execute_identified(
             // gas-phase field here, at the same level, geometry and settings,
             // so that the solvation free energy is a difference of two
             // numbers this job computed rather than one it was handed.
-            let (solvation, embedding_block) = match environment_report.take() {
+            let (mut solvation, embedding_block) = match environment_report.take() {
                 None if environment_term.is_some() => {
                     return Err(QError::Internal {
                         location: "execute::environment".into(),
@@ -5898,46 +6576,65 @@ fn execute_identified(
                         ..settings
                     };
                     let mut gas_density = None;
-                    let gas = match flavour {
-                        Flavour::Rhf => {
-                            let r = rhf::run_with(
-                                &gas_ctx,
-                                &mol,
-                                &basis,
-                                &engine,
-                                gas_settings,
-                                gas_term,
-                            )?;
-                            let gas = crate::environment::Gas {
-                                energy: r.energy_total,
-                                iterations: r.iterations,
-                                residual: r.residual,
-                            };
-                            if wants_correction {
-                                gas_density = Some(r.density);
+                    let gas = if let Some((gas, density)) = gas_reference.take() {
+                        // Converged before the continuum's field, which
+                        // started from it.
+                        gas_density = density;
+                        gas
+                    } else {
+                        match flavour {
+                            Flavour::Rhf => {
+                                let r = rhf::run_with(
+                                    &gas_ctx,
+                                    &mol,
+                                    &basis,
+                                    &engine,
+                                    gas_settings,
+                                    gas_term,
+                                )?;
+                                let gas = crate::environment::Gas {
+                                    energy: r.energy_total,
+                                    iterations: r.iterations,
+                                    residual: r.residual,
+                                };
+                                if wants_correction {
+                                    gas_density = Some(r.density);
+                                }
+                                gas
                             }
-                            gas
-                        }
-                        Flavour::Uhf => {
-                            let r = uhf::run_with(
-                                &gas_ctx,
-                                &mol,
-                                &basis,
-                                &engine,
-                                gas_settings,
-                                gas_term,
-                            )?;
-                            crate::environment::Gas {
-                                energy: r.energy_total,
-                                iterations: r.iterations,
-                                residual: r.residual,
+                            Flavour::Uhf => {
+                                let r = uhf::run_with(
+                                    &gas_ctx,
+                                    &mol,
+                                    &basis,
+                                    &engine,
+                                    gas_settings,
+                                    gas_term,
+                                )?;
+                                crate::environment::Gas {
+                                    energy: r.energy_total,
+                                    iterations: r.iterations,
+                                    residual: r.residual,
+                                }
                             }
-                        }
-                        Flavour::Rohf => {
-                            return Err(QError::Internal {
-                                location: "execute::environment".into(),
-                                message: "a solvated ROHF job reached the gas-phase field".into(),
-                            });
+                            // The same driver with the functional's term alone,
+                            // or none: the gas-phase ROKS or ROHF energy.
+                            Flavour::Rohf => {
+                                let r = qemicore_scf::rohf::run_with_contribution(
+                                    &gas_ctx,
+                                    &mol,
+                                    &basis,
+                                    &engine,
+                                    gas_settings,
+                                    qemicore_scf::rohf::Convention::default(),
+                                    gas_term,
+                                )?;
+                                crate::environment::Gas {
+                                    energy: r.energy_total,
+                                    iterations: r.iterations,
+                                    residual: r.residual,
+                                }
+                            }
                         }
                     };
                     let block = match (report, environment_term.as_ref()) {
@@ -6060,6 +6757,15 @@ fn execute_identified(
                     (Some(block), None)
                 }
             };
+            // A correlated job in a continuum: the block's energies are the
+            // reference's, and the total adds a correlation energy computed
+            // on the solvated orbitals with that reaction field held fixed.
+            if (wants_correlation || coupled_cluster.is_some())
+                && let Some(block) = solvation.as_mut()
+            {
+                block.energy_reported =
+                    qemicore_common::schema::result::ReportedEnergy::SolvatedCorrelated;
+            }
 
             // Correlation, when the method asked for it. After the SCF and
             // before the gradient: MP2 needs converged orbitals, and a gradient
@@ -6236,6 +6942,20 @@ fn execute_identified(
                     )?),
                 })
             };
+            // In an environment the amplitudes are solved with the
+            // reference's field in the Hamiltonian, held fixed.
+            let reference_field = |density: qemicore_scf::fock::Density<'_>| {
+                environment_term
+                    .as_ref()
+                    .map(|term| {
+                        crate::coupled_cluster::ReferenceField::of(
+                            ctx,
+                            term.contribution(),
+                            &density,
+                        )
+                    })
+                    .transpose()
+            };
             let mut cluster = match coupled_cluster {
                 None => None,
                 // An open shell on the ROHF determinant, which the method's
@@ -6245,6 +6965,10 @@ fn execute_identified(
                     let reference = rohf_reference.as_ref().ok_or_else(|| QError::Internal {
                         location: "execute::coupled_cluster".into(),
                         message: "coupled cluster dispatched without its ROHF reference".into(),
+                    })?;
+                    let field = reference_field(qemicore_scf::fock::Density::Unrestricted {
+                        alpha: &reference.density_alpha,
+                        beta: &reference.density_beta,
                     })?;
                     Some(crate::coupled_cluster::evaluate_restricted_open(
                         ctx,
@@ -6265,6 +6989,8 @@ fn execute_identified(
                             pno: resolved.pno.as_ref(),
                             excitations: eom_controls,
                             fno: cc_fno,
+                            field: field.as_ref(),
+                            irreps: (wants_irreps && eom_controls.is_some()).then_some(charge_grid),
                         },
                         &mut warnings,
                     )?)
@@ -6275,6 +7001,10 @@ fn execute_identified(
                     let reference = uhf_reference.as_ref().ok_or_else(|| QError::Internal {
                         location: "execute::coupled_cluster".into(),
                         message: "the unrestricted reference vanished".into(),
+                    })?;
+                    let field = reference_field(qemicore_scf::fock::Density::Unrestricted {
+                        alpha: &reference.alpha.density,
+                        beta: &reference.beta.density,
                     })?;
                     Some(crate::coupled_cluster::evaluate_unrestricted(
                         ctx,
@@ -6289,6 +7019,8 @@ fn execute_identified(
                             pno: resolved.pno.as_ref(),
                             excitations: eom_controls,
                             fno: cc_fno,
+                            field: field.as_ref(),
+                            irreps: (wants_irreps && eom_controls.is_some()).then_some(charge_grid),
                         },
                         &mut warnings,
                     )?)
@@ -6324,6 +7056,9 @@ fn execute_identified(
                             "execute::coupled_cluster",
                         )?),
                     };
+                    let field = reference_field(qemicore_scf::fock::Density::Restricted(
+                        &reference.density,
+                    ))?;
                     Some(crate::coupled_cluster::evaluate(
                         ctx,
                         engine,
@@ -6337,6 +7072,8 @@ fn execute_identified(
                             pno: resolved.pno.as_ref(),
                             excitations: eom_controls,
                             fno: cc_fno,
+                            field: field.as_ref(),
+                            irreps: (wants_irreps && eom_controls.is_some()).then_some(charge_grid),
                         },
                         &mut warnings,
                     )?)
@@ -6371,6 +7108,8 @@ fn execute_identified(
                             }
                             _ => None,
                         }),
+                        // task.irreps on a response job labels the states.
+                        wants_irreps.then_some(charge_grid),
                         &mut warnings,
                     )?)
                 }
@@ -6441,6 +7180,7 @@ fn execute_identified(
                             multiplicity: spec.mol.mult,
                             fcidump: resolved.fcidump,
                             operators: resolved.operators.as_ref(),
+                            orbitals: resolved.molden || !resolved.cubes.is_empty(),
                             scf: Some(settings),
                         },
                         &mut warnings,
@@ -6452,6 +7192,21 @@ fn execute_identified(
             }
             if let Some(text) = multi.as_mut().and_then(|m| m.operators.take()) {
                 exports.operators = Some(text);
+            }
+            // The job's own orbitals: the optimised core and external ones and
+            // the natural orbitals of the active space.
+            if let Some(found) = multi.as_mut().and_then(|m| m.orbitals.take()) {
+                let written = crate::multireference::orbitals::write(
+                    ctx,
+                    &mol,
+                    &basis,
+                    &found,
+                    resolved.molden,
+                    &resolved.cubes,
+                )?;
+                exports.molden = written.molden;
+                exports.cubes = written.cubes;
+                orbital_table = Some(written.table);
             }
             // The correlation energy of whichever correlated method ran; at
             // most one did. For a multireference method it is the method's
@@ -6569,7 +7324,18 @@ fn execute_identified(
             // undisplaced ones a caller expects.
             let gradient = if wants_gradient {
                 Some(differentiate(
-                    ctx, spec, &mol, settings, grid, flavour, step, engine,
+                    ctx,
+                    spec,
+                    &mol,
+                    settings,
+                    grid,
+                    flavour,
+                    step,
+                    engine,
+                    gradient_reference.as_ref().map(|kept| Converged {
+                        reference: kept.borrowed(),
+                        xc: contribution.as_ref().map(|(_, c)| c),
+                    }),
                 )?)
             } else {
                 // An optimization reports the gradient the optimizer finished
@@ -7277,6 +8043,8 @@ fn execute_identified(
             };
 
             Ok(CalcResult {
+                basis_adaptation: None,
+                basis_selection: None,
                 cache_audit: None,
                 counterpoise: None,
                 ecp: None,
@@ -8107,11 +8875,27 @@ pub(crate) fn select_active_orbitals(
                     location: "execute::active_space".into(),
                     message: "an avas selection without its projection".into(),
                 })?;
-            Rule::Avas {
-                functions: avas_settings.functions.clone(),
-                threshold: avas_settings.threshold,
+            match &avas_settings.reference {
+                Some(basis) => Rule::AvasMinimal {
+                    basis: basis.clone(),
+                    functions: avas_settings.functions.clone(),
+                    threshold: avas_settings.threshold,
+                },
+                None => Rule::Avas {
+                    functions: avas_settings.functions.clone(),
+                    threshold: avas_settings.threshold,
+                },
             }
         }
+        "picked" => Rule::Picked {
+            orbitals: active_settings
+                .picked
+                .clone()
+                .ok_or_else(|| QError::Internal {
+                    location: "execute::active_space".into(),
+                    message: "a picked selection without its orbitals".into(),
+                })?,
+        },
         "natural" => Rule::Natural,
         "entropy" => Rule::Entropy {
             fraction: active_settings.entropy.ok_or_else(|| QError::Internal {
@@ -9734,6 +10518,20 @@ pub(crate) const DEFAULT_TARGET_FAILURE: f64 = 0.01;
 /// refusal. One function for the executor and the planner, so `qemicore plan`
 /// cannot promise a flavour the run would refuse. `method` is the name as
 /// given; it is upper-cased here.
+/// The flavour a job's reference runs in: [`flavour_for`] of its method and
+/// multiplicity, or the unrestricted one a correlated job of a closed shell
+/// names with `method.reference = "uhf"` ([`crate::reference`], whose door
+/// has admitted the job).
+///
+/// # Errors
+/// As [`flavour_for`] and [`crate::reference::unrestricted`].
+pub(crate) fn flavour_of(spec: &JobSpec, occ: &qemicore_mol::Occupation) -> Result<Flavour> {
+    if crate::reference::unrestricted(spec)? {
+        return Ok(Flavour::Uhf);
+    }
+    flavour_for(&spec.method.method.to_ascii_uppercase(), spec.mol.mult, occ)
+}
+
 pub(crate) fn flavour_for(
     method: &str,
     mult: u32,
@@ -9836,6 +10634,23 @@ pub(crate) fn level_basis(spec_basis: &str, built: &str) -> String {
 
 /// Why the level is what it is, for the report and the planner alike.
 /// `method` is upper-cased.
+/// [`plan_rationale`], or the statement of a named reference
+/// (`method.reference`), which no contract selects.
+///
+/// # Errors
+/// As [`crate::reference::unrestricted`].
+pub(crate) fn rationale_of(
+    spec: &JobSpec,
+    contract: Option<&crate::contract::Selection>,
+    method: &str,
+    closed_shell: bool,
+) -> Result<String> {
+    if crate::reference::unrestricted(spec)? {
+        return Ok(crate::reference::RATIONALE.to_owned());
+    }
+    Ok(plan_rationale(contract, method, closed_shell))
+}
+
 pub(crate) fn plan_rationale(
     contract: Option<&crate::contract::Selection>,
     method: &str,
@@ -10213,11 +11028,11 @@ mod tests {
             ConfidenceBasis::Heuristic,
         ));
         result.plan.contract = Some(contract_info(&selection));
-        let result = escalate_if_missed(
+        escalate_if_missed(
             &ctx,
             &request,
             &selection,
-            result,
+            &mut result,
             Instant::now(),
             &mut Exports::default(),
             &mut population::Memory::default(),

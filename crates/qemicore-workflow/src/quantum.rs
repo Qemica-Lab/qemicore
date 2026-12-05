@@ -1693,7 +1693,7 @@ pub fn execute(ctx: &Ctx, request: &Request) -> Result<Response> {
         Task::Estimate(task) => estimate::estimate(&scoped.child("estimate"), task)
             .map(|(data, error)| (Data::Estimate(Box::new(data)), error)),
         Task::Solve(task) => solve::solve(&scoped.child("solve"), task)
-            .map(|data| (Data::Solve(Box::new(data)), None)),
+            .map(|(data, error)| (Data::Solve(Box::new(data)), error)),
         Task::Cost(task) => {
             cost::cost(&scoped.child("cost"), task).map(|data| (Data::Cost(Box::new(data)), None))
         }

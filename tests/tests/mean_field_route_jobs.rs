@@ -308,7 +308,6 @@ fn what_scan_cannot_answer_is_refused_by_name_from_every_entry_point() {
             "meta-GGA",
         ),
         ("X2C-RKS", "", "X2C"),
-        ("ROHF", "", "ROHF"),
     ] {
         for error in refusals(&scan(H2, method, extra)) {
             let text = error.to_string();

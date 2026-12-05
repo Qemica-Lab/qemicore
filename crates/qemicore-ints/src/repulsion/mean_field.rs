@@ -102,8 +102,9 @@ impl TwoElectron for Repulsion {
         Ok(k)
     }
     /// Formed from the exact integrals held, dense or packed
-    /// (`repulsion/response.rs`); declined for fitted and direct storage,
-    /// and when the blocks would outweigh the integrals.
+    /// (`repulsion/response.rs`), or from the fitted factors
+    /// (`repulsion/response_fitted.rs`); declined for direct storage, and
+    /// when the blocks would outweigh what is held.
     fn response_blocks(
         &self,
         ctx: &Ctx,
@@ -119,9 +120,15 @@ impl TwoElectron for Repulsion {
                 super::response::Source::Dense { n, values }
             }
             Repulsion::Packed(packed) => super::response::Source::Packed(packed),
-            Repulsion::Fitted(_) | Repulsion::FittedPacked(_) | Repulsion::Direct(_) => {
-                return Ok(None);
+            Repulsion::Fitted(_) | Repulsion::FittedPacked(_) => {
+                finite(ctx, occupied)?;
+                finite(ctx, virtual_)?;
+                let Some(factors) = self.factors() else {
+                    return Ok(None);
+                };
+                return super::response_fitted::blocks(ctx, factors, occupied, virtual_);
             }
+            Repulsion::Direct(_) => return Ok(None),
         };
         finite(ctx, occupied)?;
         finite(ctx, virtual_)?;

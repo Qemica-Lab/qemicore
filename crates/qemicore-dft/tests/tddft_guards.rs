@@ -254,6 +254,86 @@ fn every_integral_representation_carries_the_response() {
     );
 }
 
+/// A call's vectors are contracted together — in one traversal of the
+/// integrals where the interaction is integral-direct — and each vector's
+/// image is what the vector gets alone, bit for bit: `A + B`, `A − B` and
+/// the Tamm–Dancoff `A`, for both spins, with and without a kernel. `A` is
+/// half the sum of the other two to rounding, being assembled on its own.
+#[test]
+fn a_batch_of_vectors_gives_each_vectors_image_bit_for_bit() {
+    use qemicore_dft::tddft::operator::Operator;
+    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    for fock in [FockBuild::Dense, FockBuild::Direct] {
+        for hybrid in [false, true] {
+            let functional: Option<Box<dyn Functional>> =
+                hybrid.then(|| Box::new(B3lyp) as Box<dyn Functional>);
+            let case = Case::with_settings(
+                Ctx::new(),
+                tddft_support::water(),
+                "STO-3G",
+                functional,
+                GridSettings::coarse(),
+                ScfSettings {
+                    fock,
+                    keep_integrals: false,
+                    ..scf_settings()
+                },
+            );
+            case.with_reference(|ctx, reference| {
+                let dimension = reference.dimension();
+                let vectors: Vec<Vec<f64>> = (0..5)
+                    .map(|seed| {
+                        (0..dimension)
+                            .map(|i| {
+                                ((i * 3 + seed * 7 + 1) as f64 * 0.618_033_988_75).fract() - 0.5
+                            })
+                            .collect()
+                    })
+                    .collect();
+                for spin in [Spin::Singlet, Spin::Triplet] {
+                    let operator = Operator::new(reference, spin);
+                    let (plus, minus) = operator.both_many(ctx, &vectors).expect("both");
+                    let products = operator.tamm_dancoff_many(ctx, &vectors).expect("A");
+                    let plus_only = operator.plus_many(ctx, &vectors).expect("A+B");
+                    let minus_only = operator.minus_many(ctx, &vectors).expect("A-B");
+                    for (index, vector) in vectors.iter().enumerate() {
+                        let label = format!("{fock:?} hybrid {hybrid} {spin:?} vector {index}");
+                        assert_eq!(
+                            bits(&plus[index]),
+                            bits(&operator.plus(ctx, vector).expect("plus")),
+                            "{label}: A+B"
+                        );
+                        assert_eq!(
+                            bits(&minus[index]),
+                            bits(&operator.minus(ctx, vector).expect("minus")),
+                            "{label}: A-B"
+                        );
+                        assert_eq!(
+                            bits(&products[index]),
+                            bits(&operator.tamm_dancoff(ctx, vector).expect("A")),
+                            "{label}: A"
+                        );
+                        assert_eq!(bits(&plus[index]), bits(&plus_only[index]), "{label}");
+                        assert_eq!(bits(&minus[index]), bits(&minus_only[index]), "{label}");
+                        for ((a, p), m) in
+                            products[index].iter().zip(&plus[index]).zip(&minus[index])
+                        {
+                            assert!((a - 0.5 * (p + m)).abs() < 1e-12, "{label}: {a} {p} {m}");
+                        }
+                        assert!(
+                            plus[index]
+                                .iter()
+                                .zip(&minus[index])
+                                .any(|(p, m)| (p - m).abs() > 1e-6),
+                            "{label}: B vanished"
+                        );
+                    }
+                }
+            });
+        }
+    }
+}
+
 /// A functional with an energy and a potential but no kernel.
 struct NoKernel;
 

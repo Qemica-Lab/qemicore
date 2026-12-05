@@ -1235,7 +1235,17 @@ fn contract_request_is_current(result: &CalcResult, spec: &JobSpec) -> bool {
     let Some(selection) = resolved.contract else {
         return false;
     };
-    result.plan.contract.as_ref() == Some(&crate::execute::contract_info(&selection))
+    // A contracted composite is answered only by a result that carries its
+    // focal-point correction: the request names no level, so the composite's
+    // own guard cannot ask.
+    let composite_complete = !crate::contract::is_composite(&selection.rung)
+        || result.status == qemicore_common::schema::result::Status::Fail
+        || result
+            .coupled_cluster
+            .as_ref()
+            .is_some_and(|cluster| cluster.focal_point.is_some());
+    composite_complete
+        && result.plan.contract.as_ref() == Some(&crate::execute::contract_info(&selection))
         && result.plan.rationale
             == crate::execute::plan_rationale(
                 Some(&selection),

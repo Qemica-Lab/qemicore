@@ -290,9 +290,14 @@ use qemicore_tensor::dense::Matrix;
 
 use crate::settings::ActiveSpaceSettings;
 
+pub(crate) mod orbitals;
+
 /// The method names this module answers to, as a result's level spells them.
 pub const METHODS: [&str; 4] = ["CASSCF", "NEVPT2", "CASPT2", "SCI"];
 
+/// The warning raised when the optimised active space no longer holds an
+/// orbital the job started from (`multireference.casscf.start_retained`).
+pub const MOVED_WARNING: &str = "ACTIVE_SPACE_MOVED";
 /// The warning raised when a CASPT2 denominator is under
 /// [`mrpt::SMALL_DENOMINATOR`].
 pub const INTRUDER_WARNING: &str = "CASPT2_INTRUDER";
@@ -1866,8 +1871,8 @@ pub(crate) fn validate_request(spec: &JobSpec) -> Result<()> {
     refuse_other_spaces(spec, name)?;
     refuse_reference_analyses(spec, name)?;
     admit_active_space(spec, method, name)?;
-    controls(method, spec)?;
-    Ok(())
+    let resolved = controls(method, spec)?;
+    orbitals::validate(spec, method, &resolved)
 }
 
 /// The property families `task.operators.families` names, in the order the
@@ -2448,18 +2453,17 @@ fn refuse_reference_analyses(spec: &JobSpec, name: &str) -> Result<()> {
         ("task.bader_convergence", task.bader_convergence.is_some()),
         ("task.hirshfeld_i", task.hirshfeld_i.is_some()),
         ("task.multipoles", task.multipoles.is_some()),
-        ("task.cubes", !task.cubes.is_empty()),
-        ("task.molden", task.molden),
     ];
     match asked.iter().find(|(_, set)| *set) {
         None => Ok(()),
         Some((field, _)) => Err(refuse(
             format!("{field} on a multireference job ({name})"),
             "a multireference job computes the energy and, on request, the FCIDUMP of its \
-             active-space Hamiltonian (task.fcidump), and nothing else in this build. \
-             Fragment and resource machinery runs HF and MP2 only, and a density analysis or \
-             an orbital export here would describe the Hartree-Fock reference under a \
-             multireference level. Request it on an RHF job",
+             active-space Hamiltonian (task.fcidump) and its own orbitals and density \
+             (task.molden, task.cubes), and nothing else in this build. Fragment and resource \
+             machinery runs HF and MP2 only, and a population or localisation analysis here \
+             would describe the Hartree-Fock reference under a multireference level. Request \
+             it on an RHF job",
         )),
     }
 }
@@ -2511,22 +2515,13 @@ pub(crate) fn admit_active_space(spec: &JobSpec, method: Method, name: &str) -> 
             ));
         }
     }
-    let windowed = space
-        .selection
-        .as_deref()
-        .is_none_or(|selection| selection.eq_ignore_ascii_case("window"));
-    if space
-        .selection
-        .as_deref()
-        .is_some_and(|selection| selection.eq_ignore_ascii_case("uno"))
-    {
-        admit_uno(spec)?;
-    }
-    let sized_by_the_run = space.selection.as_deref().is_some_and(|selection| {
-        selection.eq_ignore_ascii_case("avas")
-            || selection.eq_ignore_ascii_case("entropy")
-            || selection.eq_ignore_ascii_case("uno")
-    });
+    let rule = space.selection.as_deref().unwrap_or("window");
+    let windowed = rule.eq_ignore_ascii_case("window");
+    admit_rule(spec, rule)?;
+    // The run sizes an AVAS, entropy or UNO space; a pick's list sizes its own.
+    let sized_by_the_run = ["avas", "entropy", "uno", "picked"]
+        .iter()
+        .any(|sized| rule.eq_ignore_ascii_case(sized));
     if !sized_by_the_run && (space.electrons == 0 || space.orbitals == 0) {
         return Err(invalid(
             "task.active_space",
@@ -2574,6 +2569,41 @@ pub(crate) fn admit_active_space(spec: &JobSpec, method: Method, name: &str) -> 
                  the core. Drop method.frozen_core, or use the window selection",
             ));
         }
+    }
+    Ok(())
+}
+
+/// The rules read by a few kinds of job only, each refused everywhere else
+/// under its own name: [`admit_uno`] and [`admit_picked`].
+pub(crate) fn admit_rule(spec: &JobSpec, rule: &str) -> Result<()> {
+    if rule.eq_ignore_ascii_case("uno") {
+        admit_uno(spec)?;
+    }
+    if rule.eq_ignore_ascii_case("picked") {
+        admit_picked(spec)?;
+    }
+    Ok(())
+}
+
+/// The jobs that read AVAS labels with a principal quantum number (`"N 2p"`),
+/// which project on the minimal set instead of on the working basis: the
+/// all-electron molecular routes. The supplied-Hamiltonian routes (ECP pairs,
+/// X2C, retained interaction) and periodic cells resolve their labels against
+/// their own basis and were not run against a second one.
+pub(crate) fn admit_minimal_avas(spec: &JobSpec) -> Result<()> {
+    if crate::periodic::requested(spec)
+        || crate::interaction::requested(spec)
+        || crate::ecp::requested(spec)
+        || crate::x2c::requested(spec)
+    {
+        return Err(refuse(
+            "task.active_space.atomic_orbitals with a principal quantum number on a periodic, \
+             retained-interaction, ECP or X2C route"
+                .into(),
+            "a label such as \"N 2p\" names a shell of the STO-3G minimal set and was run in \
+             the all-electron molecular Hamiltonian only. Name the shells by letter alone \
+             (\"N p\") to project on this route's own basis",
+        ));
     }
     Ok(())
 }
@@ -2690,6 +2720,121 @@ pub(crate) fn admit_uno(spec: &JobSpec) -> Result<()> {
     Ok(())
 }
 
+/// The picked rule as its refusals name it.
+const PICKED: &str = "task.active_space.selection = \"picked\"";
+
+/// What the picked rule is and where it is offered; the hint of its refusals.
+pub(crate) const PICKED_HINT: &str = "the picked rule takes the canonical orbitals a job names, \
+    with every other occupied orbital as core, by moving columns of the reference's own \
+    orbitals. It was run on all-electron closed-shell CASSCF, NEVPT2, CASPT2 and SCI energies \
+    of the lowest state over the dense integrals, and is offered there only. Use the window \
+    selection, or avas to build the space around chosen atomic orbitals";
+
+/// The jobs that read `task.active_space.selection = "picked"`: an
+/// all-electron closed-shell CASSCF, NEVPT2, CASPT2 or SCI energy of the
+/// lowest state on the dense route, with no frozen core, no export and the
+/// deterministic selector. SCI is the one that keeps the picked orbitals as
+/// they are: the other three optimise them, and can leave the pick. Everything else is refused under the member's
+/// name: the rule is a permutation any consumer of an active space could
+/// take, and none of the other combinations was run.
+///
+/// The numbering is the reason for the two that are not about testing. A pick
+/// names orbitals by their place in the energy order at one geometry, and two
+/// orbitals can change places when the nuclei move, so a derivative, which
+/// selects again at every displaced geometry, would not differentiate one
+/// space. And the frozen core is the lowest canonical orbitals, which a pick
+/// may have taken.
+///
+/// # Errors
+/// [`QError::Unsupported`] naming the member and what it met.
+pub(crate) fn admit_picked(spec: &JobSpec) -> Result<()> {
+    let refusal = |what: String| refuse(format!("{PICKED} {what}"), PICKED_HINT);
+    if !matches!(
+        requested(spec),
+        Some(Method::Casscf | Method::Nevpt2 | Method::Caspt2 | Method::Sci)
+    ) {
+        return Err(refusal(format!(
+            "with method.method = {:?}: the rule is read by CASSCF, NEVPT2, CASPT2 and SCI \
+             jobs only; no pair-density functional, ECP or X2C route and no resource or \
+             dynamics estimate was run from a pick",
+            spec.method.method
+        )));
+    }
+    if spec.task.prop != "energy" {
+        return Err(refusal(format!(
+            "with task.prop = {:?}: only the energy is computed; a derivative selects the \
+             space again at every displaced geometry, and a pick names orbitals by their \
+             place in the energy order, which two orbitals can exchange when the nuclei move",
+            spec.task.prop
+        )));
+    }
+    if spec.mol.mult != 1 {
+        return Err(refusal(format!(
+            "on an open shell (mol.mult = {}): an open shell starts from ROHF orbitals with \
+             every singly occupied orbital active, and the rule was run on closed-shell \
+             references only",
+            spec.mol.mult
+        )));
+    }
+    if crate::periodic::requested(spec)
+        || crate::interaction::requested(spec)
+        || crate::ecp::requested(spec)
+        || crate::x2c::requested(spec)
+    {
+        return Err(refusal(
+            "on a periodic, retained-interaction, ECP or X2C route: the rule was run in the \
+             all-electron molecular Hamiltonian only"
+                .into(),
+        ));
+    }
+    if let Some(block) = spec.method.multireference.as_ref() {
+        for (member, set) in [
+            ("states", block.states.is_some()),
+            ("target", block.target.is_some()),
+            ("selected", block.selected.is_some()),
+        ] {
+            if set {
+                return Err(refusal(format!(
+                    "with method.multireference.{member}: the rule was run for the lowest \
+                     state of the complete singlet sector only"
+                )));
+            }
+        }
+    }
+    if route(spec) != Route::Dense {
+        return Err(refusal(
+            "on a factorised route (engine.fock = \"df\" or engine.cholesky_threshold): the \
+             rule was run on the dense exact integrals only"
+                .into(),
+        ));
+    }
+    if spec.task.fcidump || spec.task.operators.is_some() {
+        return Err(refusal(
+            "with task.fcidump or task.operators: the exports were not run from a pick".into(),
+        ));
+    }
+    if freezes_core(spec) {
+        return Err(refusal(
+            "with method.frozen_core: the frozen orbitals are the lowest canonical ones, \
+             which a pick may have taken into the active space"
+                .into(),
+        ));
+    }
+    if let Some(providers) = spec.task.providers.as_ref()
+        && providers
+            .active_space
+            .as_deref()
+            .is_some_and(|name| !name.eq_ignore_ascii_case("default"))
+    {
+        return Err(refusal(
+            "with task.providers.active_space: a pick is the job's own choice of orbitals, \
+             and an injected selector would replace it"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Why an open shell is offered with the window selection only; shared with
 /// the capabilities document.
 pub(crate) const OPEN_SHELL_HINT: &str = "an open shell starts from the job's ROHF orbitals with \
@@ -2786,6 +2931,21 @@ pub(crate) fn planned_shape(
     };
     if matches!(active.selection, "avas" | "entropy" | "uno") {
         return Ok(None);
+    }
+    // A pick runs in the window of its own counts, once its columns are moved
+    // there; what the counts cannot say is whether the list fits the basis.
+    if let Some(&beyond) = active
+        .picked
+        .as_ref()
+        .and_then(|columns| columns.iter().find(|&&k| k >= functions))
+    {
+        return Err(invalid(
+            "task.active_space.picked_orbitals",
+            format!(
+                "orbital {} is past the {functions} orbitals the basis has",
+                beyond + 1
+            ),
+        ));
     }
     let shape = window(
         occupation.beta,
@@ -3557,7 +3717,16 @@ pub(crate) fn capabilities() -> serde_json::Value {
             "field": "task.active_space",
             "required": ["CASSCF", "NEVPT2", "CASPT2"],
             "optional": {"SCI": "without it, every orbital above the frozen core"},
-            "selections": {"closed_shell": ["window", "natural", "avas", "entropy", "uno"], "open_shell": ["window"]},
+            "selections": {"closed_shell": ["window", "natural", "avas", "entropy", "uno", "picked"], "open_shell": ["window"]},
+            "picked": {
+                "what": "the canonical orbitals the job names in task.active_space.picked_orbitals (1-based numbers in the reference's energy order, the numbering of a mo:<n> cube; any order; need not be adjacent), with every other occupied orbital as core. The reference's columns are moved into the window's pattern and nothing is rotated: the determinant is the reference's",
+                "sized_by": "the list: two electrons for each listed orbital that is occupied. electrons and orbitals may be left out and are refused when they disagree",
+                "methods": ["CASSCF", "NEVPT2", "CASPT2", "SCI"],
+                "which_keeps_the_pick": "SCI computes in the picked orbitals as they are; CASSCF and the perturbation theories on it optimise the orbitals, so a pick is their starting point",
+                "properties": ["energy"],
+                "refused": "every other method, every property but the energy (a derivative selects again at each displaced geometry, and a pick names orbitals by their place in the energy order), open shells, method.multireference.states, target and selected, factorised routes, the ECP, X2C, periodic and retained-interaction routes, task.fcidump and task.operators, method.frozen_core, a named active-space provider, and every resource or dynamics estimate",
+                "validation": "tests/tests/picked_space.rs: a pick that is the window is the window job bit for bit; every orbital picked is full CI; no pick is below full CI; symmetry-equivalent picks of N2's pi and pi* pairs agree; CASSCF from a pick is at or below its CI. No external reference program"
+            },
             "uno": {
                 "what": "the fractionally occupied natural orbitals of a UHF determinant (Pulay and Hamilton 1988; Keller, Boguslawski, Janowski, Reiher and Pulay 2015): the job's SCF settings with the stability analysis set to follow, both spins from one guess, then qemicore_corr::active::uno",
                 "threshold": {"field": "task.active_space.threshold", "default": active::uno::UNO_OCCUPATION, "range": "(0, 1)", "meaning": "distance of a natural occupation from 0 or 2 at or above which an orbital is active"},
@@ -3738,6 +3907,18 @@ pub(crate) fn capabilities() -> serde_json::Value {
             "also": "dense closed-shell task.prop = resource with task.active_space",
             "identity": "part of the run id, as task.molden is; an export job bypasses the result store"
         },
+        "orbitals": {
+            "request": "task.molden = true (`run --molden <file>`), task.cubes = [\"density\", \"spin-density\", \"esp\", \"mo:<n>\"] (`run --cube-dir <dir>`)",
+            "contents": "the job's own orbitals in one set: core orbitals as optimised (occupation 2), the natural orbitals of the active space by descending occupation with their occupation numbers, external orbitals (occupation 0); mo:<n> is the n-th of that list",
+            "energies": "expectation values of h + J[D] - K[D]/2 for the job's one-particle density D; the Hartree-Fock orbital energies when the electrons fill the space, not eigenvalues otherwise",
+            "density": "the density of those orbitals and occupations; spin-density the alpha-minus-beta density of the active wavefunction; esp of that density",
+            "state_average": "the natural orbitals and occupations of the weighted average density",
+            "perturbation_theory": "NEVPT2 and CASPT2 export the CASSCF's orbitals; they are not relaxed",
+            "result": "orbitals.reference = \"natural\"; homo is the last orbital holding one electron or more",
+            "offered_on": ["CASSCF", "NEVPT2", "CASPT2"],
+            "refused_on": ["SCI", "MC-PDFT", "method.multireference.selected", "task.prop other than energy", "engine.fock = df", "engine.cholesky_threshold", "the cube names homo, lumo, alpha-* and beta-*"],
+            "identity": "part of the run id; an export job bypasses the result store"
+        },
         "operators": {
             "request": "task.operators = {families, origin, units}; `run --operators <file>` names the file and, when the document has no block, asks for the default families",
             "families": OPERATOR_FAMILIES,
@@ -3775,8 +3956,10 @@ pub(crate) fn capabilities() -> serde_json::Value {
             "method.nuclei", "cell",
             "method.solvent, dielectric, cavity", "embedding", "engine.interaction",
             "task.counterpoise", "task.split_calibration",
-            "density analyses and orbital exports (task.charges, localize, irreps, \
-             bond_orders, multipoles, cubes, molden, resp, bader, hirshfeld_i)",
+            "density analyses (task.charges, localize, irreps, bond_orders, multipoles, resp, \
+             bader, hirshfeld_i)",
+            "task.molden and task.cubes on SCI, on a selected wavefunction, on a factorised \
+             route and with task.prop other than energy",
             "task.encoding, spectral, sparsity, dynamics",
             "open shell with a natural, avas or entropy selection",
             "excited states of a single-state job, analytic gradients"
@@ -3935,6 +4118,9 @@ pub(crate) struct Outcome {
     /// The property operators over the same orbitals, as the document
     /// `qemicore.active-operators/1`, when the job asked for them.
     pub(crate) operators: Option<String>,
+    /// The job's own orbitals for a molden file or a cube, when it asked for
+    /// either ([`orbitals`]).
+    pub(crate) orbitals: Option<orbitals::Exported>,
     /// The orbitals the dump was written in, kept until the operators are.
     frame: Option<Frame>,
 }
@@ -4109,6 +4295,7 @@ fn casscf_info(result: &CasscfResult) -> CasscfInfo {
         relaxed_curvature: result.relaxed.map(|check| check.lowest_curvature),
         saddle_escapes: result.relaxed.map(|check| check.escapes),
         selected: None,
+        start_retained: Vec::new(),
     }
 }
 
@@ -4201,6 +4388,38 @@ fn warn(warnings: &mut Vec<Warning>, code: &str, message: String) {
         stage: "corr".into(),
         message,
     });
+}
+
+/// Say when the optimised active space no longer holds an orbital the job
+/// started from ([`orbitals::retained`]).
+///
+/// The orbitals are named by their place in the starting active space, the
+/// order of `start_retained`: a pick is moved into one block before the
+/// optimisation, so a column number would not be the number the caller gave.
+fn warn_moved(warnings: &mut Vec<Warning>, retained: &[f64]) {
+    let lost: Vec<String> = retained
+        .iter()
+        .enumerate()
+        .filter(|(_, fraction)| **fraction < orbitals::MOVED)
+        .map(|(place, fraction)| format!("{} ({:.0}%)", place + 1, 100.0 * fraction))
+        .collect();
+    if lost.is_empty() {
+        return;
+    }
+    warn(
+        warnings,
+        MOVED_WARNING,
+        format!(
+            "the optimised active space no longer holds starting active orbital{} {} of {} \
+             (counted in the order of the starting active space; the fraction still inside \
+             is given). The orbital optimisation converged to another space and the energy \
+             is that space's; multireference.casscf.start_retained lists every starting \
+             orbital, and task.molden or task.cubes show the orbitals it ended in",
+            if lost.len() == 1 { "" } else { "s" },
+            lost.join(", "),
+            retained.len(),
+        ),
+    );
 }
 
 fn warn_spin(warnings: &mut Vec<Warning>, name: &str, found: f64, expected: f64, mult: u32) {
@@ -4344,6 +4563,9 @@ pub(crate) struct Request<'a> {
     /// The property operators to write over the same orbitals, when the job
     /// asked for them (`task.operators`).
     pub(crate) operators: Option<&'a qemicore_props::operators::Request>,
+    /// Whether the job's orbitals are to be kept for a molden file or a cube
+    /// ([`orbitals`]).
+    pub(crate) orbitals: bool,
     /// The job's resolved SCF settings: what the `uno` selection converges
     /// its UHF determinant with. `None` on the routes that refuse the rule.
     pub(crate) scf: Option<qemicore_scf::ScfSettings>,
@@ -5697,6 +5919,7 @@ fn evaluate_selected(
         budget: found.budget,
         fcidump: dump,
         operators: None,
+        orbitals: None,
         frame,
     })
 }
@@ -5851,7 +6074,16 @@ fn evaluate_optimised(
             )
         })
         .transpose()?;
-    let casscf_block = casscf_info(&optimised);
+    let exported = request
+        .orbitals
+        .then(|| orbitals::assemble(ctx, core_hamiltonian, eri, &optimised))
+        .transpose()?;
+    let mut casscf_block = casscf_info(&optimised);
+    // How much of the space the job started in is still in the one it
+    // converged to: an optimisation can leave the starting orbitals behind.
+    casscf_block.start_retained =
+        orbitals::retained(&coefficients, &shape.space.active, overlap, &optimised);
+    warn_moved(warnings, &casscf_block.start_retained);
     let integral_symmetry = symmetrisation(&symmetry, Some(&optimised), warnings);
     // The dump is the active Hamiltonian in the optimised orbitals, so the
     // operators are written in those and not in the ones the job started in.
@@ -5933,6 +6165,7 @@ fn evaluate_optimised(
         budget,
         fcidump: dump,
         operators: None,
+        orbitals: exported,
         frame,
     })
 }
@@ -6000,6 +6233,7 @@ fn selected_outcome(
         relaxed_curvature: None,
         saddle_escapes: None,
         selected: Some(selected),
+        start_retained: Vec::new(),
     };
     Outcome {
         total: found.energy_total,
@@ -6022,6 +6256,7 @@ fn selected_outcome(
         budget: found.budget,
         fcidump: None,
         operators: None,
+        orbitals: None,
         frame: None,
     }
 }
@@ -6233,6 +6468,7 @@ fn factorised_casscf_info(result: &FactorizedCasscf) -> CasscfInfo {
         relaxed_curvature: result.relaxed.map(|check| check.lowest_curvature),
         saddle_escapes: result.relaxed.map(|check| check.escapes),
         selected: None,
+        start_retained: Vec::new(),
     }
 }
 
@@ -6394,6 +6630,7 @@ fn evaluate_selected_factorised(
         budget: found.sci.budget,
         fcidump: dump,
         operators: None,
+        orbitals: None,
         frame,
     })
 }
@@ -6698,6 +6935,7 @@ fn evaluate_factorised(
         budget,
         fcidump: dump,
         operators: None,
+        orbitals: None,
         frame,
     })
 }
@@ -6987,6 +7225,7 @@ pub(crate) fn evaluate_casci(
         budget,
         fcidump: None,
         operators: None,
+        orbitals: None,
         frame: None,
     })
 }
@@ -7055,6 +7294,48 @@ mod tests {
     }
 
     #[test]
+    fn the_orbital_export_has_its_own_door() {
+        // The orbital-optimising methods write their own orbitals on the
+        // dense route; selected CI, a factorised route, a derivative and a
+        // frontier name are refused by the member asked for.
+        let space = r#""active_space":{"electrons":2,"orbitals":2}"#;
+        for method in ["CASSCF", "NEVPT2", "CASPT2"] {
+            for export in [r#""molden":true"#, r#""cubes":["density","mo:1"]"#] {
+                validate_request(&spec(&format!(
+                    r#""method":{{"method":"{method}"}},"task":{{{export},{space}}}"#
+                )))
+                .expect(method);
+            }
+        }
+        for (body, names) in [
+            (
+                format!(r#""method":{{"method":"SCI"}},"task":{{"molden":true,{space}}}"#),
+                "task.molden on a SCI job",
+            ),
+            (
+                format!(
+                    r#""method":{{"method":"CASSCF"}},"engine":{{"fock":"df"}},"task":{{"cubes":["density"],{space}}}"#
+                ),
+                "task.cubes on a factorised CASSCF job",
+            ),
+            (
+                format!(
+                    r#""method":{{"method":"NEVPT2"}},"task":{{"prop":"gradient","molden":true,{space}}}"#
+                ),
+                "task.molden on a NEVPT2 job with task.prop = \"gradient\"",
+            ),
+            (
+                format!(r#""method":{{"method":"CASSCF"}},"task":{{"cubes":["lumo"],{space}}}"#),
+                "the cube \"lumo\" on a CASSCF job",
+            ),
+        ] {
+            let error = validate_request(&spec(&body)).expect_err(&body);
+            assert_eq!(error.code(), "UNSUPPORTED", "{body}: {error}");
+            assert!(error.to_string().contains(names), "{body}: {error}");
+        }
+    }
+
+    #[test]
     fn a_job_that_names_another_method_passes_the_door_untouched() {
         // Each of these is something the door refuses beside a multireference
         // method.
@@ -7092,14 +7373,6 @@ mod tests {
             (
                 r#""task":{"target":"5 kcal/mol","active_space":{"electrons":2,"orbitals":2}}"#,
                 "task.target",
-            ),
-            (
-                r#""task":{"molden":true,"active_space":{"electrons":2,"orbitals":2}}"#,
-                "task.molden",
-            ),
-            (
-                r#""task":{"cubes":["density"],"active_space":{"electrons":2,"orbitals":2}}"#,
-                "task.cubes",
             ),
             (
                 r#""task":{"charges":"hirshfeld","active_space":{"electrons":2,"orbitals":2}}"#,
@@ -7595,6 +7868,7 @@ mod tests {
             avas: None,
             entropy: None,
             uno: None,
+            picked: None,
         }
     }
 

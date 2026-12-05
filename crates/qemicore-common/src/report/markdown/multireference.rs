@@ -584,6 +584,19 @@ fn casscf_paragraph(out: &mut String, casscf: &CasscfInfo, expected: f64) {
         expected
     );
     occupations(out, &casscf.natural_occupations);
+    if !casscf.start_retained.is_empty() {
+        let kept: Vec<String> = casscf
+            .start_retained
+            .iter()
+            .map(|fraction| format!("{fraction:.3}"))
+            .collect();
+        let _ = writeln!(
+            out,
+            "Fraction of each starting active orbital still in the optimised active space: \
+             `{}`.\n",
+            kept.join(" ")
+        );
+    }
     determinants(out, &casscf.leading_determinants);
     states_table(out, casscf);
     if let Some(selected) = &casscf.selected {
@@ -952,6 +965,7 @@ mod tests {
                 relaxed_curvature: None,
                 saddle_escapes: None,
                 selected: None,
+                start_retained: Vec::new(),
             }),
             baseline: Vec::new(),
             perturbation: None,

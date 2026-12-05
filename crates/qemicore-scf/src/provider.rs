@@ -260,6 +260,7 @@ impl Outcome<RhfResult> {
             stability: r.stability,
             eri: None,
             fitting: None,
+            fit: None,
         })
     }
 }

@@ -182,13 +182,15 @@ pub fn attempt_from(
     )?;
     if let Some(reference) = ks.reference_grid {
         let second = grid::run(ctx, cell, reference)?;
-        let sampled = xc::sample(
+        // The first table is still held beside the fitted tensors.
+        let sampled = xc::sample_admitted(
             ctx,
             cell,
             kpoints,
             &second,
             functional.needs_gradient(),
             ks.value_threshold,
+            prepared.fitted.tensor_bytes + prepared.sampled.table_bytes,
         )?;
         let value = xc::run_polarized(
             ctx,

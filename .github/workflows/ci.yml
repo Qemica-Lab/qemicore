@@ -81,6 +81,83 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace --all-targets
 
+  # The Linux archive a release ships is the static musl build, and nothing
+  # above compiles or runs it: the test job is the gnu target. This job builds
+  # that binary, runs one small job with it at two thread counts, and then
+  # runs the same file inside the oldest distributions a cluster is likely to
+  # have — which is the claim "one static binary, no modules" made checkable.
+  # Not yet seen green, so it reports without blocking, like `portability`.
+  linux-static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    continue-on-error: true
+    env:
+      RUSTFLAGS: ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.97.1
+        with: { targets: x86_64-unknown-linux-musl }
+      - uses: Swatinem/rust-cache@v2
+        with: { key: linux-static }
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo build --release --locked -p qemicore-cli --target x86_64-unknown-linux-musl
+      - name: the binary is static
+        run: |
+          BIN=target/x86_64-unknown-linux-musl/release/qemicore
+          file "$BIN"
+          file "$BIN" | grep -Eq 'static(-pie)? linked'
+      - name: one job, one thread and four, the same bytes
+        run: |
+          set -euo pipefail
+          BIN="$PWD/target/x86_64-unknown-linux-musl/release/qemicore"
+          mkdir -p smoke && cd smoke
+          cat > h2o.toml <<'JOB'
+          [mol]
+          geom = """
+          O 0.0 0.0 0.0
+          H 0.0 0.757 0.587
+          H 0.0 -0.757 0.587
+          """
+
+          [method]
+          method = "HF"
+          basis = "STO-3G"
+          JOB
+          RAYON_NUM_THREADS=1 "$BIN" run --request h2o.toml --output one.json
+          RAYON_NUM_THREADS=4 "$BIN" run --request h2o.toml --output four.json
+          # The energy, as its bit pattern prints: equal text is equal bits
+          # (serde_json is built with float_roundtrip).
+          python3 - <<'PY'
+          import json
+          one, four = (json.load(open(n)) for n in ("one.json", "four.json"))
+          assert one["status"] == "ok", one.get("error")
+          def energies(node, path=""):
+              if isinstance(node, dict):
+                  for key, value in node.items():
+                      yield from energies(value, f"{path}/{key}")
+              elif isinstance(node, list):
+                  for n, value in enumerate(node):
+                      yield from energies(value, f"{path}/{n}")
+              elif isinstance(node, float) and "energy" in path:
+                  yield path, node
+          a, b = dict(energies(one)), dict(energies(four))
+          assert a, "no energy in the result"
+          assert a == b, {k: (a[k], b.get(k)) for k in a if a[k] != b.get(k)}
+          print(len(a), "energies agree to the bit across thread counts")
+          PY
+      - name: the same file runs on old distributions
+        run: |
+          set -euo pipefail
+          for image in centos:7 rockylinux:8 rockylinux:9; do
+            echo "::group::$image"
+            # A failed job exits non-zero, so the exit status is the check.
+            docker run --rm -v "$PWD:/w" -w /w/smoke "$image" sh -c '
+              /w/target/x86_64-unknown-linux-musl/release/qemicore about &&
+              /w/target/x86_64-unknown-linux-musl/release/qemicore run \
+                --request h2o.toml --output in-container.json'
+            echo "::endgroup::"
+          done
+
   features:
     runs-on: ubuntu-latest
     timeout-minutes: 120

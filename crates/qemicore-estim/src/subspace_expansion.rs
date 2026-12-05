@@ -59,6 +59,7 @@ use qemicore_common::{QError, Result};
 use qemicore_ops::pauli::PRUNE_THRESHOLD;
 use qemicore_ops::{Complex, PauliString, PauliSum, jordan_wigner};
 use qemicore_tensor::dense::Matrix;
+use rayon::prelude::*;
 
 use crate::observable::Observable;
 use crate::pauli_estimation;
@@ -353,10 +354,16 @@ pub fn run(ctx: &Ctx, system: &System, options: &Options) -> Result<Output> {
     // (value, standard error) of every observable.
     let mut cost = Cost::default();
     let measured: Vec<(f64, f64)> = match &options.readout {
+        // An observable a thread: each value is the one the serial loop
+        // read, and the first refusal in the order of the observables is the
+        // one returned. (One thread took 18 s for the 4692 observables of
+        // twelve qubits, every string a sweep of the state.)
         Readout::Exact => elements
             .observables
-            .iter()
+            .par_iter()
             .map(|o| Ok((o.exact(state)?, 0.0)))
+            .collect::<Vec<Result<_>>>()
+            .into_iter()
             .collect::<Result<_>>()?,
         Readout::Sampled(estimator) => {
             let report = pauli_estimation::run(ctx, state, &elements.observables, estimator)?;

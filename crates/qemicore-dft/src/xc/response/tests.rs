@@ -203,6 +203,103 @@ fn closed_path_and_thread_counts_preserve_bits() {
     }
 }
 
+/// The blocked route's response against the table route's: the point loop
+/// over every basis value at every point is the oracle, as it is for the
+/// potential. Two water molecules far enough apart that a block near one
+/// drops the tight functions of the other, so the screening is exercised; a
+/// screened value is below `AO_CUTOFF`, and the two arithmetics agree to
+/// rounding.
+#[test]
+fn the_blocked_response_is_the_table_response() {
+    let ctx = Ctx::new();
+    let atom =
+        |symbol: &str, x: f64, y: f64, z: f64| Atom::new(symbol, Point::bohr(x, y, z)).unwrap();
+    let mol = Molecule::new(
+        vec![
+            atom("O", 0.0, 0.0, 0.2),
+            atom("H", 0.0, 1.4, -0.9),
+            atom("H", 0.0, -1.4, -0.9),
+            atom("O", 9.0, 0.3, 0.1),
+            atom("H", 9.9, 1.5, -0.8),
+            atom("H", 8.2, -1.3, -0.7),
+        ],
+        0,
+        1,
+    )
+    .unwrap();
+    let basis = BasisSet::build("cc-pVDZ", &mol).unwrap();
+    let n = basis.n_functions();
+    let [a, b, da, db] = matrices(n);
+    // Symmetric directions: the action is defined on them alone.
+    let symmetric = |m: &Matrix<f64>| {
+        let mut out = Matrix::zeros(n, n);
+        for i in 0..n {
+            for j in 0..n {
+                out.set(i, j, 0.5 * (m.get(i, j) + m.get(j, i)));
+            }
+        }
+        out
+    };
+    let (da, db) = (symmetric(&da), symmetric(&db));
+    for functional in [
+        || Box::new(lda::Svwn) as Box<dyn Functional>,
+        || Box::new(pbe::Pbe) as Box<dyn Functional>,
+        || Box::new(b3lyp::B3lyp) as Box<dyn Functional>,
+    ] {
+        let grid = || MolecularGrid::build(&ctx, &mol, GridSettings::coarse()).unwrap();
+        let blocked = XcIntegrator::new(&ctx, functional(), grid(), &basis).unwrap();
+        let Route::Blocked(layout) = &blocked.route else {
+            panic!("an integrator built from a basis takes the blocked route");
+        };
+        assert!(
+            layout.mean_significant() < n as f64,
+            "the fixture screens nothing"
+        );
+        let gradients = functional().needs_gradient();
+        let table = XcIntegrator::from_table(
+            functional(),
+            grid(),
+            crate::basis_eval::evaluate(&ctx, &basis, &grid().points, gradients).unwrap(),
+            gradients,
+        );
+        let compare = |x: &XcPotential, y: &XcPotential| {
+            let scale = y.alpha().max_abs().max(y.beta().max_abs());
+            assert!(scale > 1e-3, "the oracle's response is empty");
+            for (x, y) in [(x.alpha(), y.alpha()), (x.beta(), y.beta())] {
+                for (u, v) in x.as_slice().iter().zip(y.as_slice()) {
+                    assert!(
+                        (u - v).abs() <= 1e-12 * scale,
+                        "{}: {u:.16e} versus {v:.16e}",
+                        blocked.name()
+                    );
+                }
+            }
+        };
+        compare(
+            &blocked.response(&ctx, [&a, &b], [&da, &db]).unwrap(),
+            &table.response(&ctx, [&a, &b], [&da, &db]).unwrap(),
+        );
+        compare(
+            &blocked.response_closed(&ctx, &a, &da).unwrap(),
+            &table.response_closed(&ctx, &a, &da).unwrap(),
+        );
+        // What the action reserves is what it is admitted with, to the byte.
+        for closed in [true, false] {
+            let bytes = blocked.response_workspace_bytes(closed).unwrap();
+            for short in [true, false] {
+                let work = Ctx::new().with_memory_limit(bytes - u64::from(short));
+                let result = if closed {
+                    blocked.response_closed(&work, &a, &da)
+                } else {
+                    blocked.response(&work, [&a, &b], [&da, &db])
+                };
+                assert_eq!(result.is_err(), short);
+                assert_eq!(work.memory().used(), 0);
+            }
+        }
+    }
+}
+
 // A one-point manufactured basis pins zero-gradient and nodal geometry without
 // relying on a molecular grid to happen to contain a stationary density point.
 fn point_integrator(

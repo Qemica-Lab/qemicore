@@ -87,6 +87,7 @@ impl<'a> Reference<'a> {
             x,
             eri,
             fitting: None,
+            fit_root: None,
             e_nuclear: model.hamiltonian.nuclear_repulsion,
             nbf: n,
         };

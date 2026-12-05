@@ -706,10 +706,21 @@ Before reduction, each integer matrix must be unimodular, preserve the cell
 metric to relative `1e-10`, and not mix periodic/nonperiodic axes. Every operation
 must map atoms bijectively onto the same elements within the supplied typed
 distance tolerance. Matching uses augmenting paths rather than greedy nearest
-neighbors. The complete supplied group must contain identity and be closed under
-composition, with translations compared modulo periodic axes to `1e-12` in
-fractional coordinates. A generator-only list is refused. Group validation checks
-every operation independently, so composed rotations cannot bypass site checks.
+neighbors. The complete supplied group must contain identity (translations
+compared modulo periodic axes to `1e-12` in fractional coordinates) and be
+closed under composition. A product of two listed operations must meet a listed
+operation with the same rotation and a translation within three times the site
+tolerance — as a fractional displacement, three times the tolerance times each
+dual-vector norm, and never less than `1e-12`. Each listed operation carries
+every site onto a site within the tolerance, so a product does within twice it
+and three is the most its translation can be from the listed one's; the
+unique-image guard keeps two listed operations with one rotation further apart.
+(Until 2026-12-04 closure was held to `1e-12`, which refused every structure
+whose screw or glide translation was read from rounded coordinates: α-quartz
+with its thirds written to ten digits composes two screw operations to a
+translation `3e-11` from the third.) A generator-only list is refused. Group
+validation checks every operation independently, so composed rotations cannot
+bypass site checks.
 
 Reciprocal coordinates transform by `W^{-T}`; translations do not move a k point.
 Mesh membership and orbit merging use exact integer arithmetic, not coordinate

@@ -18,7 +18,7 @@ use qemicore_common::QError;
 use qemicore_common::ctx::Ctx;
 use qemicore_estim::exact::Spectrum;
 use qemicore_estim::hadamard_test::{
-    self, Engine, MAX_DEPTH, Meter, Options, Readout, Unitary, Word,
+    self, Engine, MAX_DEPTH, Meter, Options, Quadrature, Readout, Unitary, Word,
 };
 use qemicore_estim::solver::System;
 use qemicore_ops::fock::{self, Order};
@@ -242,6 +242,97 @@ fn the_trotter_term_is_the_measured_error_of_the_lowered_circuit() {
     }
 }
 
+/// The circuit the engine writes out is the circuit it simulates: run from
+/// `|ψ⟩` on the system qubits and zero elsewhere, the ancilla reads `1` with
+/// probability `(1 − Re⟨V⟩)/2` or `(1 − Im⟨V⟩)/2` before its measurement, to
+/// 1e-12, for a product formula and for the walk, with a Pauli string and a
+/// backward run in the word. The oracle has no circuit.
+#[test]
+fn the_written_circuit_reads_the_amplitude_the_engine_reports() {
+    let ctx = Ctx::new();
+    let h2 = h2(&ctx);
+    let system = System::with_spectrum(&ctx, &h2.hamiltonian, &h2.state).unwrap();
+    let string = PauliString::single(1, Pauli::Y);
+    let words = [
+        Word::power(1),
+        Word::power(3),
+        Word {
+            power: 2,
+            pauli: Some(string),
+            back: 1,
+        },
+    ];
+    let trotter = Unitary::Trotter {
+        time: 0.4,
+        order: 2,
+        steps: 2,
+    };
+    for unitary in [trotter, Unitary::Walk] {
+        let engine = Engine::new(&ctx, &system, unitary).unwrap();
+        let register = engine.register().unwrap();
+        let ancilla = engine.ancilla().unwrap();
+        for word in &words {
+            let want = engine.amplitude(&ctx, word).unwrap();
+            for (quadrature, part) in [
+                (Quadrature::Real, want.re),
+                (Quadrature::Imaginary, want.im),
+            ] {
+                let circuit = engine.circuit(word, quadrature).unwrap();
+                assert_eq!(circuit.qubits(), register);
+                assert_eq!(circuit.clbits(), 1);
+                // Everything but the closing measurement, as one unitary.
+                let (last, body) = circuit.instructions().split_last().unwrap();
+                assert_eq!(
+                    *last,
+                    qemicore_qir::circuit::Instruction::Measure {
+                        qubit: ancilla,
+                        clbit: 0
+                    }
+                );
+                let mut unitary_part = qemicore_qir::Circuit::new(register, 0).unwrap();
+                for instruction in body {
+                    let qemicore_qir::circuit::Instruction::Gate {
+                        gate,
+                        qubits,
+                        condition: None,
+                    } = instruction
+                    else {
+                        panic!("the body of the test is unconditioned gates");
+                    };
+                    unitary_part.gate(*gate, qubits).unwrap();
+                }
+                let mut padded = vec![Complex::ZERO; 1usize << register];
+                padded[..16].copy_from_slice(h2.state.amplitudes());
+                let start = Statevector::from_amplitudes(register, padded).unwrap();
+                let end = qemicore_sim::statevector::evolve(
+                    &ctx,
+                    start,
+                    &unitary_part,
+                    &qemicore_sim::statevector::Options::default(),
+                )
+                .unwrap();
+                let one = end.state.probability_one(ancilla).unwrap();
+                assert!(
+                    (2.0f64.mul_add(-one, 1.0) - part).abs() < 1e-12,
+                    "{unitary:?} {word:?} {quadrature:?}"
+                );
+            }
+        }
+    }
+    let oracle = Engine::new(&ctx, &system, Unitary::Exact { time: 0.4 }).unwrap();
+    assert!(matches!(
+        oracle.circuit(&Word::power(1), Quadrature::Real),
+        Err(QError::Unsupported { .. })
+    ));
+    assert!(oracle.ancilla().is_none());
+    // A word too long to write out is refused, not truncated.
+    let engine = Engine::new(&ctx, &system, trotter).unwrap();
+    assert!(matches!(
+        engine.circuit(&Word::power(MAX_DEPTH), Quadrature::Real),
+        Err(QError::Unsupported { .. })
+    ));
+}
+
 /// Walk powers are Chebyshev moments: `⟨L,ψ|W^k|L,ψ⟩ = ⟨ψ|T_k(H/λ)|ψ⟩`
 /// with `λ` the coefficient one-norm, to 1e-10, and the imaginary
 /// quadrature vanishes.
@@ -269,6 +360,212 @@ fn walk_powers_are_chebyshev_moments() {
             assert!(close(direct, want, 1e-10));
         }
     }
+}
+
+/// The amplitude the engine reports — from the states the base unitary
+/// reaches without its control — is the one the ancilla of the test's own
+/// circuit reads when every gate of that circuit is applied, for a product
+/// formula and for the walk, for powers, for words with a string and a way
+/// back, asked for in an order that is not ascending.
+#[test]
+fn the_shared_states_read_what_the_circuit_of_each_word_reads() {
+    let ctx = Ctx::new();
+    let mut rng = SplitMix64::new(23);
+    let molecule = h2(&ctx);
+    let cases = [
+        (molecule.hamiltonian.clone(), random_real_state(&mut rng, 4)),
+        (ising_ring(4, 1.0, 0.8), random_state(&mut rng, 4)),
+        (random_hermitian(&mut rng, 3, 9), random_state(&mut rng, 3)),
+    ];
+    let trotter = |order| Unitary::Trotter {
+        time: 0.37,
+        order,
+        steps: 2,
+    };
+    for (h, state) in &cases {
+        let system = System::new(h, state).unwrap();
+        for unitary in [trotter(1), trotter(2), Unitary::Walk] {
+            let engine = Engine::new(&ctx, &system, unitary).unwrap();
+            let string = PauliString { x: 0b101, z: 0b110 };
+            let words = [
+                Word::power(5),
+                Word::power(0),
+                Word::power(2),
+                Word {
+                    power: 3,
+                    pauli: Some(string),
+                    back: 1,
+                },
+                Word {
+                    power: 0,
+                    pauli: Some(string),
+                    back: 4,
+                },
+                Word {
+                    power: 2,
+                    pauli: Some(PauliString { x: 0b010, z: 0 }),
+                    back: 2,
+                },
+                Word::power(70),
+                Word::power(68),
+                Word::power(71),
+            ];
+            for word in &words {
+                let shared = engine.amplitude(&ctx, word).unwrap();
+                let circuit = engine
+                    .simulated_amplitude(&ctx, word)
+                    .unwrap()
+                    .expect("a circuit unitary");
+                assert!(
+                    close(shared, circuit, 1e-11),
+                    "{unitary:?} {word:?}: {shared:?} against {circuit:?}"
+                );
+                // A state kept is the state computed: asked again, the same bits.
+                let again = engine.amplitude(&ctx, word).unwrap();
+                assert_eq!(again.re.to_bits(), shared.re.to_bits());
+                assert_eq!(again.im.to_bits(), shared.im.to_bits());
+            }
+            // And the same bits from an engine asked in another order.
+            let fresh = Engine::new(&ctx, &system, unitary).unwrap();
+            for word in words.iter().rev() {
+                let first = engine.amplitude(&ctx, word).unwrap();
+                let other = fresh.amplitude(&ctx, word).unwrap();
+                assert_eq!(
+                    first.re.to_bits(),
+                    other.re.to_bits(),
+                    "{unitary:?} {word:?}"
+                );
+                assert_eq!(
+                    first.im.to_bits(),
+                    other.im.to_bits(),
+                    "{unitary:?} {word:?}"
+                );
+            }
+        }
+        // The oracle has no circuit.
+        let exact = System::with_spectrum(&ctx, h, state).unwrap();
+        let oracle = Engine::new(&ctx, &exact, Unitary::Exact { time: 0.37 }).unwrap();
+        assert!(
+            oracle
+                .simulated_amplitude(&ctx, &Word::power(1))
+                .unwrap()
+                .is_none()
+        );
+    }
+}
+
+/// The spectrum of the sector a state lies in says of that state what the
+/// whole spectrum says: its levels, its evolution, its ground energy and
+/// overlap; and the oracle built on it reads the same amplitudes. A
+/// Hamiltonian that leaves the sector and a state outside it are refused.
+#[test]
+fn the_sector_spectrum_is_the_whole_spectrum_on_its_sector() {
+    use qemicore_estim::exact::{sector_dimension, sector_of};
+    let ctx = Ctx::new();
+    let molecule = h2(&ctx);
+    let h = &molecule.hamiltonian;
+    // One α and one β electron in two orbitals: qubits 0 and 2 are α.
+    let hf = Statevector::basis(&ctx, 4, 0b0011).unwrap();
+    for state in [&hf, &molecule.state] {
+        let amplitudes = state.amplitudes();
+        assert_eq!(sector_of(4, amplitudes), Some((1, 1)));
+        assert_eq!(sector_dimension(4, 1, 1), 4);
+        let whole = Spectrum::new(&ctx, h).unwrap();
+        let sector = Spectrum::in_sector(&ctx, h, 1, 1).unwrap();
+        assert_eq!(sector.energies().len(), 4);
+        assert_eq!(sector.sector().map(<[usize]>::len), Some(4));
+        assert!(whole.sector().is_none());
+        let (a, b) = (
+            whole.classical(amplitudes).unwrap(),
+            sector.classical(amplitudes).unwrap(),
+        );
+        assert_eq!((a.dimension, b.dimension), (16, 4));
+        assert!((a.ground_energy - b.ground_energy).abs() < 1e-12);
+        assert!((a.overlap - b.overlap).abs() < 1e-12);
+        // The sector's lowest level is its own: here the molecule's ground
+        // state, which the whole operator undercuts in no other sector of
+        // this dump only by accident, so it is compared with the reference.
+        assert!((b.lowest_eigenvalue - molecule.energy).abs() < 1e-10);
+        let (la, lb) = (
+            whole.levels(amplitudes).unwrap(),
+            sector.levels(amplitudes).unwrap(),
+        );
+        assert_eq!(la.len(), lb.len());
+        for (x, y) in la.iter().zip(&lb) {
+            assert!((x.energy - y.energy).abs() < 1e-12 && (x.weight - y.weight).abs() < 1e-12);
+        }
+        for time in [0.0, 0.4, 7.5] {
+            let (x, y) = (
+                whole.evolve(amplitudes, time).unwrap(),
+                sector.evolve(amplitudes, time).unwrap(),
+            );
+            let distance: f64 = x.iter().zip(&y).map(|(p, q)| (*p - *q).norm_sqr()).sum();
+            assert!(distance.sqrt() < 1e-12, "t = {time}: {distance:e}");
+        }
+        // The oracle on either: powers, and a word with a string that
+        // leaves the sector on the way.
+        let full = System::with_spectrum(&ctx, h, state).unwrap();
+        let narrow = System::with_sector_spectrum(&ctx, h, state).unwrap();
+        assert!(narrow.spectrum().is_some_and(|s| s.sector().is_some()));
+        let unitary = Unitary::Exact { time: 0.6 };
+        let (wide_engine, narrow_engine) = (
+            Engine::new(&ctx, &full, unitary).unwrap(),
+            Engine::new(&ctx, &narrow, unitary).unwrap(),
+        );
+        for word in [
+            Word::power(3),
+            Word {
+                power: 2,
+                pauli: Some(PauliString {
+                    x: 0b0101,
+                    z: 0b0010,
+                }),
+                back: 1,
+            },
+        ] {
+            let (x, y) = (
+                wide_engine.amplitude(&ctx, &word).unwrap(),
+                narrow_engine.amplitude(&ctx, &word).unwrap(),
+            );
+            assert!(close(x, y, 1e-12), "{word:?}: {x:?} against {y:?}");
+        }
+    }
+    // A state of two sectors has none, and the system is built without.
+    let mut mixed = vec![Complex::ZERO; 16];
+    mixed[0b0011] = Complex::real(0.6);
+    mixed[0b0001] = Complex::real(0.8);
+    let mixed = Statevector::from_amplitudes(4, mixed).unwrap();
+    assert_eq!(sector_of(4, mixed.amplitudes()), None);
+    assert!(
+        System::with_sector_spectrum(&ctx, h, &mixed)
+            .unwrap()
+            .spectrum()
+            .is_none()
+    );
+    // A state outside the sector of a sector spectrum is refused by it.
+    let sector = Spectrum::in_sector(&ctx, h, 1, 1).unwrap();
+    assert!(matches!(
+        sector.levels(mixed.amplitudes()).unwrap_err(),
+        QError::InvalidInput { .. }
+    ));
+    // The Ising ring flips one qubit at a time: no sector is conserved.
+    let ring = ising_ring(4, 1.0, 0.7);
+    assert!(matches!(
+        Spectrum::in_sector(&ctx, &ring, 1, 1).unwrap_err(),
+        QError::Unsupported { .. }
+    ));
+    assert!(
+        System::with_sector_spectrum(&ctx, &ring, &hf)
+            .unwrap()
+            .spectrum()
+            .is_none()
+    );
+    // A sector with no state, and one too large to hold.
+    assert!(matches!(
+        Spectrum::in_sector(&ctx, h, 3, 0).unwrap_err(),
+        QError::Unsupported { .. }
+    ));
+    assert!(sector_dimension(20, 5, 5) > qemicore_estim::exact::MAX_SECTOR_DIMENSION as u128);
 }
 
 /// Sampled means lie within five standard errors of the analytic value at

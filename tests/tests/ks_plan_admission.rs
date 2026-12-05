@@ -198,28 +198,32 @@ fn largest_stage(
     }
 }
 
-/// What one geometry of a job with an analytic gradient holds, written out
-/// from the grid's dimensions. After the SCF the gradient samples a table
-/// with first derivatives (32 bytes a function and point) beside the one the
-/// reference retains (8, or 32 with density gradients), and its sampler's
-/// scratch is the peak for a functional of the density alone. One that reads
-/// the density gradient then samples second derivatives (48) beside both, in
-/// 256-point tasks of `task` bytes of scratch and 4,096 fixed. The reference
-/// is the larger stage only where one quadrature's terms outweigh a
-/// first-derivative table, and the larger of the two is what is held.
-fn geometry(basis: &BasisSet, points: usize, gradients: bool, task: u64) -> u64 {
+/// What the gradient asks the budget for, once: the derivative tables of a
+/// wave of blocks, 256 points a block and sixty-four blocks at most. A block's
+/// table carries first derivatives (32 bytes a function and point), and its
+/// sampler's scratch is the peak for a functional of the density alone. One
+/// that reads the density gradient then samples second derivatives (48)
+/// beside it, one 256-point task of `task` bytes of scratch and 4,096 fixed.
+fn wave(basis: &BasisSet, points: usize, gradients: bool, task: u64) -> u64 {
     let functions = basis.n_functions();
-    let retained = table(functions, points, gradients);
-    let gradient = if gradients {
-        retained
-            + table(functions, points, true)
-            + (48 * functions * points) as u64
-            + points.div_ceil(256) as u64 * task
-            + 4_096
+    let block = points.min(256);
+    let live = points.div_ceil(256).min(64) as u64;
+    live * if gradients {
+        table(functions, block, true) + (48 * functions * block) as u64 + task + 4_096
     } else {
-        retained + basis_eval::workspace_bytes(&Ctx::new(), basis, points, true).unwrap()
-    };
-    reference(basis, points, gradients).max(gradient)
+        basis_eval::workspace_bytes(&Ctx::new(), basis, block, true).unwrap()
+    }
+}
+
+/// What one geometry of a job with an analytic gradient is planned at,
+/// written out from the grid's dimensions: the reference while its SCF runs,
+/// or the gradient's wave of block tables beside the table the reference
+/// retains (8 bytes a function and point, or 32 with density gradients),
+/// whichever is larger. Until 2026-12-01 the gradient's tables covered the
+/// whole grid and were always the larger.
+fn geometry(basis: &BasisSet, points: usize, gradients: bool, task: u64) -> u64 {
+    let retained = table(basis.n_functions(), points, gradients);
+    reference(basis, points, gradients).max(retained + wave(basis, points, gradients, task))
 }
 
 fn planned(spec: &JobSpec) -> u64 {
@@ -335,12 +339,16 @@ fn exceeds_the_need_by_a_known_amount(
     let functions = basis.n_functions();
     assert_eq!(functions, 4, "{name}");
 
-    // What the planner adds for the reference, written out from the grid's
-    // dimensions: the sampler's own peak, or the table with one
-    // quadrature's per-point terms beside it, whichever is larger.
-    let sampling = basis_eval::workspace_bytes(&Ctx::new(), &basis, bound, gradients).unwrap();
-    let reference = sampling
+    // What the planner adds for the reference of a single point: one
+    // evaluation's block scratch on the unrestricted route, whatever the
+    // grid. Until 2026-12-03 it was the reference quote of the other
+    // families — the sampler's peak, or a table of basis values with one
+    // quadrature's per-point terms — which a single point never built.
+    let reference = scf_workspace_bytes(&basis, true, gradients).unwrap();
+    let table_quote = basis_eval::workspace_bytes(&Ctx::new(), &basis, bound, gradients)
+        .unwrap()
         .max(table(functions, bound, gradients) + quadrature_workspace_bytes(bound).unwrap());
+    assert!(reference < table_quote, "{name}");
     let bytes = planned(spec);
     assert_eq!(
         bytes,
@@ -378,10 +386,11 @@ fn exceeds_the_need_by_a_known_amount(
 
 #[test]
 fn every_plain_kohn_sham_family_prices_what_its_executor_holds() {
-    // A single point holds one reference, and so does a finite-field
-    // polarizability or hyperpolarizability at each field. A job that takes
+    // A single point holds its quadrature's block scratch. A finite-field
+    // polarizability or hyperpolarizability is priced at one reference at
+    // each field, table included, as it was. A job that takes
     // analytic gradients holds, at each geometry it visits, the reference and
-    // then the gradient's derivative tables beside the retained table. An
+    // then the gradient's wave of block tables beside the retained table. An
     // optimization and a saddle search visit their geometries before the
     // reported single point exists; a gradient, finite-difference
     // frequencies, a reaction path and a band come after it, while its table
@@ -393,12 +402,18 @@ fn every_plain_kohn_sham_family_prices_what_its_executor_holds() {
         for (functional, gradients) in FUNCTIONALS {
             let reference = reference(&basis, POINT_BOUND, gradients);
             let visited = geometry(&basis, POINT_BOUND, gradients, S_TASK);
-            // Four functions: a first-derivative table is 128 bytes a point
-            // and the quadrature's terms 88, so the gradient is the peak.
-            assert!(visited > reference, "{functional}/open={open}");
+            // Four functions on 113 blocks, of which 64 are in flight. Under
+            // a local functional the reference is the peak: one quadrature's
+            // terms (88 bytes a point) outweigh the wave. Under a
+            // gradient-corrected one the wave's second derivatives tip it.
+            assert_eq!(visited > reference, gradients, "{functional}/open={open}");
+            assert!(visited >= reference, "{functional}/open={open}");
             let retained = table(basis.n_functions(), POINT_BOUND, gradients);
+            // A single point converges its field and builds no table: one
+            // evaluation's block scratch.
+            let scf = scf_workspace_bytes(&basis, true, gradients).unwrap();
             for (prop, expected) in [
-                ("energy", reference),
+                ("energy", scf),
                 ("polarizability", reference),
                 ("hyperpolarizability", reference),
                 ("optimize", visited),
@@ -460,20 +475,22 @@ fn an_internal_coordinate_optimization_prices_its_kohn_sham_table_once() {
     //   28,800 x (4 x 32 + 224) + 128 + 512 + 65,536 = 10,203,776 -> 10 MiB.
     // The reference quote of the other families was once added on top of it,
     // a second table for the one the run holds. What a geometry's analytic
-    // gradient holds is the larger of the two and not their sum. A local
-    // functional holds 4 x (8 + 32) bytes a point and its sampler's scratch,
-    // under the allowance. A gradient-corrected one holds three tables,
-    //   28,800 x 4 x (32 + 32 + 48) + 113 x 2,448 + 4,096 = 13,183,120,
-    // which is above 10 MiB, and the plan carries that instead.
+    // gradient holds is the larger of the two and not their sum. Since the
+    // gradient takes its derivative tables a wave of 64 blocks at a time,
+    // both functionals stay under the allowance: a gradient-corrected one
+    // holds the retained table and the wave,
+    //   28,800 x 4 x 32 + 64 x (256 x 4 x (32 + 48) + 2,448 + 4,096) = 9,348,096,
+    // where three whole-grid tables were 13,183,120 and the plan carried
+    // those instead.
     for open in SPINS {
         let basis = BasisSet::build("6-31G", &molecule(open)).unwrap();
         for (functional, gradients) in FUNCTIONALS {
             let name = format!("{functional}/open={open}");
             let allowance: u64 = if gradients { 10 << 20 } else { 8 << 20 };
             let visited = geometry(&basis, POINT_BOUND, gradients, S_TASK);
-            assert_eq!(visited > allowance, gradients, "{name}");
+            assert!(visited <= allowance, "{name}");
             if gradients {
-                assert_eq!(visited, 13_183_120, "{name}");
+                assert_eq!(visited, 9_348_096, "{name}");
             }
             let ks = planned(&internal(open, Some(functional)));
             let hf = planned(&internal(open, None));
@@ -615,12 +632,7 @@ fn a_larger_basis_adds_the_reference_to_the_hartree_fock_plan() {
                 .grid
                 .unwrap();
             assert_eq!(settings.pruned_points(&mol).unwrap(), WATER_BOUND, "{name}");
-            let sampling =
-                basis_eval::workspace_bytes(&Ctx::new(), &basis, WATER_BOUND, gradients).unwrap();
-            let reference = sampling.max(
-                table(functions, WATER_BOUND, gradients)
-                    + quadrature_workspace_bytes(WATER_BOUND).unwrap(),
-            );
+            let reference = scf_workspace_bytes(&basis, true, gradients).unwrap();
             assert_eq!(bytes, planned(&water(open, None)) + reference, "{name}");
 
             // It runs at the plan and refuses at entry one byte under it.
@@ -718,7 +730,10 @@ fn a_gradient_runs_at_a_plan_that_prices_its_derivative_tables() {
     // against tables of 12.8 and 19.2 million. A gradient under a ceiling
     // equal to its plan was refused at that request, after an SCF the same
     // ceiling admitted. The plan now carries what the gradient holds, and a
-    // ceiling the cache path admits is one the run completes under.
+    // ceiling the cache path admits is one the run completes under. Since
+    // 2026-12-01 the gradient takes those tables a wave of 64 blocks of 256
+    // points at a time and asks the budget for the wave once, so the largest
+    // request is the wave and no longer a table over the grid.
     let mol = qemicore_mol::io::parse(WATER, qemicore_mol::io::Format::Xyz, 0, 1).unwrap();
     let basis = BasisSet::build("6-31G", &mol).unwrap();
     let functions = basis.n_functions();
@@ -730,12 +745,12 @@ fn a_gradient_runs_at_a_plan_that_prices_its_derivative_tables() {
         .unwrap()
         .len();
     // The last column is the identity each request had under that plan.
-    for (functional, gradients, derivative, replaced, id) in [
+    for (functional, gradients, replaced, id) in [
         // Re-recorded 2026-11-01: 1f2b8a1 raised the stability solver's default `max_iterations`
         // from 40 to 60, and every canonical request carries it (even with the analysis off), so
         // every identity moved once.
-        ("SVWN", false, 32, 7_353_712_u64, "14365414"),
-        ("PBE", true, 48, 17_265_952, "ec064a83"),
+        ("SVWN", false, 7_353_712_u64, "14365414"),
+        ("PBE", true, 17_265_952, "ec064a83"),
     ] {
         let job = |functional: Option<&str>, prop: &str| {
             let mut method = json!({"method":"RHF","basis":"6-31G"});
@@ -756,8 +771,9 @@ fn a_gradient_runs_at_a_plan_that_prices_its_derivative_tables() {
         // hash, in which no planned figure takes part.
         assert_eq!(plan.run_id, id, "{functional}");
         let hartree_fock = planned(&job(None, "gradient"));
-        // The quote this replaced, as recorded: the reference alone, which is
-        // still a single point's.
+        // The quote this replaced, as recorded: the reference alone, which
+        // was a single point's too until 2026-12-03. A single point is
+        // planned at its quadrature's block scratch now, under it.
         assert_eq!(
             hartree_fock + reference(&basis, bound, gradients),
             replaced,
@@ -765,7 +781,11 @@ fn a_gradient_runs_at_a_plan_that_prices_its_derivative_tables() {
         );
         assert_eq!(
             planned(&job(Some(functional), "energy")),
-            replaced,
+            planned(&job(None, "energy")) + scf_workspace_bytes(&basis, true, gradients).unwrap(),
+            "{functional}"
+        );
+        assert!(
+            planned(&job(Some(functional), "energy")) < replaced,
             "{functional}"
         );
         // What it is now: the reported single point's table, and beside it
@@ -778,14 +798,19 @@ fn a_gradient_runs_at_a_plan_that_prices_its_derivative_tables() {
             "{functional}"
         );
 
-        // The run's largest request is still the derivative table, on the
-        // grid it builds: above the old plan, which is why that plan failed,
-        // and under the new one.
-        let tables = (derivative * functions * points) as u64;
-        assert!(replaced < tables && tables < bytes, "{functional}");
+        // The run's largest request is the gradient's wave, the same on the
+        // grid it builds and on the planner's point count (both have more
+        // than a wave of blocks), and under the plan.
+        let tables = wave(&basis, points, gradients, P_TASK);
+        assert_eq!(
+            tables,
+            wave(&basis, bound, gradients, P_TASK),
+            "{functional}"
+        );
+        assert!(replaced < bytes && tables < bytes, "{functional}");
 
         // The cache path admits no ceiling under the plan, the old plan and
-        // the old need among them, and completes at the plan.
+        // the wave among them, and completes at the plan.
         let mut store = SqliteStore::in_memory().unwrap();
         for ceiling in [replaced, tables, bytes - 1] {
             let short = Ctx::new().with_memory_limit(ceiling);
@@ -813,7 +838,7 @@ fn a_gradient_runs_at_a_plan_that_prices_its_derivative_tables() {
 
         // The plan is a threshold above the need and not the need itself: a
         // direct run plans nothing at entry, and its largest request is that
-        // table, made while the single point's atomic populations stay
+        // wave, made while the single point's atomic populations stay
         // charged to the result being assembled (64 bytes an atom and 4,096).
         // Under a ceiling equal to the plan, a caller holding everything but
         // the two leaves the run exactly enough.
@@ -824,7 +849,7 @@ fn a_gradient_runs_at_a_plan_that_prices_its_derivative_tables() {
         assert_ne!(held.status, Status::Fail, "{functional}: {:?}", held.error);
         assert_eq!(held.gradient, first.gradient, "{functional}");
         assert_eq!(ctx.memory().used(), bytes - need, "{functional}");
-        // One byte more, and the gradient refuses that table by name.
+        // One byte more, and the gradient refuses that wave by name.
         ctx.memory().reserve(1).unwrap();
         let refused = qemicore_workflow::execute(&ctx, &spec).unwrap();
         assert_eq!(refusal(&refused), (tables, tables - 1), "{functional}");
@@ -873,11 +898,14 @@ fn a_result_stored_under_the_previous_quote_is_still_served() {
     for (id, spec, previous, ceiling) in stored() {
         let kohn_sham = !spec.method.functional.is_empty();
         let plan = qemicore_workflow::plan(&spec, ceiling).unwrap();
-        // The planned bytes moved, up for the reference and down for the
-        // population stage. The identity is the canonical request's hash, in
-        // which no planned figure takes part.
+        // The planned bytes moved: down for the population stage, and for
+        // the Kohn-Sham job up for its reference and then (2026-12-03) down
+        // again to its quadrature's block scratch, which on four functions
+        // is less than the population stage gave back. The identity is the
+        // canonical request's hash, in which no planned figure takes part.
         assert_eq!(plan.run_id, id);
-        assert_eq!(plan.memory.required_bytes > previous, kohn_sham, "{id}");
+        let hartree_fock = planned(&single_point(false, None, "direct"));
+        assert_eq!(plan.memory.required_bytes > hartree_fock, kohn_sham, "{id}");
         assert_ne!(plan.memory.required_bytes, previous, "{id}");
         assert!(plan.memory.fits, "{id}");
         let key = CacheKey::of(&spec).unwrap();

@@ -15,7 +15,7 @@
     "phase": 2
   },
   "theory": {
-    "algorithm": "The state of n qubits is held as all 2^n complex amplitudes and each instruction of a qemicore_qir circuit is applied to it exactly, to rounding. A gate on target qubit t pairs amplitude i (bit t clear) with amplitude i + 2^t and replaces the pair by the gate's 2x2 matrix applied to it; controls restrict this to indices whose control bits are set. Each kernel shape (dense 2x2, diagonal, phase on one half, exchange) is a type whose pair update is inlined into a sweep compiled once per shape. The array is cut into chunks_exact blocks of 2^(t+1) amplitudes; from t = 2 up a block's two halves are zipped, and at t = 0 and t = 1 the blocks are walked as fixed-size arrays. No loop carries a bounds check. A measurement sums the squared weight of each outcome, draws once from the seeded stream, zeroes the half not observed and rescales the other so the squared norm is unchanged. Reset is a measurement followed by X when it read 1. The circuit's global phase is applied at the end. There are no SIMD intrinsics (the workspace forbids unsafe and stable Rust has no portable vector type), and whether the compiler vectorises the kernels was checked on aarch64-apple-darwin in the release profile: it does not. The emitted assembly holds no two-wide f64 arithmetic in any kernel; the interleaved complex products compile to unrolled scalar fmul/fadd, and two rewritings meant to coax the vectoriser (a lane-pair product and a four-amplitude de-interleaved form) were tried, still compiled to scalar code, and were removed.",
+    "algorithm": "The state of n qubits is held as all 2^n complex amplitudes and each instruction of a qemicore_qir circuit is applied to it exactly, to rounding. A gate on target qubit t pairs amplitude i (bit t clear) with amplitude i + 2^t and replaces the pair by the gate's 2x2 matrix applied to it; controls restrict this to indices whose control bits are set. Each kernel shape (dense 2x2, diagonal, phase on one half, exchange) is a type whose pair update is inlined into a sweep compiled once per shape. The array is cut into chunks_exact blocks of 2^(t+1) amplitudes; from t = 2 up a block's two halves are zipped, and at t = 0 and t = 1 the blocks are walked as fixed-size arrays. No loop carries a bounds check. Swap is one sweep that exchanges the two quarters of each block in which its operands differ. On a register of more than local_qubits qubits, evolve() does not sweep the register once a gate: it queues consecutive gates and applies the queue as a run, a group of at most 2^local_qubits amplitudes at a time. A group is one contiguous piece for the low qubits together with one piece for every setting of up to four higher qubits that the run's dense or exchange gates pair amplitudes across; a diagonal gate pairs nothing and its target need not be in the group. Each group goes through every gate of the run while it is in cache and separate groups go to separate threads; a gate that does not fit, a measurement, a reset and the end of the circuit apply the queue first. Gates are neither merged nor reordered, so every amplitude receives the same updates in the same order with the same arithmetic and the result is bitwise that of one sweep a gate. A measurement sums the squared weight of each outcome, draws once from the seeded stream, zeroes the half not observed and rescales the other so the squared norm is unchanged. Reset is a measurement followed by X when it read 1. The circuit's global phase is applied at the end. There are no SIMD intrinsics (the workspace forbids unsafe and stable Rust has no portable vector type), and whether the compiler vectorises the kernels was checked on aarch64-apple-darwin in the release profile: it does not. The emitted assembly holds no two-wide f64 arithmetic in any kernel; the interleaved complex products compile to unrolled scalar fmul/fadd, and two rewritings meant to coax the vectoriser (a lane-pair product and a four-amplitude de-interleaved form) were tried, still compiled to scalar code, and were removed.",
     "equations": [
       {
         "latex": "\\begin{pmatrix}\\psi'_{i}\\\\ \\psi'_{i+2^t}\\end{pmatrix} = \\begin{pmatrix}u_{00}&u_{01}\\\\u_{10}&u_{11}\\end{pmatrix}\\begin{pmatrix}\\psi_{i}\\\\ \\psi_{i+2^t}\\end{pmatrix},\\qquad i \\wedge 2^t = 0,\\ i \\wedge c = c",
@@ -47,26 +47,38 @@
   "parameters": [
     {
       "name": "parallel_threshold_qubits",
-      "summary": "Registers of at least this many qubits apply gates through rayon; smaller ones run serially, where the task overhead would exceed the work.",
-      "default": "16",
+      "summary": "Registers of at least this many qubits apply gates through rayon; smaller ones run serially, where the task overhead exceeds the work: at 16 qubits the default pool was measured 1.5 to 3 times slower than one thread.",
+      "default": "17",
       "units": "qubits",
       "allowed_range": "any usize; usize::MAX forces the serial path and 0 the parallel one",
       "effect": "Changes wall-clock only. The amplitudes, the outcomes and every reduction are bitwise the same on either path, which the thread-identity test checks.",
       "code": {
         "file": "crates/qemicore-sim/src/statevector.rs",
-        "literal": "pub const PARALLEL_THRESHOLD_QUBITS: usize = 16;"
+        "literal": "pub const PARALLEL_THRESHOLD_QUBITS: usize = 17;"
       }
     },
     {
       "name": "grain",
-      "summary": "Amplitudes per parallel task and per partial sum of a reduction. A constant, never derived from the thread count, because it fixes the order in which a reduction adds.",
+      "summary": "Amplitudes per partial sum of a reduction. A constant, never derived from the thread count, because it fixes the order in which a reduction adds. Gate sweeps are cut by a separate constant, APPLY_GRAIN (2^14 amplitudes), which decides no bit of the result.",
       "default": "1 << 12",
       "units": "amplitudes",
       "allowed_range": "not adjustable at run time",
-      "effect": "A larger grain means fewer, longer tasks. Changing it would change the last bits of every probability and expectation value, on every machine alike.",
+      "effect": "Changing it would change the last bits of every probability and expectation value, on every machine alike.",
       "code": {
         "file": "crates/qemicore-sim/src/statevector.rs",
         "literal": "const GRAIN: usize = 1 << 12;"
+      }
+    },
+    {
+      "name": "local_qubits",
+      "summary": "Registers of more than this many qubits apply runs of consecutive gates group by group, 2^local_qubits amplitudes at a time, instead of one sweep of the register a gate.",
+      "default": "16",
+      "units": "qubits",
+      "allowed_range": "any usize; 0, 1 and 2 sweep once a gate at every size",
+      "effect": "Changes wall-clock only: the amplitudes and outcomes are bitwise the same at every value, which grouped_runs_are_bitwise_identical_to_one_sweep_a_gate checks. 14 to 16 measured alike on an Apple M4 Pro; 18 and 12 were slower.",
+      "code": {
+        "file": "crates/qemicore-sim/src/statevector.rs",
+        "literal": "pub const LOCAL_QUBITS: usize = 16;"
       }
     },
     {
@@ -126,7 +138,7 @@
     "limitations": [
       "Memory and time are exponential in the qubit count: sixteen bytes times 2^n. There is no distributed or out-of-core path.",
       "No GPU path. An optional cuda feature (cudarc, cuBLAS, cuTENSOR, cuQuantum) is not implemented: it needs an external dependency and hardware this build does not have.",
-      "Scalar kernels: no intrinsics, and the compiler was checked not to vectorise them on aarch64 (see theory). No gate fusion and no cache blocking. At 20 qubits (16 MiB) the default thread pool adds little or nothing over one thread for most kernels in the measurements taken, which were on a loaded machine.",
+      "Scalar kernels: no intrinsics, and the compiler was checked not to vectorise them on aarch64 (see theory). No gate fusion: gates are never merged into one matrix, so a run of gates on one qubit costs one update each. Runs are grouped only inside evolve(); a caller that drives apply_gate() itself sweeps the register once a gate.",
       "One trajectory per run. A circuit with mid-circuit measurement must be run once per seed to sample its outcome distribution; sample() draws only from the final state.",
       "Noiseless. There is no noise channel and no density matrix."
     ],
@@ -141,8 +153,10 @@
     "formal_time": "O(2^n) per gate, per measurement and per Pauli-string expectation value; O(2^n + shots log 2^n) to sample.",
     "formal_memory": "16 * 2^n bytes for the state; 8 * 2^n more while sampling.",
     "measured": [
-      "Release build, crates/qemicore-sim/examples/gate_throughput.rs, 20 qubits, Apple M4 Pro (14 threads) with other builds running (load average 12 to 20): serial path H 1.6e3, Rz 2.8e3, T 5.4e3, X 3.9e3, Cx 5.4e3 gates/s (1.7 to 5.7 G amplitudes/s); 3.1e3 gates/s for the five in equal numbers. H by target: 1.3e3 at target 0, 1.6e3 to 1.7e3 from target 1 up.",
-      "The default pool on the same run: H 2.9e3, Rz 3.2e3, T 3.4e3, X 3.2e3, Cx 3.9e3 gates/s - no consistent gain at 20 qubits on that loaded machine; repeated runs under heavier load varied by a factor of two either way. No thread-scaling curve has been taken on an idle machine.",
+      "Release build, crates/qemicore-sim/examples/gate_throughput.rs, 20 qubits, Apple M4 Pro (14 threads) with other builds running (load average 12 to 20), recorded 2026-10: serial path H 1.6e3, Rz 2.8e3, T 5.4e3, X 3.9e3, Cx 5.4e3 gates/s (1.7 to 5.7 G amplitudes/s); 3.1e3 gates/s for the five in equal numbers. H by target: 1.3e3 at target 0, 1.6e3 to 1.7e3 from target 1 up.",
+      "The default pool, 2026-11-21 on the same machine otherwise idle, after a gate became one parallel region at every target with tasks of 2^14 amplitudes: H 8.5e3, Rz 1.06e4, T 1.28e4, X 1.08e4, Cx 1.27e4 gates/s at 20 qubits, 2.3 to 5.2 times the serial path (H 1.65e3, Rz 2.86e3, T 5.4e3, X 4.2e3, Cx 5.5e3). Before that change the pool gave H 2.9e3, Rz 3.3e3, T 3.8e3, X 3.5e3, Cx 4.3e3 on the same day.",
+      "Whole circuits through run(), 2026-11-21, same machine, crates/qemicore-sim/examples/circuit_file_timing.rs, best of up to 7 runs, serial / 14 threads in seconds, before -> after grouped runs and the dispatch change. 420 to 546 random gates of 17 kinds on one to three qubits: 20 qubits 0.151/0.163 -> 0.149/0.022; 24 qubits 3.37/2.56 -> 2.69/0.27; 26 qubits 14.6/12.6 -> 12.1/1.21. Ten Ry-Rz-Cx-ladder layers: 24 qubits 4.66/3.53 -> 4.23/0.46; 26 qubits 20.3/14.7 -> 18.4/2.01. Fourier transform with controlled phases as two Cx and three phases: 24 qubits 6.48/6.99 -> 4.24/0.43; 26 qubits 29.6/31.3 -> 19.8/1.97. Amplitudes bitwise unchanged. At 16 qubits and below nothing is grouped and the serial path is taken.",
+      "Against Qiskit 2.4.2 and Aer 0.17.2 (statevector method, double precision, its own time_taken) on the same circuit files and machine, 2026-11-21, amplitudes agreeing to 3e-16 at four probed indices: quantum_info.Statevector is 5 to 30 times slower than the serial path to 16 qubits and 28 to 86 times at 20 to 24. Aer on one thread against the serial path: 2.4 to 2.7 times slower on the random and layered circuits at 20 to 26 qubits, 1.07 to 1.10 times slower on the Fourier transform. Aer on 14 threads against 14 threads: 2.8 to 3.4 times slower on the random and layered circuits, 1.4 to 1.6 times slower on the Fourier transform. At 16 qubits Aer on 14 threads is faster (5.9 against 6.5 ms random, 3.3 against 7.8 ms Fourier). Aer merges gates and this backend does not: ten repeated sweeps of H, T or X over 20 qubits, which Aer fuses, take Aer 5 to 6 ms and this backend 7 to 19 ms on 14 threads.",
       "Against the kernels before this revision, the two binaries alternated twice on the same machine at load average 12: serial H 1.57e3 -> 1.63e3 (about the same), Rz 2.37e3 -> 2.84e3, T 4.07e3 -> 5.28e3, X 3.02e3 -> 4.10e3 gates/s. Cx is not compared: it was timed with a different control and target then.",
       "Debug test suite: the 22-qubit closed-form test takes about 3.6 s and 72 MB peak resident memory; 24 qubits (256 MiB of amplitudes) was not attempted under the 300 MB test budget."
     ]
@@ -150,12 +164,13 @@
   "validation": {
     "tests": [
       "crates/qemicore-sim/tests/statevector.rs: every_gate_matches_its_pauli_sum_on_every_operand_placement - all 20 gates on every ordered operand tuple of 4 qubits against the gate written as a Pauli sum and applied by qemicore_ops::PauliSum::apply, serial and parallel paths.",
-      "crates/qemicore-sim/tests/statevector.rs: gates_match_their_pauli_sums_across_grain_boundaries - the same on 14 qubits with operands on both sides of the grain boundary, and serial equal to parallel bit for bit.",
+      "crates/qemicore-sim/tests/statevector.rs: gates_match_their_pauli_sums_across_grain_boundaries - the same on 16 qubits with operands on both sides of the parallel task boundary at qubit 14, Swap included, and serial equal to parallel bit for bit.",
       "crates/qemicore-sim/tests/statevector.rs: bell_ghz_and_w_states_have_their_closed_form_amplitudes and the_fourier_transform_of_a_basis_state_is_a_plane_wave - closed forms.",
       "crates/qemicore-sim/tests/statevector.rs: pauli_rotation_circuits_match_the_pauli_algebra_and_exact_evolution - exp(-i theta P / 2) circuits against cos - i sin P and against qemicore_ops::fock::evolve_exact.",
       "crates/qemicore-sim/tests/statevector.rs: expectation_values_match_qemicore_ops - against PauliSum::apply, fock::expectation and PauliSum::to_matrix.",
       "crates/qemicore-sim/tests/statevector.rs: measurement_follows_the_born_rule_and_collapses, teleportation_delivers_the_state_on_every_branch, sampling_draws_from_the_born_distribution_and_is_reproducible.",
-      "crates/qemicore-sim/tests/statevector.rs: results_are_bitwise_identical_at_every_thread_count - 16 qubits on 1, 2 and 8 threads and the serial path.",
+      "crates/qemicore-sim/tests/statevector.rs: results_are_bitwise_identical_at_every_thread_count - 17 qubits, gates applied in grouped runs, on 1, 2 and 8 threads and the serial path.",
+      "crates/qemicore-sim/tests/statevector.rs: grouped_runs_are_bitwise_identical_to_one_sweep_a_gate - 600 gates of all 20 kinds on random operands of 11 qubits with measurement, reset and feed-forward, at every group size from 3 to 10 qubits, serially and on three threads, against one sweep a gate and against apply_gate called once a gate, bit for bit.",
       "crates/qemicore-sim/tests/statevector.rs: the_ceiling_the_budget_and_cancellation_are_enforced and malformed_input_is_refused.",
       "crates/qemicore-sim/src/statevector/shard.rs: two_halves_are_the_whole_update - the lowering, kernels and half-pair updates re-exposed for a register held in pieces (qemicore_dist's sharded statevector): a five-qubit register split by its top qubit, with Ry, CX, T, CY, Rz and CCX on that qubit applied as two halves, equals apply_gate bit for bit.",
       "crates/qemicore-sim/tests/statevector.rs: a_twenty_two_qubit_register_matches_its_closed_form - 22 qubits (64 MiB): Ry on every qubit, Cz between q and q + 11, Cx from 21 - q onto q, T and Rz, every one of the 2^22 amplitudes against its product closed form to 1e-14."
@@ -164,7 +179,7 @@
       "not_yet": "There is no benchmark set for simulators in this repository. Cross-simulator checks (QuEST, cuQuantum) need those engines, which this build does not bind."
     },
     "deviations": {
-      "not_yet": "No comparison against an external simulator has been run. Agreement is established against qemicore_ops only, which shares the bit-order convention and none of the code."
+      "not_yet": "No external simulator is called by a test. A one-time comparison against Qiskit 2.4.2 and Aer 0.17.2 on 20 circuits of 12 to 26 qubits (2026-11-21, see scaling) agreed to 3e-16 at the probed amplitudes; its outputs are not kept as fixtures."
     }
   },
   "reference_deviations": [
@@ -268,6 +283,24 @@
           "file": "crates/qemicore-sim/src/statevector.rs",
           "function": "evolve",
           "literal": "state.apply_global_phase(circuit.global_phase())?;"
+        }
+      ]
+    },
+    {
+      "field": "parameters.local_qubits",
+      "statement": "Whatever reads the state - a measurement, a reset, the end of the circuit - applies the queued run first, and a gate that does not fit beside the queue applies it before joining.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/statevector.rs",
+          "function": "evolve",
+          "literal": "queued.flush(&mut state.amplitudes, state.qubits, state.parallel);"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-sim/src/statevector.rs",
+          "function": "queue_gate",
+          "literal": "if !run.admits(&step) {"
         }
       ]
     }

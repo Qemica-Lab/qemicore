@@ -96,7 +96,7 @@ fn reference(
     let mut v = vec![vec![0.0; nbf * nbf]; spins];
     let mut energy = 0.0;
     let mut electrons = 0.0;
-    let mut work = Work::new(layout.widest, layout.lmax, gradients, false);
+    let mut work = Work::new(layout.widest, layout.lmax, gradients, false, false);
     for group in layout.blocks.chunks(GROUP) {
         let mut partial = vec![vec![0.0; nbf * nbf]; spins];
         for block in group {

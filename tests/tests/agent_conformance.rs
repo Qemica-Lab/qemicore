@@ -329,8 +329,11 @@ fn in_process(limits: Limits, name: &str) -> InProcess {
 
 /// **Escalate, then stop with a verdict.** At the loosest target the
 /// contract runs RHF/6-31G; its interval about ΔE ≈ 8 kcal/mol reaches past
-/// 45, so the policy tightens the target the dominant term names and climbs —
-/// through RHF/cc-pVDZ to MP2/cc-pVDZ, whose interval lies below 45.
+/// 45, so the policy tightens the target the dominant term names and climbs
+/// to RHF/cc-pVDZ, whose interval lies below 45. (It climbed one rung
+/// further, to MP2/cc-pVDZ, while HCN and HNC took the pooled closed-shell
+/// reference term; as molecules of the first row their claim at every rung
+/// is about 1 kcal/mol narrower.)
 #[test]
 fn the_policy_escalates_and_refutes() {
     let mut server = in_process(Limits::default(), "refute.qdb");
@@ -338,7 +341,7 @@ fn the_policy_escalates_and_refutes() {
     assert_eq!(trail.verdict, Verdict::Refuted, "{trail:?}");
     assert!(trail.cited);
     assert_eq!(trail.levels.first().map(String::as_str), Some("RHF/6-31G"));
-    assert_eq!(trail.levels.last().map(String::as_str), Some("MP2/cc-pVDZ"));
+    assert_eq!(trail.levels.last().map(String::as_str), Some("RHF/cc-pVDZ"));
     assert!(trail.levels.len() >= 2, "it escalated: {trail:?}");
     let (delta, _, upper) = trail.last.expect("an interval");
     assert!(delta > 0.0 && upper < 45.0, "{trail:?}");
@@ -463,5 +466,5 @@ fn the_same_policy_over_stdio() {
     drop(transport.child.stdin.take());
     let _ = transport.child.wait();
     assert_eq!(trail.verdict, Verdict::Refuted, "{trail:?}");
-    assert_eq!(trail.levels.last().map(String::as_str), Some("MP2/cc-pVDZ"));
+    assert_eq!(trail.levels.last().map(String::as_str), Some("RHF/cc-pVDZ"));
 }

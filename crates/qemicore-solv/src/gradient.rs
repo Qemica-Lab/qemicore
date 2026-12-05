@@ -228,7 +228,12 @@ impl std::fmt::Debug for KohnSham<'_> {
 ///       + ∂E_xc/∂R|_P + ∂E_env/∂R|_P
 /// ```
 ///
-/// with `Γ(a_x)` the Coulomb term and `a_x` times the exchange term. The
+/// with `Γ(a_x)` the Coulomb term and `a_x` times the exchange term, over the
+/// integrals the reference converged on: for a density-fitted reference
+/// (`fitting` on the result) the two-electron term is the derivative of the
+/// fitted energy over the same auxiliary set
+/// ([`analytic::two_electron_term`]), not the exact four-centre derivative,
+/// which is the gradient of another energy. The
 /// first line is what the gas-phase Kohn–Sham gradient evaluates; the
 /// exchange-correlation term comes from `functional`, the environment term
 /// from the environment, as in [`run`]. The `scf` field of the result is the
@@ -250,7 +255,7 @@ pub fn run_kohn_sham(
     reference: Reference<'_>,
     functional: KohnSham<'_>,
 ) -> Result<EnvironmentGradient> {
-    use qemicore_ints::gradient::{OneElectron, one_electron, two_electron_scaled};
+    use qemicore_ints::gradient::{OneElectron, one_electron};
     let ctx = ctx.child("environment-gradient");
     ctx.check_cancelled()?;
     let fraction = functional.exact_exchange;
@@ -263,7 +268,7 @@ pub fn run_kohn_sham(
             ),
         });
     }
-    let (total, weighted, alpha, beta) = match reference {
+    let (total, weighted, alpha, beta, fitting, fit) = match reference {
         Reference::Restricted(result) => {
             let half = result.density.axpy(-0.5, &result.density)?;
             (
@@ -271,6 +276,8 @@ pub fn run_kohn_sham(
                 analytic::energy_weighted_density(result),
                 half.clone(),
                 half,
+                result.fitting.as_ref(),
+                result.fit.as_deref(),
             )
         }
         Reference::Unrestricted(result) => (
@@ -278,12 +285,20 @@ pub fn run_kohn_sham(
             analytic::energy_weighted_density_unrestricted(result),
             result.alpha.density.clone(),
             result.beta.density.clone(),
+            result.fitting.as_ref(),
+            None,
         ),
     };
     let kinetic = one_electron(&ctx, mol, basis, OneElectron::Kinetic, &total)?;
     let nuclear = one_electron(&ctx, mol, basis, OneElectron::NuclearAttraction, &total)?;
     let overlap = one_electron(&ctx, mol, basis, OneElectron::Overlap, &weighted)?;
-    let coulomb = two_electron_scaled(&ctx, basis, &alpha, &beta, fraction)?;
+    // The integrals the reference converged on: the exact four-centre
+    // derivatives, or the fitted energy's own derivative for a density-fitted
+    // field — the gas-phase Kohn-Sham gradient's choice, and the one
+    // [`run`] makes through `analytic::gradient` — on the fit the field
+    // kept, when it kept one.
+    let coulomb =
+        analytic::two_electron_term_with(&ctx, mol, basis, &alpha, &beta, fraction, fitting, fit)?;
     let exchange_correlation = (functional.exchange_correlation)(&ctx, &alpha, &beta)?;
     let repulsion = mol.nuclear_repulsion_gradient()?;
     if exchange_correlation.len() != mol.len() {

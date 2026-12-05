@@ -1052,9 +1052,11 @@ substitution**, and the message names what *is* available by published name.
 | `aug-cc-pVDZ` | — | `aug-cc-pvdz.qbas`, `aug-cc-pvdz-row4.qbas` | H–Ar, Sc–Kr |
 | `aug-cc-pVTZ` | — | `aug-cc-pvtz.qbas`, `aug-cc-pvtz-row4.qbas` | H–Ar, Sc–Kr |
 | `cc-pVQZ` | — | `cc-pvqz.qbas`, `cc-pvqz-row4.qbas` | H–Ar, Ca–Kr |
+| `cc-pV5Z` | — | `cc-pv5z.qbas` | H–Ar |
 | `cc-pVDZ-RIFIT` (auxiliary) | `cc-pVDZ-RI` | `cc-pvdz-rifit.qbas`, `cc-pvdz-rifit-row4.qbas` | H–Ar, Ga–Kr |
 | `cc-pVTZ-RIFIT` (auxiliary) | `cc-pVTZ-RI` | `cc-pvtz-rifit.qbas`, `cc-pvtz-rifit-row4.qbas` | H–Ar, Sc–Kr |
 | `cc-pVQZ-RIFIT` (auxiliary) | `cc-pVQZ-RI` | `cc-pvqz-rifit.qbas`, `cc-pvqz-rifit-row4.qbas` | H–Ar, Ga–Kr |
+| `cc-pV5Z-RIFIT` (auxiliary) | `cc-pV5Z-RI` | `cc-pv5z-rifit.qbas` | H–Ar |
 | `def2-universal-JKFIT` (auxiliary) | `def2-JKFIT` | `def2-universal-jkfit.qbas`, `def2-universal-jkfit-row4.qbas` | H–Kr |
 | `def2-SVP` | — | `def2-svp.qbas` | H–Kr (Rb–La, Hf–Rn paired with the def2 ECP, `data/ecp`) |
 | `def2-TZVP` | — | `def2-tzvp.qbas` | H–Kr (Rb–La, Hf–Rn paired with the def2 ECP, `data/ecp`) |
@@ -1066,7 +1068,9 @@ element names it: the Basis Set Exchange has no cc-pVXZ for K, no aug-cc-pVXZ
 for K or Ca, no 6-311G\*\* for Sc–Zn, no 6-311++G\*\* for He or Sc–Kr, no
 cc-pVTZ-RIFIT or cc-pVQZ-RIFIT for K or Ca and no cc-pVDZ-RIFIT for K–Zn;
 6-31G\* and 6-31G\*\* on Sc–Zn mix 6d with 7f, which one file cannot record,
-and cc-pVQZ-RIFIT on Sc–Zn reaches l = 7, past the l = 6 ceiling.
+and cc-pVQZ-RIFIT on Sc–Zn reaches l = 7, past the l = 6 ceiling. cc-pV5Z and
+cc-pV5Z-RIFIT (added 2026-11-22) were retrieved for H–Ar only; they reach h
+and i functions (l = 5, 6).
 Conventions follow the source's shell tags: 3-21G and the 6-31G family are
 Cartesian, STO-3G is Cartesian on H–Ar and spherical from K, 6-311G\*\* and
 6-311++G\*\* are spherical except for Cartesian Na–Ar, and the rest are
@@ -1453,18 +1457,619 @@ reads as maintained.
 
 ## Basis ladders and automatic selection
 
-`crates/qemicore-basis/src/auto/` holds two submodules. Its `mod.rs` describes the intent
-(deterministic `basis = auto` selection over the vendored library, driven by target
-accuracy and system composition, with an ML predictor as an optional upgrade behind
-the same trait). One half exists:
+`crates/qemicore-basis/src/auto/` holds three submodules: `ladder.rs` (the
+correlation-consistent ladder cc-pVDZ / cc-pVTZ / cc-pVQZ / cc-pV5Z, requested in
+bracket notation — `cc-pV[DT]Z`, `cc-pV[DTQ]Z`, `cc-pV[Q5]Z` — and parsed by `ladder::parse`, with
+`extrapolate_reference` and `extrapolate_correlation` for the
+complete-basis-set estimate), `select.rs` (the choice of a basis treatment for
+a job that names none, below) and `adapt.rs` (a set re-contracted for the
+molecule, further below).
 
-* `auto/ladder.rs` is implemented: the correlation-consistent ladder cc-pVDZ /
-  cc-pVTZ / cc-pVQZ, requested in bracket notation (`cc-pV[DT]Z`, `cc-pV[DTQ]Z`)
-  and parsed by `ladder::parse`, with `extrapolate_reference` and
-  `extrapolate_correlation` for the complete-basis-set estimate.
-* `auto/select.rs` — `//! TODO(phase-1): deterministic selection from (target, composition).`
+### The engine chooses the basis treatment (`method.basis = "auto"`)
 
-`basis = "auto"` does not work: it is refused as an unknown basis set.
+*Added 2026-11-22. Library: `qemicore_basis::auto::select` (the policy),
+`qemicore_workflow::basis_auto` (the job). Tests:
+`tests/tests/basis_auto_jobs.rs`.*
+
+A job may leave the basis set to the engine:
+
+```json
+{"mol": {"geom": "H 0 0 0\nH 0 0 0.741"},
+ "method": {"method": "MP2", "basis": "auto"}}
+```
+
+The choice is a deterministic policy, not a prediction. Each class of method
+has an ordered list of treatments, and the first one is taken that (a) the job
+naming it can be planned with — every refusal `qemicore plan` gives — (b) is
+within the size the policy offers it at, counted in basis functions of its
+largest set on the molecule, and (c) fits the memory ceiling.
+
+| Class | Methods | Treatments, best first (largest size offered) |
+|---|---|---|
+| `correlated` | every method but the ones below | `cc-pV[TQ]Z` (120 functions of cc-pVQZ), `cc-pV[DT]Z` (300 of cc-pVTZ), `cc-pVTZ` (300), `def2-TZVP` (300), `cc-pVDZ`, `def2-SVP` |
+| `reference` | `HF`, `RHF`, `UHF`, `ROHF`, `KS`, `RKS`, `UKS`, `ROKS`, `DFT`, and those behind `ECP-` or `X2C-` | `def2-QZVP` (200 functions), `def2-TZVP` (1000), `def2-SVP` |
+
+Why these lists. A correlation energy converges as `X⁻³` in the cardinal
+number and two rungs remove the leading term; on MP2 single points of five
+small molecules the `cc-pV[DT]Z` ladder was closer to `cc-pV[TQ]Z` than
+cc-pVTZ and than every re-contracted set, at the cost of cc-pVTZ (the table
+under *Against basis-set extrapolation*, below). A one-determinant energy
+converges exponentially, so one set of triple-zeta quality or better is taken
+and nothing is extrapolated. A ladder is offered to energy jobs only. A job that
+cannot take a treatment — a method whose lower rungs are not wired, a member
+that refuses ladders — passes it over and takes the next; the refusal is
+recorded as the reason. That holds for a refusal the plan gives and for one
+only the run gives (`UNSUPPORTED`): the run's refusal moves the choice on,
+until the last treatment of the list, whose outcome is the job's.
+The sizes are fixed thresholds, policy rather than a cost model.
+
+**The core is frozen unless the job says otherwise** (2026-11-22). For MP2,
+its named variants and coupled cluster, a job that says nothing of its core
+runs with the conventional core of its atoms frozen
+(`method.frozen_core = "conventional"`); `basis_selection.frozen_core` reports
+the number of orbitals. Every set offered is a valence set: it has no
+functions for core correlation, the energy of a correlated core converges
+through them with an effective exponent near 1.5 instead of 3, and its
+basis-set error cannot be estimated (below). `method.frozen_core = "none"`
+keeps all electrons, and a count is taken as given. This is a default of
+`"auto"` only: a job that names its basis set correlates all electrons unless
+told otherwise, as before. Multireference methods are left alone — there a
+frozen core also fixes orbitals of the reference — and so is a job the engine
+refuses with a frozen core.
+
+**The job is the job naming the chosen set** — and that core, where it was
+frozen. `method.basis` becomes the chosen name, `method.frozen_core` the
+count, and nothing else changes, so the run id, the energy and the stored
+payload are those of that explicit job, to the bit; `qemicore plan` plans
+the same job. The result adds `basis_selection`:
+
+| Member | Meaning |
+|---|---|
+| `requested` | `auto` |
+| `chosen` | the set or ladder the job ran in |
+| `class` | `reference` or `correlated` |
+| `rationale` | why the chosen treatment stands where it does |
+| `candidates` | each treatment considered up to the chosen one: `basis`, `functions`, `chosen`, and the `reason` it was taken or passed over |
+| `residual` | for a single set on an energy job: `lower` (the next smaller set of the family: def2-QZVP → def2-TZVP → def2-SVP, cc-pVTZ → cc-pVDZ), `energy_lower`, `increment` = E(chosen) − E(lower), `estimate` = \|increment\|, `confidence` = `heuristic` |
+| `frozen_core` | orbitals of the conventional core that `"auto"` froze; absent when the job named its core treatment, has no core, or is of another method |
+| `residual_note` | where the basis-set error is stated when `residual` is absent (a ladder states its own, among the result's error terms), or why it was not estimated |
+
+The last increment costs one more run of the job in the smaller set. It is an
+estimate of what the chosen set still misses, and a heuristic: both
+convergence laws leave less than the last step, but one increment has no
+second to check it against.
+
+#### Climbing to a tolerance (`method.basis_auto.tolerance`)
+
+*Added 2026-11-22.*
+
+```json
+{"mol": {"geom": "H 0 0 0\nH 0 0 0.741"},
+ "method": {"method": "MP2", "basis": "auto", "basis_auto": {"tolerance": "5 mHa"}}}
+```
+
+With a tolerance — a number and a unit: `mHa`, `Ha`, `kcal/mol`, `kJ/mol`,
+`eV` — the fixed list above is not used. The job is run in successively larger
+treatments and stops at the first whose **estimated** basis-set error of the
+energy is within the tolerance. Energy jobs only.
+
+| Class | Sequence climbed, smallest first | Estimate at each step |
+|---|---|---|
+| `correlated` | cc-pVDZ (run for its energies, never the job's), `cc-pV[DT]Z`, `cc-pV[TQ]Z`, `cc-pV[Q5]Z` | from the rung energies, below |
+| `correlated`, ladders not admitted | cc-pVDZ, cc-pVTZ, cc-pVQZ, cc-pV5Z; where those are not admitted, the def2 sets | \|E(set) − E(set before)\|; none at the first set |
+| `reference` | def2-SVP, def2-TZVP, def2-QZVP | the same increment |
+
+The first sequence whose smallest treatment runs is the one climbed. A step is
+taken only if the job naming it plans and fits the memory ceiling; the size
+limits of the fixed list do not apply — a tolerance is a request for accuracy,
+and the cost is what it takes. Each step is the explicit job in that
+treatment, so the last step's result is the job's: same run id, same energy.
+Each ladder runs its lower rung again; nothing is carried from one step to
+the next.
+
+**The estimate of a ladder** (`qemicore_basis::auto::select::ladder_estimate`)
+is made from the energies of its two rungs, Hartree–Fock and correlation
+apart:
+
+```text
+|E_HF(upper) − E_HF(lower)|  +  share · |E_corr(upper) − E_corr(lower)|
+```
+
+`share` depends on the upper rung and on how the correlation energy of the job
+converges through these valence sets (`select::Convergence`), which the climb
+reads from the job — its frozen core against the conventional core of its
+atoms, and whether an atom is past neon:
+
+| Convergence | When | `cc-pV[DT]Z` | `cc-pV[TQ]Z` | `cc-pV[Q5]Z` |
+|---|---|---|---|---|
+| regular | core frozen, no atom past neon | 1 | 0.267 | 0.131 |
+| slow | core frozen with an atom past neon; or the core of first-row atoms correlated | no estimate | 1 | 1 |
+| not estimated | the core of an atom past neon correlated | — | — | — |
+
+0.267 is the spread of the two-point limit between the exponents 3 and 4 of
+`X⁻ᵖ`, `x³/(y³−x³) − x⁴/(y⁴−x⁴)`: what the extrapolated energy moves by if
+the leading term is not the assumed one. 0.131 is the same spread over
+3 ± 0.25, which holds every effective exponent measured in the regular case
+from quadruple, quintuple and sextuple zeta (2.80–3.20, nine molecules).
+Where convergence is slow the measured exponent is 1.2–1.8 — the plain
+cc-pVXZ sets have no tight `d` functions for the second row and no core
+functions for anyone — and the whole last step is counted. An all-electron
+job on an atom past neon gets no estimate, and so never `met = true`:
+freeze the core — which `"auto"` does unless the job says
+`method.frozen_core = "none"` (above).
+
+The rung energies are not in a ladder's result; they are recovered exactly
+from the results the climb has — the cc-pVDZ job's correlation energy, then
+each ladder's extrapolated one solved for its upper rung — which is what the
+cc-pVDZ job is run for. The result's own basis term in `unc` is unchanged: the
+two-point extrapolation's whole correction.
+
+*Held against larger sets* (`tests/fixtures/basis-estimator`, asserted by
+`basis_auto_jobs`; RHF and MP2 in cc-pVDZ to cc-pV5Z with PySCF 2.13 for H₂,
+He, BH, Ne, HF, H₂O, NH₃, N₂, CO, F₂, HCl and Ar, frozen-core CCSD(T) for
+three, cc-pV6Z with ORCA 6.1.1 for all but NH₃; the reference is the largest
+recorded rung's Hartree–Fock energy with its geometric tail and the
+two-point correlation limit of the two largest):
+
+| Convergence | Cases | Estimate at or above the error | By |
+|---|---|---|---|
+| regular | 35 | 35 | `[DT]` 3.3–9.6, `[TQ]` 2.4–4.4, `[Q5]` 2.9 or more (errors 0.004–0.86 mEh) |
+| slow | 15 | 15 | 2.2–3.9 in the ten cases with a sextuple-zeta reference |
+| not estimated | — | — | all-electron HCl and Ar are 200 mEh from the reference at `[TQ]`; a whole step states 55 |
+
+What the wider set showed. The shares of the regular case are wrong where
+convergence is slow: argon's frozen-core `cc-pV[Q5]Z` is 4.7 mEh from the
+reference where they state 4.1, and all-electron Ne and HF are covered only
+through the Hartree–Fock part. In the slow case the reference itself assumes
+`X⁻³`, so the true error is larger than recorded and the margin smaller than
+the table's. For `cc-pV[DT]Z` the extrapolation's own correction — the
+result's `unc` term — does not cover all-electron MP2 (CO: 37 mEh stated, 67
+missed). The Hartree–Fock increment covers the error at quadruple and
+quintuple zeta in every case, by 1.3 (helium) to 10; a geometric tail fitted
+to three rungs falls short in every case at quadruple zeta and in 3 of 11 at
+quintuple, and is not used. The three-rung residual of a `[DTQ]` ladder
+overstates the `[TQ]` error by 4–12 for MP2.
+
+`basis_selection.climb` reports `tolerance` (Hartree), `met`, the `estimate`
+at the treatment the job ran in, the `estimator`, and `steps` (`basis`,
+`energy`, `estimate`). **`met = false` is a result, not a refusal**: the climb
+ended at the largest treatment the job admits and the machine holds with the
+estimate still above the tolerance, and the result is that treatment's. What can be met is decided by the largest set the job can run in (water, CLI,
+2026-11-22; estimates in mEh; the time is of the whole climb):
+
+| Job | Steps (estimate) | Smallest tolerance met | Time |
+|---|---|---|---|
+| `RHF` | def2-SVP (—), def2-TZVP (98.0), def2-QZVP (7.7) | 7.7 | 0.7 s |
+| `HF` + `functional: B3LYP` | def2-SVP (—), def2-TZVP (104.9), def2-QZVP (9.9) | 9.9 | 0.8 s |
+| `MP2` (core frozen by `"auto"`) | cc-pVDZ (—), `cc-pV[DT]Z` (90.3), `cc-pV[TQ]Z` (13.4), `cc-pV[Q5]Z` (3.4) | 3.4 | 1.9 s, 954 MiB |
+| `MP2`, `frozen_core: "none"` | cc-pVDZ (—), `cc-pV[DT]Z` (—), `cc-pV[TQ]Z` (45.9), `cc-pV[Q5]Z` (17.7) | 17.7 | 1.9 s, 961 MiB |
+| `CCSD(T)` (core frozen by `"auto"`) | cc-pVDZ (—), `cc-pV[DT]Z` (91.2), `cc-pV[TQ]Z` (13.0); `cc-pV[Q5]Z` refused | 13.0 | 4.5 s, 5493 MiB |
+| HCl, `MP2` (five core orbitals frozen by `"auto"`) | cc-pVDZ (—), `cc-pV[DT]Z` (—), `cc-pV[TQ]Z` (24.3), `cc-pV[Q5]Z` (9.4) | 9.4 | 1.4 s |
+| HCl, `MP2`, `frozen_core: "none"` | four steps, no estimate at any | none | 1.4 s |
+| `CASSCF` (4e,4o) | cc-pVDZ (—), cc-pVTZ (27.0) at tolerance 30 mHa | — | 2.5 s |
+
+**Where water stands** (MP2, core frozen, `cc-pV[Q5]Z`): 3.4 mEh stated, of
+which 2.3 are the Hartree–Fock increment from quadruple to quintuple zeta and
+1.1 the correlation share, against errors of about 0.4 and 0.4 by the cc-pV6Z
+reference. The Hartree–Fock part is now what keeps a millihartree tolerance
+at `met = false`; its increment is the only Hartree–Fock estimate that
+covered every case, and helium leaves it a margin of 1.3. The history of
+this number on 2026-11-22: 19.4 (three-rung residual), 13.4 (rung energies,
+`cc-pV[TQ]Z`), 5.3 (cc-pV5Z vendored), 3.4 (the regular share). The
+all-electron number went the other way, 7.7 → 17.7, because the wider
+reference showed 7.7 was not covered by its correlation part.
+
+Above 120 basis functions the job's default Fock build is fitted and its MP2
+uses cc-pV5Z-RIFIT; the dense job's total differs by 0.10 mEh on water (the
+universal JK-fitting set was made for sets up to quadruple zeta) — name
+`engine.fock = "dense"` where that matters. Coupled cluster stops at
+`cc-pV[TQ]Z` on water: its dense form refuses more than 200 correlated
+orbitals, and cc-pV5Z has 201 functions here.
+
+The estimates are heuristics. An increment bounds the remaining error only if
+the sequence converges monotonically at least geometrically; a ladder's
+estimate is supported by twelve small molecules, not derived as a bound.
+
+`qemicore plan` on a job with a tolerance plans the largest treatment the
+climb may reach — what the machine must hold — whose run id is the job's only
+if the climb goes that far.
+
+Refused as `INVALID_INPUT`: under `method.basis_auto.tolerance`, a tolerance
+without a unit or on a job that is not an energy job; under
+`method.basis_auto`, the block on a job that names its basis set.
+
+**What it chooses on water** (CLI, release build, 2026-11-22, wall time of
+the whole job including the smaller set of the increment):
+
+| Job | Chosen | Passed over | Stated residual | Time |
+|---|---|---|---|---|
+| `RHF` | def2-QZVP (117 functions) | — | 7.7 mEh (increment from def2-TZVP) | 0.7 s |
+| `HF` + `functional: B3LYP` | def2-QZVP | — | 9.9 mEh (from def2-TZVP) | 0.8 s |
+| `MP2` (one core orbital frozen) | `cc-pV[TQ]Z` (115) | — | the ladder's own | 0.6 s |
+| `CCSD(T)` (one core orbital frozen) | `cc-pV[TQ]Z` | — | the ladder's own | 4.2 s |
+| `MP2`, `task.prop = gradient` (core frozen) | cc-pVTZ (58) | both ladders: not an energy job | not estimated | 1.1 s |
+| `CASSCF` (4e,4o) | cc-pVTZ | both ladders: no multireference extrapolation | 27.0 mEh (from cc-pVDZ) | 2.5 s |
+
+**Refused**, as `INVALID_INPUT` under `method.basis`: `"auto"` with
+`method.basis_adapt` (it re-contracts a named set), with
+`method.basis_definition`, with `task.target` or `task.budget` (the accuracy
+contract chooses method and basis together), and on a periodic job. A job
+refused in every basis set keeps its own refusal, unchanged. When every
+treatment is passed over for memory alone the refusal is `UNSUPPORTED` and
+lists them.
+
+**Limits.** The policy does not read `task.target`; anions and response properties get no diffuse functions
+(name an `aug-` set); a ladder is taken only where ladders are wired (HF, MP2,
+CCSD and CCSD(T) energies), so every other correlated job runs in one set. An
+omitted `method.basis` is still `STO-3G`, not `auto`.
+
+### A basis set adapted to the molecule (`method.basis_adapt`)
+
+*Added 2026-11-21. Library: `qemicore_basis::auto::adapt` (the parametrisation),
+`qemicore_scf::basis_adapt` (the minimisation; card:
+`crates/qemicore-scf/src/basis_adapt.card.json`), `qemicore_workflow::basis_adapt`
+(the job).*
+
+A published contraction was optimised for free atoms. `method.basis_adapt`
+optimises it again for the job's molecule: the primitives and the number of
+functions stay those of `method.basis`, and the contraction coefficients are
+moved to minimise the molecule's closed-shell Hartree–Fock energy. The job then
+runs in the adapted set.
+
+```json
+{"mol": {"geom": "O 0 0 0.117\nH 0 0.757 -0.467\nH 0 -0.757 -0.467"},
+ "method": {"method": "RHF", "basis": "STO-3G", "basis_adapt": {}}}
+```
+
+| Member | Default | Meaning |
+|---|---|---|
+| `basis_adapt.tolerance` | `1e-6` | energy gain of a step, in Hartree, below which it counts as small; three in a row end the minimisation (accepted: `1e-10` to `1e-2`) |
+| `basis_adapt.max_iterations` | `100` | most accepted steps (1 to 1000) |
+| `basis_adapt.exponents` | `false` | also adapt the exponents of the primitives (below) |
+| `basis_adapt.max_exponent_iterations` | `100` | most accepted moves of the exponents (1 to 1000); read only with `exponents` |
+| `basis_adapt.objective` | `hartree_fock` | what the set is adapted to: `hartree_fock`, or `mp2` (below) |
+| `basis_adapt.shared_with` | none | other molecules to adapt one set for together with the job's (below) |
+
+The result carries `basis_adaptation`: the published set, the adapted set's
+name and its full `.qbas` text, each block's primitives and functions and
+whether it was adapted, and three Hartree–Fock energies — in the published
+contraction, in the adapted set, and in the primitives. They are ordered
+`primitive ≤ adapted ≤ published` by construction: the minimisation starts at
+the published contraction and accepts only lower energies, and the adapted
+functions lie in the span of the primitives. The primitive energy is therefore
+a true lower bound on what re-contracting these primitives can reach at this
+level; it is not the complete-basis limit.
+
+**The adapted set is a basis set like any other, named by its content.** Its
+name is `adapted-` and the first sixteen hex digits of its content hash. A
+later job reaches it by giving the text and that name:
+
+```json
+"method": {"method": "MP2", "basis": "adapted-<16 hex>", "basis_definition": "<the .qbas text>"}
+```
+
+`basis_definition` is verified exactly as a vendored file is, and
+`method.basis` must be the name the text determines, so a name never stands for
+two sets. A job with `basis_adapt` is that minimisation followed by this second
+form of the same job: the two have one run id and the same energy to the bit.
+Every atom of an element shares its functions, so the set is also valid on a
+displaced geometry or a fragment of the molecule.
+
+**The adapted set is the more accurate set for the total energy, by the
+variational principle.** Hartree–Fock is variational: of two basis sets, the
+one that gives the lower energy is closer to the Hartree–Fock limit. The
+adapted set is at or below the published contraction for every molecule, by
+construction and in every case measured (13 of 13 molecules in each of five
+sets). Against the best variational energy available here — density-fitted
+RHF/cc-pVQZ at the same geometries — the mean distance of the total energy,
+per molecule
+(`crates/qemicore-scf/examples/basis_adapt_reactions.rs`, 2026-11-21):
+
+| Basis | published | adapted |
+|---|---|---|
+| STO-3G | 1180.9 mEh | 1042.4 |
+| 3-21G | 530.5 | 524.4 |
+| 6-31G | 85.7 | 81.6 |
+| def2-SVP | 108.7 | 58.7 |
+| cc-pVDZ | 34.3 | 31.3 |
+
+That is the measure of a basis set's accuracy for a variational energy, and
+on it adaptation is an improvement without exception. What is left is the
+part no re-contraction can remove: the functions the set does not have.
+
+**What was measured** (RHF, release build, 2026-11-21,
+`crates/qemicore-scf/examples/basis_adapt_probe.rs`), as energy lowered and its
+share of the distance from the published contraction to the primitives:
+
+| | STO-3G | 3-21G | 6-31G | cc-pVDZ | def2-SVP |
+|---|---|---|---|---|---|
+| H₂O | 178.4 mEh (90%) | 5.2 (92%) | 4.3 (83%) | 3.4 (94%) | 45.2 (99%) |
+| NH₃ | 86.7 (77%) | 4.5 (85%) | 3.6 (78%) | 4.3 (97%) | 33.4 (99%) |
+| HF | 305.1 (97%) | 5.4 (96%) | 4.5 (90%) | 2.2 (94%) | 57.9 (99.5%) |
+| CO | 175.0 (70%) | 7.3 (90%) | 5.9 (75%) | 1.6 (77%) | 68.4 (98%) |
+
+A minimal basis gains the most in absolute terms; def2-SVP gains tens of
+millihartree because its core contraction is far from its primitives; the
+others gain a few millihartree, most of what there is to gain. The cost was 5
+to 13 steps and 7 to 15 SCF calculations (under 0.3 s on these molecules),
+and every run met the energy criterion.
+
+The minimisation is conjugate gradients preconditioned by an approximate
+Newton step: the curvature along a change of a block's functions is estimated
+from the Fock matrix the gradient already needed, as the Fock energy of the
+direction minus that of the function it mixes into. Before that estimate was
+added (each block preconditioned by its overlap alone) the same runs took 16
+to 100 steps and 35 to 185 SCF calculations, seven stopped at the step limit,
+and they ended higher — water in cc-pVDZ recovered 16% instead of 94%.
+
+**The exponents too (`basis_adapt.exponents = true`).** *Added 2026-11-21.*
+The exponents of the primitives are moved down the same energy, the
+coefficients re-optimised after every move, so the set keeps its number of
+primitives and of functions and changes everything else:
+
+```json
+"method": {"method": "RHF", "basis": "STO-3G", "basis_adapt": {"exponents": true}}
+```
+
+The objective is the energy already minimised over the coefficients, as a
+function of the logarithms of the exponents. Because the coefficients are
+variationally optimal, its gradient is the derivative at fixed coefficients,
+taken by central differences of the energy expression at the converged
+density held fixed, tr[D h] + ½ tr[D G(D)] − tr[W S] — one Fock build a
+point, no SCF, the points of a gradient run in parallel — and the moves are
+BFGS steps. Two exponents of a block are kept
+at least a factor of 1.05 apart (or as close as the published set has them),
+a trial set carries the functions over to the new primitives by projection,
+and every block's exponents move, including the uncontracted polarisation
+shells whose coefficients have nothing to adapt.
+
+Energy lowered *beyond* the coefficient-only result (RHF, same example and
+date):
+
+| | STO-3G | 3-21G | 6-31G | cc-pVDZ | def2-SVP |
+|---|---|---|---|---|---|
+| H₂O | 685.1 mEh | 244.5 | 12.0 | 3.8 | 8.3 |
+| NH₃ | 529.3 | 215.4 | 8.7 | 3.5 | 7.0 |
+| HF | 895.6 | 311.2 | 15.6 | 2.8 | 9.1 |
+| CO | 1010.5 | 389.1 | 18.4 | 4.0 | 10.4 |
+
+Water in STO-3G — seven functions — reaches −75.8262 Eh, against −74.9627 in
+the published set and −75.5854 in the published 3-21G with thirteen
+functions: by the variational measure a minimal basis adapted this way is
+more accurate than the next larger published one. The small sets gain most
+because their exponents were fitted to atoms with few primitives; a
+correlation-consistent set gains a few millihartree.
+
+It costs more than the coefficients alone: 28 to 100 moves, 148 to 582 SCF
+calculations and 1248 to 5600 single Fock builds, 0.8 to 19 s on these
+molecules (14 threads); one of the twenty runs reached the 100-move limit.
+(Differencing converged energies instead, as the first version did, took
+1600 to 6200 SCF calculations and 3 to 76 s for the same energies to
+0.25 mEh.) The result reports `exponents_adapted`,
+`exponent_steps` and `energy_coefficients` (the coefficient-only energy), and
+`energy_primitive` is then the energy in the primitives of the *moved*
+exponents — still a lower bound on the adapted energy, no longer the bound of
+the published primitives. After the adaptation the `s` and `p` blocks of a
+Pople set no longer share exponents.
+
+Over the thirteen molecules of the reaction measurement below, the mean
+distance above RHF/cc-pVQZ per molecule (2026-11-22), the variational
+measure of accuracy:
+
+| Basis | published | adapted coefficients | adapted coefficients and exponents |
+|---|---|---|---|
+| STO-3G | 1180.9 mEh | 1042.4 | 245.3 |
+| 3-21G | 530.5 | 524.4 | 209.0 |
+| 6-31G | 85.7 | 81.6 | 69.2 |
+| def2-SVP | 108.7 | 58.7 | 48.1 |
+| cc-pVDZ | 34.3 | 31.3 | 26.9 |
+
+The three energies are in that order for all 13 molecules in all five sets.
+
+`basis_adapt.tolerance` is the speed control. Most moves buy the last few
+millihartree, and the gains do not fall steadily, so a looser tolerance can
+stop early. Over the twenty runs above (2026-11-22):
+
+| `tolerance` | moves, all runs | time | largest energy given up |
+|---|---|---|---|
+| `1e-6` (default) | 1381 | 105 s | — |
+| `1e-5` | 848 | 57 s | 2.1 mEh |
+| `1e-4` | 462 | 28 s | 27 mEh |
+
+**A set for the correlation energy (`basis_adapt.objective = "mp2"`).**
+*Added 2026-11-22.* The contraction that is best for the Hartree–Fock energy
+is not the best for a correlated method — in 5 of the 25 cases below it
+*raises* the MP2 total energy above the published set's. With this objective
+the set is contracted to the molecule's MP2 natural functions
+(`qemicore_corr::basis_natural`), the atomic-natural-orbital contraction of
+Almlöf and Taylor with the molecule in place of the atom:
+
+```json
+"method": {"method": "MP2", "basis": "6-31G", "basis_adapt": {"objective": "mp2"}}
+```
+
+RHF and all-electron MP2 are run in the primitives; in every block the MP2
+density carried by the atom's own functions, averaged over the atoms of the
+element and over `m`, is diagonalised in the block's metric, and the
+functions of largest occupation are kept, as many as the published block
+has. Nothing is minimised, so the result is checked by the number it is for:
+MP2 is run in the published, the Hartree–Fock-adapted and the natural
+contraction, and the one lowest in MP2 total energy is kept
+(`basis_adaptation.correlated.kept`). The primitives, the exponents and the
+number of functions are the published ones.
+
+MP2 total energy relative to the published contraction, mEh
+(`crates/qemicore-corr/examples/basis_natural_probe.rs`), as
+Hartree–Fock-adapted / MP2-natural / primitives:
+
+| | 3-21G | 6-31G | def2-SVP | cc-pVDZ |
+|---|---|---|---|---|
+| H₂O | −0.6 / −7.2 / −34.9 | +9.1 / −7.2 / −54.4 | −40.1 / −45.4 / −96.2 | −0.8 / −6.4 / −57.4 |
+| NH₃ | +0.5 / −5.9 / −32.7 | +6.8 / −5.3 / −48.7 | −30.4 / −33.3 / −79.8 | −3.2 / −6.3 / −52.1 |
+| HF | −2.4 / −8.9 / −36.5 | +19.2 / −11.6 / −58.9 | −50.0 / −60.5 / −113.8 | +2.5 / −8.3 / −62.5 |
+| CO | −6.1 / −11.0 / −60.9 | −5.2 / −13.3 / −94.8 | −65.8 / −69.2 / −157.4 | −1.0 / −7.3 / −94.4 |
+| N₂ | −9.4 / −11.9 / −63.7 | −7.7 / −11.2 / −92.7 | −65.2 / −66.2 / −154.4 | −3.3 / −5.7 / −92.4 |
+
+The natural contraction is below the published one in all 25 cases (STO-3G
+included) and below the Hartree–Fock-adapted one in 22; in STO-3G, one
+function a block, there is nothing for correlation to shape and the
+Hartree–Fock-adapted set is kept for three molecules. Most of the distance
+to the primitives remains: the functions are too few, not badly contracted.
+The 25 cases took 3.8 s.
+
+Limits: closed shells; the density is MP2's whatever method the job runs;
+all electrons are correlated in it whatever the job freezes; the primitive
+basis may have at most 120 functions (its four-index integrals are held), so
+small molecules in double-zeta sets; `exponents` is refused with this
+objective. MP2 is not variational: the primitives' energy is reported as
+what a contraction approaches, not as a bound, and "lower is better" rests
+on the candidates spanning subspaces of one primitive basis. Reaction
+energies in these sets are not measured; the caution below about differences
+applies.
+
+**One set for several molecules (`basis_adapt.shared_with`).** *Added
+2026-11-22.* A set adapted for each molecule separately loses the
+cancellation of basis-set error between the species of a reaction (measured
+below). `shared_with` lists the other species; one set is adapted to the
+*sum* of the Hartree–Fock energies of all of them:
+
+```json
+"mol": {"geom": "O 0 0 0.117\nH 0 0.757 -0.467\nH 0 -0.757 -0.467"},
+"method": {"method": "RHF", "basis": "def2-SVP",
+           "basis_adapt": {"shared_with": [{"geom": "H 0 0 0\nH 0 0 0.741"},
+                                           {"geom": "O 0 0 0\nO 0 0 1.208"}]}}
+```
+
+The species are adapted as one molecule in which each is moved rigidly to
+sit 1000 Bohr from its neighbours — there the energy is the sum of the
+separate ones (to 1e-10 Eh in the runs below) — so every block is shared by
+all atoms of its element in all species. The job then runs on its own
+molecule in that set. `basis_adaptation.shared` lists every species' energy
+in the published and in the shared set, the job's molecule first, so a
+Hartree–Fock reaction energy can be read from one result; a job on another
+species (a correlated one, say) names the set by `method.basis` and gives
+`method.basis_definition`, both from this result. The sum is what is
+lowered: one species alone may be above its published energy. Closed-shell
+species; the Hartree–Fock objective (with or without `exponents`); the cost
+is that of adapting a molecule with all the atoms.
+
+Mean absolute error of ten reaction energies, kcal/mol
+(`crates/qemicore-scf/examples/basis_adapt_shared.rs`, same reactions and
+reference as the table further down):
+
+| Basis | published | separate sets, coefficients | **shared, coefficients** | separate, with exponents | **shared, with exponents** |
+|---|---|---|---|---|---|
+| STO-3G | 12.7 | 16.0 | **12.5** | 35.4 | **25.6** |
+| 3-21G | 3.4 | 3.6 | **3.6** | 16.7 | **4.4** |
+| 6-31G | 8.5 | 8.6 | **8.4** | 9.3 | **8.3** |
+| def2-SVP | 2.5 | 1.0 | **1.1** | 2.6 | **1.7** |
+| cc-pVDZ | 1.4 | 1.4 | **1.4** | 1.2 | **1.4** |
+
+Sharing removes most of what separately adapted exponents cost (3-21G 16.7
+→ 4.4) and the STO-3G regression of separately adapted coefficients (16.0 →
+12.5). It does not make reaction energies better than the published sets
+except in def2-SVP, and STO-3G with shared exponents is still twice as far
+off as published. With exponents 16 of the 50 shared adaptations stopped at
+the move limit, and the ten reactions in five sets took 92 minutes (1.5
+minutes for coefficients alone).
+
+**Against basis-set extrapolation.** *Measured 2026-11-22.* An adapted set
+keeps the number of functions; most basis-set error is functions that are
+missing. MP2 single points through `qemicore run` on H₂O, NH₃, HF, CO and
+N₂, means over the five, error against the `cc-pV[TQ]Z` ladder, wall time
+(best of three) and peak resident memory:
+
+| | total-energy error | correlation error | time | peak memory |
+|---|---|---|---|---|
+| cc-pVDZ | 195.0 mEh | 156.9 | 0.03 s | 18 MiB |
+| cc-pVDZ, adapted (Hartree–Fock) | 193.8 | 158.3 | 0.23 | 53 |
+| cc-pVDZ, adapted with exponents | 187.8 | 155.8 | 5.82 | 86 |
+| cc-pVDZ, MP2 objective | 188.2 | 151.5 | 0.28 | 100 |
+| cc-pVTZ | 86.5 | 78.7 | 0.09 | 63 |
+| cc-pVTZ, adapted (Hartree–Fock) | 84.6 | 77.2 | 1.61 | 184 |
+| cc-pVTZ, MP2 objective | 76.5 | 68.9 | 1.92 | 557 |
+| `cc-pV[DT]Z` ladder | 53.5 | 45.8 | 0.10 | 66 |
+| cc-pVQZ | 33.2 | 33.2 | 0.48 | 300 |
+
+Where the next larger set exists and can be afforded, the ladder is more
+accurate, faster and smaller in memory than any adaptation of the smaller
+set; an adaptation is for where it does not or cannot. (The reference is
+itself an extrapolation whose Hartree–Fock part is the cc-pVQZ energy.)
+
+**What it is not.**
+
+* The Hartree–Fock objective is the closed-shell Hartree–Fock energy and
+  nothing else. A functional or a correlated method runs in the adapted set,
+  but the set is not optimal for it; for the correlation energy use the MP2
+  objective above.
+* The variational principle bounds a total energy, not a difference of two.
+  Each molecule gets its own set, so the cancellation of basis-set error
+  between two species of a reaction is no longer that of one published set,
+  and a reaction energy can move away from its limit while both totals move
+  towards theirs.
+  **Measured on reaction energies, the effect depends on the set**
+  (2026-11-21, `crates/qemicore-scf/examples/basis_adapt_reactions.rs`: ten
+  closed-shell hydrogenation and exchange reactions over thirteen molecules
+  of H, C, N, O, RHF, every species adapted separately at the defaults and
+  every adaptation converged, errors against density-fitted RHF/cc-pVQZ at
+  the same geometries):
+
+  | Basis | mean abs. error, published | adapted | largest, published | adapted |
+  |---|---|---|---|---|
+  | STO-3G | 12.7 kcal/mol | 16.0 | 34.0 | 30.3 |
+  | 3-21G | 3.4 | 3.6 | 10.8 | 10.5 |
+  | 6-31G | 8.5 | 8.6 | 22.7 | 23.4 |
+  | def2-SVP | 2.5 | 1.0 | 4.2 | 2.4 |
+  | cc-pVDZ | 1.4 | 1.4 | 2.9 | 3.0 |
+
+  Better in def2-SVP, unchanged in 3-21G, 6-31G and cc-pVDZ, worse in STO-3G.
+  Adapting removes contraction error; where that error was the larger part
+  of a reaction energy's error (def2-SVP) the difference improves, where the
+  missing functions dominate (the Pople sets, cc-pVDZ) nothing changes, and
+  in a minimal basis the published contraction's errors cancelled better
+  than the adapted ones do. A first measurement, with a slower optimiser
+  that left 2 to 12 of the 13 adaptations at the step limit, had cc-pVDZ
+  worse (2.3): unequal convergence between the species of a reaction costs
+  more than adaptation gains, so an adaptation that reports
+  `converged = false` should not be used in a difference.
+  **Adapted exponents make reaction energies worse in the small sets**
+  (2026-11-22, same example, `exponents = true`; 10 of the 65 adaptations
+  at the move limit, none in cc-pVDZ). Mean absolute error, kcal/mol:
+
+  | Basis | published | adapted coefficients | adapted coefficients and exponents | largest, in that order |
+  |---|---|---|---|---|
+  | STO-3G | 12.7 | 16.0 | 35.4 | 34.0 / 30.3 / 80.1 |
+  | 3-21G | 3.4 | 3.6 | 16.7 | 10.8 / 10.5 / 38.9 |
+  | 6-31G | 8.5 | 8.6 | 9.3 | 22.7 / 23.4 / 25.2 |
+  | def2-SVP | 2.5 | 1.0 | 2.6 | 4.2 / 2.4 / 5.3 |
+  | cc-pVDZ | 1.4 | 1.4 | 1.2 | 2.9 / 3.0 / 3.7 |
+
+  Every total energy is lower, by up to 2 Eh a molecule in STO-3G, and the
+  reaction energies in STO-3G and 3-21G are several times worse: with few
+  functions, how much the moved exponents recover differs from molecule to
+  molecule by far more than a reaction energy, and hydrogen-rich products
+  gain most (the errors are all of one sign). In cc-pVDZ the mean improves
+  slightly and the largest error grows. Use adapted exponents for a total
+  energy or a property of one molecule; for an energy difference keep one
+  set for all species.
+* The set is adapted at the job's geometry and stays fixed if the job moves
+  the nuclei.
+* Blocks that are already uncontracted, and Cartesian blocks above `p`, are
+  carried over as published (`blocks[].adapted = false`).
+
+Refused, each by name: an open-shell molecule (`INVALID_INPUT`: the objective
+is closed-shell); a basis ladder, `task.target` or `task.budget` (the engine
+chooses those sets); a periodic cell; `basis_definition` together with
+`basis_adapt`; a set with nothing to re-contract on the molecule
+(`UNSUPPORTED`); a `basis_definition` that fails verification or a
+`method.basis` that is not its name; a derived name without its text. ECP,
+X2C and the other routes that admit a positive list of members refuse both
+members as they refuse any member not on their list.
+
+A one-shot construction was tried first and removed: taking each element's
+natural functions from its block of the primitive-basis density raised the
+energy by 50 to 260 mEh on the molecules above, because one atom's block of a
+molecular density carries its neighbours' density.
 
 ## Validity domain
 

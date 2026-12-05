@@ -85,6 +85,15 @@ pub fn label(
     let ctx = ctx.child("irreps");
     let nbf = basis.n_functions();
     let nmo = coefficients.cols();
+    if let ([_identity], [only]) = (symmetry.operations.as_slice(), symmetry.irreps()) {
+        // The trivial group: the identity's character is the norm, every
+        // orbital is totally symmetric and nothing deviates. The quadrature
+        // would say the same of each orbital, bit for bit, and is not run.
+        return Ok(Labels {
+            labels: vec![only.label.to_owned(); nmo],
+            deviation: 0.0,
+        });
+    }
     let grid = MolecularGrid::build(&ctx, mol, settings)?;
     let irreps = symmetry.irreps();
 
@@ -173,7 +182,8 @@ pub fn label(
 }
 
 /// `M_μν = Σ_p w_p φ_μ(r_p) φ_ν(r′_p)`, the two point sets evaluated in
-/// matching chunks.
+/// matching chunks and each chunk contracted as one matrix product,
+/// `(wΦ)·Φ′ᵀ` with a point to a column, which the pool shares out.
 fn overlap(
     ctx: &Ctx,
     basis: &BasisSet,
@@ -191,19 +201,16 @@ fn overlap(
         ctx.check_cancelled()?;
         let here = basis_eval::evaluate(ctx, basis, chunk, false)?;
         let there = basis_eval::evaluate(ctx, basis, image_chunk, false)?;
+        let count = weight_chunk.len();
+        let mut weighted = Vec::with_capacity(nbf * count);
+        let mut imaged = Vec::with_capacity(nbf * count);
         for (p, w) in weight_chunk.iter().enumerate() {
-            let phi = here.row(p);
-            let phi_image = there.row(p);
-            for (mu, value) in phi.iter().enumerate().take(nbf) {
-                let scaled = w * value;
-                if scaled == 0.0 {
-                    continue;
-                }
-                for (nu, image) in phi_image.iter().enumerate().take(nbf) {
-                    m.set(mu, nu, m.get(mu, nu) + scaled * image);
-                }
-            }
+            weighted.extend(here.row(p).iter().take(nbf).map(|value| w * value));
+            imaged.extend(there.row(p).iter().take(nbf).copied());
         }
+        let weighted = Matrix::from_col_major(nbf, count, weighted)?;
+        let imaged = Matrix::from_col_major(nbf, count, imaged)?;
+        m = m.axpy(1.0, &weighted.matmul(&imaged.transpose())?)?;
     }
     Ok(m)
 }

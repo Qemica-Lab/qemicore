@@ -582,6 +582,41 @@ pub(crate) fn uhf(
     }
 }
 
+/// The reference of a restricted open-shell Kohn–Sham job (ROKS): the ROHF
+/// driver with the exchange–correlation term in its two spin operators.
+///
+/// # Errors
+/// [`QError::Unsupported`] with an initial-guess provider, whose guided ROHF
+/// start takes no term; and the driver's failures.
+pub(crate) fn roks(
+    ctx: &Ctx,
+    mol: &qemicore_mol::Molecule,
+    basis: &qemicore_basis::BasisSet,
+    engine: &dyn qemicore_ints::IntegralEngine,
+    settings: qemicore_scf::ScfSettings,
+    term: &dyn qemicore_scf::fock::FockContribution,
+) -> Result<qemicore_scf::rohf::RohfResult> {
+    if initial_guess().is_some() {
+        return Err(qemicore_common::QError::Unsupported {
+            what: "an initial-guess provider with restricted open-shell Kohn-Sham".into(),
+            hint: Some(
+                "the guided restricted open-shell start is a Hartree-Fock one and takes no \
+                 functional; run without the provider, or the open shell as UHF"
+                    .into(),
+            ),
+        });
+    }
+    qemicore_scf::rohf::run_with_contribution(
+        ctx,
+        mol,
+        basis,
+        engine,
+        settings,
+        qemicore_scf::rohf::Convention::default(),
+        Some(term),
+    )
+}
+
 /// The reference ROHF of a job; see [`rhf`].
 pub(crate) fn rohf(
     ctx: &Ctx,

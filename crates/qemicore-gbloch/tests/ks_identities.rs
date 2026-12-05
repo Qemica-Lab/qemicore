@@ -526,3 +526,86 @@ fn an_empty_functional_gives_hartree_fock_and_hartree() {
     );
     assert!((periodic - molecular).abs() < 6e-6);
 }
+
+/// The values recomputed a batch of points at a time are the stored values:
+/// the functions themselves, the density, and the energy and matrices of a
+/// restricted and of a polarised evaluation, on a mesh with complex phases,
+/// all to the bit. The budget is small enough to cut the grid into many
+/// batches, so the sums that run across batches are the ones compared.
+#[test]
+fn a_direct_evaluation_is_the_stored_one_to_the_bit() {
+    let ctx = Ctx::new();
+    let crystal = crystal(SKEW, &h2_he());
+    let cell = Cell::new(&ctx, &crystal, 0, "STO-3G", JKFIT).expect("cell");
+    let kpoints = KPoints::new(&ctx, &cell, mesh([3, 1, 2])).expect("mesh");
+    let grid = grid::run(&ctx, &cell, coarse_grid(40, 17)).expect("grid");
+    let (nk, n) = (kpoints.len(), cell.basis().n_functions());
+    let stored = xc::sample(&ctx, &cell, &kpoints, &grid, true, 1e-12).expect("stored");
+    let direct = xc::sample_direct(&ctx, &cell, &kpoints, &grid, true, 1e-12).expect("direct");
+    assert!(stored.stored() && !direct.stored());
+    assert_eq!(direct.images, stored.images);
+    assert_eq!(direct.value_tail.to_bits(), stored.value_tail.to_bits());
+    assert!(direct.table_bytes <= stored.table_bytes);
+    for point in (0..grid.len()).step_by(97) {
+        for k in 0..nk {
+            for mu in 0..n {
+                assert_eq!(direct.value(point, k, mu), stored.value(point, k, mu));
+                assert_eq!(direct.gradient(point, k, mu), stored.gradient(point, k, mu));
+            }
+        }
+    }
+
+    let mut stream = Stream(11);
+    let alpha: Vec<CMatrix> = (0..nk).map(|_| hermitian(&mut stream, n)).collect();
+    let beta: Vec<CMatrix> = (0..nk).map(|_| hermitian(&mut stream, n)).collect();
+    // What an evaluation reserves beside the values, and room for a few
+    // parallel chunks of them: the grid is cut into many batches.
+    let fixed = (grid.len() * 160 + 4 * 16 * nk * n * n) as u64;
+    let chunk = (16 * 128 * nk * n * 4) as u64;
+    assert!(stored.table_bytes > 8 * chunk);
+    let tight = Ctx::new().with_memory_limit(fixed + 3 * chunk + (2 << 20));
+
+    let bits = |m: &[CMatrix]| -> Vec<(u64, u64)> {
+        m.iter()
+            .flat_map(|m| {
+                m.as_slice()
+                    .iter()
+                    .map(|z| (z.re.to_bits(), z.im.to_bits()))
+            })
+            .collect()
+    };
+    let field = xc::density(&ctx, &stored, &alpha).expect("density");
+    let again = xc::density(&tight, &direct, &alpha).expect("density");
+    assert_eq!(field, again);
+    for functional in [&Pbe as &dyn Functional, &Svwn] {
+        let a = xc::run(&ctx, functional, &stored, &alpha).expect("stored");
+        let b = xc::run(&tight, functional, &direct, &alpha).expect("direct");
+        assert_eq!(a.energy.to_bits(), b.energy.to_bits());
+        assert_eq!(a.electrons.to_bits(), b.electrons.to_bits());
+        assert_eq!(a.imaginary.to_bits(), b.imaginary.to_bits());
+        assert_eq!(a.active, b.active);
+        assert_eq!(bits(&a.potential), bits(&b.potential));
+        let a = xc::run_polarized(&ctx, functional, &stored, &alpha, &beta).expect("stored");
+        let b = xc::run_polarized(&tight, functional, &direct, &alpha, &beta).expect("direct");
+        assert_eq!(a.energy.to_bits(), b.energy.to_bits());
+        assert_eq!(a.electrons.to_bits(), b.electrons.to_bits());
+        assert_eq!(bits(&a.potential_alpha), bits(&b.potential_alpha));
+        assert_eq!(bits(&a.potential_beta), bits(&b.potential_beta));
+    }
+    assert_eq!(tight.memory().used(), 0);
+
+    // The budget decides which of the two a job gets, and nothing else.
+    let roomy = xc::sample_admitted(&ctx, &cell, &kpoints, &grid, true, 1e-12, 0).expect("roomy");
+    assert!(roomy.stored());
+    let short = Ctx::new().with_memory_limit(stored.table_bytes - 1);
+    let lean = xc::sample_admitted(&short, &cell, &kpoints, &grid, true, 1e-12, 0).expect("lean");
+    assert!(!lean.stored());
+    // What the caller already holds counts against the same budget.
+    let exact = Ctx::new().with_memory_limit(stored.table_bytes + 4096);
+    let fits =
+        xc::sample_admitted(&exact, &cell, &kpoints, &grid, true, 1e-12, 4096).expect("fits");
+    assert!(fits.stored());
+    let over =
+        xc::sample_admitted(&exact, &cell, &kpoints, &grid, true, 1e-12, 4097).expect("over");
+    assert!(!over.stored());
+}

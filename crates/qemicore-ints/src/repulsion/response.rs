@@ -135,7 +135,7 @@ fn row_major(matrix: &Matrix<f64>) -> Vec<f64> {
     out
 }
 
-fn shape(message: String) -> QError {
+pub(super) fn shape(message: String) -> QError {
     QError::InvalidInput {
         field: "basis.two_electron".into(),
         message,

@@ -919,6 +919,7 @@ fn resolve(spec: &JobSpec) -> Result<Resolved> {
                         selection: Some("window".into()),
                         atomic_orbitals: None,
                         threshold: None,
+                        picked_orbitals: None,
                     });
                 }
             }

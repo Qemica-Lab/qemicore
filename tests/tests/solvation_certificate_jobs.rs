@@ -31,6 +31,33 @@ use qemicore_solv::surface::Response;
 use qemicore_solv::{conductor, cosmo_file, sensitivity, smd, solvents};
 use serde_json::{Value, json};
 
+/// The field in the continuum as a job converges it: after the gas phase's,
+/// from its orbitals, on one preparation of the integrals
+/// (`guided::rhf_after_reference`). The gas phase's term is the functional's,
+/// or none.
+fn after_gas(
+    ctx: &Ctx,
+    mol: &Molecule,
+    basis: &BasisSet,
+    settings: qemicore_scf::ScfSettings,
+    gas_term: Option<&dyn qemicore_scf::fock::FockContribution>,
+    term: &dyn qemicore_scf::fock::FockContribution,
+) -> rhf::RhfResult {
+    qemicore_scf::guess::guided::rhf_after_reference(
+        ctx,
+        &ctx.child("gas-phase"),
+        mol,
+        basis,
+        &MdEngine::new(),
+        settings,
+        gas_term,
+        Some(term),
+    )
+    .expect("the two fields")
+    .1
+    .result
+}
+
 const WATER: &str =
     "O 0.000000 0.000000 0.117320\nH 0.000000 0.757200 -0.469282\nH 0.000000 -0.757200 -0.469282";
 
@@ -120,8 +147,7 @@ fn the_certificate_and_outlying_correction_are_the_direct_library_calls() {
     let mol = molecule_of(&job);
     let basis = BasisSet::build("STO-3G", &mol).expect("basis");
     let field = cpcm::run(&ctx, &mol, &basis, &engine, cpcm_water()).expect("field");
-    let reference =
-        rhf::run_with(&ctx, &mol, &basis, &engine, resolved.scf, Some(&field)).expect("scf");
+    let reference = after_gas(&ctx, &mol, &basis, resolved.scf, None, &field);
     assert_eq!(
         result.energy.total.to_bits(),
         reference.energy_total.to_bits()
@@ -288,8 +314,7 @@ fn the_smd_element_fallback_is_the_direct_call_and_widens_the_certificate() {
     settings.frequency = 2;
     let model =
         smd::run_with_radii(&ctx, &mol, &basis, &engine, settings, &coulomb, &cds).expect("smd");
-    let reference =
-        rhf::run_with(&ctx, &mol, &basis, &engine, resolved.scf, Some(&model)).expect("scf");
+    let reference = after_gas(&ctx, &mol, &basis, resolved.scf, None, &model);
     assert_eq!(
         result.energy.total.to_bits(),
         reference.energy_total.to_bits()

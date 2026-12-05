@@ -78,6 +78,9 @@ pub fn climb(energy: &Propagated, tolerance: f64) -> AnswerContract {
     let other_terms = || others.iter().map(|(_, term)| term.clone());
     let floor = half_width(other_terms().collect(), energy);
     let incomplete = !energy.omitted.is_empty();
+    // A rung with no figure when no job is in hand is listed and never
+    // met. The coupled-cluster composite is one: its model is of
+    // closed-shell molecules, and an answer's species carry no class here.
     let rungs: Vec<AnswerContractRung> = LADDER
         .iter()
         .map(|rung| {
@@ -98,7 +101,12 @@ pub fn climb(energy: &Propagated, tolerance: f64) -> AnswerContract {
             };
             AnswerContractRung {
                 level: format!("{}/{}", rung.model_method(), rung.basis),
-                method_error,
+                // No figure is NaN, which is what JSON's null reads back as.
+                method_error: if method_error.is_finite() {
+                    method_error
+                } else {
+                    f64::NAN
+                },
                 predicted,
                 met: !incomplete && predicted <= tolerance,
             }

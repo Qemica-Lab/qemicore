@@ -39,7 +39,9 @@ use qemicore_workflow::contract::{Rung, reference_rung};
 use serde::{Deserialize, Serialize};
 
 pub(crate) mod classes;
+pub(crate) mod composite;
 pub(crate) mod reference;
+pub(crate) mod rows;
 
 /// The vendored set.
 pub(crate) const SET: &str = "data/benchmarks/w4-11.json";

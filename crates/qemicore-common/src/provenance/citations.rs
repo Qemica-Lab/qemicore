@@ -16,7 +16,7 @@ use super::{Citation, MethodCitations};
 // `manual-gen --check` could not both pass: two gates, one file, no
 // agreement. Formatting a generated file is the generator's job.
 #[rustfmt::skip]
-pub static CITATIONS: [Citation; 736] = [
+pub static CITATIONS: [Citation; 740] = [
     Citation {
         key: "aaronson2004",
         reference: "S. Aaronson and D. Gottesman, \"Improved simulation of stabilizer circuits\", Phys. Rev. A 70, 052328 (2004).",
@@ -61,6 +61,11 @@ pub static CITATIONS: [Citation; 736] = [
         key: "almlof1982",
         reference: "J. Almlöf, K. Faegri Jr. and K. Korsell, \"Principles for a direct SCF approach to LCAO-MO ab-initio calculations\", J. Comput. Chem. 3, 385 (1982).",
         modules: &["qemicore_dist::fock", "qemicore_ints::screening", "qemicore_scf::provider::screened"],
+    },
+    Citation {
+        key: "almlof1987",
+        reference: "J. Almlöf and P. R. Taylor, \"General contraction of Gaussian basis sets. I. Atomic natural orbitals for first- and second-row atoms\", J. Chem. Phys. 86, 4070 (1987).",
+        modules: &["qemicore_corr::basis_natural"],
     },
     Citation {
         key: "altun2020",
@@ -913,6 +918,11 @@ pub static CITATIONS: [Citation; 736] = [
         modules: &["qemicore_sim::memory"],
     },
     Citation {
+        key: "gamess_rohf",
+        reference: "GAMESS documentation, \"Further information: High spin open shell SCF (ROHF)\" (discussion attributed to J. A. Montgomery), read at https://open.spec.org/hpc96/docs/RelatedPublications/gamess/refs.html on 2026-11-30.",
+        modules: &["qemicore_scf::rohf"],
+    },
+    Citation {
         key: "garrod1964",
         reference: "C. Garrod and J. K. Percus, \"Reduction of the N-particle variational problem\", J. Math. Phys. 5, 1756 (1964).",
         modules: &["qemicore_estim::purification"],
@@ -1546,6 +1556,11 @@ pub static CITATIONS: [Citation; 736] = [
         key: "lee1989",
         reference: "T. J. Lee and P. R. Taylor, \"A diagnostic for determining the quality of single-reference electron correlation methods\", Int. J. Quantum Chem. Symp. 23, 199 (1989).",
         modules: &["qemicore_corr::cc::ccsd", "qemicore_corr::cc::unrestricted::ccsd"],
+    },
+    Citation {
+        key: "lee1997",
+        reference: "M. S. Lee and M. Head-Gordon, \"Polarized atomic orbitals for self-consistent field electronic structure calculations\", J. Chem. Phys. 107, 9085-9095 (1997), doi:10.1063/1.475199.",
+        modules: &["qemicore_scf::basis_adapt"],
     },
     Citation {
         key: "lee2021",
@@ -2280,7 +2295,7 @@ pub static CITATIONS: [Citation; 736] = [
     Citation {
         key: "pulay1969",
         reference: "P. Pulay, \"Ab initio calculation of force constants and equilibrium geometries in polyatomic molecules. I. Theory\", Mol. Phys. 17, 197 (1969).",
-        modules: &["qemicore_workflow::force_cost"],
+        modules: &["qemicore_scf::basis_adapt", "qemicore_workflow::force_cost"],
     },
     Citation {
         key: "pulay1980",
@@ -3518,6 +3533,11 @@ pub static CITATIONS: [Citation; 736] = [
         modules: &["qemicore_estim::pauli_estimation"],
     },
     Citation {
+        key: "wehling2011",
+        reference: "T. O. Wehling, E. Sasioglu, C. Friedrich, A. I. Lichtenstein, M. I. Katsnelson and S. Blugel, \"Strength of effective Coulomb interactions in graphene and graphite\", Phys. Rev. Lett. 106, 236805 (2011), doi:10.1103/PhysRevLett.106.236805.",
+        modules: &["qemicore_wannier::crpa"],
+    },
+    Citation {
         key: "weigend2002",
         reference: "F. Weigend, A. Köhn and C. Hättig, \"Efficient use of the correlation consistent basis sets in resolution of the identity MP2 calculations\", J. Chem. Phys. 116, 3175 (2002).",
         modules: &["qemicore_corr::casscf::factorized", "qemicore_corr::cc::factorized::ccsd", "qemicore_corr::cc::factorized::triples", "qemicore_corr::cc::unrestricted::factorized::ccsd", "qemicore_corr::cc::unrestricted::factorized::triples", "qemicore_corr::mp2", "qemicore_corr::mp2_f12", "qemicore_corr::mrpt::factorized", "qemicore_gbloch::mp2", "qemicore_ints::df"],
@@ -3701,7 +3721,7 @@ pub static CITATIONS: [Citation; 736] = [
 
 /// Which citation keys each method module claims.
 #[rustfmt::skip]
-pub const BY_MODULE: [MethodCitations; 451] = [
+pub const BY_MODULE: [MethodCitations; 453] = [
     MethodCitations {
         module_path: "qemicore_corr::active::complex",
         name: "Complex supplied active Hamiltonians and native Pauli mapping",
@@ -3711,6 +3731,11 @@ pub const BY_MODULE: [MethodCitations; 451] = [
         module_path: "qemicore_corr::active::operators",
         name: "Shared-operator active Hamiltonian projection",
         keys: &["szabo1996"],
+    },
+    MethodCitations {
+        module_path: "qemicore_corr::basis_natural",
+        name: "MP2 natural basis-set contraction",
+        keys: &["almlof1987"],
     },
     MethodCitations {
         module_path: "qemicore_corr::bse",
@@ -5458,6 +5483,11 @@ pub const BY_MODULE: [MethodCitations; 451] = [
         keys: &["childs2021", "suzuki1991"],
     },
     MethodCitations {
+        module_path: "qemicore_scf::basis_adapt",
+        name: "Energy-adapted basis-set contraction",
+        keys: &["lee1997", "pulay1969"],
+    },
+    MethodCitations {
         module_path: "qemicore_scf::cpks",
         name: "Native static coupled-perturbed Kohn-Sham response",
         keys: &["qemicore_supplied_response_contract"],
@@ -5575,7 +5605,7 @@ pub const BY_MODULE: [MethodCitations; 451] = [
     MethodCitations {
         module_path: "qemicore_scf::rohf",
         name: "ROHF",
-        keys: &["davidson1973", "kahl2017deflated", "pople1954", "pulay1980", "roothaan1960", "szabo1996"],
+        keys: &["davidson1973", "gamess_rohf", "kahl2017deflated", "pople1954", "pulay1980", "roothaan1960", "szabo1996"],
     },
     MethodCitations {
         module_path: "qemicore_scf::uhf",
@@ -5830,7 +5860,7 @@ pub const BY_MODULE: [MethodCitations; 451] = [
     MethodCitations {
         module_path: "qemicore_wannier::crpa",
         name: "Static constrained RPA screened interactions between Wannier functions",
-        keys: &["aryasetiawan2004", "gygi1986", "hybertsen1987", "ismailbeigi2006", "lindhard1954", "makov1995", "sasioglu2011", "wiser1963"],
+        keys: &["aryasetiawan2004", "gygi1986", "hybertsen1987", "ismailbeigi2006", "lindhard1954", "makov1995", "sasioglu2011", "wehling2011", "wiser1963"],
     },
     MethodCitations {
         module_path: "qemicore_wannier::disentangle",

@@ -67,9 +67,16 @@
 //! calibrate ingest-set my-benchmark.json new-calibration.json   # a benchmark/0.1 file you hold
 //! calibrate geometry-envelope [--check]   # data/benchmarks/geometry-envelopes.json, no SCF
 //! calibrate --set w4-11-classes [--check] # data/benchmarks/w4-11-spin-classes.json, no SCF
+//! calibrate --set w4-11-rows [--check]    # data/benchmarks/w4-11-row-classes.json, no SCF
 //! calibrate --set w4-11-reference-classes [--check] [--limit N]
 //!                                         # data/benchmarks/w4-11-reference-classes.json;
 //!                                         # reruns the set unless --check
+//! calibrate --set w4-11-composite [--limit N]
+//!                                         # the contract's coupled-cluster composite on the
+//!                                         # closed-shell species:
+//!                                         # data/benchmarks/w4-11-composite-hydrogenation-calibration.json
+//! calibrate --set w4-11-composite-rows [--check]
+//!                                         # data/benchmarks/w4-11-composite-row-classes.json, no SCF
 //! ```
 
 mod dft;
@@ -376,9 +383,15 @@ fn main() {
             }
             Some("w4-11-classes") => workspace_root()
                 .and_then(|root| w4::classes::run(&root, options.coverage, options.check)),
+            Some("w4-11-rows") => workspace_root()
+                .and_then(|root| w4::rows::run(&root, options.coverage, options.check)),
             Some("w4-11-reference-classes") => workspace_root().and_then(|root| {
                 w4::reference::run(&root, options.coverage, options.check, options.limit)
             }),
+            Some("w4-11-composite") => workspace_root()
+                .and_then(|root| w4::composite::run(&root, options.coverage, options.limit)),
+            Some("w4-11-composite-rows") => workspace_root()
+                .and_then(|root| w4::composite::run_rows(&root, options.coverage, options.check)),
             Some("fci") => workspace_root().and_then(|root| fci::run(&root, options.coverage)),
             Some("dft-ladder") => workspace_root()
                 .and_then(|root| dft::run(&root, options.coverage, options.dry_run, options.limit)),
@@ -392,11 +405,39 @@ fn main() {
 }
 
 /// Every value `--set` takes.
-const SETS: [&str; 5] = [
+const SETS: [&str; 8] = [
     "w4-11",
     "w4-11-classes",
+    "w4-11-rows",
     "w4-11-reference-classes",
+    "w4-11-composite",
+    "w4-11-composite-rows",
     "fci",
+    "dft-ladder",
+];
+
+/// The sets `--dry-run` does not support.
+const NO_DRY_RUN: [&str; 7] = [
+    "w4-11",
+    "w4-11-classes",
+    "w4-11-rows",
+    "w4-11-reference-classes",
+    "w4-11-composite",
+    "w4-11-composite-rows",
+    "fci",
+];
+/// The sets `--check` applies to: those derived without running a species.
+const CHECKED: [&str; 4] = [
+    "w4-11-classes",
+    "w4-11-rows",
+    "w4-11-reference-classes",
+    "w4-11-composite-rows",
+];
+/// The sets `--limit` applies to.
+const LIMITED: [&str; 4] = [
+    "w4-11",
+    "w4-11-reference-classes",
+    "w4-11-composite",
     "dft-ladder",
 ];
 
@@ -469,34 +510,28 @@ impl Options {
                 _ => unreachable!(),
             }
         }
-        if options.dry_run
-            && matches!(
-                options.set.as_deref(),
-                Some("w4-11" | "w4-11-classes" | "w4-11-reference-classes" | "fci")
-            )
-        {
+        let set_in = |sets: &[&str]| {
+            options
+                .set
+                .as_deref()
+                .is_some_and(|set| sets.contains(&set))
+        };
+        if options.dry_run && set_in(&NO_DRY_RUN) {
             return Err(invalid("--dry-run currently supports only the default ladder dataset; no calculations were run and no files were written".into()));
         }
-        if options.check
-            && !matches!(
-                options.set.as_deref(),
-                Some("w4-11-classes" | "w4-11-reference-classes")
-            )
-        {
+        if options.check && !set_in(&CHECKED) {
             return Err(invalid(
-                "--check applies only to --set w4-11-classes or w4-11-reference-classes; no \
-                 calculations were run and no files were written"
+                "--check applies only to --set w4-11-classes, w4-11-rows, \
+                 w4-11-reference-classes or w4-11-composite-rows; no calculations were run and \
+                 no files were written"
                     .into(),
             ));
         }
-        if options.limit.is_some()
-            && !matches!(
-                options.set.as_deref(),
-                Some("w4-11" | "w4-11-reference-classes" | "dft-ladder")
-            )
-        {
+        if options.limit.is_some() && !set_in(&LIMITED) {
             return Err(invalid(
-                "--limit applies only to --set w4-11, w4-11-reference-classes or dft-ladder".into(),
+                "--limit applies only to --set w4-11, w4-11-reference-classes, w4-11-composite \
+                 or dft-ladder"
+                    .into(),
             ));
         }
         if options.check && options.limit.is_some() {

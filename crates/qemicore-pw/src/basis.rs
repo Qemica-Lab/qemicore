@@ -30,7 +30,7 @@
 
 use qemicore_common::{QError, Result, ctx::Ctx, units::Energy};
 use qemicore_pbc::{Lattice, fftgrid::Grid};
-use qemicore_tensor::fft::{Direction, Plan};
+use qemicore_tensor::fft::{Direction, Keep, Plan};
 
 /// Largest plane-wave count accepted at one k point.
 pub const MAX_PLANE_WAVES: usize = 1 << 20;
@@ -276,11 +276,35 @@ impl DenseGrid {
         values: &[[f64; 2]],
         direction: Direction,
     ) -> Result<Vec<[f64; 2]>> {
+        Ok(self.plan.transform(ctx, values, direction)?.into_values())
+    }
+
+    /// The lines of a transform that the grid points `wanted` need
+    /// ([`Self::transform_kept`]).
+    ///
+    /// # Errors
+    /// Refuses a point outside the grid.
+    pub fn keep(&self, wanted: &[usize]) -> Result<Keep> {
+        Keep::new(&self.plan, wanted)
+    }
+
+    /// As [`Self::transform`], completing only the lines `keep` names: the
+    /// values at the points `keep` was built from are those of
+    /// [`Self::transform`] to the bit, and no other value may be read.
+    ///
+    /// # Errors
+    /// As [`Self::transform`]; also refuses a `keep` of another grid.
+    pub fn transform_kept(
+        &self,
+        ctx: &Ctx,
+        values: &[[f64; 2]],
+        direction: Direction,
+        keep: &Keep,
+    ) -> Result<Vec<[f64; 2]>> {
         Ok(self
             .plan
-            .transform(ctx, values, direction)?
-            .values()
-            .to_vec())
+            .transform_kept(ctx, values, direction, keep)?
+            .into_values())
     }
 
     /// Fourier coefficients `f(G) = (1/N) Σ_j f(r_j) exp(−i G·r_j)` of a real field.
@@ -335,6 +359,8 @@ pub struct Sphere {
     q: Vec<[f64; 3]>,
     kinetic: Vec<f64>,
     index: Vec<usize>,
+    /// The transform lines the sphere's grid points need.
+    keep: Keep,
 }
 
 impl Sphere {
@@ -375,6 +401,7 @@ impl Sphere {
             q: Vec::new(),
             kinetic: Vec::new(),
             index: Vec::new(),
+            keep: grid.keep(&[])?,
         };
         let dims = grid.dims();
         for n0 in -bounds[0]..=bounds[0] {
@@ -414,6 +441,7 @@ impl Sphere {
                 "the cutoff admits no plane wave at this k point",
             ));
         }
+        sphere.keep = grid.keep(&sphere.index)?;
         Ok(sphere)
     }
 
@@ -449,6 +477,7 @@ impl Sphere {
             q: Vec::with_capacity(modes.len()),
             kinetic: Vec::with_capacity(modes.len()),
             index: Vec::with_capacity(modes.len()),
+            keep: grid.keep(&[])?,
         };
         for &n in modes {
             if (0..3).any(|axis| 2 * n[axis].unsigned_abs() as usize >= dims[axis]) {
@@ -463,6 +492,7 @@ impl Sphere {
             sphere.kinetic.push(0.5 * dot(q, q));
             sphere.index.push(grid.index_of(n));
         }
+        sphere.keep = grid.keep(&sphere.index)?;
         Ok(sphere)
     }
 
@@ -506,6 +536,13 @@ impl Sphere {
     #[must_use]
     pub fn grid_index(&self) -> &[usize] {
         &self.index
+    }
+
+    /// The lines of a grid transform whose result is read at the plane waves
+    /// alone ([`DenseGrid::transform_kept`]).
+    #[must_use]
+    pub fn keep(&self) -> &Keep {
+        &self.keep
     }
 }
 

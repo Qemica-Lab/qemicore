@@ -91,11 +91,17 @@
 //! each charge's position is the result's `gradient.charges`. An SMD
 //! derivative job walks on `E_SCF + G_CDS` (the surface `Smd::gradient`
 //! differentiates), with its CDS areas on [`SMD_GRADIENT_SLICES`] slices for
-//! every energy and gradient of the job. A range-separated functional, a
-//! numerical gradient (`task.step`) and a density-fitted reference are
-//! refused by name: the first has two exchange operators, the second would
-//! difference the gas-phase energy, and the analytic expression
-//! differentiates the exact integrals.
+//! every energy and gradient of the job. A range-separated functional and a
+//! numerical gradient (`task.step`) are refused by name: the first has two
+//! exchange operators, the second would difference the gas-phase energy. A
+//! density-fitted reference — named, or the default above the fitted
+//! threshold — is differentiated as the fitted energy it minimised
+//! (`qemicore_scf::grad::analytic::two_electron_term`), Hartree–Fock and
+//! Kohn–Sham alike; until 2026-12-04 the Kohn–Sham assembly contracted the
+//! fitted density with the exact four-centre derivatives, the gradient of
+//! neither energy (1.4e-5 Eh/bohr from the differences of the job's own
+//! energies on ferrocene PBE0/def2-SVP in C-PCM, 3e-7 now), and the door
+//! refused the reference only when it was named.
 //!
 //! # Which number is the energy
 //!
@@ -117,9 +123,10 @@
 //! out the polarisation of the continuum by the charges. A property other
 //! than the energy, its derivatives and (in C-PCM or COSMO) excitations is
 //! refused because no other derivative or response of either term is wired;
-//! a correlated method
-//! because the reference's reaction field would be frozen under a label that
-//! does not say so; ROHF because its driver takes no Fock contribution; a
+//! a correlated method or a restricted open-shell reference for anything but
+//! the energy, because the reaction field is then held fixed (the PTE
+//! scheme, which the result states) and no derivative of that energy is
+//! assembled; a
 //! basis-set ladder because its lower rungs run in the gas phase; orbital
 //! irrep labels because the environment does not have the molecule's point
 //! group.
@@ -160,6 +167,7 @@ use qemicore_common::{QError, Result};
 use qemicore_ints::IntegralEngine;
 use qemicore_mol::Molecule;
 use qemicore_scf::fock::{Density, FockContribution};
+use qemicore_scf::guess::guided::ReferenceOrbitals;
 use qemicore_solv::cavity::{self, CavitySettings};
 use qemicore_solv::cpcm::{self, Cpcm, Screening};
 use qemicore_solv::embedding::{self, Embedding, EmbeddingResponse, PointCharge};
@@ -170,7 +178,7 @@ use qemicore_solv::radii::{self, ElementPolicy};
 use qemicore_solv::sccs::molecular as sccs;
 use qemicore_solv::smd::{self, Smd};
 use qemicore_solv::surface::Response;
-use qemicore_solv::{conductor, ief, sensitivity, solvents, sphere};
+use qemicore_solv::{PotentialStorage, conductor, ief, sensitivity, solvents, sphere};
 
 /// The conductor-like solvation models a job may name, as the canonical
 /// document spells them. SMD, the third model, is [`SMD_MODEL`].
@@ -236,6 +244,9 @@ pub const SMD_GRADIENT_SLICES: usize = 20_000;
 /// The surface-solver spellings `method.continuum.solver` takes.
 pub const SOLVERS: [&str; 3] = ["dense", "automatic", "krylov"];
 
+/// The spellings `method.continuum.potentials` takes.
+pub const POTENTIALS: [&str; 2] = ["stored", "direct"];
+
 /// The IEF-PCM diagonal spellings `method.continuum.ief_diagonal` takes.
 pub const IEF_DIAGONALS: [&str; 2] = ["row_sum", "self_field"];
 
@@ -282,6 +293,8 @@ pub const SCCS_MODEL_FORM_OMISSION: &str = "SCCS continuum model-form error (den
 pub struct Controls {
     /// The surface solver.
     pub solver: SolverChoice,
+    /// Whether the elements' potential integrals are kept as a table.
+    pub potentials: PotentialStorage,
     /// The IEF-PCM double layer's diagonal (SMD with IEF-PCM only).
     pub diagonal: ief::Diagonal,
     /// SMD's policy for elements outside its table.
@@ -1090,7 +1103,7 @@ fn resolve_sccs(spec: &JobSpec) -> Result<SccsModel> {
             "method.continuum",
             format!(
                 "the members of method.continuum other than sccs are controls of a C-PCM, \
-                 COSMO or SMD surface (solver, krylov, ief_diagonal, elements, outlying, \
+                 COSMO or SMD surface (solver, krylov, potentials, ief_diagonal, elements, outlying, \
                  certificate, conductor, correction); none applies to the SCCS continuum. \
                  Drop them beside {SCCS_FIELD}"
             ),
@@ -1401,6 +1414,27 @@ fn resolve_controls(spec: &JobSpec, kind: Kind<'_>) -> Result<Controls> {
             SolverChoice::Krylov(settings)
         };
     }
+    if let Some(given) = block.potentials.as_deref() {
+        controls.potentials = spelled(
+            "method.continuum.potentials",
+            given,
+            &[
+                ("stored", PotentialStorage::Stored),
+                ("direct", PotentialStorage::Direct),
+            ],
+        )?;
+        if controls.potentials == PotentialStorage::Direct && spec.task.prop != "energy" {
+            return Err(refuse(
+                format!(
+                    "method.continuum.potentials = \"direct\" with task.prop = {:?}",
+                    spec.task.prop
+                ),
+                "the unstored potential integrals serve the two contractions of an SCF \
+                 iteration; the derivative and response assemblies read the stored table. \
+                 Drop it, or run the energy",
+            ));
+        }
+    }
     if let Some(given) = block.ief_diagonal.as_deref() {
         controls.diagonal = spelled(
             "method.continuum.ief_diagonal",
@@ -1489,6 +1523,32 @@ fn resolve_controls(spec: &JobSpec, kind: Kind<'_>) -> Result<Controls> {
             ));
         }
         controls.correction = true;
+    }
+    if controls.potentials == PotentialStorage::Direct {
+        let beside = [
+            (controls.certificate.is_some(), "certificate"),
+            (controls.conductor.is_some(), "conductor"),
+            (controls.outlying != OutlyingCorrection::None, "outlying"),
+            (controls.correction, "correction"),
+            (
+                controls.elements == ElementPolicy::Fallback,
+                "elements = \"fallback\"",
+            ),
+        ];
+        if let Some((_, member)) = beside.iter().find(|(set, _)| *set) {
+            return Err(refuse(
+                format!("method.continuum.potentials = \"direct\" with method.continuum.{member}"),
+                "the analyses after the field and the explicit-radius SMD entry point build \
+                 the stored table; drop one of the two",
+            ));
+        }
+        if matches!(kind, Kind::Smd(model) if model.table == smd::RadiusTable::Smd18) {
+            return Err(refuse(
+                "method.continuum.potentials = \"direct\" with method.smd_radii = \"smd18\"".into(),
+                "SMD18's radii are built by the explicit-radius SMD entry point, which \
+                 stores the table; drop one of the two",
+            ));
+        }
     }
     if let Kind::Smd(model) = kind {
         let options =
@@ -1600,6 +1660,7 @@ fn continuum_block(controls: &Controls) -> Option<ContinuumSpec> {
             max_iterations: Some(u32::try_from(k.max_iterations).unwrap_or(u32::MAX)),
             restart: Some(u32::try_from(k.restart).unwrap_or(u32::MAX)),
         }),
+        potentials: (controls.potentials == PotentialStorage::Direct).then(|| "direct".into()),
         ief_diagonal: (controls.diagonal == ief::Diagonal::SelfField).then(|| "self_field".into()),
         elements: (controls.elements == ElementPolicy::Fallback).then(|| "fallback".into()),
         outlying: (controls.outlying == OutlyingCorrection::Renormalise)
@@ -1745,17 +1806,35 @@ fn refuse_other_hamiltonians(spec: &JobSpec, name: &str) -> Result<()> {
 fn refuse_other_methods(spec: &JobSpec, name: &str) -> Result<()> {
     let method = spec.method.method.trim().to_ascii_uppercase();
     match method.as_str() {
-        "MP2" | "CCSD" | "CCSD(T)" => Err(refuse(
-            format!("{name} with a correlated method ({method})"),
-            "the correlation energy would be computed on orbitals polarised by the \
-             environment with the reference's reaction field or embedding held fixed, a \
-             scheme this build does not label or validate. Run the correlated method in \
-             the gas phase, or the environment at the HF or Kohn-Sham level",
+        // MP2 reads the reference's orbitals and orbital energies and nothing
+        // else, so on a reference converged in the environment it is the PTE
+        // scheme: the correlation energy of the solvated (or embedded)
+        // orbitals with the reference's field held fixed. An energy only: no
+        // derivative of that energy is assembled.
+        "MP2" if spec.task.prop == "energy" => Ok(()),
+        "MP2" => Err(refuse(
+            format!("{name} with MP2 and task.prop = {:?}", spec.task.prop),
+            "MP2 in an environment is a single-point energy: the correlation energy of the \
+             orbitals converged in the environment, with the reference's reaction field or \
+             embedding held fixed (the PTE scheme). No gradient of that energy is assembled. \
+             Ask for the energy, or run the derivative at the HF or Kohn-Sham level",
         )),
+        // Coupled cluster takes the reference's field into its one-electron
+        // Hamiltonian (`coupled_cluster::ReferenceField`), the same PTE
+        // scheme; its own door says which jobs.
+        _ if crate::coupled_cluster::requested(spec).is_some() => {
+            crate::coupled_cluster::admit_environment(spec, name)
+        }
+        // The restricted open-shell driver takes the environment's term into
+        // its two spin operators (`qemicore_scf::rohf::run_with_contribution`)
+        // and converges the energy. Its gradient and response are assembled
+        // for the gas-phase Hartree-Fock operator and are not offered here.
+        "ROHF" if spec.task.prop == "energy" => Ok(()),
         "ROHF" => Err(refuse(
-            format!("{name} with ROHF"),
-            "the ROHF driver takes no Fock contribution, so the environment could not \
-             enter its field; run the open-shell case as UHF",
+            format!("{name} with ROHF and task.prop = {:?}", spec.task.prop),
+            "a restricted open-shell reference in an environment is a single-point energy: \
+             its gradient and response are assembled for the gas-phase operator. Ask for the \
+             energy, or run the open shell as UHF, which has the derivatives",
         )),
         _ => Ok(()),
     }
@@ -1763,8 +1842,8 @@ fn refuse_other_methods(spec: &JobSpec, name: &str) -> Result<()> {
 
 /// Anything but the energy, a gradient and an optimisation on it (and the
 /// Hessian of gradients and, in a C-PCM or COSMO continuum, excitations);
-/// and for the derivatives, a range-separated functional, a numerical
-/// gradient and a density-fitted reference.
+/// and for the derivatives, a range-separated functional and a numerical
+/// gradient.
 fn refuse_other_properties(spec: &JobSpec, environment: &Environment, name: &str) -> Result<()> {
     let prop = spec.task.prop.as_str();
     if prop == "energy" {
@@ -1855,16 +1934,6 @@ fn refuse_other_properties(spec: &JobSpec, environment: &Environment, name: &str
              takes no step. Drop task.step",
         ));
     }
-    if spec.engine.fock.as_deref() == Some("df") {
-        return Err(refuse(
-            format!(
-                "{name} with task.prop = {prop:?} on a density-fitted reference (engine.fock = \"df\")"
-            ),
-            "the analytic gradient differentiates the exact two-electron integrals, which is \
-             the gradient of the energy of a dense or integral-direct reference only. Set \
-             engine.fock to \"dense\" or \"direct\", or drop it",
-        ));
-    }
     Ok(())
 }
 
@@ -1942,7 +2011,14 @@ fn refuse_engine_options(spec: &JobSpec, name: &str) -> Result<()> {
             ));
         }
     }
-    if let Some(threshold) = spec.engine.cholesky_threshold {
+    // A coupled-cluster job reads the vectors as its two-electron integrals,
+    // which no environment changes; the field is in its one-electron
+    // Hamiltonian (`coupled_cluster::ReferenceField`).
+    if let Some(threshold) = spec
+        .engine
+        .cholesky_threshold
+        .filter(|_| crate::coupled_cluster::requested(spec).is_none())
+    {
         return Err(refuse(
             format!(
                 "{name} with a Cholesky factorization (engine.cholesky_threshold = \
@@ -2124,15 +2200,18 @@ pub(crate) fn prepare(
 ) -> Result<Term> {
     match environment {
         Environment::Solvent(continuum) => {
-            let field = match continuum.controls.solver {
-                SolverChoice::Dense => cpcm::run(ctx, mol, basis, engine, continuum.settings)?,
-                choice => cpcm::run_with_solver(
+            let field = match (continuum.controls.solver, continuum.controls.potentials) {
+                (SolverChoice::Dense, PotentialStorage::Stored) => {
+                    cpcm::run(ctx, mol, basis, engine, continuum.settings)?
+                }
+                (choice, storage) => cpcm::run_with_storage(
                     ctx,
                     mol,
                     basis,
                     engine,
                     continuum.settings,
                     choice.solver(),
+                    storage,
                 )?,
             };
             Ok(Term::Solvent(Box::new(field), Box::new(continuum.clone())))
@@ -2146,7 +2225,7 @@ pub(crate) fn prepare(
             } else if model.table == smd::RadiusTable::Smd18 {
                 smd::run_with_table(ctx, mol, basis, engine, model.settings, model.table)?
             } else {
-                smd::run_with_options(
+                smd::run_with_storage(
                     ctx,
                     mol,
                     basis,
@@ -2156,6 +2235,7 @@ pub(crate) fn prepare(
                         solver: model.controls.solver.solver(),
                         diagonal: model.controls.diagonal,
                     },
+                    model.controls.potentials,
                 )?
             };
             Ok(Term::Smd(Box::new(built), Box::new(model.clone())))
@@ -2182,22 +2262,152 @@ pub(crate) fn prepare(
     }
 }
 
-/// The analytic nuclear gradient of an SCF energy in `environment` at the
-/// geometry `mol`: the environment term built for this geometry and basis
-/// ([`prepare`]), the reference converged with it — summed with the
-/// exchange-correlation term `xc` for a Kohn–Sham reference — and
-/// [`qemicore_solv::gradient::run`] (Hartree–Fock) or
-/// [`qemicore_solv::gradient::run_kohn_sham`] (with `xc`'s own gradient, on
-/// the grid the field was converged on). Returns the energy in the
-/// environment beside the gradient.
+/// The field of one geometry, converged in its environment.
+enum Field {
+    Restricted(qemicore_scf::rhf::RhfResult),
+    Unrestricted(qemicore_scf::uhf::UhfResult),
+}
+
+impl Field {
+    /// Converge the field under `contribution`: from the configured guess,
+    /// or from `start`, the occupied orbitals a nearby geometry converged to
+    /// in the same environment (the guided driver: Löwdin-orthonormalized in
+    /// this geometry's metric, held to the never-worse check, the configured
+    /// guess when they fail it or the field from them does not converge).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the SCF drivers' arguments and the start"
+    )]
+    fn converge(
+        ctx: &Ctx,
+        mol: &Molecule,
+        basis: &BasisSet,
+        engine: &dyn IntegralEngine,
+        settings: qemicore_scf::ScfSettings,
+        unrestricted: bool,
+        contribution: &dyn FockContribution,
+        start: Option<&ReferenceOrbitals>,
+    ) -> Result<Self> {
+        use qemicore_scf::guess::guided;
+        // A fitted closed-shell field keeps its fit for the gradient
+        // assembled from it (`ScfSettings::keep_fit`); what is kept changes
+        // no number of the field.
+        let settings = qemicore_scf::ScfSettings {
+            keep_fit: true,
+            ..settings
+        };
+        Ok(match (unrestricted, start) {
+            (false, None) => Self::Restricted(qemicore_scf::rhf::run_with(
+                ctx,
+                mol,
+                basis,
+                engine,
+                settings,
+                Some(contribution),
+            )?),
+            (false, Some(provider)) => {
+                // The carried orbitals are near the solution: the warm-up
+                // starts at its corrected stage, as the gas-phase seeded
+                // gradient's does (`execute::restricted_reference`).
+                let settings = qemicore_scf::ScfSettings {
+                    carried_start: true,
+                    ..settings
+                };
+                Self::Restricted(
+                    guided::rhf(
+                        ctx,
+                        mol,
+                        basis,
+                        engine,
+                        settings,
+                        Some(contribution),
+                        provider,
+                    )?
+                    .result,
+                )
+            }
+            (true, None) => Self::Unrestricted(qemicore_scf::uhf::run_with(
+                ctx,
+                mol,
+                basis,
+                engine,
+                settings,
+                Some(contribution),
+            )?),
+            (true, Some(provider)) => Self::Unrestricted(
+                guided::uhf(
+                    ctx,
+                    mol,
+                    basis,
+                    engine,
+                    settings,
+                    Some(contribution),
+                    provider,
+                )?
+                .result,
+            ),
+        })
+    }
+
+    fn energy(&self) -> f64 {
+        match self {
+            Self::Restricted(found) => found.energy_total,
+            Self::Unrestricted(found) => found.energy_total,
+        }
+    }
+
+    fn reference(&self) -> solv_gradient::Reference<'_> {
+        match self {
+            Self::Restricted(found) => solv_gradient::Reference::Restricted(found),
+            Self::Unrestricted(found) => solv_gradient::Reference::Unrestricted(found),
+        }
+    }
+
+    /// The occupied orbitals, to start a nearby geometry's field from.
+    fn orbitals(&self) -> Result<ReferenceOrbitals> {
+        match self {
+            Self::Restricted(found) => {
+                ReferenceOrbitals::restricted(&found.coefficients, found.n_occupied)
+            }
+            Self::Unrestricted(found) => ReferenceOrbitals::unrestricted(
+                (&found.alpha.coefficients, found.alpha.n_occupied),
+                (&found.beta.coefficients, found.beta.n_occupied),
+            ),
+        }
+    }
+}
+
+/// The sum a Kohn–Sham field in `term` converges under, `None` for
+/// Hartree–Fock, whose field takes the term alone.
+///
+/// A reaction field of surface charges costs a contraction beside the
+/// functional's quadrature, so the functional's warm-up is the sum's, as it
+/// is for the single point (`execute::run_resolved`): without it every
+/// iteration of every geometry's field runs the functional on its full grid.
+/// Not point charges', left as they were.
+fn summed<'a>(
+    term: &'a Term,
+    xc: Option<&'a qemicore_dft::contribution::XcContribution>,
+) -> Result<Option<qemicore_solv::sum::Sum<'a>>> {
+    let cheap = matches!(term, Term::Solvent(..) | Term::Smd(..));
+    xc.map(|x| {
+        qemicore_solv::sum::Sum::new(vec![x as &dyn FockContribution, term.contribution()])
+            .map(|sum| if cheap { sum.forwarding_warmup() } else { sum })
+    })
+    .transpose()
+}
+
+/// The occupied orbitals of the field converged in `environment` at `mol`,
+/// from the configured guess: what the displaced fields of a seeded Hessian
+/// start from (`engine.hessian.seeded`, [`gradient_from`]).
 ///
 /// # Errors
-/// As [`prepare`], the SCF drivers and the two gradient entry points.
+/// As [`prepare`] and the SCF drivers.
 #[allow(
     clippy::too_many_arguments,
     reason = "the resolved job's pieces, as the gradient driver holds them"
 )]
-pub(crate) fn gradient(
+pub(crate) fn orbitals(
     ctx: &Ctx,
     environment: &Environment,
     mol: &Molecule,
@@ -2206,7 +2416,59 @@ pub(crate) fn gradient(
     settings: qemicore_scf::ScfSettings,
     unrestricted: bool,
     xc: Option<&qemicore_dft::contribution::XcContribution>,
-) -> Result<(f64, EnvironmentGradient)> {
+) -> Result<ReferenceOrbitals> {
+    let term = prepare(ctx, environment, mol, basis, engine)?;
+    let sum = summed(&term, xc)?;
+    let contribution: &dyn FockContribution = match sum.as_ref() {
+        Some(sum) => sum,
+        None => term.contribution(),
+    };
+    Field::converge(
+        ctx,
+        mol,
+        basis,
+        engine,
+        settings,
+        unrestricted,
+        contribution,
+        None,
+    )?
+    .orbitals()
+}
+
+/// The analytic nuclear gradient of an SCF energy in `environment` at the
+/// geometry `mol`: the environment term built for this geometry and basis
+/// ([`prepare`]), the reference converged with it — summed with the
+/// exchange-correlation term `xc` for a Kohn–Sham reference — and
+/// [`qemicore_solv::gradient::run`] (Hartree–Fock) or
+/// [`qemicore_solv::gradient::run_kohn_sham`] (with `xc`'s own gradient, on
+/// the grid the field was converged on). Returns the energy in the
+/// environment beside the gradient, and the field's occupied orbitals.
+///
+/// The field starts from the configured guess, or from `start` — the
+/// occupied orbitals a nearby geometry converged to in the same environment
+/// — when there are some (a seeded Hessian's displaced fields,
+/// `engine.hessian.seeded`). The environment term is rebuilt at `mol` either
+/// way; only the SCF's starting point differs, so the converged state is the
+/// term's own to the convergence threshold and the path to it is shorter.
+///
+/// # Errors
+/// As [`prepare`], the SCF drivers and the two gradient entry points.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the resolved job's pieces, as the gradient driver holds them"
+)]
+pub(crate) fn gradient_from(
+    ctx: &Ctx,
+    environment: &Environment,
+    mol: &Molecule,
+    basis: &BasisSet,
+    engine: &dyn IntegralEngine,
+    settings: qemicore_scf::ScfSettings,
+    unrestricted: bool,
+    xc: Option<&qemicore_dft::contribution::XcContribution>,
+    start: Option<&ReferenceOrbitals>,
+) -> Result<(f64, EnvironmentGradient, ReferenceOrbitals)> {
     let term = prepare(ctx, environment, mol, basis, engine)?;
     let model = match &term {
         Term::Solvent(field, _) => solv_gradient::Environment::Continuum(field),
@@ -2221,11 +2483,7 @@ pub(crate) fn gradient(
             });
         }
     };
-    let sum = xc
-        .map(|x| {
-            qemicore_solv::sum::Sum::new(vec![x as &dyn FockContribution, term.contribution()])
-        })
-        .transpose()?;
+    let sum = summed(&term, xc)?;
     let contribution: &dyn FockContribution = match sum.as_ref() {
         Some(sum) => sum,
         None => term.contribution(),
@@ -2259,17 +2517,18 @@ pub(crate) fn gradient(
         Term::Smd(model, _) => model.cds().energy,
         _ => 0.0,
     };
-    if unrestricted {
-        let reference =
-            qemicore_scf::uhf::run_with(ctx, mol, basis, engine, settings, Some(contribution))?;
-        let found = differentiate(solv_gradient::Reference::Unrestricted(&reference))?;
-        Ok((reference.energy_total + cds, found))
-    } else {
-        let reference =
-            qemicore_scf::rhf::run_with(ctx, mol, basis, engine, settings, Some(contribution))?;
-        let found = differentiate(solv_gradient::Reference::Restricted(&reference))?;
-        Ok((reference.energy_total + cds, found))
-    }
+    let field = Field::converge(
+        ctx,
+        mol,
+        basis,
+        engine,
+        settings,
+        unrestricted,
+        contribution,
+        start,
+    )?;
+    let found = differentiate(field.reference())?;
+    Ok((field.energy() + cds, found, field.orbitals()?))
 }
 
 impl Term {
@@ -2671,8 +2930,8 @@ pub(crate) fn conductor_surface(
 ///
 /// # Errors
 /// As the job's resolution, [`prepare`], the SCF drivers and the potential
-/// integrals; [`QError::Unsupported`] for a restricted open-shell job (no
-/// ROHF driver takes an environment term).
+/// integrals; [`QError::Unsupported`] for a restricted open-shell job, whose
+/// potential this placement was not validated with.
 pub(crate) fn scf_potential(ctx: &Ctx, spec: &JobSpec, points: &[[f64; 3]]) -> Result<Vec<f64>> {
     let ctx = ctx.child("scf-potential");
     let resolved = crate::settings::resolve(spec)?;
@@ -3067,6 +3326,13 @@ pub(crate) fn workspace_bytes(
 ) -> Result<u64> {
     let n = functions as u128;
     let table = |k: u128| 8 * k * (n * (n + 1) / 2);
+    // What the field's own potential integrals hold: the table, or, unstored
+    // (`method.continuum.potentials = "direct"`), the matrices and the
+    // per-element outputs of one contraction.
+    let held = |k: u128, storage: PotentialStorage| match storage {
+        PotentialStorage::Stored => table(k),
+        PotentialStorage::Direct => 24 * n * n + 24 * k,
+    };
     let bytes = match environment {
         None => 0,
         Some(Environment::Solvent(continuum)) => {
@@ -3120,7 +3386,7 @@ pub(crate) fn workspace_bytes(
             } else {
                 0
             };
-            response + table(k) + post + conductor + excitations
+            response + held(k, controls.potentials) + post + conductor + excitations
         }
         Some(Environment::Smd(model)) => {
             let k = smd_elements(ctx, mol, model)? as u128;
@@ -3147,7 +3413,7 @@ pub(crate) fn workspace_bytes(
             } else {
                 0
             };
-            response + table(k) + post
+            response + held(k, model.controls.potentials) + post
         }
         Some(Environment::Sccs(model)) => sccs_workspace(mol, model, n)?,
         Some(Environment::Embedding { .. }) => 8 * n * n,
@@ -3155,16 +3421,33 @@ pub(crate) fn workspace_bytes(
     u64::try_from(bytes).map_err(|_| overflow())
 }
 
-/// The SCCS box's workspace: the doubled box's kernel and its three
-/// gradients (complex), some twenty real fields on the box and the Fock
-/// matrix; a box above [`SCCS_MAX_POINTS`] is refused here, at plan time.
+/// What an SCCS field holds: the free-space kernel and its three gradient
+/// kernels on the doubled box (real), three complex arrays on the doubled
+/// box while a convolution runs (the padded source or spectrum, its product
+/// with a kernel and the inverse transform), forty-five real arrays on the
+/// box itself (the sampled density and its gradient, the switch's ten
+/// pointwise functions, the vacuum potential and field, the source, the
+/// solve's vectors and solution, the Fock matrix's scalar and vector
+/// potentials and their Laplacians), and the partial Fock matrices of one
+/// wave of grid chunks. A box above [`SCCS_MAX_POINTS`] is refused here, at
+/// plan time.
+///
+/// Twenty real arrays were quoted until 2026-12-03, beside a Kohn-Sham
+/// reference quote 2 GB above what a single point held; with that gone the
+/// field was under-quoted, 0.71 GB where caffeine's holds 1.06 (a job of
+/// 1.55 GB resident, planned at 1.56).
 ///
 /// # Errors
 /// [`QError::InvalidInput`] naming `method.continuum.sccs.grid` for a box
 /// the free-space transform cannot hold.
 fn sccs_workspace(mol: &Molecule, model: &SccsModel, n: u128) -> Result<u128> {
     let points = sccs_box(mol, model)?.iter().product::<usize>() as u128;
-    Ok(4 * 16 * 8 * points + 20 * 8 * points + 8 * n * n)
+    let doubled = 8 * points;
+    let kernels = 4 * 8 * doubled;
+    let transforms = 3 * 16 * doubled;
+    let fields = 45 * 8 * points;
+    let partials = 8 * n * n * (sccs::GRID_WAVE as u128 + 1);
+    Ok(kernels + transforms + fields + partials)
 }
 
 /// The SCCS box around `mol`, refused above [`SCCS_MAX_POINTS`] in the same
@@ -3389,7 +3672,7 @@ pub(crate) fn capabilities() -> serde_json::Value {
     serde_json::json!({
         "properties": PROPERTIES,
         "hessian_properties": crate::numerical_derivatives::HESSIAN_PROPERTIES,
-        "methods": ["HF", "RHF", "UHF", "with method.functional or method.xc: RKS, UKS"],
+        "methods": ["HF", "RHF", "UHF", "ROHF (task.prop = energy)", "with method.functional or method.xc: RKS, UKS, and ROKS on ROHF (task.prop = energy)", "MP2, and coupled cluster — CCSD and CCSD(T) on a closed shell, on the UHF determinant of an open shell and on the ROHF one (ROHF-CCSD, ROHF-CCSD(T)), over the dense integrals or from factors, and PNO-CCSD and PNO-CCSD(T) — as a single-point energy (task.prop = energy): the PTE scheme, the correlation energy of the orbitals converged in the environment with the reference's field held fixed, in the Hamiltonian for coupled cluster; solvation.energy_reported = solvated_correlated and the block's energies are the reference's"],
         "gradients": {
             "properties": ["gradient", "optimize"],
             "references": ["RHF", "UHF", "RKS", "UKS"],
@@ -3397,8 +3680,10 @@ pub(crate) fn capabilities() -> serde_json::Value {
             "models": "C-PCM, COSMO, SMD (IEF-PCM or C-PCM electrostatics plus the CDS area derivative), point and Gaussian charges",
             "smd_surface": "an SMD derivative job walks on E_SCF + G_CDS, its CDS areas on environment::SMD_GRADIENT_SLICES slices for every energy and gradient of the job",
             "geometry": "the cavity and reaction field, or the embedding term, rebuilt at every geometry an optimisation visits",
+            "fitted": "a density-fitted reference (engine.fock = df, named or resolved) is differentiated as the fitted energy: three- and two-centre derivative integrals over the auxiliary set the field converged on (qemicore_ints::df_gradient)",
+            "scf_start": "engine.opt.scf_start = previous starts each optimisation cycle's field from the orbitals of the geometry before; engine.hessian.seeded starts a frequency job's displaced fields from the reference's",
             "charges": "for an embedding, gradient.charges: dE/dR of each external charge's position",
-            "refused": "a range-separated functional (two exchange operators), task.step (a numerical gradient would difference the gas-phase energy), engine.fock = df (the expression differentiates the exact integrals), the SMD element fallback (not validated); SMD18 radii run, the CDS gradient on the table's own radii (Smd::gradient, smd::cds_gradient_with_radii)"
+            "refused": "a range-separated functional (two exchange operators), task.step (a numerical gradient would difference the gas-phase energy), the SMD element fallback (not validated); SMD18 radii run, the CDS gradient on the table's own radii (Smd::gradient, smd::cds_gradient_with_radii)"
         },
         "hessian": {
             "properties": crate::numerical_derivatives::HESSIAN_PROPERTIES,
@@ -3421,6 +3706,7 @@ pub(crate) fn capabilities() -> serde_json::Value {
         "continuum_controls": {
             "field": "method.continuum (C-PCM, COSMO and SMD; its sccs member is a continuum of its own, see sccs); every member opt-in, written back only when not its default",
             "solver": {"values": SOLVERS, "default": "dense", "krylov": {"tolerance": krylov::DEFAULT_TOLERANCE, "max_iterations": krylov::DEFAULT_MAX_ITERATIONS, "restart": krylov::DEFAULT_RESTART, "max_elements": krylov::MAX_ELEMENTS}, "reported": "solvation.solver: iterations, relative residual, energy error"},
+            "potentials": {"values": POTENTIALS, "default": "stored", "applies": "energies; not beside certificate, conductor, outlying, correction, elements = fallback or smd18", "stored": "one table of K n(n+1)/2 potential integrals for K elements and n functions", "direct": "no table: each SCF iteration evaluates the integrals in its two contractions (qemicore_ints::site_potential); the same integrals in another order, so energies agree with the stored route to rounding"},
             "ief_diagonal": {"values": IEF_DIAGONALS, "default": "row_sum", "applies": "SMD with IEF-PCM electrostatics"},
             "elements": {"values": ["refuse", "fallback"], "default": "refuse", "applies": "SMD energies (fallback: 1.2 x van der Waals Coulomb radius, vdW + 0.4 A CDS radius, zero surface tension; certificate widened)"},
             "outlying": {"values": ["none", "renormalise"], "default": "none", "reported": "solvation.outlying, beside the uncorrected energy and never in it"},
@@ -3459,14 +3745,16 @@ pub(crate) fn capabilities() -> serde_json::Value {
         },
         "unsupported": [
             "implicit solvent together with point-charge embedding",
-            "task.prop other than energy, gradient, optimize, frequencies, saddle, irc and (C-PCM, COSMO) excitations; the derivatives with a range-separated functional, task.step or engine.fock = df; IR and Raman intensities and analytic Hessians",
-            "MP2, CCSD, CCSD(T)", "ROHF",
+            "task.prop other than energy, gradient, optimize, frequencies, saddle, irc and (C-PCM, COSMO) excitations; the derivatives with a range-separated functional or task.step; IR and Raman intensities and analytic Hessians",
+            "MP2, coupled cluster and ROHF for anything but the energy",
+            "coupled cluster with method.fno_threshold or method.focal_point",
             "method.ecp and ECP methods", "method.nuclei and X2C methods", "cell",
             "engine.interaction", "task.counterpoise", "task.target and task.budget",
             "basis-set ladder", "task.split_calibration",
             "task.active_space, encoding, spectral, sparsity, dynamics",
             "task.resp_ensemble", "task.irreps",
-            "engine.stability with a mode other than off", "engine.cholesky_threshold"
+            "engine.stability with a mode other than off",
+            "engine.cholesky_threshold on a job that is not coupled cluster"
         ],
         "external_runtime_required": false,
         "certified_error_bound": false
@@ -3549,7 +3837,7 @@ fn smd_capabilities() -> serde_json::Value {
         "properties": SMD_PROPERTIES,
         "hessian_properties": crate::numerical_derivatives::HESSIAN_PROPERTIES,
         "gradient_area_slices": SMD_GRADIENT_SLICES,
-        "methods": ["HF", "RHF", "UHF", "with method.functional or method.xc: RKS, UKS"],
+        "methods": ["HF", "RHF", "UHF", "ROHF (task.prop = energy)", "with method.functional or method.xc: RKS, UKS, and ROKS on ROHF (task.prop = energy)", "MP2, and coupled cluster — CCSD and CCSD(T) on a closed shell, on the UHF determinant of an open shell and on the ROHF one (ROHF-CCSD, ROHF-CCSD(T)), over the dense integrals or from factors, and PNO-CCSD and PNO-CCSD(T) — as a single-point energy (task.prop = energy): the PTE scheme, the correlation energy of the orbitals converged in the environment with the reference's field held fixed, in the Hamiltonian for coupled cluster; solvation.energy_reported = solvated_correlated and the block's energies are the reference's"],
         "elements": "H, C, N, O, F, Si, P, S, Cl, Br (Table 3; I with smd18); every other element is refused by name at plan time unless method.continuum.elements = fallback",
         "cavity": {
             "radii": "intrinsic Coulomb radii of Table 3 (oxygen by eq 16), unscaled",

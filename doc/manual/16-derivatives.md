@@ -77,6 +77,13 @@ and the functionals and grids the DFT gradient differentiates in
   - [Joint rigid-torsion counting](#joint-rigid-torsion-counting)
 - [Anharmonic intensities, resonances, partitions and hybrid levels (`engine.anharmonic`)](#anharmonic-intensities-resonances-partitions-and-hybrid-levels-engineanharmonic)
 - [MD infrared spectra (`task.md.dipoles`, `task.md.ir`)](#md-infrared-spectra-taskmddipoles-taskmdir)
+- [MD: the SCF of each step started from the step before (`task.md.scf_start`)](#md-the-scf-of-each-step-started-from-the-step-before-taskmdscf_start)
+- [MD: trajectory files and continuation](#md-trajectory-files-and-continuation)
+- [MD: the force-error estimate, measured](#md-the-force-error-estimate-measured)
+- [The gradient of a density-fitted reference](#the-gradient-of-a-density-fitted-reference)
+- [MD: held against PySCF](#md-held-against-pyscf)
+- [MD: where the sample starts (`task.md.equilibration`)](#md-where-the-sample-starts-taskmdequilibration)
+- [MD: bonds to hydrogen held fixed (`task.md.constraints`)](#md-bonds-to-hydrogen-held-fixed-taskmdconstraints)
 - [Static polarizability response route](#static-polarizability-response-route)
 - [Saddle searches, verification and constraints](#saddle-searches-verification-and-constraints)
   - [Saddle searches](#saddle-searches)
@@ -84,6 +91,7 @@ and the functionals and grids the DFT gradient differentiates in
   - [Constraints (`engine.opt.constraints`)](#constraints-engineoptconstraints)
 - [Intrinsic reaction coordinate](#intrinsic-reaction-coordinate)
   - [Retained reaction paths](#retained-reaction-paths)
+  - [The path step and its corrector](#the-path-step-and-its-corrector)
   - [Periodic Hessian recomputation](#periodic-hessian-recomputation)
   - [Retained path Hessians](#retained-path-hessians)
   - [Complete Hessian coverage](#complete-hessian-coverage)
@@ -182,6 +190,15 @@ whole plan before anything runs, so no ceiling under it is admitted and what is
 admitted completes; a direct run plans nothing at entry and completes under any
 ceiling that holds its largest table beside what the job already retains
 (`tests/tests/ks_plan_admission.rs`, `tests/tests/ks_gradient_plan_admission.rs`).
+A single point on the ordinary contribution (`task.prop = "energy"`, a functional
+without range separation or nonlocal correlation) builds none of this: its SCF
+runs the blocked quadrature and keeps no table. Until 2026-12-03 it was planned
+with a reference's table all the same — 2.49 GB for caffeine in def2-SVP, which
+holds 0.47, and 65 GB for four of them — and is now planned at its Hartree–Fock
+plan with one evaluation's block scratch: 0.50 GB and 33.6 GB. Every job that
+samples a table after its SCF — gradients, optimizations, finite-field
+properties — and the range-separated and nonlocal functionals are planned as
+they were.
 Three families are not thresholds: an analytic-infrared frequency job, a
 displaced-Raman job and an internal-coordinate optimization admit their whole
 plan at entry in a direct run too, so for them the plan is the smallest ceiling,
@@ -224,7 +241,12 @@ the named-basis SAD guess is not a generic custom-shell initializer.
 
 Ordinary ROHF jobs now use this assembly for exact dense/direct gradients,
 including the gradients consumed by optimization, numerical Hessians, saddle
-searches, IRC and NEB. Omitted `engine.fock` follows the ordinary size-dependent
+searches, IRC and NEB. With a functional (ROKS) the same assembly runs on the
+Kohn–Sham spin operators (`gradient_with_term`: the exact exchange scaled by
+the functional's fraction, the term's potentials in the operators behind the
+multiplier) and the functional's own quadrature gradient is added; a ROKS job
+takes it for `gradient` and `optimize` and nothing else
+([DFT restrictions](02-capabilities.md#exchangecorrelation-functionals)). Omitted `engine.fock` follows the ordinary size-dependent
 Fock selection: automatically fitted references still use numerical gradients.
 An explicit positive `task.step` selects finite differences of the requested
 model and becomes part of the canonical identity. Analytic gradients carry
@@ -377,7 +399,14 @@ route reads (an empty block and its defaults spelled out are one run id), and
 the result gains `freq.hessian` (or `freq_analytic.hessian`) describing what
 ran. Each member is refused by name on a route that does not read it, and the
 block on any other job (energies, IRC, NEB, anharmonic, ECP, X2C, periodic,
-interaction, environment, isotope spectra), at the plan and the run alike.
+interaction, isotope spectra), at the plan and the run alike. A
+finite-difference frequency job **in an environment** (C-PCM, COSMO, external
+charges) reads `seeded` alone — its displaced fields start from the orbitals
+of the field converged in the environment at the reference geometry — and
+writes back that member alone; every other member is refused there by name
+(the surface does not have the molecule's point group, and the refinements,
+the reconstruction, the recheck and the error model were validated on the
+gas-phase gradient), as is the block on any other job in an environment.
 
 **Finite-difference frequencies.** `engine.hessian = {}` changes no number:
 the diagnosed central build is the plain one to the bit and adds the element
@@ -2091,11 +2120,413 @@ origin, same SCF as the step's gradient) of every MD evaluation as
 (defaults Hann, 0.5, 8, none, 1, 4500 and 50 cm⁻¹, 0.02) implies the dipoles
 and reports `md.infrared`: the dipole-derivative autocorrelation spectrum,
 peaks with block standard errors (`blocks ≥ 2`), the natural resolution and
-the Nyquist limit. An MD job computes no frequencies of its own, so a
+the Nyquist limit. `quantum_correction = "harmonic"` returns the same spectrum
+as `"none"`: the harmonic correction `βħω/(1 − e^{−βħω})` on the dipole
+spectrum, under the quantum absorption prefactor `ω(1 − e^{−βħω})`, is `ω²`
+times the dipole spectrum, which is the line shape reported (until 2026-11-30
+the factor was applied to it a second time). An MD job computes no frequencies of its own, so a
 comparison takes supplied bands (`reference = [{label, wavenumber}]`, matched
 within `match_tolerance`, default 100 cm⁻¹); each matched gap is reported with
 a heuristic Method error term on the reference transition energy inside the
 block, not in the energy budget. At least 16 dipoles (steps + 1) are needed.
+
+## MD: the SCF of each step started from the step before (`task.md.scf_start`)
+
+*Added 2026-11-22. `qemicore_workflow::md`; tests
+`tests/tests/md_scf_start_jobs.rs`.*
+
+By default every step of an MD job converges its SCF from the job's
+configured guess, as a gradient job at that geometry would.
+`task.md.scf_start = "previous"` starts it from the occupied orbitals the step
+before converged to, Löwdin-orthonormalized in the new geometry's metric — the
+start the seeded Hessian uses across its stencil
+(`qemicore_scf::guess::guided::ReferenceOrbitals`), with its never-worse check
+and its fall-back to the configured guess when the carried orbitals fail it or
+the SCF from them does not converge. Analytic RHF and UHF gradients only
+(Hartree–Fock and Kohn–Sham); a finite-difference gradient and ROHF are
+refused under `task.md.scf_start`. `"guess"` is the job without the member;
+`"previous"` is written back and is another job.
+
+The surface is the same and the trajectory is deterministic, but it is not
+the default trajectory to the bit: each SCF stops at the same threshold from
+a different start. `md.scf` reports `first_iterations` (from the guess),
+`later_iterations` (summed) and `later_evaluations`.
+
+**What it buys, measured** (CLI, release build, 2026-11-22, SCF convergence
+1e-8, 0.5 fs, 300 K):
+
+| Trajectory | Iterations a step, guess → previous | Wall time, guess → previous | Largest energy difference between the two runs |
+|---|---|---|---|
+| water RHF/def2-SVP, 50 steps | 13 → 10.9 | 0.8 → 0.8 s | 1.0e-9 Eh |
+| water B3LYP/def2-SVP, 50 steps | 11 → 9.9 | 4.8 → 4.7 s | 5.5e-11 Eh |
+| water RHF/cc-pVTZ, 50 steps | 14 → 11.8 | 12.9 → 12.9 s | 4.2e-10 Eh |
+| methanol RHF/def2-SVP, `engine.fock = direct`, 20 steps | 15 → 12.1 | 4.7 → 4.2 s | — |
+| methanol RHF/def2-TZVP, dense, 20 steps | 16 → 12.9 | 19.1 → 19.8 s | — |
+
+Fifteen to twenty per cent fewer iterations, and no wall time to speak of on
+exact stored integrals, where a step is the integral build and the gradient
+and an iteration costs little; 1.13 times on the integral-direct build, where
+an iteration is an integral sweep. The energy drift and the largest excursion
+of the conserved quantity are those of the default run to the digits printed.
+The start is only a half-femtosecond step from converged, but the SCF has
+five orders of magnitude to go to 1e-8 either way. A larger gain needs an
+extrapolated start with a looser, time-reversible convergence
+(extended-Lagrangian or always-stable predictor-corrector propagation), which
+is not here, or fitted integrals in the forces
+([the gradient of a density-fitted reference](#the-gradient-of-a-density-fitted-reference)).
+
+## MD: trajectory files and continuation
+
+*Added 2026-11-22. `qemicore_workflow::md::{extxyz, continuation}`, the
+`qemicore trajectory` command; tests `tests/tests/md_continuation_jobs.rs`.*
+
+An MD job is at most 100 000 steps of one SCF each and writes its result when
+it ends; a run that is killed leaves nothing. Three members and one command
+make a long trajectory a chain of shorter jobs and give its frames to other
+tools:
+
+| | |
+|---|---|
+| `task.md.final_state = true` | the result reports `md.final_state`: `positions` (bohr), `velocities` (bohr per atomic unit of time) and `time_fs` after the last step. Written back only when true |
+| `task.md.velocities = [[vx, vy, vz], …]` | start from these velocities, one per atom, instead of drawing them at `temperature_k`; used unchanged — no rigid motion removed, nothing rescaled. Written back |
+| `qemicore trajectory --request <job.json> --result <result.json> --continue <next.json> [--steps n]` | writes the job that carries the trajectory on: the same document with the final geometry, `task.md.velocities`, `final_state = true`, `n` further steps (the job's own count when absent) and the seed moved on by one, so a thermostat does not replay the noise of the run it continues |
+| `qemicore trajectory --request <job.json> --result <result.json> --extxyz <file>` | writes the stored frames (`task.md.stride`) as extended XYZ: species, positions in Å and forces in eV/Å per atom, and `energy` (eV, potential), `step` and `time` (fs) on the comment line — what atomistic machine-learning tools read. The forces are minus the stored gradients |
+
+The request is needed beside the result because a result does not carry the
+elements or the job to continue.
+
+**A continuation carries the dynamics on; it is not the uninterrupted run to
+the bit.** The geometry passes through ångström text (seventeen significant
+digits, so only the unit conversion rounds), a thermostat's random stream
+starts anew, and the conserved quantity, the drift and the sampling
+statistics are those of the new job alone. Measured on water RHF/STO-3G, NVE:
+twenty steps continued for twenty more end within 1e-8 bohr, 1e-8 atomic
+units of velocity and 1e-8 Eh of forty uninterrupted steps; the continued job
+starts at the first one's final energy and temperature to every digit
+printed.
+
+**There is no checkpoint during a run.** What is saved is the end of a
+finished job, so the unit of loss is one job: choose `steps` accordingly.
+Velocities are not in the frames; only the final state carries them.
+
+Refused as `INVALID_INPUT`: under `task.md.velocities`, a count other than
+the atoms' or a non-finite component; under `result`, a result without a
+trajectory, without `md.final_state` (the message names
+`task.md.final_state`), or of another job's atoms.
+
+## MD: the force-error estimate, measured
+
+*Measured 2026-11-22; nothing changed.*
+
+An MD job takes the SCF convergence threshold — the commutator norm the SCF
+stops at — as each evaluation's estimate of its force error, and the
+integrator refuses a run whose bound on the work of that error is too large.
+A commutator norm is not a force error, so the estimate was held against the
+forces of the same geometry converged to 1e-12 (CLI gradient jobs, distorted
+water and methanol, RHF and B3LYP in def2-SVP, `engine.convergence` from 1e-4
+to 1e-8, twenty cases): the largest error of any gradient component was
+between 0.00 and 0.17 times the threshold, and never above it. At the default
+1e-8 it was 4.7e-11 to 1.3e-9 Eh/bohr. The estimate is therefore conservative
+by a factor of six or more in every case measured, and the refusal it feeds
+errs toward refusing. Two molecules of first-row atoms: a measurement, not a
+bound; a system whose SCF converges toward another solution is outside it.
+
+## The gradient of a density-fitted reference
+
+*Added 2026-11-23. `qemicore_ints::df_gradient::two_electron`,
+`qemicore_scf::grad::analytic::two_electron_term`; tests in
+`crates/qemicore-ints/src/df_gradient.rs`,
+`crates/qemicore-scf/tests/fitted_gradient.rs` and
+`tests/tests/fitted_gradient_jobs.rs`.*
+
+With `engine.fock = "df"` the SCF energy is that of the fitted integrals
+`[μν|λσ] = Σ_PQ (μν|P) (J⁻¹)_PQ (Q|λσ)`, and its analytic gradient has to be
+the derivative of that energy. The two-electron term is
+
+```
+dE₂ = 2 Σ_P Σ_μν Z^P_μν ∂(μν|P) − Σ_PQ ζ_PQ ∂(P|Q)
+C^P_μν = Σ_Q (J⁻¹)_PQ (μν|Q)          c_P = Σ_μν C^P_μν D_μν
+Z^P_μν = ½ c_P D_μν − ½ x Σ_s (Pˢ C^P Pˢ)_μν      ζ_PQ = Σ_μν C^P_μν Z^Q_μν
+```
+
+with `D` the total density, `Pˢ` the spin densities and `x` the fraction of
+exact exchange: three-centre and two-centre derivative integrals only, no
+four-centre ones. The derivative on the auxiliary centre of `(μν|P)` comes
+from translational invariance. `J⁻¹` is the same pseudo-inverse the fit
+itself uses. The one-electron, overlap, nuclear and exchange-correlation
+terms are those of the exact route.
+
+**This replaces a defect.** Until this date a gradient job on a fitted
+reference contracted the fitted density with the *exact* four-centre
+derivative integrals: neither the gradient of the fitted energy nor that of
+the exact one. On water RHF/def2-SVP that gradient was 1.9e-5 Eh/bohr from the
+finite difference of the job's own energies; the gradient is now within 2e-7
+of it (restricted and unrestricted Hartree–Fock) and within 1e-7 of the
+forward-mode derivative of the fitted energy. Every fitted gradient job, and
+what reads its gradient (optimizations, numerical Hessians, saddle searches),
+therefore returns different numbers from this build on; a store written
+before it holds the old ones under the same identity.
+
+**The Kohn–Sham gradient in an environment takes it too** (2026-12-04).
+`qemicore_solv::gradient::run_kohn_sham` still handed a fitted density to the
+exact four-centre derivatives, and above 120 functions an environment job's
+default reference is fitted: ferrocene at PBE0/def2-SVP in C-PCM was 1.4e-5
+Eh/bohr from a Richardson-extrapolated difference of the job's own energies
+on a carbon component and is 3e-7 from it now. Solvated Kohn–Sham
+optimizations and frequency jobs above the fitted threshold therefore return
+different numbers from this build on. The refusal of a *named*
+`engine.fock = "df"` on a derivative job in an environment is gone with it.
+
+**The assembly reads the fit the SCF made, a batch of auxiliary functions at
+a time** (2026-12-04; `df_gradient::two_electron_from_fit`,
+`df::FitFactors`, `ScfSettings::keep_fit`, `RhfResult::fit`). The gradient
+used to make a fit of its own: the three-centre integrals evaluated again,
+the metric diagonalised again, the coefficients `C = (μν|Q) J⁻¹` formed
+through the explicit inverse and held whole beside `Z` and an `nbf × nbf`
+exchange matrix per auxiliary function. It now reads the tensor the Fock
+builds read, `B^p_μν = Σ_Q (μν|Q) L_Qp` in triangular pair storage, and the
+inverse root `L = J^{-1/2}` it absorbed, so `C^Q = Σ_p L_Qp B^p`. A
+closed-shell reference converged for a gradient keeps both
+(`keep_fit`; the analytic gradient jobs, optimizations, seeded Hessians and
+the environment's gradient ask for it) and the gradient evaluates no
+three-centre integral and diagonalises nothing; an unrestricted reference,
+and one handed over without its fit, has the fit made again by the same
+routine (`df::fit_packed_with_root`), to the same gradient bit for bit
+(`crates/qemicore-scf/tests/fitted_gradient.rs`). `Z` is formed 128 auxiliary
+functions (whole shells) at a time — the batch's coefficients packed, each
+function's exchange as two blocked `nbf³` products a spin — folded into `ζ`,
+contracted with that batch's derivative integrals and overwritten.
+
+Ferrocene at PBE0/def2-SVP in C-PCM (221 functions, 1194 fitting functions,
+12 threads), a gradient job:
+
+| | exact derivatives (before 2026-12-04) | a fit made again, held whole | the SCF's fit, in batches |
+|---|---|---|---|
+| time | 52 s | 35 s | 33 s |
+| the two-electron term | 35 s | 5 s | 2.7 s |
+| peak resident memory | 1.10 GB | 2.30 GB | 1.22 GB |
+| largest distance from Richardson-extrapolated differences of the job's energies, three components | 1.4e-5 Eh/bohr | 4.5e-7 | 1.8e-8 |
+
+A fitted gradient therefore moves from this build on — by up to 4.6e-7
+Eh/bohr on that molecule, toward the differences of the energies — and with
+it every fitted optimization, saddle search and Hessian of gradients, in the
+gas phase as in an environment. What remains of a displaced gradient there
+(11 s): the fit 1.1 s, the field 2 s from the reference's orbitals, the
+two-electron term 2.7 s, the exchange-correlation gradient 2.0 s, the
+reaction field's potential derivatives 1.7 s, the cavity and the grid 0.9 s.
+
+**MD admits it.** `task.prop = "md"` with `engine.fock = "df"` was refused
+because the forces were not the gradient of the energy; it now runs, and the
+energy it conserves is the fitted one.
+
+**Measured** (development laptop, 14 threads, `--memory-gib 16`, def2-TZVP,
+`def2-universal-JKFIT`). The fitted two-electron gradient of ethanol takes
+0.28 s; the exact gradient job spends about 3.5 s there. Whole jobs:
+
+| job | exact | fitted |
+|---|---|---|
+| methanol MD, 20 steps, HF | 18.5 s | 6.7 s |
+| methanol MD, 20 steps, PBE | 41.3 s | 26.4 s |
+| methanol MD, 20 steps, B3LYP | 41.0 s | 39.3 s |
+| ethanol gradient, PBE | 8.6 s | 4.9 s |
+| methanol gradient, B3LYP | 2.1 s | 1.5 s |
+| ethanol gradient, HF | 4.1 s | 0.87 s |
+
+The last row was 10.0 s until 2026-11-23: the default stability analysis of
+a fitted Hartree–Fock reference took 4.6 s there against 0.3 s for the SCF it
+follows, and a gradient job converges and analyses the reference twice. The
+analysis now takes its orbital blocks from the fitted factors (chapter 12,
+"The same blocks from density-fitted factors"). The pure-functional jobs are bounded by the
+exchange-correlation gradient, which fitting does not touch, and the hybrid
+MD gains little for a reason not yet traced. The fitted and exact forces
+differ by the fitting error, up to 6e-5 Eh/bohr on these molecules: they are
+gradients of two different energies.
+
+**A gradient job analyses its reference once** (2026-11-23). The job's
+single point converges and analyses the reference; the gradient then
+converges it again (once for an analytic gradient, 6N times for finite
+differences) and, under the default `engine.stability.mode = "check"`,
+analysed it again each time with nothing reading the answer. Those repeats
+are gone; `"follow"` still runs wherever an SCF runs, because it decides
+which solution the gradient is taken on. Energy, gradient, diagnostics,
+warnings and the identity are bit for bit the same on HF, UHF, ROHF, MP2
+and PBE gradient jobs, stable and unstable.
+
+**A gradient job converges its reference once** (2026-11-23). The analytic
+gradient of a gradient job is assembled from the job's own single point —
+its orbitals, density and, for Kohn–Sham, the exchange-correlation term it
+converged under — where it used to converge the same SCF a second time
+(`execute::Converged`, handed to `analytic_gradient`). It applies to
+restricted and unrestricted Hartree–Fock and Kohn–Sham references, exact and
+fitted, and under `"follow"` the gradient is taken on the solution the
+single point descended to. Energy, gradient, diagnostics, warnings and the
+identity are bit for bit the same on thirteen jobs compared (HF, PBE, B3LYP
+with D3, UHF, UKS, fitted and exact, a fine grid, a followed UHF
+instability). Where the single point starts from a supplied guess or runs
+on another integral kernel (`engine.eri_kernel`), the second SCF used to
+start from the default guess on the default kernel; the gradient is now
+that of the reported solution, and can differ from the old one at the level
+of the SCF convergence. Not covered, each keeping its second convergence:
+ROHF (its assembly converges its own reference), a job in an environment
+(its own assembly), a basis ladder, the Lebedev grid scheme, and
+finite-difference gradients, which have no use for the centre. Whole jobs:
+
+| gradient job | two convergences | one |
+|---|---|---|
+| ethanol def2-TZVP HF, exact | 4.87 s | 4.1 s |
+| ethanol def2-TZVP HF, fitted | 1.15 s | 0.87 s |
+| ethanol def2-TZVP PBE, fitted, fine grid | 12.1 s | 11.3 s |
+| water cation def2-SVP UKS PBE, fitted | 0.41 s | 0.25 s |
+| stretched water def2-SVP UHF, fitted, follow | 0.57 s | 0.30 s |
+
+The HF row of the first table was 5.2 s and 1.3 s before these two changes.
+
+**An MD step no longer repeats a stability analysis that only reports.**
+Under the default `engine.stability.mode = "check"` every step of a
+trajectory analysed its SCF and nothing read the answer; the job's own single
+point still analyses the starting structure. `"follow"`, which changes the
+solution, still runs at every step. Positions, energies and the identity are
+the same; on a fitted Hartree–Fock trajectory the analysis was four fifths of
+the wall time (26.4 s to 6.7 s above).
+
+**Not covered.** Restricted-open-shell fitted references keep finite
+differences. The fit's integrals are rebuilt for the gradient instead of
+being handed over from the SCF. No screening of the three-centre derivative
+integrals. The other factorised builds — the split Coulomb build
+(`engine.coulomb = "split"`), seminumerical exchange, a generated auxiliary
+set (`engine.auxiliary = "auto"`) — and the range-separated functionals
+refuse gradient jobs as before. Hybrid and meta-hybrid functionals on the
+fitted route agree with finite differences as closely as on the exact one
+(PBE0, r2SCAN0, unrestricted B3LYP on water/def2-SVP: 3.5e-6 Eh/bohr on both,
+the quadrature's limit).
+
+## MD: held against PySCF
+
+*Measured 2026-11-23; fixture `tests/fixtures/md-pyscf`, test
+`tests/tests/md_pyscf_reference.rs`. Nothing changed.*
+
+Until this date an MD trajectory had only been held against itself: energy
+conservation, time reversal, continuation. PySCF 2.13.0's `pyscf.md.NVE` is
+the same velocity-Verlet scheme, so from the same positions and velocities
+the two programs must produce the same trajectory, and the integrator, the
+masses, the unit of time and the forces all enter the comparison. Water in
+def2-SVP, 0.5 fs, 20 steps, exact integrals:
+
+| | positions | potential energy | kinetic energy |
+|---|---|---|---|
+| RHF | 9e-9 bohr | 1e-10 Eh | 1e-10 Eh |
+| PBE, default grid | 5e-5 bohr | 2.5e-6 Eh | 1.1e-6 Eh |
+| PBE, `fine` grid | 2e-6 bohr | 3e-8 Eh | 5e-8 Eh |
+
+(largest difference over the 21 frames). The Hartree–Fock trajectories are
+the same to the convergence of the two SCFs. The Kohn–Sham ones differ by
+the quadratures — PySCF at grid level 5 with the quadrature's own derivative
+switched on, which it omits by default — and close in as this build's grid is
+refined. One molecule, microcanonical only: PySCF's thermostat is a
+Berendsen one, which this build does not have, so the thermostatted
+integrators are not cross-checked.
+
+## MD: where the sample starts (`task.md.equilibration`)
+
+*Added 2026-11-23. `qemicore_opt::md::samples::equilibration`; tests in
+`crates/qemicore-opt/src/md/tests.rs` and
+`tests/tests/md_equilibration_jobs.rs`.*
+
+`md.samples` — the decorrelated frames, the mean potential energy and its
+error — is drawn after an equilibration prefix is discarded. The default
+rule discards the first fifth of the stored frames whatever the run did.
+`task.md.equilibration = "auto"` chooses the start instead (Chodera, *J.
+Chem. Theory Comput.* 12, 1799 (2016)): for a candidate start `t₀` the rest
+of the potential-energy series is worth `N_eff = (n − t₀)/s(t₀)` independent
+samples, `s` its statistical inefficiency by the same blocking the sample
+uses; a relaxation is a long correlation and inflates `s`, so the start with
+the most effective samples sits just behind it. The candidates are 64 evenly
+spaced starts in the first half of the series plus the default rule's own
+start, so the choice is never worth fewer effective samples than the
+default. `md.samples.discarded` reports it. Only the sample changes: the
+trajectory is the same frame for frame. The member is written back, and in
+the identity, only when it says `"auto"`.
+
+Measured on water RHF/STO-3G at 300 K, 4000 steps of 0.5 fs, every frame
+stored:
+
+| start, thermostat | rule | discarded | frames kept | error of the mean |
+|---|---|---|---|---|
+| equilibrium geometry, Bussi | fraction | 801 | 115 | 8.5e-5 Eh |
+| | auto | 32 | 153 | 7.2e-5 Eh |
+| equilibrium geometry, Langevin | fraction | 801 | 119 | 1.2e-4 Eh |
+| | auto | 32 | 159 | 1.0e-4 Eh |
+| O–H stretched by 0.25 Å, Bussi | fraction | 801 | 107 | 9.1e-5 Eh |
+| | auto | 1984 | 127 | 7.2e-5 Eh |
+| O–H stretched by 0.25 Å, Langevin | fraction | 801 | 107 | 1.8e-4 Eh |
+| | auto | 1984 | 169 | 7.7e-5 Eh |
+
+A well-started run keeps a third more frames. A badly started one discards
+more, and its Langevin mean moves from 5e-4 Eh above the equilibrium-start
+mean to 2e-4 below it. **The stretched runs chose the last candidate of the
+search (half the run)**: that is the sign of a run too short for its
+relaxation, and the sample of such a run should be read as provisional
+whichever rule drew it. A series that never equilibrates gets a start
+anyway; a relaxation slower than half the run is outside the search; and the
+choice reads the potential energy alone, so a slow coordinate that does not
+show in it is not seen. One molecule: a measurement, not a guarantee.
+
+## MD: bonds to hydrogen held fixed (`task.md.constraints`)
+
+*Added 2026-11-23. `qemicore_opt::md::constraints`,
+`md::Settings::constraints`; tests in `crates/qemicore-opt/src/md/tests.rs`
+and `tests/tests/md_constraints_jobs.rs`.*
+
+The time step of a trajectory is set by its fastest motion, which is the
+stretch of a bond to hydrogen (a period near 10 fs), and every step is an SCF
+and a gradient. `task.md.constraints = "h-bonds"` holds every bond between a
+hydrogen and a heavier atom at the length it has in the starting structure,
+so the step can follow the next fastest motion instead.
+
+- **Which bonds.** Each hydrogen with its nearest non-hydrogen atom, when
+  that atom is within 1.3 times the sum of the two Cordero covalent radii.
+  `md.constraints` lists the pairs. A structure with none is refused.
+- **How.** RATTLE (Andersen 1983): after the drift the positions are moved
+  back onto the constraints along the bond directions before the drift, with
+  that displacement over the step added to the velocities; after the second
+  half kick the relative velocity along each held bond is removed. Both are
+  iterated to 1e-12. Constraint forces do no work, so the conserved quantity
+  is the unconstrained one.
+- **Counting.** Each held bond removes one degree of freedom, and the
+  temperature divides by the reduced count (`md.degrees_of_freedom`).
+  Starting velocities, drawn or given, are projected onto the constraints;
+  drawn ones are then rescaled to the target. A constrained run's own end
+  state is unchanged by that projection, so continuations chain.
+- **Where.** `"nve"` and `"bussi"`. The Langevin thermostat is refused (its
+  noise would have to be constrained too). Written back, and in the
+  identity, only when it holds something.
+
+Measured: RHF/def2-SVP, 300 K, microcanonical, 120 fs each, the root mean
+square fluctuation of the conserved energy per atom in Hartree and the wall
+time of the methanol run:
+
+| step | water, free | water, held | methanol, free | methanol, held | methanol wall, held |
+|---|---|---|---|---|---|
+| 0.5 fs | 5.2e-6 | 3.8e-7 | 3.9e-6 | 5.9e-7 | 26.7 s |
+| 1.0 fs | 2.3e-5 | 1.6e-6 | 1.7e-5 | 2.4e-6 | 13.5 s |
+| 1.5 fs | 6.2e-5 | 3.6e-6 | 4.2e-5 | 5.5e-6 | 9.1 s |
+| 2.0 fs | 1.8e-4 | 6.7e-6 | 9.5e-5 | 1.0e-5 | 6.8 s |
+| 3.0 fs | refused (energy error) | 1.8e-5 | refused (energy error) | 2.4e-5 | 4.7 s |
+
+A held run at 1.5 fs conserves energy as a free run at 0.5 fs does (25.4 s
+for methanol), for a third of the evaluations; at 2 fs it is within a factor
+of three of that and still better than a free run at 1 fs. The free run
+cannot take 3 fs at all.
+
+**What a constrained run is not.** It samples a different ensemble: the
+held lengths do not fluctuate, so averages that depend on them (an X–H
+stretch band in an MD infrared spectrum, a bond-length distribution) are not
+those of the free molecule, and no correction back is applied. The lengths
+are those of the starting structure, not equilibrium ones: start from an
+optimized geometry. Bonds only — angles (a rigid water) are not held. The
+held runs above also start with less kinetic energy, since the temperature
+is shared over fewer degrees of freedom. Two small molecules: a measurement,
+not a guarantee for a system with other fast motions.
 
 ## Static polarizability response route
 
@@ -2241,9 +2672,43 @@ the context memory budget before diagonalization or callbacks. The reservation
 lasts for the solver call; returned caller-owned arrays are not persistently
 charged after return. Cancellation, invalid inputs and malformed callback
 results are refused without publishing a partial successful path. Retention
-does not change the Gonzalez–Schlegel/Bofill path algorithm or optimize its
+does not change the path algorithm or optimize its
 endpoints further. A reaction-path Hamiltonian and variational transition-state
 theory remain unimplemented; opt-in Hessian samples are described below.
+
+### The path step and its corrector
+
+Each path step takes a half-step of `arclength/2` down the mass-weighted
+gradient to a pivot and then finds the minimum of the energy on the sphere of
+that radius about the pivot: Gonzalez and Schlegel's method. The first solve
+is on the quadratic model at the step's start (its gradient and the
+Bofill-carried Hessian) — the **predictor**. The **corrector** then repeats
+the solve about the point reached, with the gradient evaluated there and a
+Bofill-updated Hessian, until a solve moves the point by less than
+`tolerance × arclength`; the true gradient is then along the radius from the
+pivot, which is the method's condition.
+
+The corrector is the default, `engine.irc.corrector = {"max_iterations": 8,
+"tolerance": 1e-3}`. Each iteration taken costs one more gradient — typically
+two or three a step where the path bends, none where it is straight — and its
+geometry is not a trajectory point, so `trajectory` still has `steps + 1`
+points. The result's `irc.corrector` records the resolved controls, and each
+endpoint's `corrector_evaluations` and `corrector_unconverged` record the
+gradients spent and the steps whose last solve was still above the tolerance
+when the budget ran out (the point kept is the last one evaluated;
+`IRC_CORRECTOR_UNCONVERGED` warns).
+
+`"engine": {"irc": {"corrector": {"max_iterations": 0}}}` takes the predictor
+alone: one gradient per step, a point on the sphere that is the method's
+point only where the surface is quadratic and the Hessian exact. That was the
+only step, and the default, until 2026-11-30, described as the
+Gonzalez–Schlegel method without qualification; on `H₃` at UHF/STO-3G it
+leaves 0.02 to 0.59 of the gradient across the radius over the first five
+steps, where the corrector leaves `3e-6`. Results from before that date have
+no `irc.corrector` and are predictor-only paths. The corrector controls are in
+the identity: the default path, and so its run id, is not the one a job
+without the block had before. A tolerance outside `(0, 1)` and use outside
+`task.prop = "irc"` are refused.
 
 ### Periodic Hessian recomputation
 
@@ -2352,7 +2817,11 @@ unconstrained RFO from each exact saved endpoint, forward then reverse, using
 the same method, basis and energy/gradient evaluator. Refinement uses the
 optimizer's model Hessian and BFGS updates, not the indefinite IRC Hessian.
 Original `trajectory`, endpoint geometry/energy/barrier, `reached_basin` and
-`connects` are unchanged. Refinement does not repair an incomplete path or
+`connects` are unchanged. (`reached_basin` is true for a direction once its
+mass-weighted gradient norm has been above `engine.irc.gradient_threshold` and
+has fallen back under it; a gradient that is small because the point is still
+beside the saddle is not an arrival, and such a direction walks on to the step
+ceiling and `IRC_INCOMPLETE`.) Refinement does not repair an incomplete path or
 verify its connectivity. Completing path Hessians does not provide Hessians
 at the distinct refined geometries.
 

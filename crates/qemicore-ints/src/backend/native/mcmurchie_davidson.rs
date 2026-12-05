@@ -160,7 +160,11 @@ pub(crate) use momentum_second_moment::second_moment_rkb_at;
 mod gaussian_nucleus;
 pub(crate) use gaussian_nucleus::gaussian_nuclear_at;
 mod site_potential;
-pub(crate) use site_potential::{site_blocks, site_derivative_blocks};
+#[cfg(test)]
+pub(crate) use site_potential::site_blocks;
+pub(crate) use site_potential::{
+    SiteScratch, cartesian_weights, site_density_into, site_derivative_blocks, site_weighted_into,
+};
 pub mod canonical_eri;
 mod directional_moment;
 mod family;

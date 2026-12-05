@@ -1290,8 +1290,8 @@ fn every_unsupported_combination_is_refused_by_name_from_every_entry_point() {
             (r#""prop":"resource","#, "task.prop = \"resource\""),
             (r#""prop":"dynamics","#, "task.prop = \"dynamics\""),
             (r#""target":"5 kcal/mol","#, "task.target"),
-            (r#""molden":true,"#, "task.molden"),
-            (r#""cubes":["density"],"#, "task.cubes"),
+            // task.molden and task.cubes write the job's own orbitals
+            // (tests/tests/multireference_orbitals.rs).
             (r#""charges":"hirshfeld","#, "task.charges"),
             (r#""irreps":true,"#, "task.irreps"),
             (r#""bond_orders":true,"#, "task.bond_orders"),

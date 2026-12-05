@@ -34,6 +34,8 @@
 use qemicore_common::ctx::Ctx;
 use qemicore_common::{QError, Result};
 
+use rayon::prelude::*;
+
 use crate::dense::Matrix;
 use crate::dual::{Certificate, Real};
 
@@ -245,15 +247,86 @@ fn finalize_pairs(unsorted: &[f64], v: &Matrix<f64>, n: usize) -> (Vec<f64>, Mat
     (values, vectors)
 }
 
+/// Work, in multiply-adds, below which a stage of [`tridiagonal_ql`] runs on
+/// the calling thread. A performance parameter and nothing else: the shared
+/// and the serial forms of every stage are the same arithmetic.
+const EIGH_PARALLEL: usize = 1 << 15;
+
+/// Plane rotations `tql2` collects before applying them to the vectors.
+///
+/// A sweep's rotations touch every row of the vector matrix, and a matrix of
+/// order 1242 is 12 MB: applied sweep by sweep, 1757 sweeps moved 20 GB
+/// through memory and the stage ran at the speed of that, not of the
+/// arithmetic. The angles depend on the tridiagonal alone, so the sweeps are
+/// collected, and each row then takes all of them in order while it is in
+/// cache. A performance parameter: a row's rotations are the same ones in the
+/// same order whenever they are applied.
+const EIGH_ROTATION_BATCH: usize = 1 << 16;
+
+/// Apply collected sweeps to the vectors, a row at a time. `sweeps` holds
+/// each sweep's upper plane index `m` and where its rotations start in
+/// `rotations`; a sweep's rotations are for the planes `(i, i + 1)` with `i`
+/// descending from `m − 1`.
+fn apply_rotations(v: &mut [f64], n: usize, sweeps: &[(usize, usize)], rotations: &[(f64, f64)]) {
+    if rotations.is_empty() {
+        return;
+    }
+    let rotate = |row: &mut [f64]| {
+        for (index, &(m, first)) in sweeps.iter().enumerate() {
+            let last = sweeps.get(index + 1).map_or(rotations.len(), |next| next.1);
+            for (offset, &(c, s)) in rotations[first..last].iter().enumerate() {
+                let i = m - 1 - offset;
+                let h = row[i + 1];
+                row[i + 1] = s * row[i] + c * h;
+                row[i] = c * row[i] - s * h;
+            }
+        }
+    };
+    if n * rotations.len() < EIGH_PARALLEL {
+        for row in v.chunks_mut(n) {
+            rotate(row);
+        }
+    } else {
+        v.par_chunks_mut(n)
+            .with_min_len(eigh_rows_per_task(rotations.len()))
+            .for_each(rotate);
+    }
+}
+
+/// Rows a task of a shared stage takes, for `per_row` multiply-adds a row.
+fn eigh_rows_per_task(per_row: usize) -> usize {
+    (EIGH_PARALLEL / per_row.max(1)).max(1)
+}
+
 /// Eigenpairs by Householder tridiagonalisation and implicit-shift QL — the
 /// EISPACK `tred2`/`tql2` pair — unsorted, vectors as columns.
 ///
-/// Single-threaded with a fixed operation order, so the result is a pure
-/// function of the input. Written against the classical routine's
-/// index structure on purpose: it is the specification, and a reader with
-/// EISPACK or JAMA open can follow it line by line. Verified by tests rather
-/// than by trust — reconstruction `A = VΛVᵀ`, orthonormality, and agreement
-/// with the Jacobi path on the same matrices.
+/// The classical routine, with its three `O(n³)` stages reordered so that
+/// each walks rows of the row-major work matrix and shares them out over the
+/// pool. No number changes, because every floating-point value the classical
+/// routine forms is formed here by the same operations on the same operands
+/// in the same order:
+///
+/// - **`tred2`'s product `A·u`.** The classical loop builds each `e[j]` from
+///   two interleaved updates over the lower triangle; unrolled, `e[j]` is one
+///   chain over `k` ascending of `A_jk·d_k`, starting from zero. Each `e[j]`
+///   is that chain, computed on its own.
+/// - **`tred2`'s rank-two update and the accumulation's `Q` update.** Every
+///   element is its own expression of values the stage does not write, so
+///   the rows are independent.
+/// - **The accumulation's projections `g_j = Σ_k u_k Q_kj`.** One chain per
+///   `j`, `k` ascending from zero, whether `j` or `k` is the outer loop.
+/// - **`tql2`'s plane rotations.** A sweep's rotation angles come from the
+///   tridiagonal alone; sweeps are recorded ([`EIGH_ROTATION_BATCH`]) and then
+///   applied to each row in order. A row is touched only by its own
+///   rotations, in the order the classical routine applies them.
+///
+/// The serial classical routine is kept in the tests
+/// (`tridiagonal_ql_serial`) and this one is held to it to the bit, at
+/// several thread counts. Walking rows also takes the stride-`n` column
+/// walks out of the three stages; at `n = 1242` (a def2 fitting metric for
+/// 24 atoms) the classical routine took about two seconds on one thread
+/// while thirteen waited.
 ///
 /// # Errors
 /// Returns [`QError::Numeric`] if an eigenvalue fails to converge in
@@ -265,6 +338,300 @@ fn finalize_pairs(unsorted: &[f64], v: &Matrix<f64>, n: usize) -> (Vec<f64>, Mat
     reason = "the EISPACK index structure is the specification this is checked against"
 )]
 fn tridiagonal_ql(ctx: &Ctx, a: &Matrix<f64>) -> Result<(Vec<f64>, Matrix<f64>)> {
+    let n = a.rows();
+    let mut v: Vec<f64> = a.as_slice().to_vec(); // row-major, v[i * n + j]
+    let mut d = vec![0.0; n];
+    let mut e = vec![0.0; n];
+    // The accumulation's Householder vector and projections.
+    let mut u = vec![0.0; n];
+    let mut g_all = vec![0.0; n];
+
+    // ── tred2: symmetric Householder reduction to tridiagonal form ──
+    for j in 0..n {
+        d[j] = v[(n - 1) * n + j];
+    }
+    for i in (1..n).rev() {
+        if i % 16 == 0 {
+            ctx.check_cancelled()?;
+        }
+        let mut scale = 0.0;
+        let mut h = 0.0;
+        for k in 0..i {
+            scale += d[k].abs();
+        }
+        if scale == 0.0 {
+            e[i] = d[i - 1];
+            for j in 0..i {
+                d[j] = v[(i - 1) * n + j];
+                v[i * n + j] = 0.0;
+                v[j * n + i] = 0.0;
+            }
+        } else {
+            for k in 0..i {
+                d[k] /= scale;
+                h += d[k] * d[k];
+            }
+            let mut f = d[i - 1];
+            let mut g = h.sqrt();
+            if f > 0.0 {
+                g = -g;
+            }
+            e[i] = scale * g;
+            h -= f * g;
+            d[i - 1] = f - g;
+            for j in 0..i {
+                v[j * n + i] = d[j];
+            }
+            // `e[j] = Σ_k A_jk d_k` over the lower triangle, `k` ascending
+            // from zero: below the diagonal the row, at and above it the
+            // column.
+            {
+                let (v, d) = (&v, &d);
+                let product = |j: usize| {
+                    let row = &v[j * n..j * n + j];
+                    let mut g = 0.0;
+                    for k in 0..j {
+                        g += row[k] * d[k];
+                    }
+                    g += v[j * n + j] * d[j];
+                    for k in (j + 1)..i {
+                        g += v[k * n + j] * d[k];
+                    }
+                    g
+                };
+                if i * i < EIGH_PARALLEL {
+                    for j in 0..i {
+                        e[j] = product(j);
+                    }
+                } else {
+                    e[..i]
+                        .par_iter_mut()
+                        .with_min_len(eigh_rows_per_task(i))
+                        .enumerate()
+                        .for_each(|(j, slot)| *slot = product(j));
+                }
+            }
+            f = 0.0;
+            for j in 0..i {
+                e[j] /= h;
+                f += e[j] * d[j];
+            }
+            let hh = f / (h + h);
+            for j in 0..i {
+                e[j] -= hh * d[j];
+            }
+            // `A ← A − u wᵀ − w uᵀ` on the lower triangle, a row at a time.
+            {
+                let (d, e) = (&d, &e);
+                let update = |k: usize, row: &mut [f64]| {
+                    let (ek, dk) = (e[k], d[k]);
+                    for j in 0..=k {
+                        row[j] -= d[j] * ek + e[j] * dk;
+                    }
+                };
+                if i * i < EIGH_PARALLEL {
+                    for (k, row) in v[..i * n].chunks_mut(n).enumerate() {
+                        update(k, row);
+                    }
+                } else {
+                    v[..i * n]
+                        .par_chunks_mut(n)
+                        .with_min_len(eigh_rows_per_task(i))
+                        .enumerate()
+                        .for_each(|(k, row)| update(k, row));
+                }
+            }
+            for j in 0..i {
+                d[j] = v[(i - 1) * n + j];
+                v[i * n + j] = 0.0;
+            }
+        }
+        d[i] = h;
+    }
+    // Accumulate the transformations.
+    for i in 0..n.saturating_sub(1) {
+        if i % 16 == 0 {
+            ctx.check_cancelled()?;
+        }
+        v[(n - 1) * n + i] = v[i * n + i];
+        v[i * n + i] = 1.0;
+        let h = d[i + 1];
+        if h != 0.0 {
+            let m = i + 1;
+            for k in 0..m {
+                u[k] = v[k * n + i + 1];
+                d[k] = u[k] / h;
+            }
+            // `g_j = Σ_k u_k Q_kj`, `k` ascending from zero for every `j`.
+            {
+                let (v, u) = (&v, &u);
+                let project = |first: usize, g: &mut [f64]| {
+                    g.fill(0.0);
+                    for k in 0..m {
+                        let row = &v[k * n + first..k * n + first + g.len()];
+                        let uk = u[k];
+                        for (slot, x) in g.iter_mut().zip(row) {
+                            *slot += uk * x;
+                        }
+                    }
+                };
+                if m * m < EIGH_PARALLEL {
+                    project(0, &mut g_all[..m]);
+                } else {
+                    let width = m.div_ceil(rayon::current_num_threads().max(1)).max(64);
+                    g_all[..m]
+                        .par_chunks_mut(width)
+                        .enumerate()
+                        .for_each(|(index, g)| project(index * width, g));
+                }
+            }
+            {
+                let (d, g) = (&d, &g_all);
+                let update = |k: usize, row: &mut [f64]| {
+                    let dk = d[k];
+                    for j in 0..m {
+                        row[j] -= g[j] * dk;
+                    }
+                };
+                if m * m < EIGH_PARALLEL {
+                    for (k, row) in v[..m * n].chunks_mut(n).enumerate() {
+                        update(k, row);
+                    }
+                } else {
+                    v[..m * n]
+                        .par_chunks_mut(n)
+                        .with_min_len(eigh_rows_per_task(m))
+                        .enumerate()
+                        .for_each(|(k, row)| update(k, row));
+                }
+            }
+        }
+        for k in 0..=i {
+            v[k * n + i + 1] = 0.0;
+        }
+    }
+    for j in 0..n {
+        d[j] = v[(n - 1) * n + j];
+        v[(n - 1) * n + j] = 0.0;
+    }
+    v[(n - 1) * n + n - 1] = 1.0;
+    e[0] = 0.0;
+
+    // ── tql2: implicit-shift QL on the tridiagonal (d, e) ──
+    for i in 1..n {
+        e[i - 1] = e[i];
+    }
+    e[n - 1] = 0.0;
+    let mut f = 0.0;
+    let mut tst1: f64 = 0.0;
+    let eps = f64::EPSILON;
+    // The rotations `(c, s)` of the sweeps not yet applied to the vectors,
+    // and each of those sweeps' `m` and first rotation: see
+    // [`apply_rotations`].
+    let mut rotations: Vec<(f64, f64)> = Vec::with_capacity(EIGH_ROTATION_BATCH + n);
+    let mut sweeps: Vec<(usize, usize)> = Vec::new();
+    for l in 0..n {
+        ctx.check_cancelled()?;
+        tst1 = tst1.max(d[l].abs() + e[l].abs());
+        let mut m = l;
+        while m < n {
+            if e[m].abs() <= eps * tst1 {
+                break;
+            }
+            m += 1;
+        }
+        if m > l {
+            let mut iterations = 0;
+            loop {
+                iterations += 1;
+                if iterations > QL_MAX_ITERATIONS {
+                    return Err(QError::Numeric {
+                        operation: "eigh".into(),
+                        message: format!(
+                            "QL iteration did not converge for eigenvalue {l} in \
+                             {QL_MAX_ITERATIONS} iterations"
+                        ),
+                    });
+                }
+                let mut g = d[l];
+                let mut p = (d[l + 1] - g) / (2.0 * e[l]);
+                let mut r = p.hypot(1.0);
+                if p < 0.0 {
+                    r = -r;
+                }
+                d[l] = e[l] / (p + r);
+                d[l + 1] = e[l] * (p + r);
+                let dl1 = d[l + 1];
+                let mut h = g - d[l];
+                for i in (l + 2)..n {
+                    d[i] -= h;
+                }
+                f += h;
+
+                p = d[m];
+                let mut c = 1.0;
+                let mut c2 = c;
+                let mut c3 = c;
+                let el1 = e[l + 1];
+                let mut s = 0.0;
+                let mut s2 = 0.0;
+                sweeps.push((m, rotations.len()));
+                for i in (l..m).rev() {
+                    c3 = c2;
+                    c2 = c;
+                    s2 = s;
+                    g = c * e[i];
+                    h = c * p;
+                    r = p.hypot(e[i]);
+                    e[i + 1] = s * r;
+                    s = e[i] / r;
+                    c = p / r;
+                    p = c * d[i] - s * g;
+                    d[i + 1] = h + s * (c * g + s * d[i]);
+                    rotations.push((c, s));
+                }
+                if rotations.len() >= EIGH_ROTATION_BATCH {
+                    apply_rotations(&mut v, n, &sweeps, &rotations);
+                    sweeps.clear();
+                    rotations.clear();
+                }
+                p = -s * s2 * c3 * el1 * e[l] / dl1;
+                e[l] = s * p;
+                d[l] = c * p;
+                if e[l].abs() <= eps * tst1 {
+                    break;
+                }
+            }
+        }
+        d[l] += f;
+        e[l] = 0.0;
+    }
+    apply_rotations(&mut v, n, &sweeps, &rotations);
+
+    let mut vectors = Matrix::zeros(n, n);
+    for i in 0..n {
+        for j in 0..n {
+            vectors.set(i, j, v[i * n + j]);
+        }
+    }
+    Ok((d, vectors))
+}
+
+/// The EISPACK `tred2`/`tql2` pair as it is written down, one thread, the
+/// classical index structure line by line: the specification
+/// [`tridiagonal_ql`] is held to, bit for bit, in the tests.
+///
+/// # Errors
+/// Returns [`QError::Numeric`] if an eigenvalue fails to converge in
+/// [`QL_MAX_ITERATIONS`] iterations, and [`QError::Cancelled`] on cancellation.
+#[cfg(test)]
+#[allow(
+    clippy::needless_range_loop,
+    clippy::many_single_char_names,
+    clippy::too_many_lines,
+    reason = "the EISPACK index structure is the specification this is checked against"
+)]
+fn tridiagonal_ql_serial(ctx: &Ctx, a: &Matrix<f64>) -> Result<(Vec<f64>, Matrix<f64>)> {
     let n = a.rows();
     let mut v: Vec<f64> = a.as_slice().to_vec(); // row-major, v[i * n + j]
     let mut d = vec![0.0; n];
@@ -883,6 +1250,78 @@ pub fn expm_skew<T: Real>(k: &Matrix<T>) -> Result<Matrix<T>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A dense symmetric matrix with a spread spectrum and a few exactly
+    /// repeated and zero rows, so the deflation and scale-zero branches run.
+    fn symmetric_fixture(n: usize) -> Matrix<f64> {
+        let mut a = Matrix::zeros(n, n);
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+        };
+        for i in 0..n {
+            for j in 0..=i {
+                let value = if i == j {
+                    1.0 + (i as f64).sqrt() + next()
+                } else {
+                    next() / (1.0 + (i - j) as f64)
+                };
+                a.set(i, j, value);
+                a.set(j, i, value);
+            }
+        }
+        // An isolated direction: its row and column are zero off the diagonal.
+        if n > 40 {
+            for j in 0..n {
+                if j != 37 {
+                    a.set(37, j, 0.0);
+                    a.set(j, 37, 0.0);
+                }
+            }
+        }
+        a
+    }
+
+    #[test]
+    fn the_shared_out_eigensolver_is_the_classical_one_to_the_bit() {
+        let bits = |(values, vectors): &(Vec<f64>, Matrix<f64>)| {
+            values
+                .iter()
+                .chain(vectors.as_slice())
+                .map(|x| x.to_bits())
+                .collect::<Vec<_>>()
+        };
+        // Below and above every hand-over between the serial and the shared
+        // form of a stage, and one size well above them all.
+        for n in [33, 64, 150, 181, 182, 260, 420] {
+            let a = symmetric_fixture(n);
+            let ctx = Ctx::new();
+            let classical = tridiagonal_ql_serial(&ctx, &a).expect("classical");
+            for threads in [1, 3, 8] {
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .expect("pool");
+                let shared = pool.install(|| tridiagonal_ql(&ctx, &a)).expect("shared");
+                assert_eq!(
+                    bits(&shared),
+                    bits(&classical),
+                    "n = {n}, {threads} threads"
+                );
+            }
+            // And it is an eigendecomposition: A V = V Λ.
+            let (values, vectors) = &classical;
+            let av = a.matmul(vectors).expect("av");
+            for (j, value) in values.iter().enumerate() {
+                for i in 0..n {
+                    assert!((av.get(i, j) - value * vectors.get(i, j)).abs() < 1e-9);
+                }
+            }
+        }
+    }
 
     #[test]
     fn diagonal_matrix_is_returned_sorted() {

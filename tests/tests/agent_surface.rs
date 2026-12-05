@@ -76,6 +76,13 @@ const NOT_CODES: &[&str] = &[
     "MAX_ORBITALS",
     "MAX_TERMS",
     "NOISE_FLOOR",
+    // Environment variables a batch script reads or sets
+    // (`qemicore_workflow::scheduler`).
+    "PBS_ARRAYID",
+    "PBS_ARRAY_INDEX",
+    "PBS_JOBID",
+    "RAYON_NUM_THREADS",
+    "SLURM_ARRAY_TASK_ID",
     // The environment variable distributed workers and coordinators read.
     "QEMICORE_DIST_TOKEN",
     // `rename_all` spellings the structured manual's schema reader handles.

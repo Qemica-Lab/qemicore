@@ -72,6 +72,41 @@ fn rss_kib() -> Option<u64> {
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
+/// Blocks of [`ROUNDS`] measured before the growth is called a leak.
+///
+/// The fixed warm-up is enough on a quiet machine only. The cancellation
+/// lands after a wall-clock delay, so on a loaded one each round gets less
+/// far, the allocator approaches its plateau more slowly, and that approach
+/// used to read as a leak: with fourteen busy threads beside the test the
+/// first measured block grew 210 to 260 MiB, on the way to the same plateau
+/// of about 470 MiB a quiet run reaches inside the warm-up. Settling ends and
+/// a leak does not, so the test asks for *one* block that stays inside the
+/// limit: a leak of 42 KiB a round or more crosses it in every block.
+const BLOCKS: usize = 10;
+
+/// One cancel-and-drop round; the budget must be back to zero after it.
+fn cancelled_round(mol: &Molecule, basis: &BasisSet, engine: MdEngine, round: usize) {
+    let ctx = Ctx::new();
+    let token = ctx.clone();
+    let killer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(5));
+        token.cancel_token().cancel();
+    });
+
+    let outcome = rhf::run(&ctx, mol, basis, &engine, ScfSettings::default());
+    killer.join().expect("killer thread");
+
+    // The run may finish before the cancellation lands; either way the
+    // budget must be back to zero once it returns.
+    let _ = outcome;
+    assert_eq!(
+        ctx.memory().used(),
+        0,
+        "round {round} left {} bytes reserved",
+        ctx.memory().used()
+    );
+}
+
 /// Cancelling a run must return everything it took.
 ///
 /// The cancellation is fired from another thread partway through, so the unwind
@@ -89,42 +124,31 @@ fn cancelled_runs_release_their_memory() {
     // round, warm-up included.
     let warm = Ctx::new();
     let _ = rhf::run(&warm, &mol, &basis, &engine, ScfSettings::default());
-    let mut before = None;
+    for round in 0..WARMUP_ROUNDS {
+        cancelled_round(&mol, &basis, engine, round);
+    }
 
-    for round in 0..WARMUP_ROUNDS + ROUNDS {
-        if round == WARMUP_ROUNDS {
-            before = rss_kib();
+    let mut growths = Vec::new();
+    for block in 0..BLOCKS {
+        let before = rss_kib();
+        for round in 0..ROUNDS {
+            cancelled_round(&mol, &basis, engine, WARMUP_ROUNDS + block * ROUNDS + round);
         }
-        let ctx = Ctx::new();
-        let token = ctx.clone();
-        let killer = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(5));
-            token.cancel_token().cancel();
-        });
-
-        let outcome = rhf::run(&ctx, &mol, &basis, &engine, ScfSettings::default());
-        killer.join().expect("killer thread");
-
-        // The run may finish before the cancellation lands; either way the
-        // budget must be back to zero once it returns.
-        let _ = outcome;
-        assert_eq!(
-            ctx.memory().used(),
-            0,
-            "round {round} left {} bytes reserved",
-            ctx.memory().used()
-        );
-    }
-
-    if let (Some(before), Some(after)) = (before, rss_kib()) {
+        let (Some(before), Some(after)) = (before, rss_kib()) else {
+            // `ps` cannot say; the budget was still checked every round.
+            return;
+        };
         let growth = after.saturating_sub(before);
-        assert!(
-            growth < RSS_GROWTH_LIMIT_KIB,
-            "RSS grew {growth} KiB over {ROUNDS} cancelled runs \
-             ({before} -> {after}); budget accounting says nothing leaked, \
-             so this is an allocation the drop path is missing"
-        );
+        if growth < RSS_GROWTH_LIMIT_KIB {
+            return;
+        }
+        growths.push(growth);
     }
+    panic!(
+        "RSS grew in every one of {BLOCKS} blocks of {ROUNDS} cancelled runs, by {growths:?} \
+         KiB; budget accounting says nothing leaked, so this is an allocation the drop path \
+         is missing"
+    );
 }
 
 /// A cancelled run must not hold the context open afterwards.

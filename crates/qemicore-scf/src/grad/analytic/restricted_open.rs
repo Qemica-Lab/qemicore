@@ -5,13 +5,21 @@
 //! `W = C sym(Fa_mo na + Fb_mo nb) C^T`, including closed/open cross terms.
 //! Existing native derivative-integral contractions supply the nuclear gradient;
 //! no displacement, extra SCF or four-index ERI array is used here.
+//!
+//! [`gradient_with_term`] is the same assembly for a reference converged with
+//! a term in its spin operators — restricted open-shell Kohn–Sham — less the
+//! term's own explicit geometry dependence, which the caller adds.
 
-use crate::{driver, rohf::RohfResult};
+use crate::{
+    driver,
+    fock::{Density, FockContribution},
+    rohf::RohfResult,
+};
 use qemicore_basis::{BasisSet, view::GaussianBasis};
 use qemicore_common::{QError, Result, ctx::Ctx};
 use qemicore_ints::{
     Derivative, Direct, IntegralEngine, MdEngine, OneElectronOperator, Screening,
-    gradient::{OneElectron, one_electron, two_electron_unrestricted},
+    gradient::{OneElectron, one_electron, two_electron_scaled, two_electron_unrestricted},
 };
 use qemicore_mol::Molecule;
 use qemicore_tensor::{dense::Matrix, workspace::Reservation};
@@ -53,6 +61,42 @@ pub fn gradient<'a>(
     basis: &BasisSet,
     state: &RohfResult,
 ) -> Result<Gradient<'a>> {
+    assemble(ctx, mol, basis, state, None)
+}
+
+/// Differentiate a reference converged with `term` in its two spin operators
+/// ([`crate::rohf::run_with_contribution`]): restricted open-shell Kohn–Sham
+/// when the term is an exchange–correlation one.
+///
+/// The same assembly as [`gradient`] on the operators the reference
+/// diagonalises: the exact exchange scaled by the term's fraction in the
+/// spin operators and in the two-electron derivative, the term's potentials
+/// in the operators behind the shared multiplier, and its energy in the
+/// reference check. What is returned is every part of the gradient **except
+/// the term's own explicit dependence on the geometry** — for a functional,
+/// the derivative of the quadrature with its basis functions and weights —
+/// which only the term can supply and the caller adds, as it does for the
+/// restricted and unrestricted Kohn–Sham gradients.
+///
+/// # Errors
+/// As [`gradient`], and the term's own failures.
+pub fn gradient_with_term<'a>(
+    ctx: &'a Ctx,
+    mol: &Molecule,
+    basis: &BasisSet,
+    state: &RohfResult,
+    term: &dyn FockContribution,
+) -> Result<Gradient<'a>> {
+    assemble(ctx, mol, basis, state, Some(term))
+}
+
+fn assemble<'a>(
+    ctx: &'a Ctx,
+    mol: &Molecule,
+    basis: &BasisSet,
+    state: &RohfResult,
+    term: Option<&dyn FockContribution>,
+) -> Result<Gradient<'a>> {
     let plan = work_plan(ctx, mol, basis)?;
     ctx.memory().check(plan.required_bytes)?;
     let memory = Reservation::new(ctx, plan.output_bytes)?;
@@ -74,12 +118,31 @@ pub fn gradient<'a>(
     let (ja, ka, jb, kb) =
         direct.coulomb_exchange_pair(&work, &state.density_alpha, &state.density_beta)?;
     let common = core.axpy(1., &ja)?.axpy(1., &jb)?;
-    let fock = [common.axpy(-1., &ka)?, common.axpy(-1., &kb)?];
+    // The fraction of exact exchange the term keeps: all of it without one.
+    let exchange = term.map_or(1., FockContribution::exact_exchange);
+    let mut fock = [common.axpy(-exchange, &ka)?, common.axpy(-exchange, &kb)?];
     let total = state.density_total()?;
-    let electronic = 0.5
+    let mut electronic = 0.5
         * (driver::trace_product(&total, &core)
             + driver::trace_product(&state.density_alpha, &fock[0])
             + driver::trace_product(&state.density_beta, &fock[1]));
+    if let Some(term) = term {
+        // The term's own workspace is the caller's, outside this assembly's.
+        let evaluated = term.evaluate(
+            stage.ctx(),
+            &Density::Unrestricted {
+                alpha: &state.density_alpha,
+                beta: &state.density_beta,
+            },
+        )?;
+        electronic += evaluated.energy;
+        if let Some(potential) = evaluated.fock {
+            fock = [
+                fock[0].axpy(1., potential.alpha())?,
+                fock[1].axpy(1., potential.beta())?,
+            ];
+        }
+    }
     let nuclear = mol.nuclear_repulsion()?;
     let difference = (electronic + nuclear - state.energy_total).abs();
     if !difference.is_finite()
@@ -100,7 +163,16 @@ pub fn gradient<'a>(
     let kinetic = one_electron(&work, mol, basis, OneElectron::Kinetic, &total)?;
     let attraction = one_electron(&work, mol, basis, OneElectron::NuclearAttraction, &total)?;
     let pulay = one_electron(&work, mol, basis, OneElectron::Overlap, &weighted)?;
-    let two = two_electron_unrestricted(&work, basis, &state.density_alpha, &state.density_beta)?;
+    let two = match term {
+        None => two_electron_unrestricted(&work, basis, &state.density_alpha, &state.density_beta)?,
+        Some(_) => two_electron_scaled(
+            &work,
+            basis,
+            &state.density_alpha,
+            &state.density_beta,
+            exchange,
+        )?,
+    };
     let repulsion = mol.nuclear_repulsion_gradient()?;
     let mut components = vec![[0.; 3]; mol.len()];
     for (atom, gradient) in components.iter_mut().enumerate() {

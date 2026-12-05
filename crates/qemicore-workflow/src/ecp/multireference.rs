@@ -515,6 +515,7 @@ fn evaluate(
         multiplicity: spec.mol.mult,
         fcidump: false,
         operators: None,
+        orbitals: false,
         scf: None,
     };
     let (mol, basis) = (pair.molecule(), pair.basis());

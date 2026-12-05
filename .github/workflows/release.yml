@@ -40,6 +40,26 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-musl
             archive: tar.gz
+          # The same target compiled for x86-64-v3 (AVX2 and FMA: Haswell,
+          # Zen and later), for compute nodes. The portable archive above is
+          # the x86-64 baseline, which has no fused multiply-add instruction:
+          # every `f64::mul_add` of the fused matrix kernel is then a call
+          # into libm, and the loops around it vectorise two wide. The
+          # numbers must not differ between the two: Rust never contracts a
+          # multiply and an add on its own, and a hardware fused multiply-add
+          # rounds as the library one does. The time-capsule step below is
+          # what holds that — it replays the committed sample with this
+          # binary and fails on a differing entry — so this row is also the
+          # test of the claim. It has not run yet.
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            archive: tar.gz
+            cpu: x86-64-v3
+          # ARM clusters and cloud nodes. Built natively on an ARM runner, so
+          # there is no cross linker to configure.
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            archive: tar.gz
           # Built for both architectures and `lipo`d into one universal binary,
           # so a Mac user does not have to know which one they have.
           - os: macos-latest
@@ -50,6 +70,10 @@ jobs:
             target: x86_64-pc-windows-msvc
             archive: zip
     runs-on: ${{ matrix.os }}
+    env:
+      # What every file this job publishes is called: the target, and the CPU
+      # level when the row names one.
+      NAME: qemicore-${{ matrix.target }}${{ matrix.cpu && format('-{0}', matrix.cpu) || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -64,8 +88,41 @@ jobs:
       # The other workflows cache; this one trades minutes for certainty.
 
       - name: install musl tools
-        if: matrix.target == 'x86_64-unknown-linux-musl'
+        if: endsWith(matrix.target, '-linux-musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      # The release profile (thin LTO, one codegen unit, debug = 1) needs one
+      # rustc of about 10 GB at its peak (measured locally on the release
+      # test build, 2026-12-05). The first tagged run lost two Linux jobs in
+      # `build` — "runner received a shutdown signal" on x86-64 and "lost
+      # communication with the server" on ARM — while the x86-64-v3 row with
+      # the same profile got through: memory, at the margin. Swap gives the
+      # link room without changing a byte of what is built.
+      #
+      # Disk is the other margin: the x86-64 image leaves about 13 GB free on
+      # / and has no second disk, so a 12 GB swap file there left the build
+      # 1.1 GB and it stopped on "No space left on device" (2026-12-05). The
+      # toolchains this build never uses (.NET, Android, Haskell, CodeQL) go
+      # first, plain `rm` rather than a third-party action, and the swap is
+      # sized to what is then free.
+      - name: room for the release link
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          AVAIL=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+          SWAP=0
+          if [ "$AVAIL" -ge 40 ]; then SWAP=12; elif [ "$AVAIL" -ge 28 ]; then SWAP=8; fi
+          echo "free on /: ${AVAIL} GB; extra swap: ${SWAP} GB"
+          if [ "$SWAP" -gt 0 ]; then
+            sudo fallocate -l "${SWAP}G" /release-swap
+            sudo chmod 600 /release-swap
+            sudo mkswap /release-swap
+            sudo swapon /release-swap
+          fi
+          free -h
+          df -h /
 
       # `cargo auditable` embeds the dependency list in the binary, so the SBOM
       # can be checked against the shipped artifact rather than trusted.
@@ -75,7 +132,7 @@ jobs:
       - name: build
         shell: bash
         env:
-          RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=/qemicore
+          RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=/qemicore${{ matrix.cpu && format(' -C target-cpu={0}', matrix.cpu) || '' }}
         run: |
           cargo auditable build --release -p qemicore-cli --target ${{ matrix.target }}
           if [ "${{ matrix.universal }}" = "true" ]; then
@@ -111,7 +168,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          STAGE="qemicore-${{ matrix.target }}"
+          STAGE="$NAME"
           mkdir -p "$STAGE"
           if [ "${{ matrix.universal }}" = "true" ]; then
             lipo -create -output "$STAGE/qemicore" \
@@ -195,12 +252,14 @@ jobs:
           cp data/basis/aug-cc-pvtz-row4.qbas "$STAGE/data/basis/"
           cp data/basis/cc-pvqz.qbas "$STAGE/data/basis/"
           cp data/basis/cc-pvqz-row4.qbas "$STAGE/data/basis/"
+          cp data/basis/cc-pv5z.qbas "$STAGE/data/basis/"
           cp data/basis/cc-pvdz-rifit.qbas "$STAGE/data/basis/"
           cp data/basis/cc-pvdz-rifit-row4.qbas "$STAGE/data/basis/"
           cp data/basis/cc-pvtz-rifit.qbas "$STAGE/data/basis/"
           cp data/basis/cc-pvtz-rifit-row4.qbas "$STAGE/data/basis/"
           cp data/basis/cc-pvqz-rifit.qbas "$STAGE/data/basis/"
           cp data/basis/cc-pvqz-rifit-row4.qbas "$STAGE/data/basis/"
+          cp data/basis/cc-pv5z-rifit.qbas "$STAGE/data/basis/"
           cp data/basis/def2-universal-jkfit.qbas "$STAGE/data/basis/"
           cp data/basis/def2-universal-jkfit-row4.qbas "$STAGE/data/basis/"
           cp data/basis/def2-svp.qbas "$STAGE/data/basis/"
@@ -277,9 +336,9 @@ jobs:
           set -euo pipefail
           BIN=target/${{ matrix.target }}/release/qemicore
           [ "${{ matrix.os }}" = "windows-latest" ] && BIN="$BIN.exe"
-          "$BIN" sbom > "qemicore-${{ matrix.target }}.sbom.json"
+          "$BIN" sbom > "$NAME.sbom.json"
           # Byte-stable, or it is not an artifact anyone can re-derive.
-          "$BIN" sbom | cmp - "qemicore-${{ matrix.target }}.sbom.json"
+          "$BIN" sbom | cmp - "$NAME.sbom.json"
 
       # The time capsule: "same input, same answer, ten years later"
       # needs each release to leave behind something a later one can replay.
@@ -308,7 +367,7 @@ jobs:
           # replayed once before it is archived.
           "$BIN" capsule refresh --requests tests/fixtures/capsule/requests --archive capsule --seal
           "$BIN" capsule verify --archive capsule --require-release > /dev/null
-          tar czf "qemicore-${{ matrix.target }}.capsule.tar.gz" capsule
+          tar czf "$NAME.capsule.tar.gz" capsule
 
       # GitHub-native and sigstore-backed, so there is no cosign to install in
       # the one workflow that must be trustworthy. Verified with
@@ -319,15 +378,22 @@ jobs:
       # Developer account and Windows Authenticode needs an OV/EV certificate,
       # both requiring secrets only the repository owner can add. Shipping
       # without them is defensible; calling them the same thing is not.
+      #
+      # Keyless attestation needs a public repository on this plan. The
+      # private development repository runs this workflow by hand to test
+      # the build; there the step may fail without failing the job, so the
+      # artifacts are still uploaded. Releases are cut from the public
+      # repository, where a failure here fails the job as it should.
       - uses: actions/attest-build-provenance@v2
+        continue-on-error: ${{ github.event.repository.private }}
         with:
-          subject-path: qemicore-${{ matrix.target }}.*
+          subject-path: ${{ env.NAME }}.*
 
       - uses: actions/upload-artifact@v4
         with:
-          name: qemicore-${{ matrix.target }}
+          name: ${{ env.NAME }}
           path: |
-            qemicore-${{ matrix.target }}.*
+            ${{ env.NAME }}.*
 
   # The tool-surface benchmark report, published with each
   # release beside the accuracy numbers.

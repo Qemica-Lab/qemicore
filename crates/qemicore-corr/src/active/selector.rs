@@ -1,8 +1,9 @@
 //! `ActiveSpaceSelector`: the trait an active-space predictor implements,
-//! with the four deterministic rules as its default.
+//! with the five deterministic rules as its default.
 //!
 //! The rules themselves are [`super::window`], [`super::by_occupation`] over
-//! [`super::natural_orbitals`], [`super::avas`] and [`super::by_entropy`];
+//! [`super::natural_orbitals`], [`super::avas`], [`super::by_entropy`] and
+//! [`super::picked`];
 //! [`Deterministic`] is the dispatch over them that the workflow used to hold,
 //! moved here unchanged so the trait, its default and the functions it calls
 //! live in one crate. The workflow's selection is [`Deterministic::select`]
@@ -113,10 +114,24 @@ pub enum Rule {
         /// The overlap an orbital must reach.
         threshold: f64,
     },
+    /// Projection onto atomic orbitals of a minimal reference basis.
+    AvasMinimal {
+        /// The reference basis the atomic orbitals are taken from.
+        basis: String,
+        /// The functions of that basis projected onto.
+        functions: Vec<usize>,
+        /// The overlap an orbital must reach.
+        threshold: f64,
+    },
     /// MP2 natural orbitals, by single-orbital entropy.
     Entropy {
         /// The fraction of the largest entropy an orbital must reach.
         fraction: f64,
+    },
+    /// Canonical orbitals named one by one.
+    Picked {
+        /// The reference columns picked, ascending.
+        orbitals: Vec<usize>,
     },
 }
 
@@ -127,14 +142,15 @@ impl Rule {
         match self {
             Self::Window => "window",
             Self::Natural => "natural",
-            Self::Avas { .. } => "avas",
+            Self::Avas { .. } | Self::AvasMinimal { .. } => "avas",
             Self::Entropy { .. } => "entropy",
+            Self::Picked { .. } => "picked",
         }
     }
 }
 
 /// What the job asked for: a size and a rule. AVAS and the entropy rule
-/// choose their own size and read neither count.
+/// choose their own size and read neither count; a pick's size is its own.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Request {
     /// Active electrons.
@@ -163,7 +179,8 @@ pub struct SelectionInputs<'a> {
 /// An active space and the orbitals it is a space of.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Selection {
-    /// `nbf × nmo`: canonical for the window, rotated for the other rules.
+    /// `nbf × nmo`: canonical for the window, canonical with columns moved
+    /// for a pick, rotated for the other rules.
     pub coefficients: Matrix<f64>,
     /// The space, over the columns of `coefficients`.
     pub space: ActiveSpace,
@@ -195,7 +212,7 @@ pub trait ActiveSpaceSelector: Send + Sync {
     ) -> Result<Selection>;
 }
 
-/// The four deterministic rules.
+/// The five deterministic rules.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Deterministic {
     identity: ProviderIdentity,
@@ -241,6 +258,23 @@ impl ActiveSpaceSelector for Deterministic {
                 projections = Some(chosen.projections);
                 (chosen.coefficients, chosen.space, None)
             }
+            Rule::AvasMinimal {
+                basis,
+                functions,
+                threshold,
+            } => {
+                let (reference_overlap, cross) = reference_overlaps(ctx, inputs, basis, functions)?;
+                let chosen = super::avas_reference(
+                    ctx,
+                    &reference_overlap,
+                    &cross,
+                    &reference.coefficients,
+                    reference.n_occupied,
+                    *threshold,
+                )?;
+                projections = Some(chosen.projections);
+                (chosen.coefficients, chosen.space, None)
+            }
             Rule::Natural => {
                 let natural = inputs.integrals.natural(ctx, reference)?;
                 let space = super::by_occupation(&natural, request.electrons, request.orbitals)?;
@@ -271,6 +305,11 @@ impl ActiveSpaceSelector for Deterministic {
                 )?;
                 (reference.coefficients.clone(), canonical, None)
             }
+            Rule::Picked { orbitals } => {
+                let chosen =
+                    super::picked(&reference.coefficients, reference.n_occupied, orbitals)?;
+                (chosen.coefficients, chosen.space, None)
+            }
         };
         Ok(Selection {
             coefficients,
@@ -290,6 +329,54 @@ fn ao_overlap(ctx: &Ctx, inputs: &SelectionInputs<'_>) -> Result<Matrix<f64>> {
         OneElectronOperator::Overlap,
         Derivative::Value,
     )
+}
+
+/// The overlap of the chosen functions of a reference basis among themselves
+/// (`m × m`) and with the working basis (`m × nbf`): one overlap over the union
+/// of the two shell lists, sliced.
+fn reference_overlaps(
+    ctx: &Ctx,
+    inputs: &SelectionInputs<'_>,
+    basis: &str,
+    functions: &[usize],
+) -> Result<(Matrix<f64>, Matrix<f64>)> {
+    let reference = BasisSet::build(basis, inputs.mol)?;
+    let nbf = inputs.basis.n_functions();
+    let available = reference.n_functions();
+    if functions.is_empty() || functions.iter().any(|&f| f >= available) {
+        return Err(QError::InvalidInput {
+            field: "task.active_space".into(),
+            message: format!(
+                "AVAS needs atomic orbitals to project on, each one of the {available} \
+                 functions of {basis}"
+            ),
+        });
+    }
+    let mut shells = inputs.basis.shells.clone();
+    shells.extend(reference.shells.iter().cloned());
+    let union = BasisSet {
+        shells,
+        name: format!("{}+{basis}", inputs.basis.name),
+    };
+    let overlap = inputs.engine.one_electron(
+        ctx,
+        inputs.mol,
+        &union,
+        OneElectronOperator::Overlap,
+        Derivative::Value,
+    )?;
+    let m = functions.len();
+    let mut reference_overlap = Matrix::zeros(m, m);
+    let mut cross = Matrix::zeros(m, nbf);
+    for (p, &fp) in functions.iter().enumerate() {
+        for (q, &fq) in functions.iter().enumerate() {
+            reference_overlap.set(p, q, overlap.get(nbf + fp, nbf + fq));
+        }
+        for nu in 0..nbf {
+            cross.set(p, nu, overlap.get(nbf + fp, nu));
+        }
+    }
+    Ok((reference_overlap, cross))
 }
 
 /// Run `selector` under the never-worse check of this module, falling back
@@ -349,7 +436,25 @@ fn input_hash(
             }
             hash.floats(&[*threshold])
         }
+        Rule::AvasMinimal {
+            basis,
+            functions,
+            threshold,
+        } => {
+            let mut hash = hash.text(basis).count(functions.len());
+            for &f in functions {
+                hash = hash.count(f);
+            }
+            hash.floats(&[*threshold])
+        }
         Rule::Entropy { fraction } => hash.floats(&[*fraction]),
+        Rule::Picked { orbitals } => {
+            let mut hash = hash.count(orbitals.len());
+            for &k in orbitals {
+                hash = hash.count(k);
+            }
+            hash
+        }
         Rule::Window | Rule::Natural => hash,
     };
     // The integrals are named by their form and size: they are the AO

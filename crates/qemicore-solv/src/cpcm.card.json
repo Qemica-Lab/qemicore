@@ -173,6 +173,18 @@
         "file": "crates/qemicore-solv/src/krylov.rs",
         "literal": "pub const MAX_ELEMENTS: usize = 200_000;"
       }
+    },
+    {
+      "name": "potential storage",
+      "summary": "Whether the potential integrals of the surface elements are kept as one table or evaluated in each contraction.",
+      "default": "stored",
+      "units": "none",
+      "allowed_range": "stored | direct (method.continuum.potentials); direct on energies only",
+      "effect": "Stored holds 8 K n(n+1)/2 bytes for K elements and n functions (0.46 GB for caffeine in def2-SVP, 27 GB for four of them). Direct holds none and evaluates the integrals twice an SCF iteration; the same integrals summed in another order, so energies agree with the stored route to rounding (1e-10 Hartree asserted) and not to the bit.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/environment.rs",
+        "literal": "pub const POTENTIALS: [&str; 2] = [\"stored\", \"direct\"];"
+      }
     }
   ],
   "conventions": {
@@ -211,8 +223,8 @@
     ]
   },
   "scaling": {
-    "formal_time": "Once per geometry: O(K^3/3) for the Cholesky factorisation and K one-electron integral sweeps of O(n_shell^2) each for the potential table. Per SCF iteration: O(K^2) for the two triangular solves and O(K n^2) for the two contractions. K is the number of surface elements, n the number of basis functions. Gradient: one batched derivative sweep of the potential integrals over the K elements, O(K n_shell^2), and an O(K^2 + K N) pass over element pairs and switching functions.",
-    "formal_memory": "8 K^2 bytes for the factor and 8 K n(n+1)/2 bytes for the potential table, both reserved against the memory budget for the life of the contribution.",
+    "formal_time": "Once per geometry: O(K^3/3) for the Cholesky factorisation (a column at a time over the pool, the serial sweep's bits) and K one-electron integral sweeps of O(n_shell^2) each for the potential table. Per SCF iteration: O(K^2) for the two triangular solves and O(K n^2) for the two contractions. K is the number of surface elements, n the number of basis functions. Gradient: one batched derivative sweep of the potential integrals over the K elements, O(K n_shell^2), and an O(K^2 + K N) pass over element pairs and switching functions. With the potential integrals unstored (PotentialStorage::Direct; method.continuum.potentials = \"direct\") there are no sweeps before the first iteration, and each of an iteration's two contractions is one pass of qemicore_ints::site_potential over the K elements, a Hermite Coulomb table per overlapping primitive pair and element.",
+    "formal_memory": "8 K^2 bytes for the factor and 8 K n(n+1)/2 bytes for the potential table, both reserved against the memory budget for the life of the contribution. Unstored, the table is not built: the contribution keeps the basis and the element positions, and a contraction asks the budget for its own workspace (qemicore_ints::site_potential::workspace_bytes).",
     "measured": {
       "not_yet": "No release-profile timing has been recorded. In the debug test profile, water in 6-31G with 210 elements is prepared and converged in under a second; nothing larger than 706 elements with 13 basis functions has been run."
     }

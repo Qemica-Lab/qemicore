@@ -185,6 +185,33 @@ measured term, and the model string says which it is. That bound holds in
 exact arithmetic under the positive-semidefinite premise, which the
 decomposition does not verify; it is not an enclosure of the stored f64 factors.
 
+**What it costs** (2026-12-03, caffeine in def2-SVP, 260 orbitals, Cholesky
+threshold `1e-6`, 12 threads). Three stages of such a job walk every
+Cholesky vector for every element they form: the residual column of the
+integral-direct decomposition (`qemicore_ints::cholesky::decompose_direct`,
+`L²n²/2` products), the coefficient norm `λ` over the reconstructed
+supermatrix (`hamiltonian::lambda_from_vectors`, `n⁴L`) and, with an active
+space, the MP2 correlation outside it
+(`active::factorized::correlation_outside`, `o²v²L`). Until that day each
+ran on one thread and read the vectors with a stride, an element at a time:
+the estimate over every orbital had not finished after 1 h 41 min, and the
+one for 12 electrons in 12 orbitals not after 11. They now take a stretch of
+a column, a block of rows of the supermatrix or one occupied partner a
+thread, and walk a stretch of each vector contiguously inside it. Every
+element is still the sum over the vectors in their order and every total is
+still added in index order, so the vectors, `λ` and the outside correlation
+are **the same bits** as the serial loops gave, at every thread count
+(`the_shared_residual_column_is_the_serial_one_to_the_bit`,
+`the_waves_are_the_one_row_sweep_to_the_bit_at_any_width_and_thread_count`,
+`the_blocked_outside_correlation_is_the_element_sweep_to_the_bit`). The
+active-space job takes 159 s and holds 2.6 GB; the job over every orbital
+takes 544 s and holds 2.6 GB. `λ` holds a wave of up to 128 rows of the supermatrix
+(`LAMBDA_WAVE_ROWS`; 69 MB here, one row being what it must have) and the
+outside correlation a wave of 16 blocks of `v²` numbers (`OUTSIDE_WAVE`);
+both take the wave only when the memory ceiling has room for it and give the
+same bits without. The amplitudes of a natural or entropy selection are
+still formed an element at a time.
+
 This also applies to **window, AVAS, natural-orbital and entropy active spaces**.
 Core folding and the outside-MP2 diagnostic contract the factors directly;
 the projected active factors are recompressed at the same threshold, so the

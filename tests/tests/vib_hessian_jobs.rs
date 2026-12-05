@@ -550,6 +550,34 @@ fn the_block_enters_the_identity_only_when_present() {
     );
 }
 
+/// **In an environment the block steers a frequency job alone, and reads
+/// `seeded` alone there** (`environment_carried_scf_jobs.rs`).
+#[test]
+fn the_block_in_an_environment_is_a_frequency_jobs_seeded_alone() {
+    let solvated = |prop: &str, engine: Value| {
+        json!({
+            "mol": {"geom": WATER, "charge": 0, "mult": 1},
+            "method": {"method": "RHF", "basis": "STO-3G", "solvent": "cpcm", "dielectric": 78.4},
+            "task": {"prop": prop},
+            "engine": engine
+        })
+    };
+    match refused(&solvated(
+        "optimize",
+        json!({"opt": {"verify": true}, "hessian": {}}),
+    )) {
+        QError::Unsupported { what, .. } => assert!(what.contains("environment"), "{what}"),
+        other => panic!("expected an unsupported refusal, got {other}"),
+    }
+    match refused(&solvated(
+        "frequencies",
+        json!({"hessian": {"symmetry": true}}),
+    )) {
+        QError::InvalidInput { field, .. } => assert_eq!(field, "engine.hessian.symmetry"),
+        other => panic!("expected engine.hessian.symmetry, got {other}"),
+    }
+}
+
 /// **Refused by name wherever it does not run**, at the plan and the run alike.
 #[test]
 fn the_block_is_refused_where_it_does_not_run() {
@@ -571,15 +599,6 @@ fn the_block_is_refused_where_it_does_not_run() {
     unsupported(
         &water("optimize", "RHF", &json!({"hessian": {}})),
         "engine.opt.verify",
-    );
-    unsupported(
-        &json!({
-            "mol": {"geom": WATER, "charge": 0, "mult": 1},
-            "method": {"method": "RHF", "basis": "STO-3G", "solvent": "cpcm", "dielectric": 78.4},
-            "task": {"prop": "frequencies"},
-            "engine": {"hessian": {}}
-        }),
-        "environment",
     );
     // A route canonicalised before the molecular resolver (X2C) refuses it
     // at the identity door too.

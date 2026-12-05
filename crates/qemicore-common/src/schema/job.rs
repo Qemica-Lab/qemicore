@@ -116,6 +116,22 @@ pub struct TaskSpec {
     /// is provenance, cleared from the identity once the level is chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget: Option<String>,
+    /// The level the accuracy contract reports on, named instead of chosen:
+    /// a rung of the contract's ladder by its key (`MP2/cc-pVTZ`,
+    /// `PBE0/6-31G*`, `MP2/cc-pV[DT]Z`; `CCSD(T)/cc-pVDZ` is the
+    /// coupled-cluster composite). Needs a `target`. The contract then
+    /// selects nothing: it runs that level, reports its claim on a relative
+    /// energy against the target, and never climbs to another one — a run
+    /// whose claim with its own terms is over the target is delivered marked
+    /// `met = false`. It is how every species of one relative energy is run
+    /// at one level, which is what the claim is a claim about: a target
+    /// alone can land two molecules on two levels. Refused for a level that
+    /// is not a rung, one with no error model for the job's spin class, one
+    /// the job is not eligible for, and beside `task.learned`. Like the
+    /// target it is provenance: cleared from the identity once the level is
+    /// written, so the job has the run id of that level pinned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
     /// A learned Δ-rung the accuracy contract may choose: a
     /// `learned-rung/1` model, inline or by `model_file` beside the job file,
     /// that corrects a cheap ladder level towards a dearer one. Needs a
@@ -283,6 +299,11 @@ pub struct TaskSpec {
     pub cubes: Vec<String>,
     /// Write the converged orbitals — basis, coefficients, energies and
     /// occupations — as a molden file, the form every orbital viewer reads.
+    ///
+    /// On a CASSCF, NEVPT2 or CASPT2 energy the orbitals are the
+    /// job's own: the optimised core and external orbitals and the natural
+    /// orbitals of the active space with their occupations; the energies are
+    /// Fock expectation values, not eigenvalues.
     ///
     /// Part of the identity for the same reason `cubes` is: a job that
     /// produces the file is not the job that does not. The path is given as
@@ -540,15 +561,19 @@ pub struct ActiveSpaceSpec {
     pub diagnostic: Option<String>,
     /// Electrons in the active orbitals; even, for a closed-shell reference.
     /// Absent (zero) only for `"avas"`, `"entropy"` and `"uno"`, which
-    /// decide the count themselves.
+    /// decide the count themselves, and for `"picked"`, whose list does.
     #[serde(default)]
     pub electrons: u32,
-    /// Active orbital count. Absent (zero) only for `"avas"`, `"entropy"`
-    /// and `"uno"`.
+    /// Active orbital count. Absent (zero) only for `"avas"`, `"entropy"`,
+    /// `"uno"` and `"picked"`.
     #[serde(default)]
     pub orbitals: u32,
-    /// `"window"`, `"natural"`, `"avas"`, `"entropy"` or `"uno"`; `"window"`
-    /// when absent. `"uno"` is read by an all-electron closed-shell `CASSCF`
+    /// `"window"`, `"natural"`, `"avas"`, `"entropy"`, `"uno"` or `"picked"`;
+    /// `"window"` when absent. `"picked"` takes the canonical orbitals named
+    /// in `picked_orbitals` and is read by an all-electron closed-shell
+    /// `CASSCF`, `NEVPT2`, `CASPT2` or `SCI` energy on the dense integrals
+    /// only.
+    /// `"uno"` is read by an all-electron closed-shell `CASSCF`
     /// energy on the dense integrals only and refused everywhere else: it
     /// converges a UHF determinant with the job's SCF settings, following
     /// its instabilities, and takes the natural orbitals of its charge
@@ -558,6 +583,10 @@ pub struct ActiveSpaceSpec {
     /// For `"avas"`: the atomic orbitals to project on, each `"<atom> <l>"` —
     /// an element symbol (every atom of it) or a 1-based atom number, and a
     /// shell letter `s`, `p`, `d`, `f` — e.g. `["O p"]` or `["1 d", "2 d"]`.
+    /// A bare letter names every such shell of the working basis; a letter
+    /// with its principal number (`["N 2p"]`, `["Fe 3d"]`) names that shell of
+    /// the STO-3G minimal set, so the space does not grow with the basis. A
+    /// job takes one kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub atomic_orbitals: Option<Vec<String>>,
     /// For `"avas"`: the overlap with the chosen span above which an orbital
@@ -568,6 +597,14 @@ pub struct ActiveSpaceSpec {
     /// active, in `(0, 1)`; `0.02` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threshold: Option<f64>,
+    /// For `"picked"`: the active orbitals, as 1-based numbers of the
+    /// reference's canonical orbitals in energy order (the numbering of a
+    /// `mo:<n>` cube), in any order, e.g. `[4, 6]`. They need not be
+    /// adjacent. Every occupied orbital not listed is core, so the active
+    /// electrons are two for each listed orbital that is occupied; `electrons`
+    /// and `orbitals` may be left out, and are refused when they disagree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked_orbitals: Option<Vec<u32>>,
 }
 
 /// Caller-supplied chemical choices for native two-stage RESP, zero-based.
@@ -636,6 +673,7 @@ impl Default for TaskSpec {
             prop: energy(),
             target: None,
             budget: None,
+            level: None,
             learned: None,
             step: None,
             precision: None,
@@ -954,6 +992,20 @@ pub struct MethodSpec {
     /// Aligned with Qemica's `JobSpec.method`.
     #[serde(default = "hf")]
     pub method: String,
+    /// The determinant a correlated method runs on, when it is not the one
+    /// the multiplicity selects: `"uhf"`, on an `MP2`, `CCSD` or `CCSD(T)`
+    /// job of a closed shell (`mol.mult = 1`), runs unrestricted MP2, UCCSD
+    /// or UCCSD(T) on the UHF determinant in place of the closed-shell method
+    /// on RHF. With `engine.stability.mode = "follow"` that determinant is
+    /// the broken-symmetry one where the restricted solution is unstable; on
+    /// a stable closed shell it is the RHF determinant and the energies are
+    /// the closed-shell method's. A single-point energy only. Refused on
+    /// every other method — a self-consistent-field job names its reference
+    /// as `method.method` — and on an open shell, which already runs on UHF.
+    /// Written back in lower case; absent from every document that does not
+    /// name it, whose identity is therefore unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
     /// DFT functional; empty for non-DFT. Aligned with `JobSpec.functional`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub functional: String,
@@ -1231,6 +1283,32 @@ pub struct MethodSpec {
     /// job that does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub basis_correction: Option<Box<super::basis_correction::BasisCorrectionSpec>>,
+    /// Re-contract `basis` for this molecule before the job runs: the same
+    /// primitives and the same number of functions, with contraction
+    /// coefficients that minimise the molecule's closed-shell Hartree–Fock
+    /// energy. Closed-shell molecular jobs on a vendored set only; refused
+    /// with a basis ladder, an accuracy target or `basis_definition`.
+    ///
+    /// Additive and optional: absent from every document that does not name
+    /// it, whose identity is what it was before the member existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis_adapt: Option<BasisAdaptSpec>,
+    /// Controls of `basis = "auto"`: with a `tolerance`, the engine climbs
+    /// the basis sets until its estimate of the basis-set error of the energy
+    /// is within it. Read only with `basis = "auto"`, and refused without it.
+    ///
+    /// Additive and optional, as above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis_auto: Option<BasisAutoSpec>,
+    /// A basis set by its text: a `.qbas` document that is not vendored —
+    /// an adapted set written by an earlier job. `basis` must then be the
+    /// name the document's content determines (`adapted-` and the first
+    /// sixteen hex digits of its content hash), so a name never stands for
+    /// two sets; the document is verified as a vendored file is.
+    ///
+    /// Additive and optional, as above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis_definition: Option<String>,
 }
 
 /// Explicit damping parameters of a dispersion correction
@@ -1855,6 +1933,12 @@ pub struct ContinuumSpec {
     /// only, and written back resolved with them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub krylov: Option<KrylovSpec>,
+    /// Whether the potential integrals of the surface elements are kept:
+    /// `"stored"` (the default; one table of `K·n(n+1)/2` numbers for `K`
+    /// elements and `n` functions) or `"direct"` (no table; each SCF
+    /// iteration evaluates them twice). Energies only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub potentials: Option<String>,
     /// The diagonal of the IEF-PCM double layer of an SMD job with IEF-PCM
     /// electrostatics: `"row_sum"` (the default) or `"self_field"` (Lange
     /// and Herbert 2010, eq 3.8).
@@ -2374,6 +2458,7 @@ impl Default for MethodSpec {
             ecp: None,
             nuclei: None,
             method: hf(),
+            reference: None,
             functional: String::new(),
             basis: sto3g(),
             solvent: String::new(),
@@ -2403,8 +2488,84 @@ impl Default for MethodSpec {
             f12: None,
             rpa: None,
             basis_correction: None,
+            basis_adapt: None,
+            basis_auto: None,
+            basis_definition: None,
         }
     }
+}
+
+/// Controls of `method.basis = "auto"` ([`MethodSpec::basis_auto`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct BasisAutoSpec {
+    /// The basis-set error of the energy the job accepts, as a number and a
+    /// unit (`"1 mHa"`, `"0.5 kcal/mol"`; also kJ/mol, eV, Ha). The engine
+    /// runs the job in successively larger treatments and stops at the first
+    /// whose estimated basis-set error is within it, or at the largest the
+    /// machine holds, saying which. Energy jobs only. Absent: the fixed
+    /// policy chooses one treatment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tolerance: Option<String>,
+}
+
+/// Re-contract the job's basis set for its molecule before the job runs
+/// (`qemicore_scf::basis_adapt`): the primitives and the number of functions
+/// stay those of `method.basis`, and the contraction coefficients are moved
+/// to minimise the closed-shell Hartree–Fock energy of this molecule.
+///
+/// The job then runs in the adapted set, whose text is written into the
+/// result's echoed job as `method.basis_definition`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct BasisAdaptSpec {
+    /// Energy change, in Hartree, below which the minimisation stops.
+    /// Absent takes the method's default (`1e-6`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tolerance: Option<f64>,
+    /// Most accepted steps of the minimisation. Absent takes the method's
+    /// default (`100`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_iterations: Option<u32>,
+    /// Also move the exponents of the primitives down the energy, the
+    /// coefficients re-optimised after every move. Absent or `false` keeps
+    /// the published exponents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exponents: Option<bool>,
+    /// Most accepted moves of the exponents; read with `exponents`. Absent
+    /// takes the method's default (`100`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_exponent_iterations: Option<u32>,
+    /// What the set is adapted to. Absent is `hartree_fock`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objective: Option<BasisAdaptObjective>,
+    /// Other molecules to adapt the set for together with the job's own: one
+    /// set, minimising the sum of the Hartree–Fock energies of all of them.
+    /// The job runs on its own molecule in that set; a job on another of the
+    /// species names the set by `method.basis` and gives its text as
+    /// `method.basis_definition`, both from this job's result. Use it for the
+    /// species of a reaction, whose basis-set errors then cancel as in one
+    /// published set. Closed shells; the Hartree–Fock objective.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_with: Vec<MoleculeSpec>,
+}
+
+/// What `method.basis_adapt` adapts the set to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum BasisAdaptObjective {
+    /// The closed-shell Hartree–Fock energy, minimised over the contraction
+    /// coefficients (and the exponents, when asked).
+    #[default]
+    HartreeFock,
+    /// The MP2 total energy: the set is contracted to the molecule's MP2
+    /// natural functions (`qemicore_corr::basis_natural`), and the lowest in
+    /// MP2 total energy of that, the Hartree–Fock-adapted and the published
+    /// contraction is kept. The exponents are not moved.
+    Mp2,
 }
 
 /// The integration grid a density functional is evaluated on.
@@ -2499,7 +2660,12 @@ pub struct EngineSpec {
     pub interaction: Option<super::interaction::InteractionSpec>,
     /// X2C or retained-interaction ROHF diagonal convention: `roothaan` (default) or
     /// `davidson`. Changes the convention-dependent orbital spectrum and the
-    /// calculation identity. Refused on other job methods.
+    /// calculation identity. Refused on other job methods. `roothaan` puts
+    /// `½(F_α + F_β)` on all three diagonal blocks; `davidson` puts the
+    /// average on the closed block and `F_α` on the open and virtual ones,
+    /// the set published under Davidson's name (until 2026-11-30 it put
+    /// `F_β`, the average and `F_α` there, which is no published set; the
+    /// energy is the same either way).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rohf_convention: Option<String>,
     /// Convergence threshold on the DIIS error norm, in atomic units.
@@ -2888,7 +3054,11 @@ pub struct HessianSpec {
     pub grid_recheck: Option<HessianGridRecheckSpec>,
     /// Start every displaced SCF from the reference orbitals carried to the
     /// displaced overlap, `C' = C (Cᵀ S' C)^(-1/2)`, instead of the
-    /// configured guess. Analytic-gradient RHF/UHF/RKS/UKS only. Default false.
+    /// configured guess: the Hessian's displaced gradients, and the dipole
+    /// SCFs of finite-difference IR intensities (`engine.ir_step`) after
+    /// them. A seeded Kohn-Sham SCF iterates the functional itself, without
+    /// the coarse-grid warm-up. Analytic-gradient RHF/UHF/RKS/UKS only.
+    /// Default false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seeded: Option<bool>,
     /// Verify an optimized structure from its lowest modes only, by a
@@ -3509,11 +3679,36 @@ pub struct DynamicsSpec {
     pub order: Option<String>,
 }
 
+/// Gonzalez–Schlegel corrector iterations of a reaction-path step.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct IrcCorrectorSpec {
+    /// Corrector solves allowed per path step, at one gradient each when
+    /// taken. Absent means the compiled default; 0 takes the predictor step
+    /// alone, with no corrector.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_iterations: Option<u32>,
+    /// A corrector displacement shorter than this fraction of the arclength
+    /// ends a step's iterations; in `(0, 1)`. Absent means the compiled default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tolerance: Option<f64>,
+}
+
 /// Reaction-path step control.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct IrcSpec {
+    /// Gonzalez–Schlegel corrector, on by default: after each step's
+    /// constrained minimum on the local quadratic model, the solve is repeated
+    /// about the point reached, with its own gradient, until it stops moving,
+    /// so the true gradient lies along the radius from the step's pivot.
+    /// Absent or empty takes the default budget and tolerance;
+    /// `{"max_iterations": 0}` takes the predictor step alone, the default
+    /// before 2026-11-30. Each iteration taken costs one gradient.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corrector: Option<IrcCorrectorSpec>,
     /// Opt-in separate unconstrained endpoint refinement. An empty object enables
     /// default RFO settings; absence disables it. Cycle/force/displacement/trust
     /// controls apply; verify enables a fresh Hessian at converged refinements.
@@ -3672,6 +3867,16 @@ pub struct OptSpec {
     /// the result carries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verify: Option<bool>,
+    /// How the SCF of each evaluation starts: `guess` (the default: the
+    /// job's configured guess at every geometry) or opt-in `previous` (the
+    /// occupied orbitals the geometry evaluated before converged to, carried
+    /// to this geometry's overlap). The analytic RHF/UHF/RKS/UKS gradients
+    /// of an ordinary molecular job, in the gas phase or in an environment;
+    /// refused by name elsewhere. Part of the identity when `previous`: the
+    /// converged state at each geometry is the same to the SCF threshold,
+    /// the path to it and the last bits are not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scf_start: Option<String>,
     /// Coordinates held during a geometry optimization: bonds, angles and
     /// dihedrals, each at a value or at whatever the starting geometry has.
     /// Part of the identity, since a held coordinate changes the answer.

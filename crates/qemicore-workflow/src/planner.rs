@@ -255,10 +255,8 @@ impl Judge<PlanDocument> for Check<'_> {
                 "the proposed level is not a rung of the accuracy ladder".into(),
             ));
         };
-        let error = crate::contract::effective_error_for(
-            rung,
-            crate::contract::SpinClass::of(&default.spec),
-        );
+        let error =
+            crate::contract::effective_error_in(rung, crate::contract::JobClass::of(&default.spec));
         if error.is_nan() || error > contract.target {
             return Ok(Verdict::Refuse(format!(
                 "the contract's calibrated error for {}/{} is {error:e} Ha, past the target of \

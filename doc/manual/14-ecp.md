@@ -1757,7 +1757,8 @@ does not widen automatically during optimization.
 
 The RHF algorithm identity is `native-model-surface/analytic-angular-extended/1`;
 UHF and the two ROHF conventions insert `/uhf`, `/rohf-roothaan` or
-`/rohf-davidson` before `/1`. The same explicit `reference`, `quadrature`,
+`/rohf-davidson` before the version, `/1` (`/2` for `rohf-davidson`, whose
+diagonal blocks were corrected to the published ones on 2026-11-30). The same explicit `reference`, `quadrature`,
 gradient/optimization tasks and embedded hash-bound basis/ECP inputs apply.
 The Rust surface is `qemicore_workflow::model::extended::Surface`, constructed
 with a `Family` and `Controls`. Its evaluation/final optimization state retains
@@ -1861,7 +1862,8 @@ selecting RHF preserves the previous route, 200-iteration SCF controls, identity
 JSON and cache hash. Open-shell choices use separate versioned algorithms:
 `native-model-surface/analytic-angular-wide/uhf/1`,
 `native-model-surface/analytic-angular-wide/rohf-roothaan/1` and
-`native-model-surface/analytic-angular-wide/rohf-davidson/1`.
+`native-model-surface/analytic-angular-wide/rohf-davidson/2` (version 2 since
+the Davidson diagonal blocks became the published ones, 2026-11-30).
 
 The resolved `identity.scf` records the explicit reference, 256-iteration ceiling,
 `1e-11` convergence and coupled-spin UHF or effective-Fock ROHF DIIS. Both gradient

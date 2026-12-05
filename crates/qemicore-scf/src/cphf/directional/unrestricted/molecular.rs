@@ -89,6 +89,7 @@ impl<'a> Reference<'a> {
             x,
             eri,
             fitting: None,
+            fit_root: None,
             e_nuclear: mol.nuclear_repulsion()?,
             nbf: n,
         };

@@ -794,7 +794,7 @@
       "description": "An active space by size and selection rule.",
       "properties": {
         "atomic_orbitals": {
-          "description": "For `\"avas\"`: the atomic orbitals to project on, each `\"<atom> <l>\"` —\nan element symbol (every atom of it) or a 1-based atom number, and a\nshell letter `s`, `p`, `d`, `f` — e.g. `[\"O p\"]` or `[\"1 d\", \"2 d\"]`.",
+          "description": "For `\"avas\"`: the atomic orbitals to project on, each `\"<atom> <l>\"` —\nan element symbol (every atom of it) or a 1-based atom number, and a\nshell letter `s`, `p`, `d`, `f` — e.g. `[\"O p\"]` or `[\"1 d\", \"2 d\"]`.\nA bare letter names every such shell of the working basis; a letter\nwith its principal number (`[\"N 2p\"]`, `[\"Fe 3d\"]`) names that shell of\nthe STO-3G minimal set, so the space does not grow with the basis. A\njob takes one kind.",
           "items": {
             "type": "string"
           },
@@ -819,20 +819,32 @@
         },
         "electrons": {
           "default": 0,
-          "description": "Electrons in the active orbitals; even, for a closed-shell reference.\nAbsent (zero) only for `\"avas\"`, `\"entropy\"` and `\"uno\"`, which\ndecide the count themselves.",
+          "description": "Electrons in the active orbitals; even, for a closed-shell reference.\nAbsent (zero) only for `\"avas\"`, `\"entropy\"` and `\"uno\"`, which\ndecide the count themselves, and for `\"picked\"`, whose list does.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "orbitals": {
           "default": 0,
-          "description": "Active orbital count. Absent (zero) only for `\"avas\"`, `\"entropy\"`\nand `\"uno\"`.",
+          "description": "Active orbital count. Absent (zero) only for `\"avas\"`, `\"entropy\"`,\n`\"uno\"` and `\"picked\"`.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
+        "picked_orbitals": {
+          "description": "For `\"picked\"`: the active orbitals, as 1-based numbers of the\nreference's canonical orbitals in energy order (the numbering of a\n`mo:<n>` cube), in any order, e.g. `[4, 6]`. They need not be\nadjacent. Every occupied orbital not listed is core, so the active\nelectrons are two for each listed orbital that is occupied; `electrons`\nand `orbitals` may be left out, and are refused when they disagree.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "selection": {
-          "description": "`\"window\"`, `\"natural\"`, `\"avas\"`, `\"entropy\"` or `\"uno\"`; `\"window\"`\nwhen absent. `\"uno\"` is read by an all-electron closed-shell `CASSCF`\nenergy on the dense integrals only and refused everywhere else: it\nconverges a UHF determinant with the job's SCF settings, following\nits instabilities, and takes the natural orbitals of its charge\ndensity whose occupation lies in `[threshold, 2 − threshold]`.",
+          "description": "`\"window\"`, `\"natural\"`, `\"avas\"`, `\"entropy\"`, `\"uno\"` or `\"picked\"`;\n`\"window\"` when absent. `\"picked\"` takes the canonical orbitals named\nin `picked_orbitals` and is read by an all-electron closed-shell\n`CASSCF`, `NEVPT2`, `CASPT2` or `SCI` energy on the dense integrals\nonly.\n`\"uno\"` is read by an all-electron closed-shell `CASSCF`\nenergy on the dense integrals only and refused everywhere else: it\nconverges a UHF determinant with the job's SCF settings, following\nits instabilities, and takes the natural orbitals of its charge\ndensity whose occupation lies in `[threshold, 2 − threshold]`.",
           "type": [
             "string",
             "null"
@@ -2533,6 +2545,13 @@
     "AnswerClimb": {
       "description": "An answer job's climb of the accuracy contract (`answer.climb`).",
       "properties": {
+        "abandoned": {
+          "description": "Levels every species was run at and that were abandoned together,\ncheapest first, when the runs' own terms pushed the relation past\nits tolerance.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "after": {
           "anyOf": [
             {
@@ -2564,6 +2583,13 @@
           "$ref": "#/$defs/AnswerValue",
           "description": "The answer of the first pass."
         },
+        "level": {
+          "description": "The level every species was run at, when the species were re-run.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "reason": {
           "description": "Why nothing was re-run, when nothing was.",
           "type": [
@@ -2572,7 +2598,7 @@
           ]
         },
         "rule": {
-          "description": "The rule that splits the tolerance between the species, and why.",
+          "description": "The rule the climb follows, and why: one level for every species of\nthe relation, its claim taken once.",
           "type": "string"
         },
         "species": {
@@ -2583,7 +2609,7 @@
           "type": "array"
         },
         "species_tolerance": {
-          "description": "Each species' share of the tolerance, in Hartree.",
+          "description": "The tolerance every species' single point is held against, in\nHartree: the relation's own, not a share of it.",
           "format": "double",
           "type": "number"
         }
@@ -2813,9 +2839,12 @@
           "type": "boolean"
         },
         "method_error": {
-          "description": "The contract's expected error of the rung on a relative energy, in\nHartree, taken as one method source on the governing free energy.",
+          "description": "The contract's expected error of the rung on a relative energy, in\nHartree, taken as one method source on the governing free energy.\n`NaN` (JSON `null`) for a rung with no figure when no job is in hand:\nthe coupled-cluster composite, whose model is of closed-shell\nmolecules, where an answer's species carry no spin class.",
           "format": "double",
-          "type": "number"
+          "type": [
+            "number",
+            "null"
+          ]
         },
         "predicted": {
           "description": "The governing free energy's half-width with the species' own method\nterms replaced by that source, every other source unchanged, in\nHartree. `NaN` (JSON `null`) for a rung with no usable figure.",
@@ -5470,6 +5499,361 @@
       ],
       "type": "object"
     },
+    "BasisAdaptObjective": {
+      "description": "What `method.basis_adapt` adapts the set to.",
+      "oneOf": [
+        {
+          "const": "hartree_fock",
+          "description": "The closed-shell Hartree–Fock energy, minimised over the contraction\ncoefficients (and the exponents, when asked).",
+          "type": "string"
+        },
+        {
+          "const": "mp2",
+          "description": "The MP2 total energy: the set is contracted to the molecule's MP2\nnatural functions (`qemicore_corr::basis_natural`), and the lowest in\nMP2 total energy of that, the Hartree–Fock-adapted and the published\ncontraction is kept. The exponents are not moved.",
+          "type": "string"
+        }
+      ]
+    },
+    "BasisAdaptSpec": {
+      "additionalProperties": false,
+      "description": "Re-contract the job's basis set for its molecule before the job runs\n(`qemicore_scf::basis_adapt`): the primitives and the number of functions\nstay those of `method.basis`, and the contraction coefficients are moved\nto minimise the closed-shell Hartree–Fock energy of this molecule.\n\nThe job then runs in the adapted set, whose text is written into the\nresult's echoed job as `method.basis_definition`.",
+      "properties": {
+        "exponents": {
+          "description": "Also move the exponents of the primitives down the energy, the\ncoefficients re-optimised after every move. Absent or `false` keeps\nthe published exponents.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "max_exponent_iterations": {
+          "description": "Most accepted moves of the exponents; read with `exponents`. Absent\ntakes the method's default (`100`).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_iterations": {
+          "description": "Most accepted steps of the minimisation. Absent takes the method's\ndefault (`100`).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "objective": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BasisAdaptObjective"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the set is adapted to. Absent is `hartree_fock`."
+        },
+        "shared_with": {
+          "description": "Other molecules to adapt the set for together with the job's own: one\nset, minimising the sum of the Hartree–Fock energies of all of them.\nThe job runs on its own molecule in that set; a job on another of the\nspecies names the set by `method.basis` and gives its text as\n`method.basis_definition`, both from this job's result. Use it for the\nspecies of a reaction, whose basis-set errors then cancel as in one\npublished set. Closed shells; the Hartree–Fock objective.",
+          "items": {
+            "$ref": "#/$defs/MoleculeSpec"
+          },
+          "type": "array"
+        },
+        "tolerance": {
+          "description": "Energy change, in Hartree, below which the minimisation stops.\nAbsent takes the method's default (`1e-6`).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "BasisAdaptationBlock": {
+      "description": "One block of an adapted basis set.",
+      "properties": {
+        "adapted": {
+          "description": "Whether the block was re-contracted; `false` when it was carried over\nas published (already uncontracted, or a Cartesian block above `p`).",
+          "type": "boolean"
+        },
+        "functions": {
+          "description": "Functions of the block.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "l": {
+          "description": "Angular momentum.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "primitives": {
+          "description": "Primitives of the block.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "z": {
+          "description": "Atomic number.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "z",
+        "l",
+        "primitives",
+        "functions",
+        "adapted"
+      ],
+      "type": "object"
+    },
+    "BasisAdaptationCorrelated": {
+      "description": "The MP2 total energies (RHF plus all-electron MP2 correlation, in Hartree)\nof the molecule in the candidate contractions of an MP2-objective\nadaptation (`qemicore_corr::basis_natural`), and which was kept.",
+      "properties": {
+        "energy_hartree_fock_adapted": {
+          "description": "In the contraction adapted to the Hartree–Fock energy.",
+          "format": "double",
+          "type": "number"
+        },
+        "energy_natural": {
+          "description": "In the molecule's MP2 natural functions.",
+          "format": "double",
+          "type": "number"
+        },
+        "energy_primitive": {
+          "description": "In the primitives: the value a contraction of them approaches. MP2\nis not variational, so this is not a bound.",
+          "format": "double",
+          "type": "number"
+        },
+        "energy_published": {
+          "description": "In the published contraction.",
+          "format": "double",
+          "type": "number"
+        },
+        "kept": {
+          "description": "The contraction kept, the lowest in MP2 total energy: `mp2-natural`,\n`hartree-fock-adapted` or `published`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kept",
+        "energy_published",
+        "energy_hartree_fock_adapted",
+        "energy_natural",
+        "energy_primitive"
+      ],
+      "type": "object"
+    },
+    "BasisAdaptationInfo": {
+      "description": "What re-contracting the basis set for the molecule did\n(`method.basis_adapt`, `qemicore_scf::basis_adapt`).",
+      "properties": {
+        "base": {
+          "description": "The published set the adaptation started from.",
+          "type": "string"
+        },
+        "blocks": {
+          "description": "One entry per `(element, l)` block.",
+          "items": {
+            "$ref": "#/$defs/BasisAdaptationBlock"
+          },
+          "type": "array"
+        },
+        "converged": {
+          "description": "Whether the energy criterion was met within the iteration limit. A\nset that did not is still a valid set at the energy stated.",
+          "type": "boolean"
+        },
+        "correlated": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BasisAdaptationCorrelated"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The MP2 total energies the choice of contraction was made on, when\nthe objective was the MP2 total energy."
+        },
+        "definition": {
+          "description": "The adapted set as `.qbas` text.",
+          "type": "string"
+        },
+        "energy_adapted": {
+          "description": "Hartree–Fock energy in the adapted set, in Hartree: never above\n`energy_published` when the Hartree–Fock energy was the objective.\nWith the MP2 objective it is the Hartree–Fock energy in the kept set,\nwhich that objective does not bound.",
+          "format": "double",
+          "type": "number"
+        },
+        "energy_coefficients": {
+          "default": 0.0,
+          "description": "Hartree–Fock energy after the coefficients alone were adapted, at the\npublished exponents, in Hartree; `energy_adapted` when the exponents\nwere not moved.",
+          "format": "double",
+          "type": "number"
+        },
+        "energy_primitive": {
+          "description": "Hartree–Fock energy in the primitives of the adapted set, in Hartree:\na lower bound on `energy_adapted`, so their difference bounds what\nany re-contraction of these primitives could still gain at this\nlevel. With `exponents_adapted` the primitives are the moved ones.",
+          "format": "double",
+          "type": "number"
+        },
+        "energy_published": {
+          "description": "Hartree–Fock energy in the published contraction, in Hartree.",
+          "format": "double",
+          "type": "number"
+        },
+        "exponent_steps": {
+          "default": 0,
+          "description": "Accepted moves of the exponents; zero when they were not adapted.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "exponents_adapted": {
+          "default": false,
+          "description": "Whether the exponents were adapted as well as the coefficients.",
+          "type": "boolean"
+        },
+        "functions": {
+          "description": "Functions of the published and of the adapted set on the molecule.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "iterations": {
+          "description": "Accepted steps of the coefficients at the published exponents, plus\nthe accepted moves of the exponents.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "The name the adapted set is known by: `adapted-` and the first\nsixteen hex digits of its content hash. The job ran in this set, and\nits text is `method.basis_definition` of the job the result echoes.",
+          "type": "string"
+        },
+        "objective": {
+          "description": "What the set was adapted to: `closed-shell Hartree-Fock energy`, or\n`closed-shell MP2 total energy` (then see `correlated`).",
+          "type": "string"
+        },
+        "primitive_functions": {
+          "description": "Functions of the set's primitives on the molecule.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "scf_runs": {
+          "description": "Self-consistent calculations the adaptation ran.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "shared": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BasisAdaptationShared"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The species the set was adapted for together, when the job named\nothers (`method.basis_adapt.shared_with`). The energies above are\nthen those of the job's own molecule in the shared set, and\n`energy_adapted` may be above `energy_published`: the sum over the\nspecies is what was lowered."
+        },
+        "tolerance": {
+          "description": "The energy criterion, in Hartree.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "base",
+        "name",
+        "definition",
+        "objective",
+        "functions",
+        "primitive_functions",
+        "blocks",
+        "energy_published",
+        "energy_adapted",
+        "energy_primitive",
+        "exponents_adapted",
+        "energy_coefficients",
+        "exponent_steps",
+        "iterations",
+        "converged",
+        "tolerance",
+        "scf_runs"
+      ],
+      "type": "object"
+    },
+    "BasisAdaptationShared": {
+      "description": "One set adapted for several molecules together\n(`method.basis_adapt.shared_with`).",
+      "properties": {
+        "energy_adapted": {
+          "description": "The same sum in the shared set: never above `energy_published`.",
+          "format": "double",
+          "type": "number"
+        },
+        "energy_published": {
+          "description": "Sum of the species' Hartree–Fock energies in the published set, as\nthe adaptation computed it on the species together, in Hartree.",
+          "format": "double",
+          "type": "number"
+        },
+        "separation": {
+          "description": "Distance, in Bohr, the species were set apart for the adaptation.",
+          "format": "double",
+          "type": "number"
+        },
+        "species": {
+          "description": "Each species alone, the job's molecule first, then `shared_with` in\nits order.",
+          "items": {
+            "$ref": "#/$defs/BasisAdaptationSpecies"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "separation",
+        "energy_published",
+        "energy_adapted",
+        "species"
+      ],
+      "type": "object"
+    },
+    "BasisAdaptationSpecies": {
+      "description": "One species of a shared adaptation, run alone.",
+      "properties": {
+        "energy_adapted": {
+          "description": "Hartree–Fock energy in the shared set, in Hartree.",
+          "format": "double",
+          "type": "number"
+        },
+        "energy_published": {
+          "description": "Hartree–Fock energy in the published set, in Hartree.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "energy_published",
+        "energy_adapted"
+      ],
+      "type": "object"
+    },
+    "BasisAutoSpec": {
+      "additionalProperties": false,
+      "description": "Controls of `method.basis = \"auto\"` ([`MethodSpec::basis_auto`]).",
+      "properties": {
+        "tolerance": {
+          "description": "The basis-set error of the energy the job accepts, as a number and a\nunit (`\"1 mHa\"`, `\"0.5 kcal/mol\"`; also kJ/mol, eV, Ha). The engine\nruns the job in successively larger treatments and stops at the first\nwhose estimated basis-set error is within it, or at the largest the\nmachine holds, saying which. Energy jobs only. Absent: the fixed\npolicy chooses one treatment.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "BasisCorrectionInfo": {
       "description": "What the basis-set correction of a job was, energies in Hartree.",
       "properties": {
@@ -5659,6 +6043,215 @@
       "required": [
         "name",
         "functions"
+      ],
+      "type": "object"
+    },
+    "BasisSelectionCandidate": {
+      "description": "One treatment considered for `method.basis = \"auto\"`.",
+      "properties": {
+        "basis": {
+          "description": "The set or ladder.",
+          "type": "string"
+        },
+        "chosen": {
+          "description": "Whether it was taken.",
+          "type": "boolean"
+        },
+        "functions": {
+          "description": "Basis functions of its largest set on the molecule, when the job with\nit could be planned.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reason": {
+          "description": "Why it was taken, or why it was passed over: the refusal of the job\nnaming it, its size against the policy's limit, or memory.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "basis",
+        "chosen",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "BasisSelectionClimb": {
+      "description": "A climb through basis treatments to a tolerance on the basis-set error\nof the energy (`method.basis_auto.tolerance`).",
+      "properties": {
+        "estimate": {
+          "description": "The estimate at the treatment the job ran in, in Hartree; absent when\nonly one treatment could be run, which leaves nothing to estimate from.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "estimator": {
+          "description": "How the estimate is made: the ladder's extrapolation residual, or the\nlast increment between successive sets.",
+          "type": "string"
+        },
+        "met": {
+          "description": "Whether the estimate at the treatment the job ran in is within it.\n`false` when the climb ended at the largest treatment the job admits\nand the machine holds with the estimate still above the tolerance.",
+          "type": "boolean"
+        },
+        "steps": {
+          "description": "The treatments run, smallest first; the last is the job's.",
+          "items": {
+            "$ref": "#/$defs/BasisSelectionStep"
+          },
+          "type": "array"
+        },
+        "tolerance": {
+          "description": "The tolerance, in Hartree.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "tolerance",
+        "met",
+        "estimator",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "BasisSelectionInfo": {
+      "description": "The basis treatment the engine chose for a job that named none\n(`method.basis = \"auto\"`, `qemicore_basis::auto::select`).",
+      "properties": {
+        "candidates": {
+          "description": "The treatments considered, best first, up to and including the chosen\none.",
+          "items": {
+            "$ref": "#/$defs/BasisSelectionCandidate"
+          },
+          "type": "array"
+        },
+        "chosen": {
+          "description": "What `method.basis` became: a vendored set or a ladder. The job ran\nas the job naming this set, and has that job's run id.",
+          "type": "string"
+        },
+        "class": {
+          "description": "How the method's energy converges in the basis set, which decides the\nlist: `reference` or `correlated`.",
+          "type": "string"
+        },
+        "climb": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BasisSelectionClimb"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The climb to `method.basis_auto.tolerance`, when the job gave one."
+        },
+        "frozen_core": {
+          "description": "Orbitals of the conventional core that `\"auto\"` froze: the job said\nnothing of its core, its method is MP2 or coupled cluster, and every\nset offered is a valence set without core functions. The job ran as\nthe job naming this count as `method.frozen_core`. Absent when the\njob named its core treatment (`\"none\"` keeps all electrons), has no\ncore, or is of another method.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "rationale": {
+          "description": "Why the chosen treatment stands where it does in the list.",
+          "type": "string"
+        },
+        "requested": {
+          "description": "What the job asked for: `auto`.",
+          "type": "string"
+        },
+        "residual": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BasisSelectionResidual"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last increment of the basis-set sequence, when it was measured:\na single set, an energy job, and a smaller set of the family that the\njob admits."
+        },
+        "residual_note": {
+          "description": "Where the basis-set error of the result is stated when `residual` is\nabsent, or why it was not estimated.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "requested",
+        "chosen",
+        "class",
+        "rationale",
+        "candidates"
+      ],
+      "type": "object"
+    },
+    "BasisSelectionResidual": {
+      "description": "The last increment of the basis-set sequence at the chosen set.",
+      "properties": {
+        "confidence": {
+          "description": "What the estimate is: always `heuristic` — one increment, no second\nto check it against.",
+          "type": "string"
+        },
+        "energy_lower": {
+          "description": "Total energy of the same job in that set, in Hartree.",
+          "format": "double",
+          "type": "number"
+        },
+        "estimate": {
+          "description": "`|increment|`, in Hartree: the estimate of what the chosen set still\nmisses. Both convergence laws (exponential for a one-determinant\nenergy, `X⁻³` for a correlation energy) leave less than the last step.",
+          "format": "double",
+          "type": "number"
+        },
+        "increment": {
+          "description": "`energy(chosen) − energy(lower)`, in Hartree.",
+          "format": "double",
+          "type": "number"
+        },
+        "lower": {
+          "description": "The next smaller set of the family.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lower",
+        "energy_lower",
+        "increment",
+        "estimate",
+        "confidence"
+      ],
+      "type": "object"
+    },
+    "BasisSelectionStep": {
+      "description": "One treatment of a climb.",
+      "properties": {
+        "basis": {
+          "description": "The set or ladder.",
+          "type": "string"
+        },
+        "energy": {
+          "description": "Total energy of the job in it, in Hartree.",
+          "format": "double",
+          "type": "number"
+        },
+        "estimate": {
+          "description": "The estimated basis-set error at this step, in Hartree; absent at the\nfirst set of a sequence of single sets.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "basis",
+        "energy"
       ],
       "type": "object"
     },
@@ -6560,6 +7153,17 @@
           ],
           "description": "A rate constant, equilibrium constant, pKa or reduction potential\ncomputed from supplied thermochemistry, when the job asked for\n`task.prop = \"rate\"`, `\"equilibrium\"`, `\"pka\"` or `\"redox\"`. Additive\nin the same way."
         },
+        "basis_adaptation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BasisAdaptationInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What `method.basis_adapt` did to the basis set, when the job asked\nfor it. Additive: absent, key and all, from every other result."
+        },
         "basis_correction": {
           "anyOf": [
             {
@@ -6570,6 +7174,17 @@
             }
           ],
           "description": "The density-based basis-set correction added to the correlated\nenergy (`method.basis_correction`). Absent, key and all, from every\nother job."
+        },
+        "basis_selection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BasisSelectionInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What `method.basis = \"auto\"` chose, when the job asked for the\nchoice. Additive: absent, key and all, from every other result."
         },
         "cache_audit": {
           "anyOf": [
@@ -7315,6 +7930,14 @@
           "description": "`⟨S²⟩` of the state the orbitals were optimised for: the lowest state\nof the sector, whatever its multiplicity.",
           "format": "double",
           "type": "number"
+        },
+        "start_retained": {
+          "description": "For each orbital of the active space the optimisation **started** from,\nin the order of that space (ascending reference orbital for a window\nor a pick), the fraction of it that lies in the optimised active\nspace: `Σ_u ⟨φ_t(start)|φ_u(optimised)⟩²`, between 0 and 1. One says\nthe orbital is still in the space, however the active orbitals rotated\namong themselves. A canonical virtual orbital is routinely replaced in\npart by the correlating one; a value near zero says the optimisation\nconverged to a space that no longer contains the orbital — the energy\nis then that other space's — and the warning `ACTIVE_SPACE_MOVED` is\nraised under one tenth. Empty on the factorised routes and for a\nselected wavefunction.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "array"
         },
         "states": {
           "description": "The states of a state average (`method.multireference.states`),\nlowest first; empty for a state-specific CASSCF. When present,\n`energy_total`, `energy_active` and `natural_occupations` above are\nthe weighted averages, and `spin_squared` and `leading_determinants`\nthe lowest state's.",
@@ -10905,7 +11528,7 @@
           ]
         },
         "contract_met": {
-          "description": "Whether the single point met its share once its own terms were\nknown (`plan.contract.met`).",
+          "description": "Whether that level's claim for this species is within the tolerance\nits single point carried (`plan.contract.met`).",
           "type": [
             "boolean",
             "null"
@@ -10919,7 +11542,7 @@
           "type": "array"
         },
         "level": {
-          "description": "The level the contract chose, as the single point's plan names it.",
+          "description": "The level it ran at — the one its relation, or in a graph its group\nof targets, runs at — as the single point's plan names it.",
           "type": [
             "string",
             "null"
@@ -10976,7 +11599,7 @@
           "type": "string"
         },
         "tolerance": {
-          "description": "Its share of the tolerance, in Hartree: the tightest over the targets\nit was climbed for.",
+          "description": "The tolerance its single point was held against, in Hartree: in a\ngraph the tightest over the targets it was climbed for; on an answer\njob the relation's own tolerance. Not divided between the species.",
           "format": "double",
           "type": "number"
         }
@@ -11890,6 +12513,13 @@
             "null"
           ]
         },
+        "potentials": {
+          "description": "Whether the potential integrals of the surface elements are kept:\n`\"stored\"` (the default; one table of `K·n(n+1)/2` numbers for `K`\nelements and `n` functions) or `\"direct\"` (no table; each SCF\niteration evaluates them twice). Energies only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "sccs": {
           "anyOf": [
             {
@@ -11915,7 +12545,7 @@
       "description": "The accuracy contract held against one answer-unit target, species by\nspecies: the budget's half-width plus what the contract claims for the\nlevel each species' energy came from.",
       "properties": {
         "achieved": {
-          "description": "The budget's half-width on that energy, in Hartree; absent for an\nincomplete budget.",
+          "description": "The budget's half-width on that energy, in Hartree; absent for an\nincomplete budget. Under the one-level rule, once the species have\nbeen re-run: `Σ |ν| ×` each run's own terms — what its run added\nthat its level's measured interval does not already hold — as the\njob-level contract counts them.",
           "format": "double",
           "type": [
             "number",
@@ -11923,12 +12553,26 @@
           ]
         },
         "claimed": {
-          "description": "`Σ |ν| × claim` over the species of the governing energy, each claim\nthe contract's calibrated error for the level its energy came from,\nin Hartree; absent when a species' energy carries no claim.",
+          "description": "The claim, on a relative energy, of the one level every species ran\nat, taken once: the widest over the species' classes. In Hartree;\nabsent when a species' energy carries no claim or the species ran at\nmore than one level. (Under the split rule a network's climb followed\nuntil 2026-11-29: `Σ |ν| × claim` over the species.)",
           "format": "double",
           "type": [
             "number",
             "null"
           ]
+        },
+        "level": {
+          "description": "The one level every species' energy came from. Absent when a species\nis unclaimed, and when the species ran at more than one level.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "levels": {
+          "description": "The distinct levels, when the species ran at more than one. A claim is of a relative energy at one level, so\nnothing is claimed for such a relation and it is not met.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "met": {
           "description": "Whether `achieved + claimed` is within the tolerance, every species\nclaimed and the budget complete.",
@@ -21669,7 +22313,7 @@
           ]
         },
         "rohf_convention": {
-          "description": "X2C or retained-interaction ROHF diagonal convention: `roothaan` (default) or\n`davidson`. Changes the convention-dependent orbital spectrum and the\ncalculation identity. Refused on other job methods.",
+          "description": "X2C or retained-interaction ROHF diagonal convention: `roothaan` (default) or\n`davidson`. Changes the convention-dependent orbital spectrum and the\ncalculation identity. Refused on other job methods. `roothaan` puts\n`½(F_α + F_β)` on all three diagonal blocks; `davidson` puts the\naverage on the closed block and `F_α` on the open and virtual ones,\nthe set published under Davidson's name (until 2026-11-30 it put\n`F_β`, the average and `F_α` there, which is no published set; the\nenergy is the same either way).",
           "type": [
             "string",
             "null"
@@ -22915,6 +23559,13 @@
           ],
           "description": "The Thomas–Reiche–Kuhn sum of the singlet spectrum, for a\nHartree–Fock or Kohn–Sham reference."
         },
+        "symmetry_group": {
+          "description": "The abelian point group the states' `symmetry` labels belong to (the\nlargest abelian subgroup of the molecule's); absent when the job did\nnot ask for labels (`task.irreps`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "tolerance": {
           "description": "The residual tolerance the states were converged to, in Hartree.",
           "format": "double",
@@ -23093,6 +23744,13 @@
         "spin_forbidden": {
           "description": "Whether the transition from the singlet ground state is\nspin-forbidden. Such a state carries no oscillator strength and no\ntransition moment.",
           "type": "boolean"
+        },
+        "symmetry": {
+          "description": "The irreducible representation of the state's spatial part, in the\nabelian group `excitations.symmetry_group` names: the product of the\nirreps of the occupied and the virtual orbital of every pair listed in\n`contributions`, when all of them agree. `\"?\"` when they do not or an\norbital has no label (a mixed degenerate pair of a non-abelian\nmolecule); absent when the job did not ask (`task.irreps`).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "transition_dipole": {
           "description": "Transition dipole `⟨0|μ|n⟩` of a linear-response state, `x, y, z`, in\natomic units.",
@@ -30286,7 +30944,7 @@
           "description": "Richardson extrapolation of the columns behind the soft modes only,\nat two more gradients per refined column. Absent: no refinement."
         },
         "seeded": {
-          "description": "Start every displaced SCF from the reference orbitals carried to the\ndisplaced overlap, `C' = C (Cᵀ S' C)^(-1/2)`, instead of the\nconfigured guess. Analytic-gradient RHF/UHF/RKS/UKS only. Default false.",
+          "description": "Start every displaced SCF from the reference orbitals carried to the\ndisplaced overlap, `C' = C (Cᵀ S' C)^(-1/2)`, instead of the\nconfigured guess: the Hessian's displaced gradients, and the dipole\nSCFs of finite-difference IR intensities (`engine.ir_step`) after\nthem. A seeded Kohn-Sham SCF iterates the functional itself, without\nthe coarse-grid warm-up. Analytic-gradient RHF/UHF/RKS/UKS only.\nDefault false.",
           "type": [
             "boolean",
             "null"
@@ -33521,6 +34179,17 @@
           "description": "Do the two ends differ?\n\n`false` means the path slid off one side of the saddle and back, which\nhappens when the starting structure was not a saddle or the transition\nvector was misidentified — and it means the barrier below is a barrier\nbetween a structure and itself.",
           "type": "boolean"
         },
+        "corrector": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IrcCorrectorSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Resolved Gonzalez–Schlegel corrector, the default. Absent for the\npredictor-only propagation (`engine.irc.corrector.max_iterations = 0`:\none constrained step on the local quadratic model per path step) and\nin results written before 2026-11-30, which are all predictor-only."
+        },
         "endpoint_opt": {
           "anyOf": [
             {
@@ -33583,6 +34252,51 @@
       ],
       "type": "object"
     },
+    "IrcCorrectorSettings": {
+      "description": "Resolved corrector controls of a reaction path.",
+      "properties": {
+        "max_iterations": {
+          "description": "Corrector solves allowed per path step.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tolerance": {
+          "description": "Displacement, as a fraction of the arclength, below which a step's\niterations end.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "max_iterations",
+        "tolerance"
+      ],
+      "type": "object"
+    },
+    "IrcCorrectorSpec": {
+      "additionalProperties": false,
+      "description": "Gonzalez–Schlegel corrector iterations of a reaction-path step.",
+      "properties": {
+        "max_iterations": {
+          "description": "Corrector solves allowed per path step, at one gradient each when\ntaken. Absent means the compiled default; 0 takes the predictor step\nalone, with no corrector.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tolerance": {
+          "description": "A corrector displacement shorter than this fraction of the arclength\nends a step's iterations; in `(0, 1)`. Absent means the compiled default.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "IrcEndpoint": {
       "description": "One end of a reaction path.",
       "properties": {
@@ -33595,6 +34309,24 @@
           "description": "`E(saddle) − E(here)`, Hartree: the barrier from this side.",
           "format": "double",
           "type": "number"
+        },
+        "corrector_evaluations": {
+          "description": "Gradients spent on corrector iterations, beyond the one per step; their\ngeometries are not trajectory points. Present when the corrector ran,\nincluding zero.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "corrector_unconverged": {
+          "description": "Steps whose corrector displacement was still above the tolerance when\nthe iteration budget ran out. Present when the corrector ran.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "energy": {
           "description": "Energy there, Hartree.",
@@ -33937,6 +34669,17 @@
             "boolean",
             "null"
           ]
+        },
+        "corrector": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IrcCorrectorSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Gonzalez–Schlegel corrector, on by default: after each step's\nconstrained minimum on the local quadratic model, the solve is repeated\nabout the point reached, with its own gradient, until it stops moving,\nso the true gradient lies along the radius from the step's pivot.\nAbsent or empty takes the default budget and tolerance;\n`{\"max_iterations\": 0}` takes the predictor step alone, the default\nbefore 2026-11-30. Each iteration taken costs one gradient."
         },
         "endpoint_opt": {
           "anyOf": [
@@ -36909,6 +37652,48 @@
       ],
       "type": "object"
     },
+    "MdFinalState": {
+      "description": "The state a trajectory ended in (`task.md.final_state`): what a\ncontinuation starts from.",
+      "properties": {
+        "positions": {
+          "description": "Positions after the last step, bohr, in the input's atom order.",
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "time_fs": {
+          "description": "Simulated time of the last step, fs.",
+          "format": "double",
+          "type": "number"
+        },
+        "velocities": {
+          "description": "Velocities after the last step, bohr per atomic unit of time.",
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "positions",
+        "velocities",
+        "time_fs"
+      ],
+      "type": "object"
+    },
     "MdFrame": {
       "description": "One stored frame of a trajectory. Positions in Bohr, energies in\nHartree, gradients in Hartree/Bohr.",
       "properties": {
@@ -37214,6 +37999,23 @@
     "MdResult": {
       "description": "What a `task.prop = \"md\"` job computed (`CalcResult::md`).",
       "properties": {
+        "constraints": {
+          "description": "The pairs of atoms (indices in input order) whose distance was held\nat its starting value, when `task.md.constraints` asked.",
+          "items": {
+            "items": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "degrees_of_freedom": {
           "description": "Degrees of freedom the temperature divides by.",
           "format": "uint",
@@ -37250,6 +38052,17 @@
           "format": "uint",
           "minimum": 0,
           "type": "integer"
+        },
+        "final_state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MdFinalState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the trajectory ended, when `task.md.final_state` asked."
         },
         "frames": {
           "description": "Stored frames, frame 0 first.",
@@ -37296,6 +38109,17 @@
             }
           ],
           "description": "The decorrelated sample; absent when the run is too short for the\nblocking analysis (the reason is in `warnings`)."
+        },
+        "scf": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MdScf"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the SCFs of the trajectory cost, when `task.md.scf_start` is\n`\"previous\"`."
         },
         "seed": {
           "description": "The seed of the random stream.",
@@ -37365,6 +38189,15 @@
           "format": "double",
           "type": "number"
         },
+        "discarded": {
+          "description": "Stored frames discarded from the start as equilibration, when\n`task.md.equilibration = \"auto\"` chose it.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "interval": {
           "description": "Spacing in stored frames.",
           "format": "uint",
@@ -37400,10 +38233,51 @@
       ],
       "type": "object"
     },
+    "MdScf": {
+      "description": "The SCFs of a trajectory whose steps start from the previous step's\norbitals (`task.md.scf_start = \"previous\"`).",
+      "properties": {
+        "first_iterations": {
+          "description": "SCF iterations of the first evaluation, started from the job's guess.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "later_evaluations": {
+          "description": "Later evaluations.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "later_iterations": {
+          "description": "SCF iterations summed over every later evaluation.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start": {
+          "description": "`\"previous\"`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "first_iterations",
+        "later_iterations",
+        "later_evaluations"
+      ],
+      "type": "object"
+    },
     "MdSpec": {
       "additionalProperties": false,
       "description": "Controls of `task.prop = \"md\"`. Every member is optional; the resolved\nvalues are written back.",
       "properties": {
+        "constraints": {
+          "description": "Bond lengths held fixed along the trajectory: `\"h-bonds\"` holds every\nbond between a hydrogen and a heavier atom at its starting length\n(RATTLE), which removes the fastest vibrations and allows a time\nstep several times longer. `md.constraints` lists the pairs.\n`\"nve\"` and `\"bussi\"` only. Absent or `\"none\"`, nothing is held.\nWritten back only when `\"h-bonds\"`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "dipoles": {
           "description": "Record the SCF dipole (nuclear term included, about the coordinate\norigin) at every step, from the same SCF as the gradient, and report\nthe series. Written back only when true; `ir` implies it.",
           "type": [
@@ -37416,6 +38290,20 @@
           "format": "double",
           "type": [
             "number",
+            "null"
+          ]
+        },
+        "equilibration": {
+          "description": "Where the decorrelated sample (`md.samples`) starts: `\"fraction\"`\n(the first fifth of the stored frames is discarded, the default) or\n`\"auto\"` (the start that leaves the most statistically independent\nframes, never fewer than the default's; `md.samples.discarded` says\nwhich). Changes only the sample, not the trajectory. Written back\nonly when `\"auto\"`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "final_state": {
+          "description": "Report the positions and velocities the trajectory ended with\n(`md.final_state`), which a continuation starts from. Written back\nonly when true.",
+          "type": [
+            "boolean",
             "null"
           ]
         },
@@ -37437,6 +38325,13 @@
             }
           ],
           "description": "The infrared spectrum of the dipole series. Absent, not computed."
+        },
+        "scf_start": {
+          "description": "How the SCF of each step starts: `\"guess\"` (the job's configured\nguess at every step, the default) or `\"previous\"` (the occupied\norbitals the step before converged to, re-orthonormalized in the new\ngeometry's metric). Analytic RHF and UHF gradients only. Written back\nonly when `\"previous\"`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "seed": {
           "description": "Seed of the velocity and thermostat stream: the job's `rng_seed`\nwhen absent.",
@@ -37485,6 +38380,22 @@
           "format": "double",
           "type": [
             "number",
+            "null"
+          ]
+        },
+        "velocities": {
+          "description": "Start from these velocities, one per atom, in bohr per atomic unit of\ntime, instead of drawing them at `temperature_k`: a continuation.\nThey are used unchanged — no rigid motion is removed and nothing is\nrescaled. Written back when given.",
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "type": [
+            "array",
             "null"
           ]
         }
@@ -37672,6 +38583,28 @@
           "description": "Basis set name. Accepts Qemica's `basis_set` as an alias — the doc\nclaimed alignment while serde accepted only `basis`, which silently ran\nevery aligned request on the default basis.",
           "type": "string"
         },
+        "basis_adapt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BasisAdaptSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Re-contract `basis` for this molecule before the job runs: the same\nprimitives and the same number of functions, with contraction\ncoefficients that minimise the molecule's closed-shell Hartree–Fock\nenergy. Closed-shell molecular jobs on a vendored set only; refused\nwith a basis ladder, an accuracy target or `basis_definition`.\n\nAdditive and optional: absent from every document that does not name\nit, whose identity is what it was before the member existed."
+        },
+        "basis_auto": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BasisAutoSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Controls of `basis = \"auto\"`: with a `tolerance`, the engine climbs\nthe basis sets until its estimate of the basis-set error of the energy\nis within it. Read only with `basis = \"auto\"`, and refused without it.\n\nAdditive and optional, as above."
+        },
         "basis_correction": {
           "anyOf": [
             {
@@ -37682,6 +38615,13 @@
             }
           ],
           "description": "The density-based basis-set correction added to a closed-shell MP2,\nCCSD or CCSD(T) energy on dense integrals.\n\nAdditive and optional: refused on every other job, absent from every\ndocument that does not ask for it, whose identity is therefore what\nit was before the block existed, and resolved and written back on a\njob that does."
+        },
+        "basis_definition": {
+          "description": "A basis set by its text: a `.qbas` document that is not vendored —\nan adapted set written by an earlier job. `basis` must then be the\nname the document's content determines (`adapted-` and the first\nsixteen hex digits of its content hash), so a name never stands for\ntwo sets; the document is verified as a vendored file is.\n\nAdditive and optional, as above.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "cavity": {
           "anyOf": [
@@ -37887,6 +38827,13 @@
             }
           ],
           "description": "The parameters of a range-separated hybrid functional\n(`method.functional = \"wB97M-V\"`, `\"wB97X-V\"` or `\"wB97X-D4\"`), and\nthe grid its nonlocal term, when it has one, is integrated on.\n\nAdditive and optional: refused on every other job, and absent from\nevery document that names no such functional, whose identity is\ntherefore what it was before the block existed. On such a job the\nfunctional's own constants are written back, so the run id records\nthe numbers that ran; a value that differs from the functional's is\nrefused, since it would be another functional under this one's name.\n`wB97X-D4` has no nonlocal correlation: its VV10 members and\n`nonlocal_grid` are refused and none is written back."
+        },
+        "reference": {
+          "description": "The determinant a correlated method runs on, when it is not the one\nthe multiplicity selects: `\"uhf\"`, on an `MP2`, `CCSD` or `CCSD(T)`\njob of a closed shell (`mol.mult = 1`), runs unrestricted MP2, UCCSD\nor UCCSD(T) on the UHF determinant in place of the closed-shell method\non RHF. With `engine.stability.mode = \"follow\"` that determinant is\nthe broken-symmetry one where the restricted solution is unstable; on\na stable closed shell it is the RHF determinant and the energies are\nthe closed-shell method's. A single-point energy only. Refused on\nevery other method — a self-consistent-field job names its reference\nas `method.method` — and on an open shell, which already runs on UHF.\nWritten back in lower case; absent from every document that does not\nname it, whose identity is therefore unchanged.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "rpa": {
           "anyOf": [
@@ -38450,12 +39397,12 @@
           "type": "array"
         },
         "energy_per_site": {
-          "description": "`kinetic_energy + U · double_occupancy`.",
+          "description": "`kinetic_energy + U · double_occupancy + mean_level · occupation`: the\nenergy per site of the band as given. Results written before\n2026-11-30 left the last term out; it is zero when `mean_level` is.",
           "format": "double",
           "type": "number"
         },
         "energy_uncertainty": {
-          "description": "The stated uncertainty of `energy_per_site`: the last energy change\ncarried to the fixed point, the discrete bath's kinetic energy against\nthe lattice's, and the truncation of the lattice's Matsubara sum,\nadded linearly. Measured, not a bound.",
+          "description": "The stated uncertainty of `energy_per_site`: the last energy change\ncarried to the fixed point, the discrete bath's kinetic energy against\nthe lattice's, the truncation of the lattice's Matsubara sum, and\n`|mean_level|` times the impurity's occupation against the lattice's,\nadded linearly. Measured, not a bound.",
           "format": "double",
           "type": [
             "number",
@@ -38494,7 +39441,7 @@
           "type": "array"
         },
         "kinetic_energy": {
-          "description": "Kinetic energy per site, as half the impurity's hybridisation energy.",
+          "description": "Kinetic energy per site, measured from `mean_level`, as half the\nimpurity's hybridisation energy.",
           "format": "double",
           "type": "number"
         },
@@ -40462,7 +41409,7 @@
           "type": "array"
         },
         "rule": {
-          "description": "The rule that splits a reaction's tolerance between its species, and\nwhy.",
+          "description": "The rule the climb follows, and why: one level for every species of\na target and of the targets it shares species with, the level's claim\ntaken once.",
           "type": "string"
         },
         "species": {
@@ -40525,6 +41472,13 @@
           "description": "The coefficient of each species in the governing free energy: the\nnet stoichiometry for `K`; the saddle and the reactants for `k`.",
           "type": "object"
         },
+        "level": {
+          "description": "The one level its species were re-run at, with every target it\nshares species with; absent for a target that was not climbed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "quantity": {
           "description": "The quantity the target is on: `K` or `k`.",
           "type": "string"
@@ -40534,7 +41488,7 @@
           "type": "string"
         },
         "reason": {
-          "description": "Why it was not climbed: met already, its answer not computed, or a\nspecies refused, by name. Its first-pass verdict then stands.",
+          "description": "Why it was not climbed: met already, its answer not computed, no\nlevel that holds it, or a species refused, by name. Its first-pass\nverdict then stands. On a climbed target: why it is still not met —\nthe runs' own terms, with the margin.",
           "type": [
             "string",
             "null"
@@ -40545,7 +41499,7 @@
           "type": "string"
         },
         "species_tolerance": {
-          "description": "Each species' share of the tolerance, in Hartree; absent when the\ntarget has no tolerance because its answer was not computed.",
+          "description": "The tolerance on the governing free energy, in Hartree, which under\nthe one-level rule is not divided between the species; absent when\nthe target has no tolerance because its answer was not computed.\n(Until 2026-11-29 this was each species' share, `T / Σ|ν|`.)",
           "format": "double",
           "type": [
             "number",
@@ -42045,6 +42999,13 @@
             "null"
           ]
         },
+        "scf_start": {
+          "description": "How the SCF of each evaluation starts: `guess` (the default: the\njob's configured guess at every geometry) or opt-in `previous` (the\noccupied orbitals the geometry evaluated before converged to, carried\nto this geometry's overlap). The analytic RHF/UHF/RKS/UKS gradients\nof an ordinary molecular job, in the gas phase or in an environment;\nrefused by name elsewhere. Part of the identity when `previous`: the\nconverged state at each geometry is the same to the SCF threshold,\nthe path to it and the last bits are not.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "trust_radius": {
           "description": "Initial trust radius, Bohr.",
           "format": "double",
@@ -42429,7 +43390,7 @@
       "description": "The orbital table of the reference an export was written from: energies\nand occupations, without the coefficients.\n\nThe level diagram and the HOMO/LUMO a viewer labels are read from here; the\ncoefficients stay in the molden or checkpoint file, which exists to carry\nthem and which this block summarizes rather than replaces. Offered only\nbeside an export because those jobs bypass the result store: a table on\nevery result would put a cached document from before it existed one field\nshort of a fresh run.",
       "properties": {
         "reference": {
-          "description": "`restricted` (one set, occupations 2 or 0), `unrestricted` (an alpha\nand a beta set, occupations 1 or 0) or `restricted-open` (one set,\noccupations 2, 1 or 0).",
+          "description": "`restricted` (one set, occupations 2 or 0), `unrestricted` (an alpha\nand a beta set, occupations 1 or 0), `restricted-open` (one set,\noccupations 2, 1 or 0) or `natural` (the one set of a multireference\njob: core orbitals at 2, the natural orbitals of the active space by\ndescending occupation, external orbitals at 0, **not** in ascending\nenergy; the energies are expectation values of the mean-field Fock\noperator of the job's density and `homo` is the last orbital holding\none electron or more).",
           "type": "string"
         },
         "sets": {
@@ -53915,6 +54876,11 @@
         {
           "const": "solvated",
           "description": "`energy.total` and `energy.scf` are the energy of the solute in the\ncontinuum, reaction-field energy included; the gas-phase energy is in\n[`SolvationInfo::energy_gas`].",
+          "type": "string"
+        },
+        {
+          "const": "solvated_correlated",
+          "description": "A correlated job (MP2, CCSD, CCSD(T)) in the continuum, in the PTE\nscheme: `energy.scf` is the Hartree–Fock energy of the solute in the\ncontinuum, reaction-field energy included, and `energy.total` adds the\ncorrelation energy computed on those solvated orbitals in the\nHamiltonian that holds the reference's reaction field, held fixed —\nthe correlated density does not polarise the continuum. Every energy of\nthis block (`energy_solvated`, `energy_gas`, the free energies) is the\nreference's.",
           "type": "string"
         }
       ]
@@ -65501,6 +66467,13 @@
           ],
           "description": "A learned Δ-rung the accuracy contract may choose: a\n`learned-rung/1` model, inline or by `model_file` beside the job file,\nthat corrects a cheap ladder level towards a dearer one. Needs a\n`target`. The contract chooses the cheap level plus\nthe correction only when the job's geometry is inside the model's\nenvelope and the calibrated half-width leaves the target met, and\nclimbs the ordinary ladder otherwise. Absent on every job that does\nnot name one, so no other run id moves; cleared from the identity\nwhen the rung is not chosen, so a dropped rung's job is the plain\ntarget job."
         },
+        "level": {
+          "description": "The level the accuracy contract reports on, named instead of chosen:\na rung of the contract's ladder by its key (`MP2/cc-pVTZ`,\n`PBE0/6-31G*`, `MP2/cc-pV[DT]Z`; `CCSD(T)/cc-pVDZ` is the\ncoupled-cluster composite). Needs a `target`. The contract then\nselects nothing: it runs that level, reports its claim on a relative\nenergy against the target, and never climbs to another one — a run\nwhose claim with its own terms is over the target is delivered marked\n`met = false`. It is how every species of one relative energy is run\nat one level, which is what the claim is a claim about: a target\nalone can land two molecules on two levels. Refused for a level that\nis not a rung, one with no error model for the job's spin class, one\nthe job is not eligible for, and beside `task.learned`. Like the\ntarget it is provenance: cleared from the identity once the level is\nwritten, so the job has the run id of that level pinned.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "localize": {
           "description": "Localise the occupied orbitals after the SCF and report them under\n`props.localized`: `\"boys\"` (Foster–Boys, minimal spread) or\n`\"pipek-mezey\"` (maximal Mulliken locality). A restricted closed-shell\nreference only, in this build. Part of the identity, because it adds\nto the answer; the energy is untouched by it.",
           "type": [
@@ -65520,7 +66493,7 @@
           "description": "Controls of `task.prop = \"md\"`: Born–Oppenheimer molecular dynamics\nas a sampling tool (steps, time step, ensemble, temperature, seed,\nstride). Additive and optional: refused on every other property,\nresolved and written back on an MD job."
         },
         "molden": {
-          "description": "Write the converged orbitals — basis, coefficients, energies and\noccupations — as a molden file, the form every orbital viewer reads.\n\nPart of the identity for the same reason `cubes` is: a job that\nproduces the file is not the job that does not. The path is given as\n`--molden` on the command line, which also sets this field, so a caller\nneed not say it twice.",
+          "description": "Write the converged orbitals — basis, coefficients, energies and\noccupations — as a molden file, the form every orbital viewer reads.\n\nOn a CASSCF, NEVPT2 or CASPT2 energy the orbitals are the\njob's own: the optimised core and external orbitals and the natural\norbitals of the active space with their occupations; the energies are\nFock expectation values, not eigenvalues.\n\nPart of the identity for the same reason `cubes` is: a job that\nproduces the file is not the job that does not. The path is given as\n`--molden` on the command line, which also sets this field, so a caller\nneed not say it twice.",
           "type": "boolean"
         },
         "multipoles": {
@@ -71446,7 +72419,7 @@
           "type": "string"
         },
         "effective_orbital_energies": {
-          "description": "Effective-Fock eigenvalues in ascending order, in Hartree.",
+          "description": "Effective-Fock eigenvalues in Hartree, in orbital order (closed, open,\nvirtual). `roothaan`: ascending across all of them. `davidson`:\nascending within each space; an open level, an eigenvalue of the\n`F_α` block, may lie below a closed one.",
           "items": {
             "format": "double",
             "type": "number"

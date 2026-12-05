@@ -1,36 +1,52 @@
 //! Fixed-basis, fixed-grid semilocal AO potential derivatives.
 
 use qemicore_common::{QError, Result, ctx::Ctx};
-use qemicore_tensor::{dense::Matrix, workspace::Reservation};
+use qemicore_tensor::dense::Matrix;
+#[cfg(test)]
+use qemicore_tensor::workspace::Reservation;
+#[cfg(test)]
 use rayon::prelude::*;
 
+#[cfg(test)]
+use super::{BasisValues, Spin};
 use super::{
-    BasisValues, Densities, Kernel, POINT_CHUNK, PointTerm, Scratch, Spin, XcIntegrator,
-    XcPotential, axpy3, dot3, quadratic_form,
+    Densities, Kernel, POINT_CHUNK, PointTerm, Route, Scratch, XcIntegrator, XcPotential, axpy3,
+    dot3, quadratic_form,
 };
-use crate::functional::{DENSITY_CUTOFF, Density, Functional};
+#[cfg(test)]
+use crate::functional::DENSITY_CUTOFF;
+use crate::functional::{Density, Functional};
 
 impl XcIntegrator {
     /// Peak additional storage for one AO response action, in bytes.
     ///
-    /// Includes point terms, output matrices and an upper bound on concurrently
-    /// live point-task scratch, independent of the available thread count.
-    /// Uses a one-MiB admission floor. Existing basis/grid tables and
-    /// caller-owned input matrices are excluded; so is the basis-value table
-    /// the response route builds on its first call (admission-checked by the
-    /// sampler then, and retained by the integrator).
+    /// The blocked route's reservation: a fixed number of block scratches and
+    /// partial potentials at the full basis width, the two symmetrized
+    /// densities and the result, independent of the grid and of the thread
+    /// count. Uses a one-MiB admission floor. The grid, the block layout and
+    /// caller-owned input matrices are excluded; no basis-value table is built.
     /// Returned matrices are admission-checked here, not lifetime-reserved;
     /// a caller retaining them must budget their lifetime storage separately.
     ///
     /// # Errors
     /// Returns `InvalidInput` if the size arithmetic overflows.
     pub fn response_workspace_bytes(&self, closed: bool) -> Result<u64> {
-        Self::estimate_response_workspace(self.functions(), self.grid.len(), closed)
+        match &self.route {
+            Route::Blocked(layout) => layout.response_workspace_bytes(closed),
+            #[cfg(test)]
+            Route::Table => {
+                Self::estimate_response_workspace(self.functions(), self.grid.len(), closed)
+            }
+        }
     }
 
-    /// Allocation-free response admission from dimensions, for workflow planning.
-    /// A point-count upper bound yields a workspace upper bound. Persistent
-    /// basis/grid tables are excluded, exactly as in [`Self::response_workspace_bytes`].
+    /// Allocation-free admission of a response on the table route, from
+    /// dimensions: what the workflow plans quote, and what the integrators
+    /// over a supplied table reserve. A point-count upper bound yields a
+    /// workspace upper bound. Persistent basis/grid tables are excluded.
+    /// An integrator built from a basis reserves
+    /// [`Self::response_workspace_bytes`] instead, which this does not bound
+    /// for a large basis on a small grid.
     ///
     /// # Errors
     /// Refuses arithmetic overflow.
@@ -157,9 +173,54 @@ impl XcIntegrator {
                 }
             }
         }
-        let closed = matches!(reference, Densities::Closed(_));
+        let result = match &self.route {
+            Route::Blocked(layout) => layout.response(
+                ctx,
+                self.functional.as_ref(),
+                &self.grid.points,
+                &self.grid.weights,
+                reference,
+                direction,
+            )?,
+            #[cfg(test)]
+            Route::Table => self.response_table(
+                ctx,
+                reference,
+                direction,
+                matches!(reference, Densities::Closed(_)),
+            )?,
+        };
+        ctx.check_cancelled()?;
+        if result
+            .alpha()
+            .as_slice()
+            .iter()
+            .chain(result.beta().as_slice())
+            .any(|x| !x.is_finite())
+        {
+            return Err(QError::Numeric {
+                operation: "xc.response".into(),
+                message: "non-finite AO response potential".into(),
+            });
+        }
+        Ok(result)
+    }
+
+    /// The response on the table route: the point loop over a table of every
+    /// basis value, kept as the oracle the blocked route is held to.
+    #[cfg(test)]
+    fn response_table(
+        &self,
+        ctx: &Ctx,
+        reference: Densities<'_>,
+        direction: Densities<'_>,
+        closed: bool,
+    ) -> Result<XcPotential> {
         let values = self.table(ctx)?;
-        let _reserved = Reservation::new(ctx, self.response_workspace_bytes(closed)?)?;
+        let _reserved = Reservation::new(
+            ctx,
+            Self::estimate_response_workspace(self.functions(), self.grid.len(), closed)?,
+        )?;
         let mut terms = vec![PointTerm::default(); self.grid.len()];
         terms.par_chunks_mut(POINT_CHUNK).enumerate().try_for_each(
             |(index, chunk)| -> Result<()> {
@@ -186,22 +247,10 @@ impl XcIntegrator {
                 beta: self.assemble(ctx, values, &terms, Spin::Beta)?,
             }
         };
-        ctx.check_cancelled()?;
-        if result
-            .alpha()
-            .as_slice()
-            .iter()
-            .chain(result.beta().as_slice())
-            .any(|x| !x.is_finite())
-        {
-            return Err(QError::Numeric {
-                operation: "xc.response".into(),
-                message: "non-finite AO response potential".into(),
-            });
-        }
         Ok(result)
     }
 
+    #[cfg(test)]
     fn response_sample(
         &self,
         values: &BasisValues,
@@ -212,6 +261,7 @@ impl XcIntegrator {
         self.kernel(values).response_sample(p, densities, scratch)
     }
 
+    #[cfg(test)]
     fn response_point(
         &self,
         values: &BasisValues,

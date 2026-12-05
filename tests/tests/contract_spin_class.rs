@@ -18,7 +18,8 @@ use qemicore::common::units::Energy;
 use qemicore::workflow;
 use qemicore::workflow::contract::classes::{ATOMIZATION, FILE, HYDROGENATION};
 use qemicore::workflow::contract::{
-    LADDER, SpinClass, effective_error, effective_error_for, envelope, reference_rung,
+    JobClass, LADDER, Row, SpinClass, effective_error, effective_error_for, effective_error_in,
+    envelope, reference_rung,
 };
 
 const WATER: &str = "O 0 0 0\nH 0 0.757 0.587\nH 0 -0.757 0.587\n";
@@ -141,7 +142,11 @@ fn substrate(name: &str) -> &str {
 /// validation; the training median; the largest calibration score per
 /// formula; and the rank for the binary 0.9, which lies just above 9/10, so
 /// that it is `floor(9 (G + 1) / 10) + 1` over `G` groups.
-fn fit(file: &str, species: &BTreeMap<String, (u64, String)>, keep: impl Fn(u64) -> bool) -> Fit {
+fn fit(
+    file: &str,
+    species: &BTreeMap<String, (u64, String)>,
+    keep: impl Fn(u64, &str) -> bool,
+) -> Fit {
     let source = vendored(file);
     let model = &source["models"]["MP2/cc-pV[DT]Z"];
     assert_eq!(model["coverage"], 0.9);
@@ -160,7 +165,7 @@ fn fit(file: &str, species: &BTreeMap<String, (u64, String)>, keep: impl Fn(u64)
                 *multiplicity,
             )
         })
-        .filter(|row| keep(row.3))
+        .filter(|row| keep(row.3, row.1))
         .map(|row| (row.0, row.1, row.2))
         .collect();
     let mut formulas: Vec<&str> = rows.iter().map(|row| row.1).collect();
@@ -216,13 +221,48 @@ fn fit(file: &str, species: &BTreeMap<String, (u64, String)>, keep: impl Fn(u64)
     }
 }
 
-fn keeps(class: &str) -> fn(u64) -> bool {
+/// Whether a formula as [`species`] writes one — `C2H4O1`, `AL1CL3` — names
+/// an element from sodium to argon. W4-11 holds nothing heavier.
+fn second_row(formula: &str) -> bool {
+    formula
+        .split(|c: char| c.is_ascii_digit())
+        .any(|element| ["NA", "MG", "AL", "SI", "P", "S", "CL", "AR"].contains(&element))
+}
+
+fn keeps(class: &str) -> fn(u64, &str) -> bool {
     match class {
-        "closed_shell" => |multiplicity| multiplicity == 1,
-        "open_shell" => |multiplicity| multiplicity != 1,
-        _ => |_| true,
+        "closed_shell" => |multiplicity, _| multiplicity == 1,
+        "open_shell" => |multiplicity, _| multiplicity != 1,
+        "closed_first_row" => |multiplicity, formula| multiplicity == 1 && !second_row(formula),
+        "closed_second_row" => |multiplicity, formula| multiplicity == 1 && second_row(formula),
+        _ => |_, _| true,
     }
 }
+
+/// How a job's class model records itself on the term: the reader's marker,
+/// its file, and the words that say how the class was decided.
+struct Recorded<'a> {
+    marker: &'a str,
+    file: &'a str,
+    label: &'a str,
+    decided: &'a str,
+    /// What the estimator's record of the population says.
+    system: &'a str,
+}
+
+const SPIN_MARKER: &str = "spin-class model";
+const ROW_MARKER: &str = "row-class model";
+const ROW_FILE: &str = workflow::contract::rows::REFERENCE_FILE;
+const SULFIDE: &str = "S 0 0 0\nH 0 0.96 0.92\nH 0 -0.96 0.92\n";
+const SECOND: JobClass = JobClass {
+    spin: Some(SpinClass::ClosedShell),
+    row: Some(Row::SecondRow),
+};
+
+const FIRST: JobClass = JobClass {
+    spin: Some(SpinClass::ClosedShell),
+    row: Some(Row::FirstRow),
+};
 
 fn strings(value: &serde_json::Value) -> Vec<String> {
     value
@@ -378,10 +418,32 @@ fn the_reference_rung_claims_the_recomputed_width_of_each_class() {
         effective_error(top).to_bits(),
         effective_error_for(top, None).to_bits()
     );
+    // A closed-shell job with a row class: the recomputed width of the
+    // closed-shell substrates of that row, 65 and 26 of the 91.
+    for (class, key, members) in [
+        (FIRST, "closed_first_row", 65),
+        (SECOND, "closed_second_row", 26),
+    ] {
+        let expected = fit(QUANTITIES[0].1, &species, keeps(key));
+        assert_eq!(expected.members, members, "{key}");
+        let claimed = effective_error_in(top, class);
+        assert!(
+            (claimed - expected.width()).abs() <= 1e-15,
+            "{key}: {claimed:e} against {:e}",
+            expected.width()
+        );
+    }
 }
 
 /// What a contract term must be for a job, whatever its class.
-fn held_to(term: &ErrorTerm, expected: &Fit, label: &str, decided: &str) {
+fn held_to(term: &ErrorTerm, expected: &Fit, recorded: &Recorded<'_>) {
+    let Recorded {
+        marker,
+        file,
+        label,
+        decided,
+        system,
+    } = *recorded;
     let (minus, plus) = expected.deviations();
     assert!(
         (term.minus - minus).abs() <= 1e-15,
@@ -407,20 +469,21 @@ fn held_to(term: &ErrorTerm, expected: &Fit, label: &str, decided: &str) {
     let record = info.estimator.as_ref().expect("estimator record");
     assert_eq!(record.implementation, "native-group-split-conformal/1");
     assert!(
-        record.system_class.contains(label),
+        record.system_class.contains(system),
         "{}",
         record.system_class
     );
     let class_record = info
         .reasons
         .iter()
-        .find(|reason| reason.starts_with("spin-class model"))
+        .find(|reason| reason.starts_with(marker))
         .expect("the class record");
     for part in [
         decided,
-        &format!("the held-out {label} model is applied"),
+        &format!("the held-out {label} model"),
+        "is applied",
         "does not establish single-reference character",
-        FILE,
+        file,
     ] {
         assert!(class_record.contains(part), "{part}: {class_record}");
     }
@@ -441,18 +504,41 @@ fn a_closed_shell_job_carries_the_closed_shell_model_and_keeps_its_identity() {
     if w4_11_absent() {
         return;
     }
-    let closed = fit(QUANTITIES[0].1, &species(), keeps("closed_shell"));
+    let species = species();
+    let first = fit(QUANTITIES[0].1, &species, keeps("closed_first_row"));
+    let second = fit(QUANTITIES[0].1, &species, keeps("closed_second_row"));
 
-    // Closed-shell water. 45 kcal/mol buys the cheapest rung.
+    // Closed-shell water, of the first row: the reference term is that row
+    // class's model. 45 kcal/mol buys the cheapest rung.
     let water = contracted(WATER, 1, "45 kcal/mol");
     let (level, before) = planned(&water);
     assert_eq!(level, "RHF/6-31G");
     held_to(
         before.reference.as_ref().expect("reference term"),
-        &closed,
-        "closed-shell",
-        "mol.mult is 1",
+        &first,
+        &Recorded {
+            marker: ROW_MARKER,
+            file: ROW_FILE,
+            label: "first-row",
+            decided: "every element of the job is hydrogen to neon",
+            system: "closed-shell substrates of hydrogen to neon",
+        },
     );
+    // Hydrogen sulfide, of the second row: the wider model of its own class,
+    // decided before anything runs.
+    let (_, sulfide) = planned(&contracted(SULFIDE, 1, "80 kcal/mol"));
+    held_to(
+        sulfide.reference.as_ref().expect("reference term"),
+        &second,
+        &Recorded {
+            marker: ROW_MARKER,
+            file: ROW_FILE,
+            label: "second-row",
+            decided: "the job's heaviest element is sodium to argon",
+            system: "closed-shell substrates whose heaviest element is sodium to argon",
+        },
+    );
+    assert!(second.width() > 2.0 * first.width());
     assert!(!before.coverage_verified);
     let result = run(&water);
     assert_eq!(result.plan.level, level);
@@ -462,10 +548,7 @@ fn a_closed_shell_job_carries_the_closed_shell_model_and_keeps_its_identity() {
     assert_eq!(after.reference, before.reference);
     assert!(!after.coverage_verified);
     assert!(
-        result
-            .plan
-            .rationale
-            .contains("held-out closed-shell model"),
+        result.plan.rationale.contains("held-out first-row model"),
         "{}",
         result.plan.rationale
     );
@@ -473,7 +556,7 @@ fn a_closed_shell_job_carries_the_closed_shell_model_and_keeps_its_identity() {
         result
             .plan
             .rationale
-            .contains("on 91 hydrogenation energies of closed-shell species"),
+            .contains("on 65 hydrogenation energies of closed-shell species of hydrogen to neon"),
         "{}",
         result.plan.rationale
     );
@@ -524,8 +607,13 @@ fn an_open_shell_job_carries_the_open_shell_model_and_keeps_its_identity() {
     held_to(
         before.reference.as_ref().expect("reference term"),
         &open,
-        "open-shell",
-        "mol.mult is above 1",
+        &Recorded {
+            marker: SPIN_MARKER,
+            file: FILE,
+            label: "open-shell",
+            decided: "mol.mult is above 1",
+            system: "open-shell",
+        },
     );
     let result = run(&radical);
     assert_eq!(result.plan.level, level);
@@ -608,9 +696,27 @@ fn the_class_moves_what_a_target_buys_in_both_directions() {
     assert!((kcal(closed) - 11.27).abs() < 0.01, "{}", kcal(closed));
     assert!((kcal(open) - 38.26).abs() < 0.01, "{}", kcal(open));
     assert!((kcal(pooled) - 16.13).abs() < 0.01, "{}", kcal(pooled));
+    // A closed shell's figure is its row's: water's is the first-row one,
+    // narrower than the closed-shell pooled, hydrogen sulfide's the
+    // second-row one, wider.
+    let first = fit(file, &species, keeps("closed_first_row")).width();
+    let second = fit(file, &species, keeps("closed_second_row")).width();
+    assert!(first < closed && closed < second && second < open);
+    assert!((kcal(first) - 10.29).abs() < 0.01, "{}", kcal(first));
+    assert!((kcal(second) - 23.38).abs() < 0.01, "{}", kcal(second));
+    // Between the pooled closed-shell figure and its own, hydrogen sulfide
+    // no longer gets the reference rung, which its class does not support
+    // there: it gets the coupled-cluster composite. Just above its own
+    // figure it gets the reference rung.
+    let (level, _) = planned(&contracted(SULFIDE, 1, "15 kcal/mol"));
+    assert_eq!(level, "CCSD(T)/cc-pVDZ");
+    let above_second = format!("{:.6} kcal/mol", kcal(second) + 0.5);
+    let (level, _) = planned(&contracted(SULFIDE, 1, &above_second));
+    assert_eq!(level, "MP2/cc-pV[DT]Z");
+    let closed = first;
 
-    // Just above the closed-shell figure: the top rung for water, a refusal
-    // for the radical that names its own, wider model.
+    // Just above water's figure: the top rung for water, a refusal for the
+    // radical that names its own, wider model.
     let between = format!("{:.6} kcal/mol", kcal(closed) + 0.5);
     let (level, contract) = planned(&contracted(WATER, 1, &between));
     assert_eq!(level, "MP2/cc-pV[DT]Z");
@@ -631,16 +737,22 @@ fn the_class_moves_what_a_target_buys_in_both_directions() {
     assert_eq!(refusal.code(), "TARGET_UNREACHABLE");
     let message = refusal.to_string();
     assert!(message.contains("held-out open-shell model"), "{message}");
-    assert!(message.contains("about 38 kcal/mol"), "{message}");
+    assert!(message.contains("about 38.3 kcal/mol"), "{message}");
     // Just above the open-shell figure the radical gets the top rung too.
     let above = format!("{:.6} kcal/mol", kcal(open) + 0.5);
     let (level, _) = planned(&contracted(HYDROXYL, 2, &above));
     assert_eq!(level, "MP2/cc-pV[DT]Z");
-    // Just below a class's own figure nothing is selected for it.
+    // Just below its own figure water has one more level, the
+    // coupled-cluster composite with its own closed-shell model; the radical
+    // has none below its own figure.
     let below = format!("{:.6} kcal/mol", kcal(closed) - 0.01);
+    let (level, contract) = planned(&contracted(WATER, 1, &below));
+    assert_eq!(level, "CCSD(T)/cc-pVDZ");
+    assert!(contract.reference.is_none(), "its own model, not a band");
+    let below_open = format!("{:.6} kcal/mol", kcal(open) - 0.01);
     for (geom, mult, target) in [
-        (WATER, 1, below.as_str()),
         (WATER, 1, "1 kcal/mol"),
+        (HYDROXYL, 2, below_open.as_str()),
         (HYDROXYL, 2, "1 kcal/mol"),
     ] {
         let job = contracted(geom, mult, target);
@@ -648,15 +760,30 @@ fn the_class_moves_what_a_target_buys_in_both_directions() {
         assert_eq!(refusal.code(), "TARGET_UNREACHABLE");
         assert!(refusal.to_string().contains("CCSD(T)"), "{refusal}");
     }
-    // In every class, every rung claims at least the reference's own error.
+    // In every class, every rung measured against the reference claims at
+    // least the reference's own error. The coupled-cluster composite is
+    // measured against the benchmark instead: narrower for a closed shell,
+    // and without a figure anywhere else.
     for class in [
-        Some(SpinClass::ClosedShell),
-        Some(SpinClass::OpenShell),
-        None,
+        JobClass::from(Some(SpinClass::ClosedShell)),
+        JobClass::from(Some(SpinClass::OpenShell)),
+        JobClass::from(None),
+        FIRST,
+        SECOND,
     ] {
-        let floor = effective_error_for(reference_rung(), class);
+        let floor = effective_error_in(reference_rung(), class);
         for rung in &LADDER {
-            assert!(effective_error_for(rung, class) >= floor);
+            let claimed = effective_error_in(rung, class);
+            if workflow::contract::is_composite(rung) {
+                assert_eq!(
+                    claimed.is_finite(),
+                    class.spin == Some(SpinClass::ClosedShell),
+                    "{class:?}"
+                );
+                assert!(!claimed.is_finite() || claimed < floor);
+            } else {
+                assert!(claimed >= floor);
+            }
         }
     }
 }

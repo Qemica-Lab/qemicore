@@ -15,6 +15,23 @@
 //! room for the new directions (a thick restart), so the bands just above the
 //! wanted ones keep steering the highest wanted band.
 //!
+//! # The collapse
+//!
+//! Keeping every vector the ceiling allows ([`Collapse::Full`], what [`run`]
+//! does) makes each later cycle a collapse too: the space refills with one
+//! cycle's directions, and a collapse rotates the whole space and rebuilds its
+//! projected matrix. [`Collapse::Half`] ([`run_collapsing`]) keeps the wanted
+//! bands and as many above them again as half the ceiling holds, so several
+//! cycles pass before the next one: measured on the self-consistent cycles of
+//! α-quartz and β-cristobalite (40 Ha, PBE) it takes an eighth to a third less
+//! time for one or two per cent fewer applications and the same energies to
+//! `2e-14` Eh. It is not the default of the self-consistent cycle because the
+//! bands it returns, though within the same tolerance, sit closer to it, and
+//! a cycle limited by that noise slows down: spin-polarised SCAN silicon with
+//! a held zero moment and no empty bands went from 69 cycles to 144. A
+//! band-structure calculation feeds nothing back and takes the cheaper
+//! collapse.
+//!
 //! The preconditioner is the kinetic one of Teter, Payne and Allan:
 //! `K(x) = (27 + 18x + 12x² + 8x³)/(27 + 18x + 12x² + 8x³ + 16x⁴)` with
 //! `x = T_G / (1.5 T_b)`, `T_G` the plane wave's kinetic energy and `T_b` the
@@ -27,9 +44,21 @@
 //! product and update is a serial loop in basis order. [`start_vectors`] draws
 //! from a counter-based generator keyed by seed, band and plane-wave index, so
 //! the start does not depend on thread count or evaluation order.
+//!
+//! The dense algebra of a cycle is spread over threads only where the pieces
+//! are independent, and each piece is the serial loop it would be alone: the
+//! rows of the projected matrix a cycle adds (the earlier rows are kept, since
+//! the vectors they were formed from have not changed), the Ritz vectors in
+//! ranges of plane waves (each coefficient is its own sum over the space, in
+//! order), the residuals band by band, and the first two orthogonalisation
+//! sweeps of each new direction against the space it extends. The sweeps that
+//! tie one new direction to the directions accepted before it stay in order.
+//! So the solution is the same to the bit on any number of threads, and the
+//! same as the serial cycle.
 
 use qemicore_common::{QError, Result, ctx::Ctx};
 use qemicore_tensor::{complex::Complex, dense::Matrix, hermitian};
+use rayon::prelude::*;
 
 use crate::{
     basis::{invalid, unsupported},
@@ -185,12 +214,65 @@ fn teter(x: f64) -> f64 {
     numerator / (numerator + 16.0 * x * x * x * x)
 }
 
-fn combine(columns: &[Vec<Complex>], weights: &Matrix<Complex>, band: usize) -> Vec<Complex> {
-    let mut out = vec![Complex::ZERO; columns[0].len()];
-    for (i, column) in columns.iter().enumerate() {
-        axpy(&mut out, weights.get(i, band), column);
-    }
-    out
+/// Plane waves one task of [`rotate`] combines: the columns of a range this
+/// long stay in cache while every band is formed from them.
+const ROTATE_CHUNK: usize = 256;
+
+/// `Σ_i columns[i] · weights[i, b]` for every band `b` of `bands`.
+///
+/// Each coefficient is accumulated from zero over the columns in order, as a
+/// loop over one band at a time would. The plane waves are independent, so
+/// they are combined in ranges, each range for every band while its columns
+/// are in cache; the ranges run on separate threads and are joined in order.
+fn rotate(
+    columns: &[Vec<Complex>],
+    weights: &Matrix<Complex>,
+    bands: std::ops::Range<usize>,
+) -> Vec<Vec<Complex>> {
+    let size = columns[0].len();
+    let count = bands.len();
+    // `factors[b · N + i]`: the weight of column `i` in band `b`.
+    let factors: Vec<Complex> = bands
+        .flat_map(|b| (0..columns.len()).map(move |i| weights.get(i, b)))
+        .collect();
+    let ranges: Vec<Vec<Complex>> = (0..size.div_ceil(ROTATE_CHUNK))
+        .into_par_iter()
+        .map(|chunk| {
+            let start = chunk * ROTATE_CHUNK;
+            let end = (start + ROTATE_CHUNK).min(size);
+            let mut out = vec![Complex::ZERO; count * (end - start)];
+            for (target, factors) in out
+                .chunks_mut(end - start)
+                .zip(factors.chunks(columns.len()))
+            {
+                for (column, &factor) in columns.iter().zip(factors) {
+                    axpy(target, factor, &column[start..end]);
+                }
+            }
+            out
+        })
+        .collect();
+    (0..count)
+        .map(|b| {
+            let mut band = Vec::with_capacity(size);
+            for range in &ranges {
+                let len = range.len() / count;
+                band.extend_from_slice(&range[b * len..(b + 1) * len]);
+            }
+            band
+        })
+        .collect()
+}
+
+/// How a full search space is collapsed (see the module's "The collapse").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Collapse {
+    /// Keep every Ritz vector that leaves room for the cycle's new
+    /// directions.
+    Full,
+    /// Keep the wanted bands and as many above them again as half the
+    /// ceiling holds, and never more than [`Collapse::Full`] would.
+    Half,
 }
 
 /// Find the lowest `start.len()` eigenpairs of the Hermitian operator `apply`.
@@ -204,13 +286,41 @@ fn combine(columns: &[Vec<Complex>], weights: &Matrix<Complex>, band: usize) -> 
 /// Refuses mismatched or linearly dependent trial vectors, more than
 /// [`MAX_BANDS`] bands, invalid controls, a non-Hermitian projected matrix (via
 /// the eigensolver), memory exhaustion and cancellation.
-#[allow(clippy::too_many_lines)] // One Rayleigh–Ritz cycle read in order: project, test, restart, extend.
 pub fn run(
     ctx: &Ctx,
     apply: &(dyn Fn(&[Vec<Complex>]) -> Result<Vec<Vec<Complex>>> + Sync),
     kinetic: &[f64],
     start: Vec<Vec<Complex>>,
     controls: Controls,
+) -> Result<Solution> {
+    solve(ctx, apply, kinetic, start, controls, Collapse::Full)
+}
+
+/// As [`run`], collapsing a full search space as `collapse` says. The
+/// eigenpairs returned meet the same tolerance either way; the path to them,
+/// and so their last digits, differ.
+///
+/// # Errors
+/// As [`run`].
+pub fn run_collapsing(
+    ctx: &Ctx,
+    apply: &(dyn Fn(&[Vec<Complex>]) -> Result<Vec<Vec<Complex>>> + Sync),
+    kinetic: &[f64],
+    start: Vec<Vec<Complex>>,
+    controls: Controls,
+    collapse: Collapse,
+) -> Result<Solution> {
+    solve(ctx, apply, kinetic, start, controls, collapse)
+}
+
+#[allow(clippy::too_many_lines)] // One Rayleigh–Ritz cycle read in order: project, test, restart, extend.
+fn solve(
+    ctx: &Ctx,
+    apply: &(dyn Fn(&[Vec<Complex>]) -> Result<Vec<Vec<Complex>>> + Sync),
+    kinetic: &[f64],
+    start: Vec<Vec<Complex>>,
+    controls: Controls,
+    collapse: Collapse,
 ) -> Result<Solution> {
     ctx.check_cancelled()?;
     let size = kinetic.len();
@@ -242,34 +352,54 @@ pub fn run(
     let mut images = apply(&space)?;
     let mut applications = bands as u64;
     let mut iterations = 0;
+    // `V† H V` over the first `known` vectors of the space, which have not
+    // changed since it was formed.
+    let mut projected = Matrix::<Complex>::zeros(0, 0);
+    let mut known = 0;
     loop {
         ctx.check_cancelled()?;
         iterations += 1;
         let dimension = space.len();
-        let mut projected = Matrix::<Complex>::zeros(dimension, dimension);
-        for (i, basis) in space.iter().enumerate() {
-            for (j, image) in images.iter().enumerate().take(i + 1) {
-                let value = inner(basis, image);
+        // The rows of the vectors added since: `⟨V_i|H V_j⟩` for `j ≤ i`.
+        let rows: Vec<Vec<Complex>> = (known..dimension)
+            .into_par_iter()
+            .map(|i| {
+                images[..=i]
+                    .iter()
+                    .map(|image| inner(&space[i], image))
+                    .collect()
+            })
+            .collect();
+        let mut extended = Matrix::<Complex>::zeros(dimension, dimension);
+        for i in 0..known {
+            for j in 0..known {
+                extended.set(i, j, projected.get(i, j));
+            }
+        }
+        for (i, row) in (known..dimension).zip(rows) {
+            for (j, value) in row.into_iter().enumerate() {
                 if i == j {
-                    projected.set(i, i, Complex::real(value.re));
+                    extended.set(i, i, Complex::real(value.re));
                 } else {
-                    projected.set(i, j, value);
-                    projected.set(j, i, value.conj());
+                    extended.set(i, j, value);
+                    extended.set(j, i, value.conj());
                 }
             }
         }
+        projected = extended;
+        known = dimension;
         let (theta, weights) = hermitian::eigh(ctx, &projected)?;
-        let ritz: Vec<Vec<Complex>> = (0..bands).map(|b| combine(&space, &weights, b)).collect();
-        let ritz_images: Vec<Vec<Complex>> =
-            (0..bands).map(|b| combine(&images, &weights, b)).collect();
+        let ritz = rotate(&space, &weights, 0..bands);
+        let ritz_images = rotate(&images, &weights, 0..bands);
         let residual_vectors: Vec<Vec<Complex>> = (0..bands)
+            .into_par_iter()
             .map(|b| {
                 let mut r = ritz_images[b].clone();
                 axpy(&mut r, Complex::real(-theta[b]), &ritz[b]);
                 r
             })
             .collect();
-        let residuals: Vec<f64> = residual_vectors.iter().map(|r| norm(r)).collect();
+        let residuals: Vec<f64> = residual_vectors.par_iter().map(|r| norm(r)).collect();
         if residuals.iter().any(|r| !r.is_finite()) {
             return Err(QError::Numeric {
                 operation: "qemicore_pw::davidson::run".into(),
@@ -279,43 +409,65 @@ pub fn run(
         let open: Vec<usize> = (0..bands)
             .filter(|&b| residuals[b] >= controls.tolerance)
             .collect();
-        let finish = |converged: bool| Solution {
-            eigenvalues: theta[..bands].to_vec(),
-            vectors: ritz.clone(),
-            residuals: residuals.clone(),
-            iterations,
-            applications,
-            converged,
-        };
-        if open.is_empty() {
-            return Ok(finish(true));
-        }
-        if iterations >= controls.max_iterations {
-            return Ok(finish(false));
+        if open.is_empty() || iterations >= controls.max_iterations {
+            return Ok(Solution {
+                eigenvalues: theta[..bands].to_vec(),
+                vectors: ritz,
+                residuals,
+                iterations,
+                applications,
+                converged: open.is_empty(),
+            });
         }
         if dimension + open.len() > ceiling {
             // Thick restart: keep as many of the lowest Ritz vectors as leave
-            // room for this cycle's new directions.
-            let keep = (ceiling - open.len().min(ceiling - bands)).min(dimension);
-            space = (0..keep).map(|b| combine(&space, &weights, b)).collect();
-            images = (0..keep).map(|b| combine(&images, &weights, b)).collect();
+            // room for this cycle's new directions, or half the ceiling of
+            // them. The lowest `bands` of them are the Ritz vectors just
+            // formed.
+            let room = ceiling - open.len().min(ceiling - bands);
+            let keep = match collapse {
+                Collapse::Full => room,
+                Collapse::Half => room.min((ceiling / 2).max(bands)),
+            }
+            .min(dimension);
+            let mut kept = ritz.clone();
+            kept.extend(rotate(&space, &weights, bands.min(keep)..keep));
+            kept.truncate(keep);
+            space = kept;
+            let mut kept = ritz_images;
+            kept.extend(rotate(&images, &weights, bands.min(keep)..keep));
+            kept.truncate(keep);
+            images = kept;
+            // The projected matrix of the collapsed space is formed afresh.
+            known = 0;
         }
-        let mut added = Vec::with_capacity(open.len());
-        for &b in &open {
+        // Each new direction against the space it extends: independent of the
+        // other directions, so they are prepared together.
+        let prepared: Vec<Option<Vec<Complex>>> = open
+            .par_iter()
+            .map(|&b| {
+                let mut band_kinetic = 0.0;
+                for (z, &t) in ritz[b].iter().zip(kinetic) {
+                    band_kinetic += z.norm_sqr() * t;
+                }
+                let scale = 1.0 / (1.5 * band_kinetic.max(1e-2));
+                let mut direction: Vec<Complex> = residual_vectors[b]
+                    .iter()
+                    .zip(kinetic)
+                    .map(|(r, &t)| r.scale(teter(t * scale)))
+                    .collect();
+                orthonormalise(&space, &mut direction).then_some(direction)
+            })
+            .collect();
+        let mut added: Vec<Vec<Complex>> = Vec::with_capacity(open.len());
+        for direction in prepared {
             if space.len() + added.len() >= size {
                 break;
             }
-            let mut band_kinetic = 0.0;
-            for (z, &t) in ritz[b].iter().zip(kinetic) {
-                band_kinetic += z.norm_sqr() * t;
-            }
-            let scale = 1.0 / (1.5 * band_kinetic.max(1e-2));
-            let mut direction: Vec<Complex> = residual_vectors[b]
-                .iter()
-                .zip(kinetic)
-                .map(|(r, &t)| r.scale(teter(t * scale)))
-                .collect();
-            if orthonormalise(&space, &mut direction) && orthonormalise(&added, &mut direction) {
+            let Some(mut direction) = direction else {
+                continue;
+            };
+            if orthonormalise(&added, &mut direction) {
                 // The second pass can reintroduce a component along `space`
                 // only at rounding level; one more sweep removes it.
                 for basis in &space {
@@ -328,7 +480,14 @@ pub fn run(
         if added.is_empty() {
             // Nothing new can be added: the space is the whole basis or the
             // remaining residuals lie inside it to rounding.
-            return Ok(finish(false));
+            return Ok(Solution {
+                eigenvalues: theta[..bands].to_vec(),
+                vectors: ritz,
+                residuals,
+                iterations,
+                applications,
+                converged: false,
+            });
         }
         let new_images = apply(&added)?;
         applications += added.len() as u64;

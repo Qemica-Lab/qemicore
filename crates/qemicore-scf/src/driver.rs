@@ -31,6 +31,10 @@ pub use occupation::workspace_bytes as final_orbital_workspace_bytes;
 /// the method card is required to read these values from the code rather
 /// than restate them.
 #[derive(Debug, Clone, Copy)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of one SCF: what is kept, and how the iteration starts"
+)]
 pub struct ScfSettings {
     /// Convergence threshold on the DIIS error norm `‖FPS − SPF‖`.
     pub convergence: f64,
@@ -91,6 +95,15 @@ pub struct ScfSettings {
     /// consumer that needs the exact array builds it — so approximate
     /// integrals are never read as exact ones.
     pub keep_integrals: bool,
+    /// Keep the density-fitted tensor and the fitting metric's inverse root
+    /// on the result (`RhfResult::fit`, `UhfResult::fit`) when the Fock
+    /// builds are fitted: what the analytic gradient of the fitted energy is
+    /// assembled from ([`qemicore_ints::df_gradient`]), so a gradient taken
+    /// on this state neither evaluates the three-centre integrals nor
+    /// diagonalises the metric a second time. Off by default: the tensor is
+    /// the largest array a fitted SCF holds, and a result that keeps it holds
+    /// it for as long as the result lives.
+    pub keep_fit: bool,
     /// How the two-electron part of the Fock matrix is built: from the exact
     /// dense integrals, or from a density-fitted tensor. See [`FockBuild`].
     ///
@@ -105,6 +118,13 @@ pub struct ScfSettings {
     /// choose which of several equivalent UHF solutions is reached, which
     /// broke the smoothness of energies across nearby geometries.
     pub warmup: bool,
+    /// The starting density is a converged solution carried from a nearby
+    /// state (a displaced geometry seeded from its reference): a term's
+    /// warm-up then starts at its corrected stage, the cheaper evaluation
+    /// plus a defect correction taken at the starting density, without the
+    /// prelude and the uncorrected stage that exist to get near a solution.
+    /// Changes the path alone, like [`Self::warmup`]; ignored without it.
+    pub carried_start: bool,
 }
 
 /// Which two-electron representation the Fock builds contract.
@@ -224,8 +244,10 @@ impl Default for ScfSettings {
             soft_modes: SoftModeSettings::default(),
             stability: StabilitySettings::default(),
             keep_integrals: false,
+            keep_fit: false,
             fock: FockBuild::Dense,
             warmup: true,
+            carried_start: false,
         }
     }
 }
@@ -247,6 +269,9 @@ pub struct Prepared {
     pub eri: Repulsion,
     /// What the fit produced, when the integrals are fitted.
     pub fitting: Option<FittingInfo>,
+    /// The inverse root of the fitting metric the fitted tensor absorbed,
+    /// when the caller asked to keep the fit ([`ScfSettings::keep_fit`]).
+    pub fit_root: Option<Matrix<f64>>,
     /// Nuclear repulsion energy.
     pub e_nuclear: f64,
     /// Basis function count.
@@ -481,7 +506,7 @@ fn prepare_impl(
     // A stage rather than a progress event: the build is one call with no
     // reportable interior, so what a caller needs is a start and an end, which
     // is the same shape a tracing span wants.
-    let (eri, fitting) = {
+    let (eri, fitting, fit_root) = {
         let stage = ctx.stage("integrals");
         match settings.fock {
             // The exact integrals in the engine's packed storage when it has
@@ -501,11 +526,13 @@ fn prepare_impl(
                     )?),
                 },
                 None,
+                None,
             ),
             FockBuild::Direct => (
                 // The engine's own handle: `Direct::new` for every engine
                 // that does not choose a four-centre kernel.
                 Repulsion::Direct(engine.direct(stage.ctx(), basis, screening)?),
+                None,
                 None,
             ),
             // The fitted tensor in triangular pair storage: half the square
@@ -518,7 +545,10 @@ fn prepare_impl(
                 // orbital basis for one of the automatic spellings.
                 let aux =
                     qemicore_ints::autoaux::fitting_basis(stage.ctx(), mol, basis, auxiliary)?;
-                let fitted = df::fit_packed(stage.ctx(), basis, &aux)?;
+                // The same tensor either way; the inverse root is kept beside
+                // it only for a caller that will differentiate the fit.
+                let df::FitFactors { fitted, root } =
+                    df::fit_packed_with_root(stage.ctx(), basis, &aux)?;
                 let info = FittingInfo {
                     auxiliary,
                     naux: fitted.naux,
@@ -526,7 +556,11 @@ fn prepare_impl(
                     compression: fitted.compression(),
                     error_estimate: FITTING_ERROR_PER_ATOM * mol.atoms.len() as f64,
                 };
-                (Repulsion::FittedPacked(fitted), Some(info))
+                (
+                    Repulsion::FittedPacked(fitted),
+                    Some(info),
+                    settings.keep_fit.then_some(root),
+                )
             }
         }
     };
@@ -574,6 +608,7 @@ fn prepare_impl(
         x,
         eri,
         fitting,
+        fit_root,
         e_nuclear,
         nbf: basis.n_functions(),
     })

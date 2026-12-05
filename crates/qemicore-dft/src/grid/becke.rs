@@ -198,6 +198,41 @@ impl PartitionScratch {
     }
 }
 
+/// Reusable buffers for [`Partition::weight_derivatives_with`].
+#[derive(Debug)]
+pub struct DerivativeScratch {
+    /// `|r − R_i|`.
+    distances: Vec<f64>,
+    /// `(r − R_i) / |r − R_i|`.
+    units: Vec<[f64; 3]>,
+    /// `P_i = Π_{j≠i} s(ν_ij)`.
+    cells: Vec<f64>,
+    /// `μ_ij`, row-major.
+    mu: Vec<f64>,
+    /// `ds(ν_ij)/dμ_ij`, row-major.
+    slope: Vec<f64>,
+    /// `s(ν_ij)`, row-major.
+    switch: Vec<f64>,
+    /// `Π_{k≠i,j} s(ν_ik)`: row `i`'s product without its factor `j`.
+    others: Vec<f64>,
+}
+
+impl DerivativeScratch {
+    /// Buffers for a partition over `n` centres.
+    #[must_use]
+    pub fn new(n: usize) -> Self {
+        Self {
+            distances: vec![0.0; n],
+            units: vec![[0.0; 3]; n],
+            cells: vec![1.0; n],
+            mu: vec![0.0; n * n],
+            slope: vec![0.0; n * n],
+            switch: vec![1.0; n * n],
+            others: vec![0.0; n * n],
+        }
+    }
+}
+
 impl Partition {
     /// Ordered immutable nuclear centres, in Bohr.
     #[must_use]
@@ -312,14 +347,197 @@ impl Partition {
     /// The partition weight and its derivative with respect to every nuclear
     /// coordinate, for a point that moves with `owner`.
     ///
-    /// Forward mode by dual numbers: one seeded evaluation of the same
-    /// arithmetic per coordinate, `3N` in all. The point translates with its
-    /// owner, so the owner's seed also moves the point; the inter-centre
-    /// distances are re-derived from the seeded centres rather than read
-    /// from the table, which is where their derivative lives. Returns the
+    /// Allocating form of [`Self::weight_derivatives_with`]. Returns the
     /// weight (bit-identical to [`Self::weight_with`]) and `∂w/∂R_B` per atom.
     #[must_use]
     pub fn weight_derivatives(&self, owner: usize, point: Point) -> (f64, Vec<[f64; 3]>) {
+        let mut scratch = DerivativeScratch::new(self.n);
+        let mut out = vec![[0.0; 3]; self.n];
+        let value = self.weight_derivatives_with(owner, point, &mut scratch, &mut out);
+        (value, out)
+    }
+
+    /// As [`Self::weight_derivatives`], into caller-owned `out` (one row per
+    /// centre) with caller-owned scratch.
+    ///
+    /// Closed form, `O(N²)` per point for all `3N` derivatives. With
+    /// `w = P_owner / Σ_i P_i`, `P_i = Π_{j≠i} s(ν_ij)` and
+    /// `ν = μ + a(1 − μ²)`, `μ_ij = (r_i − r_j)/R_ij`, a nucleus `B` held
+    /// against a fixed point reaches row `i ≠ B` through its one factor
+    /// `s(ν_iB)` and row `B` through every factor:
+    ///
+    /// ```text
+    /// ∂P_i/∂R_B = [Π_{k≠i,B} s_ik] s'_iB ∂μ_iB/∂R_B                (i ≠ B)
+    /// ∂P_B/∂R_B = Σ_{j≠B} [Π_{k≠B,j} s_Bk] s'_Bj ∂μ_Bj/∂R_B
+    /// ∂μ_iB/∂R_B =  u_B/R_iB − μ_iB (R_B − R_i)/R_iB²
+    /// ∂μ_Bj/∂R_B = −u_B/R_Bj − μ_Bj (R_B − R_j)/R_Bj²,   u_B = (r − R_B)/r_B
+    /// ```
+    ///
+    /// with `s' = ds/dμ`. The products leave a factor out by prefix and
+    /// suffix products rather than by dividing, so a switch that has reached
+    /// zero costs nothing. The point rides on its owner, and the weight does
+    /// not change under a translation of everything, so the owner's row is
+    /// minus the sum of the others. (Weight derivatives of the Becke scheme
+    /// were first given by B. G. Johnson, P. M. W. Gill and J. A. Pople,
+    /// J. Chem. Phys. 98, 5612 (1993); the form here is derived above and
+    /// tested against the dual-number route, not transcribed.)
+    ///
+    /// This replaces `3N` dual-number evaluations of the whole partition per
+    /// point, each of which also re-derived the `N²` inter-centre distances:
+    /// `O(N³)` per point for the same numbers. The dual route stays as the
+    /// test's independent reference.
+    ///
+    /// # Panics
+    /// If `out` or `scratch` is not sized for this partition's centres.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one pass over the pair table and one over the nuclei, following the formula"
+    )]
+    pub fn weight_derivatives_with(
+        &self,
+        owner: usize,
+        point: Point,
+        scratch: &mut DerivativeScratch,
+        out: &mut [[f64; 3]],
+    ) -> f64 {
+        let n = self.n;
+        assert!(
+            out.len() == n && scratch.distances.len() == n,
+            "weight derivatives: buffers sized for another partition"
+        );
+        out.fill([0.0; 3]);
+        if n == 1 {
+            return 1.0;
+        }
+        // At a nucleus the distance has a cusp, but the thrice-smoothed
+        // partition is flat to first order there (as `Direction::weight`).
+        if let Some(atom) = self.centers.iter().position(|c| *c == point) {
+            return if atom == owner { 1.0 } else { 0.0 };
+        }
+        let xyz = [point.x, point.y, point.z];
+        let DerivativeScratch {
+            distances,
+            units,
+            cells,
+            mu: mus,
+            slope,
+            switch,
+            others,
+        } = scratch;
+        for ((slot, unit), c) in distances
+            .iter_mut()
+            .zip(units.iter_mut())
+            .zip(&self.centers)
+        {
+            // The distance exactly as `partition_weight` forms it, so the
+            // value below keeps its bits.
+            let d = distance_generic([c.x, c.y, c.z], xyz);
+            *slot = d;
+            *unit = if d > 0.0 {
+                [(xyz[0] - c.x) / d, (xyz[1] - c.y) / d, (xyz[2] - c.z) / d]
+            } else {
+                [0.0; 3]
+            };
+        }
+        cells.fill(1.0);
+        for i in 0..n {
+            // Forward: the cell is built by the multiplications
+            // `partition_weight` makes, in its order, and each pair keeps the
+            // product of the factors before it.
+            for j in 0..n {
+                if i == j {
+                    mus[i * n + j] = 0.0;
+                    slope[i * n + j] = 0.0;
+                    switch[i * n + j] = 1.0;
+                    others[i * n + j] = 1.0;
+                    continue;
+                }
+                let mu = (distances[i] - distances[j]) * self.inverse_distance[i * n + j];
+                let a = self.adjustment[i * n + j];
+                let nu = a.mul_add(1.0 - mu * mu, mu);
+                let (s, ds_dnu) = cutoff_with_slope(nu);
+                mus[i * n + j] = mu;
+                slope[i * n + j] = ds_dnu * (1.0 - 2.0 * a * mu);
+                switch[i * n + j] = s;
+                others[i * n + j] = cells[i];
+                cells[i] *= s;
+            }
+            // Backward: multiply in the product of the factors after it.
+            let mut after = 1.0;
+            for j in (0..n).rev() {
+                if i == j {
+                    continue;
+                }
+                others[i * n + j] *= after;
+                after *= switch[i * n + j];
+            }
+        }
+        let mut total = 0.0;
+        for cell in cells.iter() {
+            total += *cell;
+        }
+        if total <= 0.0 {
+            return 1.0 / n as f64;
+        }
+        let value = cells[owner] / total;
+
+        let mut owner_row = [0.0; 3];
+        for b in 0..n {
+            if b == owner {
+                continue;
+            }
+            let center = self.centers[b];
+            let unit = units[b];
+            // Σ_i ∂P_i/∂R_B, and the owner's own term apart.
+            let mut all = [0.0; 3];
+            let mut own = [0.0; 3];
+            for i in 0..n {
+                if i == b {
+                    continue;
+                }
+                let other = self.centers[i];
+                let separation = [center.x - other.x, center.y - other.y, center.z - other.z];
+                let inverse = self.inverse_distance[i * n + b];
+                // Row `i` through its factor `B`.
+                let through = others[i * n + b] * slope[i * n + b];
+                let mu = mus[i * n + b];
+                // Row `B` through its factor `i`: `μ_Bi`, with the pair's own
+                // adjustment, and the same separation and distance.
+                let back = others[b * n + i] * slope[b * n + i];
+                let mu_back = mus[b * n + i];
+                for axis in 0..3 {
+                    let along = separation[axis] * inverse * inverse;
+                    let d_mu = unit[axis] * inverse - mu * along;
+                    let d_mu_back = -unit[axis] * inverse - mu_back * along;
+                    let term = through * d_mu;
+                    all[axis] += term + back * d_mu_back;
+                    if i == owner {
+                        own[axis] = term;
+                    }
+                }
+            }
+            for axis in 0..3 {
+                let derivative = (own[axis] - value * all[axis]) / total;
+                out[b][axis] = derivative;
+                owner_row[axis] -= derivative;
+            }
+        }
+        out[owner] = owner_row;
+        value
+    }
+
+    /// The same weight and derivatives by forward-mode dual numbers: one
+    /// seeded evaluation of the partition's own arithmetic per coordinate,
+    /// `3N` in all, with the inter-centre distances re-derived from the seeded
+    /// centres. Independent of the closed form above, which the tests hold to
+    /// it; too slow for a quadrature (`O(N³)` per point).
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn weight_derivatives_by_duals(
+        &self,
+        owner: usize,
+        point: Point,
+    ) -> (f64, Vec<[f64; 3]>) {
         let n = self.n;
         if n == 1 {
             return (1.0, vec![[0.0; 3]]);
@@ -522,6 +740,18 @@ fn cutoff_generic<T: Real>(nu: T) -> T {
     T::from_f64(0.5) * (T::ONE - x)
 }
 
+/// [`cutoff_generic`] over `f64` with `ds/dν`, the value by the same
+/// operations in the same order so it keeps the bits of the plain switch.
+fn cutoff_with_slope(nu: f64) -> (f64, f64) {
+    let mut x = nu;
+    let mut slope = 1.0;
+    for _ in 0..SMOOTHING_PASSES {
+        slope *= 1.5 - 1.5 * x * x;
+        x = 1.5 * x - 0.5 * x * x * x;
+    }
+    (0.5 * (1.0 - x), -0.5 * slope)
+}
+
 fn distance_generic<T: Real>(a: [T; 3], b: [T; 3]) -> T {
     let (dx, dy, dz) = (a[0] - b[0], a[1] - b[1], a[2] - b[2]);
     dz.mul_add(dz, dx.mul_add(dx, dy * dy)).sqrt()
@@ -631,6 +861,80 @@ mod tests {
             .flat_map(|d| d.iter())
             .fold(0.0_f64, |a, c| a.max(c.abs()));
         assert!(largest > 1e-3, "the point sits where the partition varies");
+    }
+
+    /// The closed-form derivatives against the dual-number route they
+    /// replaced, which differentiates the partition's own arithmetic: unlike
+    /// atoms (so the size adjustment is live), points in the bonding region,
+    /// near a nucleus, behind an atom and far outside, every owner. The value
+    /// keeps the bits of the plain weight, and the rows sum to nothing, since
+    /// a translation of the whole molecule does not change a weight.
+    #[test]
+    fn the_closed_form_derivatives_are_the_dual_ones() {
+        let mol = Molecule::new(
+            vec![
+                Atom::new("C", Point::bohr(0.1, -0.2, 0.3)).expect("C"),
+                Atom::new("O", Point::bohr(2.2, 0.4, -0.1)).expect("O"),
+                Atom::new("H", Point::bohr(-1.1, 1.6, 0.5)).expect("H"),
+                Atom::new("N", Point::bohr(-0.9, -2.3, -1.2)).expect("N"),
+                Atom::new("S", Point::bohr(1.4, -1.9, 3.1)).expect("S"),
+                Atom::new("H", Point::bohr(3.3, 2.0, 1.0)).expect("H"),
+            ],
+            0,
+            2,
+        )
+        .expect("molecule");
+        let partition = Partition::new(&mol);
+        let n = mol.atoms.len();
+        let points = [
+            Point::bohr(1.1, 0.1, 0.1),
+            Point::bohr(0.11, -0.19, 0.31),
+            Point::bohr(-0.4, 0.6, 0.4),
+            Point::bohr(2.9, 1.3, 0.5),
+            Point::bohr(0.3, -1.8, 1.4),
+            Point::bohr(-3.0, -4.0, -2.5),
+            Point::bohr(40.0, -35.0, 22.0),
+        ];
+        let mut scratch = DerivativeScratch::new(n);
+        let mut closed = vec![[0.0; 3]; n];
+        let mut largest = 0.0_f64;
+        for point in points {
+            for owner in 0..n {
+                let value =
+                    partition.weight_derivatives_with(owner, point, &mut scratch, &mut closed);
+                let (dual_value, dual) = partition.weight_derivatives_by_duals(owner, point);
+                assert_eq!(value.to_bits(), partition.weight(owner, point).to_bits());
+                assert_eq!(value.to_bits(), dual_value.to_bits());
+                for axis in 0..3 {
+                    let mut sum = 0.0;
+                    for atom in 0..n {
+                        let (got, want) = (closed[atom][axis], dual[atom][axis]);
+                        assert!(
+                            (got - want).abs() <= 1e-13 * (1.0 + want.abs()),
+                            "owner {owner} atom {atom} axis {axis} at {point:?}: \
+                             closed {got} vs dual {want}"
+                        );
+                        largest = largest.max(want.abs());
+                        sum += got;
+                    }
+                    assert!(sum.abs() < 1e-13, "rows sum to {sum}");
+                }
+            }
+        }
+        assert!(largest > 1e-2, "the points sit where the partition varies");
+        // One centre: the weight is one everywhere and nothing moves it.
+        let atom = Molecule::new(
+            vec![Atom::new("Ne", Point::bohr(0.0, 0.0, 0.0)).expect("Ne")],
+            0,
+            1,
+        )
+        .expect("atom");
+        let (value, rows) = Partition::new(&atom).weight_derivatives(0, Point::bohr(0.3, 0.2, 0.1));
+        assert_eq!((value, rows), (1.0, vec![[0.0; 3]]));
+        // At a nucleus the partition is flat: no derivative, and no NaN.
+        let (value, rows) = partition.weight_derivatives(1, mol.atoms[1].position);
+        assert_eq!(value.to_bits(), 1.0_f64.to_bits());
+        assert!(rows.iter().all(|row| row.iter().all(|x| *x == 0.0)));
     }
 
     fn water() -> Molecule {

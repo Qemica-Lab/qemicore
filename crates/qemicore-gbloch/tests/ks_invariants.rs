@@ -445,9 +445,23 @@ fn budgets_cancellation_and_non_convergence_are_reported() {
         bytes
     );
     assert!(bytes > 4 << 20);
+    // A budget the table does not fit refuses nothing: the values are
+    // recomputed a batch of points at a time, and the cycle is the stored
+    // one to the bit, iteration by iteration.
     let small = Ctx::new().with_memory_limit(bytes - 1);
-    let (kind, _) = code(rks::run(&small, &cell, &kpoints, &Pbe, &settings, &ks));
-    assert_eq!(kind, "MEM_EXCEEDED");
+    let direct = rks::attempt(&small, &cell, &kpoints, &Pbe, &settings, &ks).expect("direct");
+    let stored = rks::attempt(&ctx, &cell, &kpoints, &Pbe, &settings, &ks).expect("stored");
+    assert_eq!(
+        direct.state.energy_total.to_bits(),
+        stored.state.energy_total.to_bits()
+    );
+    assert_eq!(direct.energy_xc.to_bits(), stored.energy_xc.to_bits());
+    assert_eq!(
+        direct.electrons_on_grid.to_bits(),
+        stored.electrons_on_grid.to_bits()
+    );
+    assert_eq!(direct.state.history.len(), stored.state.history.len());
+    assert_eq!(direct.state.orbital_energies, stored.state.orbital_energies);
     assert_eq!(small.memory().used(), 0);
     // Without gradients the same budget admits the table.
     assert!(rks::prepare(&small, &cell, &kpoints, &Svwn, &settings, &ks).is_ok());

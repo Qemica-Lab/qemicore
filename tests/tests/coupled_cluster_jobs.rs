@@ -575,7 +575,13 @@ const UNSUPPORTED_COMBINATIONS: &[(&str, &str)] = &[
         r#""method":{"method":"CCSD"},"engine":{"interaction":{"kind":"spectral","cholesky_threshold":1e-8,"spectral_threshold":1e-6}}"#,
         "retained interaction",
     ),
-    (r#""method":{"method":"CCSD","solvent":"water"}"#, "solvent"),
+    // Coupled cluster runs in a continuum on every route
+    // (`solvation_jobs.rs`); a truncation to frozen natural orbitals re-runs
+    // stages that carry no field.
+    (
+        r#""method":{"method":"CCSD","solvent":"cpcm","dielectric":78.39,"fno_threshold":1e-4}"#,
+        "a solvent model",
+    ),
     // Another orbital space. Frozen natural orbitals and a basis-set ladder
     // run with canonical CCSD and CCSD(T) since 2026-11-15 (`fno_cc_jobs.rs`,
     // `cc_ladder_jobs.rs`); what each still does not combine with is refused.

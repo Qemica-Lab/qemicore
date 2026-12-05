@@ -18,16 +18,24 @@
 //! `dS/dx = x df/dx`, which is what makes `F` stationary in the occupations and
 //! so makes Hellmann–Feynman forces the derivative of `F`, not of `E`. The
 //! `σ → 0` estimate reported with a smeared energy is `(E + F)/2` for
-//! Fermi–Dirac and Gaussian smearing and `(E + 2F)/3` for first-order
-//! Methfessel–Paxton, whose leading error in `F` is already fourth order.
+//! Fermi–Dirac and Gaussian smearing, `(E + 3F)/4` for first-order
+//! Methfessel–Paxton and `(E + 2F)/3` for cold smearing.
 //!
-//! For cold smearing the estimate is also `(E + 2F)/3`, and here it is exact
-//! to leading order: from `dF/dσ = −Σ w S` at fixed electron count and
-//! `∫S dx = m₂`, `∫x S dx = m₃/2` (the moments of the broadening, by the
-//! identity above), `F = E₀ − ½ g(μ) m₂ σ² − ⅙ g′(μ) m₃ σ³ − …` for a smooth
-//! density of states `g`. Cold smearing has `m₂ = 0` and `m₃ ≠ 0`, so
-//! `F − E₀ ∝ σ³`, `E − E₀ = −2(F − E₀)`, and the combination cancels the cubic
-//! term.
+//! Each is the combination that cancels the scheme's leading error. From
+//! `dF/dσ = −Σ w S` at fixed electron count, `E = F + σ Σ w S`, so where
+//! `F = E₀ + c σᵖ` the internal energy is `E = E₀ − (p − 1) c σᵖ` and
+//! `[E + (p − 1) F]/p` is `E₀` to that order. The power is the first moment of
+//! the broadening that does not vanish: with `∫S dx = m₂`, `∫x S dx = m₃/2`
+//! and `∫x² S dx = m₄/3` (by the identity above),
+//! `F = E₀ − ½ g(μ) m₂ σ² − ⅙ g′(μ) m₃ σ³ − (1/24) g″(μ) m₄ σ⁴ − …` for a
+//! smooth density of states `g`. Fermi–Dirac and Gaussian smearing have
+//! `m₂ ≠ 0`, so `p = 2`. Cold smearing has `m₂ = 0` and `m₃ ≠ 0`, so `p = 3`.
+//! First-order Methfessel–Paxton is symmetric with `m₂ = 0`, so `m₃ = 0` too
+//! and `p = 4` (`m₄ = −¾`): the estimate is `(E + 3F)/4`, the `p = 2N + 2` of
+//! order `N` that the Gaussian Bloch-orbital engine's occupations use for
+//! every order. Until 2026-11-30 this module returned the cold combination
+//! `(E + 2F)/3` for it, which cancels a cubic term that broadening does not
+//! have and leaves a third of `F`'s quartic error with the sign reversed.
 //!
 //! Methfessel–Paxton and cold occupations are not monotone in `μ` and can
 //! leave `[0, 1]` (cold ones only above one), so the electron count `N(μ)` can
@@ -161,7 +169,9 @@ impl Occupations {
         match self {
             Self::Fixed => energy,
             Self::FermiDirac { .. } | Self::Gaussian { .. } => 0.5 * (energy + free),
-            Self::MethfesselPaxton { .. } | Self::Cold { .. } => (energy + 2.0 * free) / 3.0,
+            // First order: the leading error of `F` is quartic.
+            Self::MethfesselPaxton { .. } => 0.25 * (energy + 3.0 * free),
+            Self::Cold { .. } => (energy + 2.0 * free) / 3.0,
         }
     }
 }
@@ -551,6 +561,65 @@ mod tests {
             (moments[3] - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-5,
             "{}",
             moments[3]
+        );
+    }
+
+    /// First-order Methfessel–Paxton against the same kind of model, with a
+    /// density of states that curves — a linear one gives this broadening no
+    /// error at all at any power, since its second and third moments vanish.
+    /// `F − E₀` is quartic, with the coefficient `−(1/24) g″ m₄ = g″/32`
+    /// (`m₄ = −¾`), and `(E + 3F)/4` removes it; the cold combination
+    /// `(E + 2F)/3` this module once returned leaves a third of it.
+    #[test]
+    fn the_methfessel_paxton_estimate_cancels_a_quartic_error() {
+        // g(ε) = 500 (1 + 0.8 ε + 4 ε²), so g″ = 4000.
+        let mut levels = Vec::new();
+        let mut e: f64 = -1.0;
+        while e < 1.0 {
+            levels.push(e);
+            e += 1.0 / (500.0 * (1.0 + 0.8 * e + 4.0 * e * e));
+        }
+        let filled = levels.iter().filter(|&&e| e < 0.0).count();
+        let electrons = filled as f64;
+        let exact: f64 = levels.iter().take(filled).sum();
+        let energies = |width: f64| {
+            let scheme = Occupations::MethfesselPaxton { width };
+            let filled = occupy(scheme, &[levels.clone()], &[1.0], electrons).unwrap();
+            let internal: f64 = filled.occupations[0]
+                .iter()
+                .zip(&levels)
+                .map(|(f, e)| f * e)
+                .sum();
+            let free = internal + filled.entropy_energy;
+            (
+                free - exact,
+                scheme.zero_width(internal, free) - exact,
+                (internal + 2.0 * free) / 3.0 - exact,
+            )
+        };
+        let (free_wide, estimate_wide, cold_wide) = energies(0.2);
+        let (free_narrow, estimate_narrow, _) = energies(0.1);
+        let predicted = 4000.0 / 32.0;
+        assert!(
+            (free_wide / 0.2_f64.powi(4) - predicted).abs() < 0.1 * predicted,
+            "{free_wide}"
+        );
+        assert!(
+            (free_narrow / 0.1_f64.powi(4) - predicted).abs() < 0.1 * predicted,
+            "{free_narrow}"
+        );
+        assert!(
+            estimate_wide.abs() < 0.05 * free_wide.abs(),
+            "{estimate_wide} {free_wide}"
+        );
+        assert!(
+            estimate_narrow.abs() < 0.1 * free_narrow.abs(),
+            "{estimate_narrow} {free_narrow}"
+        );
+        // The cubic combination leaves −⅓ of the quartic term.
+        assert!(
+            (cold_wide / free_wide + 1.0 / 3.0).abs() < 0.05,
+            "{cold_wide} {free_wide}"
         );
     }
 

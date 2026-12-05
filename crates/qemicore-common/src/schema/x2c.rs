@@ -299,7 +299,10 @@ pub struct X2cRohf {
     pub diagonal_convention: String,
     /// `effective-fock-not-ionization-energies` in this build.
     pub orbital_energy_interpretation: String,
-    /// Effective-Fock eigenvalues in ascending order, in Hartree.
+    /// Effective-Fock eigenvalues in Hartree, in orbital order (closed, open,
+    /// virtual). `roothaan`: ascending across all of them. `davidson`:
+    /// ascending within each space; an open level, an eigenvalue of the
+    /// `F_α` block, may lie below a closed one.
     pub effective_orbital_energies: Vec<f64>,
 }
 

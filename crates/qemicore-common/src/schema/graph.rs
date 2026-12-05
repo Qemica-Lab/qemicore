@@ -1126,10 +1126,16 @@ pub struct NetworkClimbReaction {
     /// The coefficient of each species in the governing free energy: the
     /// net stoichiometry for `K`; the saddle and the reactants for `k`.
     pub coefficients: BTreeMap<String, i32>,
-    /// Each species' share of the tolerance, in Hartree; absent when the
-    /// target has no tolerance because its answer was not computed.
+    /// The tolerance on the governing free energy, in Hartree, which under
+    /// the one-level rule is not divided between the species; absent when
+    /// the target has no tolerance because its answer was not computed.
+    /// (Until 2026-11-29 this was each species' share, `T / Σ|ν|`.)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub species_tolerance: Option<f64>,
+    /// The one level its species were re-run at, with every target it
+    /// shares species with; absent for a target that was not climbed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
     /// The contract's verdict on the first pass; absent when the answer was
     /// not computed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1139,8 +1145,10 @@ pub struct NetworkClimbReaction {
     /// The verdict after the climb, for a target that was climbed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<ContractCheck>,
-    /// Why it was not climbed: met already, its answer not computed, or a
-    /// species refused, by name. Its first-pass verdict then stands.
+    /// Why it was not climbed: met already, its answer not computed, no
+    /// level that holds it, or a species refused, by name. Its first-pass
+    /// verdict then stands. On a climbed target: why it is still not met —
+    /// the runs' own terms, with the margin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
@@ -1149,8 +1157,9 @@ pub struct NetworkClimbReaction {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct NetworkClimb {
-    /// The rule that splits a reaction's tolerance between its species, and
-    /// why.
+    /// The rule the climb follows, and why: one level for every species of
+    /// a target and of the targets it shares species with, the level's claim
+    /// taken once.
     pub rule: String,
     /// The network's verdict on the first pass, before anything was re-run.
     pub before: NetworkVerdict,

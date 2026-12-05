@@ -154,6 +154,7 @@ fn with_replay(mut document: Value) -> Result<Value> {
 fn with_active_bound(mut document: Value) -> Value {
     document["active_bound"] = crate::resource_active_bound::capabilities();
     document["coupled_cluster"] = crate::coupled_cluster::capabilities();
+    document["correlated_reference"] = crate::reference::capabilities();
     document["multireference"] = crate::multireference::capabilities();
     document["field_dipole"] = crate::field_dipole::capabilities();
     document["mean_field"] = crate::mean_field::capabilities();
@@ -168,6 +169,14 @@ fn with_active_bound(mut document: Value) -> Value {
     document["lattice_model"] = crate::lattice_model::capabilities();
     document["anharmonic"] = crate::anharmonic::capabilities();
     document["hessian_controls"] = crate::hessian_controls::capabilities();
+    document["optimization_scf_start"] = serde_json::json!({
+        "request": "engine.opt.scf_start",
+        "values": crate::settings::OPT_SCF_STARTS,
+        "default": "guess: the job's configured guess at every geometry; not written back",
+        "previous": "each evaluation's SCF starts from the occupied orbitals of the geometry evaluated before (guided driver: never-worse check, rerun from the guess); the same converged state to the SCF threshold, part of the identity",
+        "applies_to": "task.prop = optimize and saddle on the analytic RHF/UHF/RKS/UKS gradient of an ordinary molecular job, in the gas phase or in an environment",
+        "refused": "INVALID_INPUT naming the member: a finite-difference gradient, ROHF, a provider block, an accuracy target, and the ECP, X2C, interaction and periodic routes"
+    });
     document["thermo_extended"] = crate::thermo_extended::capabilities();
     document["quantum"] = crate::quantum::capabilities();
     document["fchk"] = crate::fchk_export::capabilities();

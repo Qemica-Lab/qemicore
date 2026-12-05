@@ -1,0 +1,148 @@
+{
+  "schema": "qemicore.method-card/1",
+  "identity": {
+    "name": "MP2 natural basis-set contraction",
+    "aliases": [
+      "molecular atomic natural orbitals",
+      "correlation-adapted contraction",
+      "basis_adapt objective mp2"
+    ],
+    "module_path": "qemicore_corr::basis_natural",
+    "entry_points": [
+      "run()"
+    ],
+    "version_introduced": "0.1.0",
+    "phase": 3
+  },
+  "theory": {
+    "algorithm": "RHF and all-electron conventional MP2 are run in the primitives of a published basis set (one single-primitive shell for every distinct exponent of every (element, angular momentum) block). The unrelaxed MP2 one-particle density matrix P is assembled from the MP2 natural orbitals and their occupations. For every block that has more primitives than functions, the block of P is averaged over the atoms of the element and over m, and the occupation operator sigma^(1/2) P sigma^(1/2), with sigma the block's primitive overlap, is diagonalised; the q functions of largest occupation, q the number the published block has, are the block's contraction. The block of P counts the density carried by the atom's own functions; the block of S P S, which also counts what neighbouring atoms' functions put on the atom, was tried first and gives sets 50 to 400 mEh worse. Nothing is minimised, so the construction is checked by the number it is for: RHF and MP2 are run in the published contraction, in the contraction adapted to the Hartree-Fock energy (qemicore_scf::basis_adapt) and in the natural contraction, and the one with the lowest MP2 total energy is kept. The kept set is written as a content-addressed basis file and registered.",
+    "equations": [
+      {
+        "latex": "\\sigma^{1/2}\\,\\bar P\\,\\sigma^{1/2}\\,v_k = n_k\\,v_k,\\qquad c_k = \\sigma^{-1/2} v_k,\\qquad \\bar P = \\frac{1}{N_A(2l+1)}\\sum_{A,m} P^{A,m}",
+        "cites": "almlof1987"
+      }
+    ],
+    "equation_source": "The contraction of a primitive set to the natural orbitals of a correlated density is Almlöf and Taylor's atomic-natural-orbital contraction (1987), there taken from atomic calculations; here the density is the molecule's MP2 density and the atomic block is its average over the atoms of the element and over m, a construction of this engine. The MP2 natural orbitals are those of the unrelaxed density (qemicore_corr::active)."
+  },
+  "citations": [
+    {
+      "key": "almlof1987",
+      "reference": "J. Almlöf and P. R. Taylor, \"General contraction of Gaussian basis sets. I. Atomic natural orbitals for first- and second-row atoms\", J. Chem. Phys. 86, 4070 (1987).",
+      "covers": "Contracting a primitive set to the natural orbitals of a correlated one-particle density, keeping those of largest occupation. The paper takes the density from atoms; taking it from the molecule and averaging over equivalent centres is not in it."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "max_primitive_functions",
+      "summary": "Most functions of the primitive basis: its four-index integrals are held for the MP2 density.",
+      "default": "120",
+      "units": "functions",
+      "allowed_range": "not adjustable",
+      "effect": "A larger primitive basis is refused as Unsupported before anything is computed.",
+      "code": {
+        "file": "crates/qemicore-corr/src/basis_natural.rs",
+        "literal": "pub const MAX_PRIMITIVE_FUNCTIONS: usize = 120;"
+      }
+    },
+    {
+      "name": "hartree_fock.exponents",
+      "summary": "Whether the Hartree-Fock adaptation behind the second candidate also moves exponents. Fixed off here: all three candidates share the published primitives. The adaptation's tolerance and step limit are those the caller passes (qemicore_scf::basis_adapt).",
+      "default": "false",
+      "units": "dimensionless",
+      "allowed_range": "not adjustable",
+      "effect": "None on the natural contraction; a job asking for exponents with this objective is refused.",
+      "code": {
+        "file": "crates/qemicore-corr/src/basis_natural.rs",
+        "literal": "exponents: false,"
+      }
+    }
+  ],
+  "conventions": {
+    "units": "Energies in Hartree. Coefficients are those of normalised primitives, the convention of the basis file.",
+    "signs": "The sign of each function is fixed so that its coefficient of largest magnitude is positive.",
+    "orbital_phase_and_ordering": "Functions keep the order of the published set: atoms in order, an element's blocks by angular momentum; within a block the natural functions are in descending occupation.",
+    "normalization": "Every function is orthonormalised in its block's primitive overlap.",
+    "frozen_core": "None: the MP2 density and the MP2 energies the choice is made on correlate all electrons, whatever the job that follows freezes."
+  },
+  "error_term": {
+    "budget_terms": [],
+    "no_budget_term": "The contraction adds no term to a job's error budget. It reports the MP2 total energy of the molecule in the three candidate contractions and in the primitives. MP2 is not variational, so the primitive value is not a bound; in every case measured each contraction lies above it.",
+    "estimation": "No error is estimated. The four energies are computed."
+  },
+  "validity": {
+    "domain": [
+      "A basis set for a correlated total energy of one closed-shell molecule: the natural contraction gives a lower MP2 total energy than the published contraction of the same primitives in all 25 cases measured, and than the Hartree-Fock-adapted contraction in 22 of them.",
+      "Split-valence and larger sets, where a block has functions beyond the occupied ones for the correlated density to shape."
+    ],
+    "limitations": [
+      "Closed shells only, and the density is MP2's: a job with another correlated method runs in a set shaped by MP2.",
+      "Conventional MP2 over exact integrals in the primitives: the primitive basis is limited to 120 functions, which is small molecules in double-zeta sets.",
+      "The exponents are the published ones; method.basis_adapt.exponents is refused with this objective.",
+      "Most of the gap to the primitives remains (30 to 95 mEh in the split-valence sets measured, of which the contraction recovers 5 to 13): the functions are too few, not badly contracted.",
+      "A minimal set has nothing for correlation to shape; the Hartree-Fock-adapted contraction is kept there.",
+      "Each molecule gets its own set, so basis-set error no longer cancels between the species of a reaction as it does in one published set; reaction energies in these sets are not measured.",
+      "Lower MP2 total energy is taken as better because the candidates span subspaces of one primitive basis; it is not a variational statement."
+    ],
+    "failure_modes": [
+      "An open-shell molecule: refused as InvalidInput.",
+      "A primitive basis of more than 120 functions: refused as Unsupported.",
+      "A set with no contracted block on the molecule: refused as Unsupported by the Hartree-Fock adaptation."
+    ]
+  },
+  "scaling": {
+    "formal_time": "One RHF and one MP2 in the primitive basis, O(P^4) integrals and an O(o P^4) transformation, plus the Hartree-Fock adaptation and three RHF and MP2 calculations in the contracted basis.",
+    "formal_memory": "The four-index integrals of the primitive basis, P^4 doubles: 1.7 GB at the limit of 120 functions.",
+    "measured": [
+      "crates/qemicore-corr/examples/basis_natural_probe.rs, 2026-11-22, RHF + all-electron MP2 total energy relative to the published contraction, mEh, as Hartree-Fock-adapted / MP2-natural / primitives. Water: STO-3G -173.9 / -171.3 / -307.8, 3-21G -0.6 / -7.2 / -34.9, 6-31G +9.1 / -7.2 / -54.4, def2-SVP -40.1 / -45.4 / -96.2, cc-pVDZ -0.8 / -6.4 / -57.4. Ammonia: -82.7 / -78.8 / -201.3, +0.5 / -5.9 / -32.7, +6.8 / -5.3 / -48.7, -30.4 / -33.3 / -79.8, -3.2 / -6.3 / -52.1. Hydrogen fluoride: -302.7 / -301.9 / -439.1, -2.4 / -8.9 / -36.5, +19.2 / -11.6 / -58.9, -50.0 / -60.5 / -113.8, +2.5 / -8.3 / -62.5. Carbon monoxide: -164.8 / -166.8 / -376.8, -6.1 / -11.0 / -60.9, -5.2 / -13.3 / -94.8, -65.8 / -69.2 / -157.4, -1.0 / -7.3 / -94.4. Nitrogen: -129.4 / -131.3 / -346.5, -9.4 / -11.9 / -63.7, -7.7 / -11.2 / -92.7, -65.2 / -66.2 / -154.4, -3.3 / -5.7 / -92.4. The natural contraction is below the published one in 25 of 25 and below the Hartree-Fock-adapted one in 22 of 25 (not in STO-3G for water, ammonia and hydrogen fluoride). The Hartree-Fock-adapted contraction raises the MP2 total energy above the published one in 5 of 25. The 25 cases, four calculations each besides the Hartree-Fock adaptation, took 3.8 s on 14 threads.",
+      "The same construction with the block of S P S as the occupation operator (the first attempt, same date): MP2 total energy 50 to 400 mEh above the published contraction in 23 of 25 cases."
+    ]
+  },
+  "validation": {
+    "tests": [
+      "crates/qemicore-corr/tests/basis_natural.rs: a_split_valence_set_is_contracted_to_its_mp2_natural_functions - water 6-31G: the natural contraction is kept, more than 5 mEh below the published one in MP2 total energy where the Hartree-Fock-adapted one is above it; every contraction is at or above the primitives in Hartree-Fock energy and above them in MP2 total energy; RHF and MP2 run in the registered set reproduce the energies; two runs write the same set. a_minimal_set_keeps_the_hartree_fock_contraction - water STO-3G: the Hartree-Fock-adapted set is kept and is the adaptation's own. what_cannot_be_contracted_is_refused_by_name - an open shell, and CO2 in cc-pVTZ over the primitive limit.",
+      "tests/tests/basis_adapt_jobs.rs: a_job_adapts_to_the_mp2_energy_when_asked - an MP2 job on water in 6-31G with basis_adapt.objective = mp2 runs in the natural set, its energy the reported one and more than 5 mEh below the published job's; the echoed job carries the set by its text; exponents with this objective are refused."
+    ],
+    "benchmark_sets": {
+      "not_yet": "No benchmark set. The measurements are five small molecules in five basis sets (see scaling)."
+    },
+    "deviations": {
+      "not_yet": "No comparison against another program's molecular natural-orbital contraction, and none against published atomic natural orbital sets, whose primitives differ."
+    }
+  },
+  "reference_deviations": [
+    "Almlöf and Taylor take the density from correlated atomic calculations and publish one set an element; here the density is the molecule's own MP2 density and the set is for that molecule.",
+    "The published number of functions a block is kept, where an atomic-natural-orbital set chooses it by occupation."
+  ],
+  "claims": [
+    {
+      "field": "theory.algorithm",
+      "statement": "The contraction kept is the one with the lowest MP2 total energy of the three candidates.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/basis_natural.rs",
+          "function": "run",
+          "literal": "if hartree_fock_adapted.mp2 < lowest {"
+        },
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/basis_natural.rs",
+          "function": "run",
+          "literal": "if published.mp2 < lowest {"
+        }
+      ]
+    },
+    {
+      "field": "validity.failure_modes",
+      "statement": "A primitive basis over the limit is refused before the adaptation runs.",
+      "evidence": [
+        {
+          "kind": "within",
+          "file": "crates/qemicore-corr/src/basis_natural.rs",
+          "function": "run",
+          "literal": "if primitive_functions > MAX_PRIMITIVE_FUNCTIONS {"
+        }
+      ]
+    }
+  ]
+}

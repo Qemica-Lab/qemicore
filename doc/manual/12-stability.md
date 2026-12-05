@@ -995,10 +995,11 @@ over data that stays in cache.
   walks the occupied ket index in chunks of at most 2 MiB of intermediate, and every
   element is a fixed chain of serial GEMMs, so the blocks are bitwise independent of
   the thread count.
-- **When it declines.** Fitted and integral-direct interactions, wrappers that do not
+- **When it declines.** Integral-direct interactions, wrappers that do not
   forward the hook, and any case where the two blocks would hold more values than the
   integrals themselves ($2(ov)^2$ against $n^4/8$ packed). All of these take the
-  density route, unchanged.
+  density route, unchanged. Density-fitted interactions answer since 2026-11-23,
+  under their own bound (next section).
 - **What moves.** Davidson's arithmetic and its starts are untouched. Only the
   products change, at the level of rounding, so reported eigenvalues move in the last
   digits and product counts stay the same on the suites run.
@@ -1015,6 +1016,51 @@ Measured on ethanol/cc-pVDZ on one thread (2026-11-01):
 Whole jobs with the default `check` went from 1.46 to 0.62 s for HF and from 1.53 to
 0.67 s for MP2. Peak memory rose by 19 MB: the blocks, one class's coupling, and an
 8 MiB transform chunk.
+
+### The same blocks from density-fitted factors
+
+*Added 2026-11-23.*
+
+Fitted storage used to decline the hook, so every product of the analysis of a
+fitted Hartree–Fock reference was a fitted exchange build. On ethanol in def2-TZVP
+the analysis took 4.6 s after an SCF of 0.3 s, and a fitted job was slower than the
+exact one it was meant to undercut.
+
+The fitted integrals are $(\mu\nu|\lambda\sigma)=\sum_P B^P_{\mu\nu}B^P_{\lambda\sigma}$,
+so the blocks are products of the factors in the orbital basis,
+
+$$M_1=(ai|bj)=\sum_P B^P_{ai}B^P_{bj},\qquad M_2=(ab|ij)=\sum_P B^P_{ab}B^P_{ij}.$$
+
+`repulsion/response_fitted.rs` transforms each $B^P$ with two GEMMs (one task per
+auxiliary function), then forms $M_1$ and $M_2$ with one GEMM each. Both storages of
+the factors (square and packed) give the same bits.
+
+- **What moves.** These are the blocks of the interaction the fitted Fock builds
+  contract, summed in another order. Energies are untouched; reported eigenvalues
+  move at the level of rounding (the fourteenth digit on the cases below); classes
+  and product counts are the same.
+- **When it declines.** When the blocks and their scratch, $3(ov)^2$ values plus the
+  transformed factors, would hold more than 2²⁶ values (512 MiB) *and* more than the
+  factors themselves, or would not fit the memory budget. The blocks grow as the
+  fourth power of the system and the factors as the third, so large molecules keep
+  the density route, as before.
+- **Not covered.** Fitted UHF and ROHF analyses keep the density route, and remain
+  slower than their exact counterparts on small molecules (water cation below).
+
+Measured (development laptop, 14 threads, `--memory-gib 16`, `engine.fock = "df"`,
+Hartree–Fock energy jobs with the default `check`; whole-job wall time):
+
+| molecule, basis | before | after | exact integrals |
+|---|---|---|---|
+| water, def2-TZVP | 0.20 s | 0.07 s | 0.07 s |
+| ethanol, def2-SVP | 1.27 s | 0.22 s | 0.23 s |
+| ethanol, def2-TZVP | 4.86 s | 0.53 s | 1.25 s |
+| benzene, def2-SVP | 4.0 s | 0.61 s | 0.93 s |
+| water cation (UHF), def2-TZVP | 0.30 s | 0.30 s | 0.14 s |
+
+Lowest eigenvalues before and after: ethanol def2-TZVP `0.533334562033969` and
+`0.5333345620339666`; benzene def2-SVP `-0.05497023424648736` and
+`-0.054970234246488246`.
 
 ## Following an instability, and what cannot be followed
 

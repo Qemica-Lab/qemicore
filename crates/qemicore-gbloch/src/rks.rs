@@ -241,22 +241,19 @@ pub fn prepare_pairs(
     settings.validate()?;
     // The cheapest refusals first: the grid before any integral.
     let grid = grid::run(ctx, cell, ks.grid)?;
-    let bytes = xc::table_bytes(
-        grid.len(),
-        kpoints.len(),
-        cell.basis().n_functions(),
-        functional.needs_gradient(),
-    )?;
-    ctx.memory().check(bytes)?;
     let one_electron = overlap::run(ctx, cell, kpoints, settings)?;
     let fitted = fitting::run_pairs(ctx, cell, kpoints, &one_electron, settings, pairs)?;
-    let sampled = xc::sample(
+    // The table of Bloch-function values is the largest array of the job.
+    // It is held when the budget has room beside the fitted tensors and
+    // recomputed by every evaluation when it has not: the same numbers.
+    let sampled = xc::sample_admitted(
         ctx,
         cell,
         kpoints,
         &grid,
         functional.needs_gradient(),
         ks.value_threshold,
+        fitted.tensor_bytes,
     )?;
     Ok(Prepared {
         one_electron,
@@ -313,13 +310,15 @@ pub fn attempt(
     let mut result = solve(ctx, cell, kpoints, functional, &prepared, settings)?;
     if let Some(reference) = ks.reference_grid {
         let second = grid::run(ctx, cell, reference)?;
-        let sampled = xc::sample(
+        // The first table is still held beside the fitted tensors.
+        let sampled = xc::sample_admitted(
             ctx,
             cell,
             kpoints,
             &second,
             functional.needs_gradient(),
             ks.value_threshold,
+            prepared.fitted.tensor_bytes + prepared.sampled.table_bytes,
         )?;
         let value = xc::run(ctx, functional, &sampled, &result.state.density)?;
         let measured = Quadrature {

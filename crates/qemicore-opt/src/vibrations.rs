@@ -1583,6 +1583,73 @@ mod tests {
         );
     }
 
+    /// A triatomic an optimizer left a hair off its line has `3N − 5` modes,
+    /// the two bends among them.
+    ///
+    /// The Hessian is that of a linear molecule — two stretches and a bend of
+    /// the same curvature in both perpendicular directions — which is what a
+    /// structure this close to a line has. Counting six rigid modes there took
+    /// the out-of-plane bend for a rotation and reported three frequencies; the
+    /// thermochemistry, asked for a linear molecule's four, then refused.
+    #[test]
+    fn a_nearly_linear_triatomic_keeps_both_bends() {
+        let ctx = Ctx::new();
+        let at = |offset: f64| {
+            Molecule::new(
+                vec![
+                    Atom::new("O", Point::bohr(0.0, offset, 0.0)).expect("O"),
+                    Atom::new("H", Point::bohr(1.797, 0.0, 0.0)).expect("H"),
+                    Atom::new("H", Point::bohr(-1.797, 0.0, 0.0)).expect("H"),
+                ],
+                0,
+                1,
+            )
+            .expect("water")
+        };
+        // Stretches along x with constant `k`; a bend coordinate
+        // `2·O − H − H` in y and in z with constant `b`. Both are invariant to
+        // translation, and to rotation of a molecule lying on x.
+        let (k, b) = (0.5, 0.02);
+        let mut hessian = Matrix::zeros(9, 9);
+        for h in [1, 2] {
+            hessian.set(0, 0, hessian.get(0, 0) + k);
+            hessian.set(3 * h, 3 * h, hessian.get(3 * h, 3 * h) + k);
+            hessian.set(0, 3 * h, hessian.get(0, 3 * h) - k);
+            hessian.set(3 * h, 0, hessian.get(3 * h, 0) - k);
+        }
+        let pattern = [2.0, -1.0, -1.0];
+        for axis in [1, 2] {
+            for (i, ci) in pattern.iter().enumerate() {
+                for (j, cj) in pattern.iter().enumerate() {
+                    let (row, col) = (3 * i + axis, 3 * j + axis);
+                    hessian.set(row, col, hessian.get(row, col) + b * ci * cj);
+                }
+            }
+        }
+
+        let exact = run(&ctx, &at(0.0), &hessian).expect("linear");
+        assert_eq!(exact.wavenumbers.len(), 4);
+        assert_eq!(exact.rigid.len(), 5);
+        for offset in [1e-8, 1e-7, 1.2e-6, 1e-5, 1e-4] {
+            let near = run(&ctx, &at(offset), &hessian)
+                .unwrap_or_else(|e| panic!("offset {offset:e}: {e}"));
+            assert_eq!(near.wavenumbers.len(), 4, "offset {offset:e}");
+            assert_eq!(near.rigid.len(), 5, "offset {offset:e}");
+            for (got, want) in near.wavenumbers.iter().zip(&exact.wavenumbers) {
+                assert!(
+                    (got - want).abs() < 1e-3 * want.abs().max(1.0),
+                    "offset {offset:e}: {got} against {want}"
+                );
+            }
+            // The bend is there twice.
+            assert!(
+                (near.wavenumbers[0] - near.wavenumbers[1]).abs() < 1e-3 * near.wavenumbers[0],
+                "offset {offset:e}: {:?}",
+                near.wavenumbers
+            );
+        }
+    }
+
     /// A Hessian that does not annihilate rigid-body motion is **caught**.
     ///
     /// The test that makes `rigid` a diagnostic rather than a decoration. Taken

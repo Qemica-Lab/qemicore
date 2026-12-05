@@ -189,3 +189,114 @@ fn a_converging_proposal_is_used_and_recorded_once() {
     // The core start under the SAD fallback runs the core start's SCF.
     same_rhf(&from_core, &guided.result);
 }
+
+#[test]
+fn a_pair_gives_the_plain_reference_to_the_bit_and_the_second_state_by_a_shorter_path() {
+    /// A fixed one-electron potential as a Fock term: `E = Tr(P V)`, `F = V`.
+    /// The term a second field of a pair carries and its reference does not.
+    struct Potential(Matrix<f64>);
+
+    impl FockContribution for Potential {
+        fn name(&self) -> &'static str {
+            "test-potential"
+        }
+
+        fn evaluate(
+            &self,
+            _ctx: &Ctx,
+            density: &crate::fock::Density<'_>,
+        ) -> Result<crate::fock::Evaluated> {
+            let total = density.total()?;
+            Ok(crate::fock::Evaluated {
+                energy: crate::driver::trace_product(&total, &self.0),
+                fock: Some(crate::fock::Contribution::Restricted(self.0.clone())),
+            })
+        }
+    }
+
+    /// A smooth symmetric perturbation of the size a continuum's is.
+    fn potential(nbf: usize) -> Potential {
+        let mut v = Matrix::zeros(nbf, nbf);
+        for i in 0..nbf {
+            for j in 0..=i {
+                let value = 0.02 * ((i * 3 + j * 5) % 7) as f64 / 7.0 - 0.01;
+                v.set(i, j, value);
+                v.set(j, i, value);
+            }
+        }
+        Potential(v)
+    }
+
+    let engine = MdEngine::new();
+    let ctx = Ctx::new();
+    let reference_ctx = ctx.child("reference");
+    let settings = ScfSettings::default();
+
+    let mol = water();
+    let basis = BasisSet::build("6-31G", &mol).expect("basis");
+    let term = potential(basis.n_functions());
+    let (reference, second) = rhf_after_reference(
+        &ctx,
+        &reference_ctx,
+        &mol,
+        &basis,
+        &engine,
+        settings,
+        None,
+        Some(&term),
+    )
+    .expect("pair");
+    // The reference is the plain driver's, whatever follows it.
+    let plain = crate::rhf::run_with(&reference_ctx, &mol, &basis, &engine, settings, None)
+        .expect("plain reference");
+    same_rhf(&plain, &reference);
+    // The second state is its term's own, reached from the reference.
+    let alone = crate::rhf::run_with(&ctx, &mol, &basis, &engine, settings, Some(&term))
+        .expect("plain second");
+    assert!(
+        (second.result.energy_total - alone.energy_total).abs() < 1e-9,
+        "{} against {}",
+        second.result.energy_total,
+        alone.energy_total
+    );
+    assert!(
+        second.result.iterations < alone.iterations,
+        "{} iterations from the reference, {} from the guess",
+        second.result.iterations,
+        alone.iterations
+    );
+    assert_eq!(second.records.len(), 1);
+    assert_eq!(second.records[0].outcome, Outcome::Accepted);
+    assert_eq!(second.records[0].provider.id, ReferenceOrbitals::ID);
+
+    let mol = lithium();
+    let basis = BasisSet::build("6-31G", &mol).expect("basis");
+    let term = potential(basis.n_functions());
+    let (reference, second) = uhf_after_reference(
+        &ctx,
+        &reference_ctx,
+        &mol,
+        &basis,
+        &engine,
+        settings,
+        None,
+        Some(&term),
+    )
+    .expect("pair");
+    let plain = crate::uhf::run_with(&reference_ctx, &mol, &basis, &engine, settings, None)
+        .expect("plain reference");
+    assert_eq!(
+        plain.energy_total.to_bits(),
+        reference.energy_total.to_bits()
+    );
+    assert_eq!(plain.iterations, reference.iterations);
+    assert_eq!(
+        plain.alpha.density.as_slice(),
+        reference.alpha.density.as_slice()
+    );
+    let alone = crate::uhf::run_with(&ctx, &mol, &basis, &engine, settings, Some(&term))
+        .expect("plain second");
+    assert!((second.result.energy_total - alone.energy_total).abs() < 1e-9);
+    assert!(second.result.iterations <= alone.iterations);
+    assert_eq!(second.records[0].outcome, Outcome::Accepted);
+}

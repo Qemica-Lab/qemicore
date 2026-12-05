@@ -220,6 +220,12 @@ fn model_wannier_functions_have_gaussian_interactions_that_converge_with_the_mes
             let screening = downfolded.error("screening.model").unwrap();
             assert!(screening.value.is_none());
             assert_eq!(screening.basis, Basis::Heuristic);
+            // With an interaction beside the Kohn-Sham one-body part, the mean
+            // field left in that part is named, without a number.
+            let counted = downfolded.error("one_body.double_counting").unwrap();
+            assert!(counted.value.is_none());
+            assert_eq!(counted.basis, Basis::Heuristic);
+            assert!(counted.detail.contains("not subtracted"));
             assert!(
                 downfolded
                     .error("downfolding.total")

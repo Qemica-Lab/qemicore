@@ -51,6 +51,7 @@ use crate::driver::{
     ScfSettings, commutator_error, density_from_coefficients, diagonalize, diagonalize_shifted,
     ensure_finite, prepare, trace_product,
 };
+use crate::fock::{Density as FockDensity, FockContribution};
 use crate::guess::{Guess, GuessInputs, seed};
 use crate::incremental::Incremental;
 use crate::soscf::{self, SecondOrderMode, SoftModes, Stall, TrustRegion};
@@ -154,13 +155,56 @@ pub fn run_with(
     settings: ScfSettings,
     convention: Convention,
 ) -> Result<RohfResult> {
+    run_with_contribution(ctx, mol, basis, engine, settings, convention, None)
+}
+
+/// The level shift, in Hartree, a run with a term in its operators takes up
+/// when DIIS stalls and none larger was asked for.
+///
+/// A Hartree–Fock run hands a stalled extrapolation to the second-order step.
+/// That step is built on the Hartree–Fock kernel and does not exist for
+/// another operator, and a restricted open shell with a degenerate, partly
+/// filled level does stall without it: the hydroxyl radical with a pure
+/// functional swaps its two π orbitals between doubly and singly occupied
+/// every iteration, at a residual of 0.1. A shift of the doubly occupied
+/// space ends the swap and does not move the converged solution.
+pub const STALL_LEVEL_SHIFT: f64 = 0.3;
+
+/// Run restricted open-shell SCF with a term added to the two spin Fock
+/// operators: with an exchange–correlation term this is **ROKS**.
+///
+/// The term is evaluated on the two spin densities exactly as the unrestricted
+/// driver evaluates it — the exact exchange scaled by the term's fraction, the
+/// energy from the scaled operators before the term's own energy and
+/// potentials are added — and the two operators are then combined into the
+/// one effective operator the restricted orbitals are eigenfunctions of. The
+/// energy is the unrestricted functional of a determinant whose two spins
+/// share their orbitals.
+///
+/// With a term present the second-order step and the stability analysis are
+/// not used: both are built on the Hartree–Fock kernel, and would step on, or
+/// report the curvature of, another energy surface. The run converges by
+/// DIIS, taking up [`STALL_LEVEL_SHIFT`] if that stalls, and reports no
+/// stability.
+///
+/// # Errors
+/// As [`run`], and the term's own failures.
+pub fn run_with_contribution(
+    ctx: &Ctx,
+    mol: &Molecule,
+    basis: &BasisSet,
+    engine: &dyn IntegralEngine,
+    settings: ScfSettings,
+    convention: Convention,
+    contribution: Option<&dyn FockContribution>,
+) -> Result<RohfResult> {
     let ctx = ctx.child("rohf");
     let occ = mol.occupation()?;
     let prep = prepare(&ctx, mol, basis, engine, settings, occ.alpha)?;
     // The stability analysis this run ends with is admitted whole before a
     // starting density is paid for, on the quote a planner prices it with.
     // See `rhf`.
-    if settings.stability.mode != StabilityMode::Off {
+    if contribution.is_none() && settings.stability.mode != StabilityMode::Off {
         stability::admit_analysis(
             &ctx,
             prep.nbf,
@@ -192,14 +236,15 @@ pub fn run_with(
     // basis; the first one comes from the core Hamiltonian and is replaced after
     // the first cycle.
     let (_, coefficients) = diagonalize(&ctx, &prep.h_core, &prep.x)?;
-    iterate(
+    iterate_operators_with(
         &ctx,
-        &prep,
+        prep.operators(),
         [p_alpha_guess, p_beta_guess],
         coefficients,
         occ,
         settings,
         convention,
+        contribution,
     )
 }
 
@@ -225,10 +270,35 @@ pub(crate) fn iterate(
     )
 }
 
+pub(crate) fn iterate_operators(
+    ctx: &Ctx,
+    prep: crate::driver::Operators<'_>,
+    densities: [Matrix<f64>; 2],
+    coefficients: Matrix<f64>,
+    occ: Occupation,
+    settings: ScfSettings,
+    convention: Convention,
+) -> Result<RohfResult> {
+    iterate_operators_with(
+        ctx,
+        prep,
+        densities,
+        coefficients,
+        occ,
+        settings,
+        convention,
+        None,
+    )
+}
+
 // One algorithm, for the reason given on `rhf::iterate_operators`: the
 // loop-carried state now includes the stability follow counter.
-#[allow(clippy::too_many_lines)]
-pub(crate) fn iterate_operators(
+#[allow(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "one loop; its operators, start, occupation, settings and the optional term"
+)]
+fn iterate_operators_with(
     ctx: &Ctx,
     prep: crate::driver::Operators<'_>,
     densities: [Matrix<f64>; 2],
@@ -236,6 +306,7 @@ pub(crate) fn iterate_operators(
     occ: Occupation,
     settings: ScfSettings,
     convention: Convention,
+    contribution: Option<&dyn FockContribution>,
 ) -> Result<RohfResult> {
     let nbf = prep.nbf;
     let [mut p_alpha, mut p_beta] = densities;
@@ -255,7 +326,14 @@ pub(crate) fn iterate_operators(
     let mut stall = Stall::new(settings.second_order);
     let mut trust = TrustRegion::new(settings.second_order);
     let mut soft = SoftModes::new(settings.soft_modes);
-    let mut newton = settings.second_order.mode == SecondOrderMode::Always;
+    // The Newton step and the stability analysis are built on the
+    // Hartree–Fock kernel; with a term in the operators they belong to
+    // another energy surface and are not used (`run_with_contribution`).
+    let hartree_fock = contribution.is_none();
+    // What a run with a term does instead when DIIS stalls: see
+    // [`STALL_LEVEL_SHIFT`].
+    let mut level_shift = settings.level_shift;
+    let mut newton = hartree_fock && settings.second_order.mode == SecondOrderMode::Always;
     let mut pending: Option<(f64, f64, bool)> = None;
 
     for iteration in 1..=settings.max_iterations {
@@ -286,26 +364,52 @@ pub(crate) fn iterate_operators(
             }),
         )?;
         let j_total = j_alpha.axpy(1.0, &j_beta)?;
-        let fock_alpha = prep.h_core.axpy(1.0, &j_total)?.axpy(-1.0, &k_alpha)?;
-        let fock_beta = prep.h_core.axpy(1.0, &j_total)?.axpy(-1.0, &k_beta)?;
+        let hybrid = contribution.map_or(1.0, FockContribution::exact_exchange);
+        let mut fock_alpha = prep.h_core.axpy(1.0, &j_total)?.axpy(-hybrid, &k_alpha)?;
+        let mut fock_beta = prep.h_core.axpy(1.0, &j_total)?.axpy(-hybrid, &k_beta)?;
 
         // Same energy functional as UHF — ROHF constrains the orbitals, not the
         // expression.
         let p_total = p_alpha.axpy(1.0, &p_beta)?;
-        let energy_electronic = 0.5
+        let mut energy_electronic = 0.5
             * (trace_product(&p_total, prep.h_core)
                 + trace_product(&p_alpha, &fock_alpha)
                 + trace_product(&p_beta, &fock_beta));
         // Every iteration, not only at convergence — see the note in `rhf`.
         ensure_finite(energy_electronic + prep.e_nuclear, ctx.scope())?;
 
+        // A term's energy and its two spin potentials, as the unrestricted
+        // driver adds them: evaluated on the scaled operators' energy, then
+        // into `F_α` and `F_β` before they are combined.
+        if let Some(term) = contribution {
+            let evaluated = term.evaluate(
+                ctx,
+                &FockDensity::Unrestricted {
+                    alpha: &p_alpha,
+                    beta: &p_beta,
+                },
+            )?;
+            energy_electronic += evaluated.energy;
+            if let Some(extra) = evaluated.fock {
+                fock_alpha = fock_alpha.axpy(1.0, extra.alpha())?;
+                fock_beta = fock_beta.axpy(1.0, extra.beta())?;
+            }
+        }
+
+        // The iterations run on the averaged diagonal blocks whatever the
+        // convention: the stationary point and the three spaces are the same
+        // for every choice, and that one keeps the spaces in the order the
+        // occupation-by-index below relies on. A convention whose open block
+        // is `F_α` can put an open level under a closed one, which the
+        // iteration would then fill as closed. The convention's own blocks
+        // set the orbitals within each space once the spaces are converged.
         let mut effective = effective_fock(
             &fock_alpha,
             &fock_beta,
             &coefficients,
             prep.overlap,
             occ,
-            convention,
+            Convention::Roothaan,
         )?;
 
         // The convergence measure uses the effective operator against the total
@@ -336,19 +440,29 @@ pub(crate) fn iterate_operators(
         if iteration > 1 && residual < settings.convergence {
             ensure_finite(energy_electronic + prep.e_nuclear, ctx.scope())?;
             let (orbital_energies, converged_c) = diagonalize(ctx, &effective, prep.x)?;
+            let (orbital_energies, converged_c) = match convention {
+                Convention::Roothaan => (orbital_energies, converged_c),
+                Convention::Davidson => {
+                    davidson_canonical(ctx, &fock_alpha, orbital_energies, &converged_c, occ)?
+                }
+            };
 
             // Built from `F_α` and `F_β`, never from the effective Fock matrix
             // whose diagonal blocks are convention-dependent. See the note on
             // [`soscf::Rohf`].
-            let report = analyse_stability(
-                ctx,
-                [&fock_alpha, &fock_beta],
-                &converged_c,
-                [occ.alpha, occ.beta],
-                prep.eri,
-                settings.stability,
-                follows,
-            )?;
+            let report = if hartree_fock {
+                analyse_stability(
+                    ctx,
+                    [&fock_alpha, &fock_beta],
+                    &converged_c,
+                    [occ.alpha, occ.beta],
+                    prep.eri,
+                    settings.stability,
+                    follows,
+                )?
+            } else {
+                None
+            };
             if let Some(report) = report
                 && report.is_followable(settings.stability.threshold)
                 && settings.stability.mode == StabilityMode::Follow
@@ -406,6 +520,7 @@ pub(crate) fn iterate_operators(
 
         if !newton
             && iteration > 1
+            && (hartree_fock || level_shift < STALL_LEVEL_SHIFT)
             && stall.observe(
                 residual,
                 iteration,
@@ -413,7 +528,16 @@ pub(crate) fn iterate_operators(
                 settings.convergence,
             )
         {
-            newton = settings.second_order.mode != SecondOrderMode::Off;
+            if hartree_fock {
+                newton = settings.second_order.mode != SecondOrderMode::Off;
+            } else {
+                // No Newton step exists on this surface: separate the
+                // occupied from the open and virtual orbitals instead, and
+                // start the extrapolation again.
+                level_shift = STALL_LEVEL_SHIFT;
+                diis = Diis::new(settings.diis_space);
+                stall = Stall::new(settings.second_order);
+            }
         }
 
         coefficients = if let Some(current) = orbitals.as_ref().filter(|_| newton) {
@@ -445,14 +569,8 @@ pub(crate) fn iterate_operators(
             }
             // Level shifting uses the doubly-occupied space, which is the part
             // the effective Fock matrix treats unambiguously.
-            let (_, new_c) = diagonalize_shifted(
-                ctx,
-                &effective,
-                prep.x,
-                prep.overlap,
-                &p_beta,
-                settings.level_shift,
-            )?;
+            let (_, new_c) =
+                diagonalize_shifted(ctx, &effective, prep.x, prep.overlap, &p_beta, level_shift)?;
             new_c
         };
         p_alpha = density_from_coefficients(&coefficients, occ.alpha, nbf, 1.0);
@@ -478,9 +596,33 @@ pub(crate) fn iterate_operators(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Convention {
     /// All three diagonal blocks take the averaged operator `½(F_α + F_β)`.
+    ///
+    /// The set PySCF calls Roothaan's effective Fock. The GAMESS
+    /// documentation tabulates the same set under Guest and Saunders, and
+    /// gives its "Roothaan single matrix" as a different one (closed
+    /// `−½F_α + 3⁄2F_β`, open the average, virtual `3⁄2F_α − ½F_β`), which is
+    /// not offered here.
     #[default]
     Roothaan,
-    /// Davidson: closed takes `F_β`, open the average, virtual `F_α`.
+    /// Davidson's set: closed takes the average `½(F_α + F_β)`, open and
+    /// virtual take `F_α`, as the GAMESS documentation's table of
+    /// canonicalization coefficients gives it (`A_cc = B_cc = ½`,
+    /// `A_oo = A_vv = 1`, `B_oo = B_vv = 0`).
+    ///
+    /// The iterations run on the averaged blocks — the stationary point and
+    /// the three spaces are convention-independent, and `F_α` on the open
+    /// block can put an open level under a closed one, which filling by
+    /// ascending eigenvalue would take for closed. At convergence the open
+    /// and virtual orbitals are rotated within their spaces to diagonalize
+    /// their `F_α` blocks. So the orbital energies ascend within each space,
+    /// not across them, and the closed orbitals are those of
+    /// [`Convention::Roothaan`].
+    ///
+    /// Until 2026-11-30 this variant built closed `F_β`, open the average and
+    /// virtual `F_α`, which is none of the sets tabulated there. The energy
+    /// and every observable were and are the same; the orbital energies of
+    /// this variant, and the rotation of the orbitals within each space,
+    /// changed with the correction.
     Davidson,
 }
 
@@ -539,16 +681,13 @@ fn effective_fock(
                 // stationary point. Identical in every convention.
                 (Space::Closed, Space::Open) | (Space::Open, Space::Closed) => b,
                 (Space::Open, Space::Virtual) | (Space::Virtual, Space::Open) => a,
-                // Diagonal blocks: the convention's free choice.
-                (Space::Closed, Space::Closed) => match convention {
-                    Convention::Roothaan => closed,
-                    Convention::Davidson => b,
-                },
-                (Space::Virtual, Space::Virtual) => match convention {
+                // Diagonal blocks: the convention's free choice. Davidson's
+                // set puts `F_α` on the open and the virtual block.
+                (Space::Open, Space::Open) | (Space::Virtual, Space::Virtual) => match convention {
                     Convention::Roothaan => closed,
                     Convention::Davidson => a,
                 },
-                // Closed-virtual and open-open take the average in both.
+                // Closed-closed and closed-virtual take the average in both.
                 _ => closed,
             };
             effective.set(i, j, value);
@@ -558,6 +697,54 @@ fn effective_fock(
     // F_AO = S C F_MO C^T S
     let sc = overlap.matmul(coefficients)?;
     sc.matmul(&effective)?.matmul(&sc.transpose())
+}
+
+/// Davidson's canonical orbitals from converged ones: the open and the
+/// virtual orbitals rotated, each within its own space, to diagonalize the
+/// `F_α` block of that space, with those eigenvalues as their energies.
+///
+/// The closed orbitals and their energies are kept: Davidson's closed block is
+/// the average, which the converged orbitals already diagonalize. Energies
+/// ascend within each space; an open level may lie below a closed one.
+fn davidson_canonical(
+    ctx: &Ctx,
+    fock_alpha: &Matrix<f64>,
+    mut energies: Vec<f64>,
+    coefficients: &Matrix<f64>,
+    occ: Occupation,
+) -> Result<(Vec<f64>, Matrix<f64>)> {
+    let f_alpha_mo = coefficients
+        .transpose()
+        .matmul(fock_alpha)?
+        .matmul(coefficients)?;
+    let orbitals = coefficients.cols();
+    let mut canonical = coefficients.clone();
+    for space in [occ.beta..occ.alpha, occ.alpha..orbitals] {
+        let (start, size) = (space.start, space.len());
+        if size == 0 {
+            continue;
+        }
+        let mut block = Matrix::zeros(size, size);
+        for i in 0..size {
+            for j in 0..size {
+                // Symmetrized: the block is symmetric up to rounding.
+                let mean = 0.5
+                    * (f_alpha_mo.get(start + i, start + j) + f_alpha_mo.get(start + j, start + i));
+                block.set(i, j, mean);
+            }
+        }
+        let (levels, rotation) = qemicore_tensor::linalg::eigh(ctx, &block)?;
+        for (k, level) in levels.into_iter().enumerate() {
+            energies[start + k] = level;
+            for row in 0..coefficients.rows() {
+                let value: f64 = (0..size)
+                    .map(|j| coefficients.get(row, start + j) * rotation.get(j, k))
+                    .sum();
+                canonical.set(row, start + k, value);
+            }
+        }
+    }
+    Ok((energies, canonical))
 }
 
 /// Analyse a converged ROHF solution.
@@ -825,6 +1012,289 @@ mod tests {
     /// it does, a coupling block is wrong, which is otherwise very hard to see.
     /// Orbital energies are expected to differ, and are checked to differ, so
     /// the test cannot pass by the two conventions accidentally coinciding.
+    /// A term with no potential of its own that keeps a fraction of the exact
+    /// exchange and adds a constant: enough to exercise the hook without a
+    /// functional, which lives in another crate.
+    struct Scaled {
+        exchange: f64,
+        constant: f64,
+    }
+
+    impl crate::fock::FockContribution for Scaled {
+        fn name(&self) -> &'static str {
+            "scaled-exchange"
+        }
+
+        fn exact_exchange(&self) -> f64 {
+            self.exchange
+        }
+
+        fn evaluate(
+            &self,
+            _ctx: &Ctx,
+            _density: &crate::fock::Density<'_>,
+        ) -> Result<crate::fock::Evaluated> {
+            Ok(crate::fock::Evaluated {
+                energy: self.constant,
+                fock: None,
+            })
+        }
+    }
+
+    /// **A term that changes nothing is ROHF, to the bit**, constant aside:
+    /// the hook adds the term's energy and scales the exchange by its
+    /// fraction, and with a fraction of one and no potential the iteration is
+    /// the Hartree–Fock one. Only the second-order step and the stability
+    /// analysis are withheld, so the comparison runs with both off.
+    #[test]
+    fn a_term_that_changes_nothing_is_rohf_to_the_bit() {
+        const A: f64 = 1.889_726_124_625_770_2;
+        let (mol, basis) = system(&[("O", [0.0, 0.0, 0.0]), ("H", [0.0, 0.0, 0.97 * A])], 0, 2);
+        let engine = MdEngine::new();
+        let settings = ScfSettings {
+            second_order: crate::soscf::SecondOrderSettings {
+                mode: SecondOrderMode::Off,
+                ..crate::soscf::SecondOrderSettings::default()
+            },
+            stability: StabilitySettings {
+                mode: StabilityMode::Off,
+                ..StabilitySettings::default()
+            },
+            ..ScfSettings::default()
+        };
+        let plain = run(&Ctx::new(), &mol, &basis, &engine, settings).expect("rohf");
+        let term = Scaled {
+            exchange: 1.0,
+            constant: 0.25,
+        };
+        let hooked = run_with_contribution(
+            &Ctx::new(),
+            &mol,
+            &basis,
+            &engine,
+            settings,
+            Convention::default(),
+            Some(&term),
+        )
+        .expect("with a term");
+        assert_eq!(hooked.iterations, plain.iterations);
+        assert_eq!(
+            (hooked.energy_electronic - 0.25).to_bits(),
+            plain.energy_electronic.to_bits()
+        );
+        assert_eq!(
+            hooked.coefficients.as_slice(),
+            plain.coefficients.as_slice()
+        );
+        assert!(
+            hooked.stability.is_none(),
+            "no Hartree-Fock analysis of another operator"
+        );
+    }
+
+    /// **With a term, the gradient is the derivative of the energy converged
+    /// with it.** A reference converged with a quarter of the exchange is
+    /// differentiated on its own operators
+    /// ([`crate::grad::analytic::restricted_open::gradient_with_term`]) — the
+    /// scaled exchange in the spin operators behind the multiplier and in the
+    /// two-electron derivative — and agrees with two re-converged energy
+    /// steps along every coordinate. The term here has no geometry dependence
+    /// of its own, so nothing is left for a caller to add. It is another
+    /// surface than Hartree–Fock's, and a term that keeps all of the exchange
+    /// gives the Hartree–Fock gradient.
+    #[test]
+    fn the_gradient_with_a_term_is_the_derivative_of_its_energy() {
+        use crate::grad::analytic::restricted_open::{gradient, gradient_with_term};
+        const ATOMS: [(&str, [f64; 3]); 2] = [("Li", [0.1, -0.2, 0.3]), ("H", [2.1, 0.4, 2.2])];
+        let ctx = Ctx::new();
+        let engine = MdEngine::new();
+        let settings = ScfSettings {
+            convergence: 1e-11,
+            max_iterations: 200,
+            ..ScfSettings::default()
+        };
+        let term = Scaled {
+            exchange: 0.25,
+            constant: 0.125,
+        };
+        let converge = |atoms: &[(&str, [f64; 3])], term: Option<&Scaled>| {
+            let (mol, basis) = system(atoms, 1, 2);
+            let state = run_with_contribution(
+                &ctx,
+                &mol,
+                &basis,
+                &engine,
+                settings,
+                Convention::default(),
+                term.map(|t| t as &dyn crate::fock::FockContribution),
+            )
+            .expect("converged");
+            (mol, basis, state)
+        };
+        let (mol, basis, reference) = converge(&ATOMS, Some(&term));
+        let found = gradient_with_term(&ctx, &mol, &basis, &reference, &term)
+            .expect("gradient")
+            .components;
+        for coordinate in 0..6 {
+            let energy = |step: f64| {
+                let mut atoms = ATOMS;
+                atoms[coordinate / 3].1[coordinate % 3] += step;
+                converge(&atoms, Some(&term)).2.energy_total
+            };
+            let step = 2e-4;
+            let difference = (energy(step) - energy(-step)) / (2.0 * step);
+            let analytic = found[coordinate / 3][coordinate % 3];
+            assert!(
+                (analytic - difference).abs() < 2e-6,
+                "coordinate {coordinate}: {analytic} vs {difference}"
+            );
+        }
+        let (_, _, hartree_fock) = converge(&ATOMS, None);
+        let plain = gradient(&ctx, &mol, &basis, &hartree_fock)
+            .expect("gradient")
+            .components;
+        let apart = found
+            .iter()
+            .flatten()
+            .zip(plain.iter().flatten())
+            .fold(0.0_f64, |worst, (a, b)| worst.max((a - b).abs()));
+        assert!(apart > 1e-4, "the two surfaces differ by {apart:e}");
+        let whole = Scaled {
+            exchange: 1.0,
+            constant: 0.0,
+        };
+        let same = gradient_with_term(&ctx, &mol, &basis, &hartree_fock, &whole)
+            .expect("gradient")
+            .components;
+        for (a, b) in same.iter().flatten().zip(plain.iter().flatten()) {
+            assert!((a - b).abs() < 1e-12, "{a} vs {b}");
+        }
+    }
+
+    /// **With a term the energy is still convention-independent, and a closed
+    /// shell is the restricted run.** Half the exact exchange is another
+    /// energy functional; the two diagonal-block conventions must reach the
+    /// same stationary point of it, and on a closed shell the restricted
+    /// driver, given the same term, must reach it too.
+    #[test]
+    fn a_term_keeps_the_convention_independence_and_the_closed_shell_limit() {
+        const A: f64 = 1.889_726_124_625_770_2;
+        let term = Scaled {
+            exchange: 0.5,
+            constant: 0.0,
+        };
+        let engine = MdEngine::new();
+        let settings = ScfSettings::default();
+        let (mol, basis) = system(&[("O", [0.0, 0.0, 0.0]), ("H", [0.0, 0.0, 0.97 * A])], 0, 2);
+        let with = |convention| {
+            run_with_contribution(
+                &Ctx::new(),
+                &mol,
+                &basis,
+                &engine,
+                settings,
+                convention,
+                Some(&term),
+            )
+            .expect("converges")
+        };
+        let (roothaan, davidson) = (with(Convention::Roothaan), with(Convention::Davidson));
+        assert!(
+            (roothaan.energy_total - davidson.energy_total).abs() < 1e-8,
+            "Roothaan {} against Davidson {}",
+            roothaan.energy_total,
+            davidson.energy_total
+        );
+        // Half the exchange is not Hartree–Fock.
+        let hartree_fock = run(&Ctx::new(), &mol, &basis, &engine, settings).expect("rohf");
+        assert!((roothaan.energy_total - hartree_fock.energy_total).abs() > 1e-2);
+
+        let (water, water_basis) = system(
+            &[
+                ("O", [0.0, 0.0, 0.0]),
+                ("H", [0.0, 0.757 * A, 0.587 * A]),
+                ("H", [0.0, -0.757 * A, 0.587 * A]),
+            ],
+            0,
+            1,
+        );
+        let open = run_with_contribution(
+            &Ctx::new(),
+            &water,
+            &water_basis,
+            &engine,
+            settings,
+            Convention::default(),
+            Some(&term),
+        )
+        .expect("closed shell through the open-shell driver");
+        let closed = crate::rhf::run_with(
+            &Ctx::new(),
+            &water,
+            &water_basis,
+            &engine,
+            settings,
+            Some(&term),
+        )
+        .expect("restricted");
+        assert!(
+            (open.energy_total - closed.energy_total).abs() < 1e-9,
+            "{} against the restricted {}",
+            open.energy_total,
+            closed.energy_total
+        );
+    }
+
+    /// Davidson's canonical orbitals diagonalize `F_α` within the open and
+    /// within the virtual space, leave the closed orbitals and their energies
+    /// alone, and stay orthonormal; the energies ascend within each space and
+    /// an open level may lie under a closed one.
+    #[test]
+    fn davidson_canonical_orbitals_diagonalize_the_alpha_blocks() {
+        let ctx = Ctx::new();
+        let n = 6;
+        let occ = Occupation { alpha: 4, beta: 2 };
+        // A symmetric F_α in an orthonormal orbital basis (C = 1), with the
+        // open block well below the closed levels.
+        let mut fock = Matrix::zeros(n, n);
+        for i in 0..n {
+            for j in 0..=i {
+                let value = if i == j {
+                    [0.3, 0.5, -1.2, -0.9, 1.4, 2.0][i]
+                } else {
+                    0.07 * ((i * 3 + j * 5) % 7) as f64 - 0.2
+                };
+                fock.set(i, j, value);
+                fock.set(j, i, value);
+            }
+        }
+        let identity = Matrix::identity(n);
+        let closed = vec![-5.0, -4.0, 9.0, 9.0, 9.0, 9.0];
+        let (energies, c) =
+            davidson_canonical(&ctx, &fock, closed.clone(), &identity, occ).unwrap();
+        assert_eq!(energies[..2], closed[..2]);
+        let mo = c.transpose().matmul(&fock).unwrap().matmul(&c).unwrap();
+        let metric = c.transpose().matmul(&c).unwrap();
+        let open = 2..4;
+        for (i, level) in energies.iter().enumerate() {
+            for j in 0..n {
+                let unit = if i == j { 1.0 } else { 0.0 };
+                assert!((metric.get(i, j) - unit).abs() < 1e-12);
+                // The closed orbitals are untouched and nothing mixes into them.
+                if i < 2 || j < 2 {
+                    assert!((c.get(i, j) - unit).abs() < 1e-15);
+                } else if open.contains(&i) == open.contains(&j) {
+                    // Within the open and within the virtual space, `F_α` is
+                    // diagonal with the reported levels.
+                    let expected = if i == j { *level } else { 0.0 };
+                    assert!((mo.get(i, j) - expected).abs() < 1e-12, "{i} {j}");
+                }
+            }
+        }
+        assert!(energies[2] <= energies[3] && energies[4] <= energies[5]);
+        assert!(energies[2] < closed[0].max(-1.0), "an open level under -1");
+    }
+
     #[test]
     fn energy_is_convention_independent() {
         const A: f64 = 1.889_726_124_625_770_2;

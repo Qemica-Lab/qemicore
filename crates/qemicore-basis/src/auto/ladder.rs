@@ -58,7 +58,8 @@ use qemicore_common::{QError, Result};
 pub struct Rung {
     /// The basis set's published name, as [`crate::BasisSet::build`] accepts it.
     pub basis: &'static str,
-    /// Cardinal number `X`: 2 for double zeta, 3 for triple, 4 for quadruple.
+    /// Cardinal number `X`: 2 for double zeta, 3 for triple, 4 for quadruple,
+    /// 5 for quintuple.
     pub cardinal: u32,
 }
 
@@ -67,7 +68,7 @@ pub struct Rung {
 /// Cardinal numbers are the `X` in cc-pVXZ, which is what the `X⁻³` form is
 /// written in. They are a property of the *family*: a ladder mixing families
 /// has no single meaning for `X` and is refused rather than assigned one.
-const CORRELATION_CONSISTENT: [Rung; 3] = [
+const CORRELATION_CONSISTENT: [Rung; 4] = [
     Rung {
         basis: "cc-pVDZ",
         cardinal: 2,
@@ -80,12 +81,17 @@ const CORRELATION_CONSISTENT: [Rung; 3] = [
         basis: "cc-pVQZ",
         cardinal: 4,
     },
+    Rung {
+        basis: "cc-pV5Z",
+        cardinal: 5,
+    },
 ];
 
 /// Parse a ladder request written in the bracket notation.
 ///
 /// `cc-pV[DT]Z` means "run cc-pVDZ and cc-pVTZ and extrapolate"; `cc-pV[DTQ]Z`
-/// adds the quadruple-zeta rung. The notation is psi4's, and is used here
+/// adds the quadruple-zeta rung, and `5` is the quintuple-zeta one
+/// (`cc-pV[Q5]Z`). The notation is psi4's, and is used here
 /// because it is one users already know — but it is *parsed*, never guessed: a
 /// name that is not exactly this shape is not a ladder, and
 /// [`crate::BasisSet::build`] refuses it as an unknown basis set rather than
@@ -115,7 +121,7 @@ pub fn parse(name: &str) -> Result<Option<Vec<Rung>>> {
             what: format!("basis ladder {name:?}"),
             hint: Some(
                 "the bracket notation is supported for the correlation-consistent \
-                 family only, as cc-pV[DT]Z, cc-pV[TQ]Z or cc-pV[DTQ]Z"
+                 family only, as cc-pV[DT]Z, cc-pV[TQ]Z, cc-pV[Q5]Z or cc-pV[DTQ]Z"
                     .into(),
             ),
         });
@@ -127,12 +133,13 @@ pub fn parse(name: &str) -> Result<Option<Vec<Rung>>> {
             'd' => 2,
             't' => 3,
             'q' => 4,
+            '5' => 5,
             other => {
                 return Err(QError::Unsupported {
                     what: format!("zeta level {other:?} in {name:?}"),
                     hint: Some(
-                        "this build vendors cc-pVDZ, cc-pVTZ and cc-pVQZ, so the \
-                         bracket may contain D, T and Q"
+                        "this build vendors cc-pVDZ, cc-pVTZ, cc-pVQZ and cc-pV5Z, so \
+                         the bracket may contain D, T, Q and 5"
                             .into(),
                     ),
                 });
@@ -387,7 +394,7 @@ mod tests {
             ("cc-pV[TD]Z", "INVALID_INPUT"), // descending
             ("cc-pV[DD]Z", "INVALID_INPUT"), // repeated
             ("cc-pV[D]Z", "INVALID_INPUT"),  // one rung
-            ("cc-pV[D5]Z", "UNSUPPORTED"),   // a zeta level with no basis set
+            ("cc-pV[D6]Z", "UNSUPPORTED"),   // a zeta level with no basis set
             ("def2-[DT]ZVP", "UNSUPPORTED"), // a family with no ladder
         ] {
             let err = parse(name).expect_err(name);

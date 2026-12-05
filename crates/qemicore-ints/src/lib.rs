@@ -7,6 +7,7 @@ pub mod backend;
 pub mod boys;
 pub mod cholesky;
 pub mod df;
+pub mod df_gradient;
 pub mod direct;
 pub mod engine;
 pub mod esp;

@@ -348,6 +348,93 @@ fn pauli_measurements_on_a_bell_pair_have_their_known_outcomes() {
 }
 
 /// A random outcome is fair: `|+⟩` measured over many seeds.
+/// Shots as they were drawn before the sampler: the named qubits measured
+/// one after another on a copy of the tableau, every shot from the one
+/// stream.
+fn shots_on_copies(
+    tableau: &Tableau,
+    qubits: &[usize],
+    shots: usize,
+    rng: &mut SplitMix64,
+) -> Vec<Vec<bool>> {
+    (0..shots)
+        .map(|_| {
+            let mut copy = tableau.clone();
+            qubits
+                .iter()
+                .map(|&q| copy.measure(q, rng).unwrap().outcome)
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn the_shot_sampler_reads_what_measuring_a_copy_reads_draw_for_draw() {
+    let ctx = Ctx::new();
+    let mut rng = SplitMix64::new(77);
+    // Registers under and over a word of the tableau, and over a word of a
+    // shot's positions (70 qubits read twice over is 140 positions).
+    for n in [1, 2, 5, 13, 64, 70] {
+        for round in 0..6 {
+            let circuit = random_clifford(&mut rng, n, 5 * n + 3, round % 2 == 1);
+            let tableau = stabilizer::run(&ctx, &circuit, &Options { seed: Some(round) })
+                .unwrap()
+                .tableau;
+            // Every qubit in order; a shuffled subset; and every qubit twice,
+            // so that the second reading is determined by the first.
+            let all: Vec<usize> = (0..n).collect();
+            let mut subset: Vec<usize> = (0..n).filter(|_| below(&mut rng, 3) > 0).collect();
+            for i in (1..subset.len()).rev() {
+                subset.swap(i, below(&mut rng, i + 1));
+            }
+            let twice: Vec<usize> = all.iter().chain(all.iter().rev()).copied().collect();
+            for qubits in [&all, &subset, &twice] {
+                let sampler = tableau.shot_sampler(qubits).unwrap();
+                assert_eq!(sampler.len(), qubits.len());
+                assert_eq!(sampler.is_empty(), qubits.is_empty());
+                let seed = 1000 + round;
+                let reference = shots_on_copies(&tableau, qubits, 40, &mut SplitMix64::new(seed));
+                let mut stream = SplitMix64::new(seed);
+                let mut outcome = Vec::new();
+                for (shot, expected) in reference.iter().enumerate() {
+                    sampler.shot(&mut stream, &mut outcome);
+                    assert_eq!(&outcome, expected, "{n} qubits, round {round}, shot {shot}");
+                }
+                // The stream stands where the copies left it.
+                let mut after = SplitMix64::new(seed);
+                for _ in 0..40 * qubits.len() {
+                    after.next_f64();
+                }
+                assert_eq!(stream.next_u64(), after.next_u64());
+            }
+        }
+    }
+    // A GHZ state: the first qubit is drawn and decides the rest.
+    let mut ghz = Circuit::new(40, 0).unwrap();
+    ghz.gate(Gate::H, &[0]).unwrap();
+    for q in 0..39 {
+        ghz.gate(Gate::Cx, &[q, q + 1]).unwrap();
+    }
+    let tableau = stabilizer::run(&ctx, &ghz, &Options::default())
+        .unwrap()
+        .tableau;
+    let qubits: Vec<usize> = (0..40).collect();
+    let sampler = tableau.shot_sampler(&qubits).unwrap();
+    let mut stream = SplitMix64::new(5);
+    let mut outcome = Vec::new();
+    let mut ones = 0;
+    for _ in 0..400 {
+        sampler.shot(&mut stream, &mut outcome);
+        assert!(outcome.iter().all(|&b| b == outcome[0]));
+        ones += usize::from(outcome[0]);
+    }
+    assert!((150..250).contains(&ones), "{ones} of 400");
+    assert!(matches!(
+        tableau.shot_sampler(&[40]).unwrap_err(),
+        QError::InvalidInput { .. }
+    ));
+}
+
 #[test]
 fn random_outcomes_are_fair_and_reproducible() {
     let ctx = Ctx::new();

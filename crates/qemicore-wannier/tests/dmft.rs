@@ -315,17 +315,19 @@ fn at_u_zero_the_energy_forgets_the_starting_bath_and_meets_the_closed_form() {
         previous = r.energy_uncertainty;
     }
 
-    // A discrete density of states away from particle–hole symmetry: the
-    // filled levels below μ, E_kin = 2 Σ_{ε_k < μ} w_k (ε_k − ε̄).
+    // A discrete density of states away from particle–hole symmetry, with a
+    // mean level that is not zero: the energy is that of the filled levels
+    // below μ, 2 Σ_{ε_k < μ} w_k ε_k — the kinetic part about the mean level,
+    // 2 Σ w_k (ε_k − ε̄), and the level's own term ε̄ n with n = 2 Σ w_k.
     let levels = [-1.3, -0.4, 0.2, 0.9, 1.6];
     let weights = [0.1, 0.3, 0.25, 0.2, 0.15];
     let mu = 0.35;
-    let mean = levels.iter().zip(&weights).fold(0.0, |s, (e, w)| s + e * w);
-    let closed = levels
-        .iter()
-        .zip(&weights)
-        .filter(|(e, _)| **e < mu)
-        .fold(0.0, |s, (e, w)| s + 2.0 * w * (e - mean));
+    let mean: f64 = levels.iter().zip(&weights).fold(0.0, |s, (e, w)| s + e * w);
+    assert!(mean.abs() > 0.2, "the case needs a mean level: {mean}");
+    let filled = || levels.iter().zip(&weights).filter(|(e, _)| **e < mu);
+    let closed = filled().fold(0.0, |s, (e, w)| s + 2.0 * w * e);
+    let kinetic = filled().fold(0.0, |s, (e, w)| s + 2.0 * w * (e - mean));
+    let occupation = filled().fold(0.0, |s, (_, w)| s + 2.0 * w);
     let lattice = Lattice::Discrete {
         energies: levels.to_vec(),
         weights: weights.to_vec(),
@@ -338,4 +340,26 @@ fn at_u_zero_the_energy_forgets_the_starting_bath_and_meets_the_closed_form() {
         r.energy_per_site,
         r.uncertainty
     );
+    // The parts: the kinetic energy about the mean level, and the level's
+    // term with the impurity's occupation, whose distance from the lattice's
+    // is the new part of the uncertainty and is not zero for a discrete bath.
+    assert!(
+        (r.kinetic_energy - kinetic).abs()
+            <= r.uncertainty.discretisation + r.uncertainty.truncation,
+        "{} vs {kinetic}",
+        r.kinetic_energy
+    );
+    assert!(
+        (r.energy_per_site - r.kinetic_energy - mean * r.occupation).abs() < 1e-14,
+        "the energy is the kinetic part plus the level's term at U = 0"
+    );
+    assert!(
+        (mean * (r.occupation - occupation)).abs() <= r.uncertainty.occupation + 1e-6,
+        "occupation {} vs {occupation}, part {}",
+        r.occupation,
+        r.uncertainty.occupation
+    );
+    // On a band centred on zero the part is exactly nothing.
+    let bethe = dmft::run(&Ctx::new(), &bethe, &settings(0.0, 0.0, 3)).unwrap();
+    assert_eq!(bethe.uncertainty.occupation.to_bits(), 0.0_f64.to_bits());
 }

@@ -125,6 +125,17 @@ signal-hook = { version = "0.4", default-features = false }
 # — the same reasoning that keeps BLAS out of the default build. SQLite itself
 # is public domain and `rusqlite` is MIT.
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
+# The allocator of the static Linux binary, and of nothing else
+# (`cli/qemicore-cli`). MIT; `libmimalloc-sys` compiles mimalloc's C source,
+# as `rusqlite` compiles SQLite's. musl's own allocator takes a lock per
+# allocation: measured 2026-11-21 on 14 cores, the static binary took 1.2 to
+# 4.2 times as long as a glibc build of the same source, and with this
+# allocator the same time to within a few percent on three jobs of four —
+# with every energy and property bit for bit what it was. A glibc build is not
+# the alternative: it takes `exp` and `erf` from the node's C library, and its
+# last digits then differ between distributions. No default features: no
+# secure mode, no override of the C `malloc` symbols.
+mimalloc = { version = "0.1", default-features = false }
 # The TOML job container, the shape a human authors by hand. MIT/Apache-2.0.
 # No default features: this reads and writes `JobSpec` and needs no document model.
 toml = { version = "0.9", default-features = false, features = ["serde", "parse", "display"] }
@@ -169,6 +180,15 @@ opt-level     = 3
 lto           = "thin"
 codegen-units = 1
 debug         = 1          # keep symbols: profiling a scientific code needs them
+
+# The integration-test package is test binaries only, nothing to profile. With
+# debug info on, every one of its several hundred binaries keeps its own
+# thin-LTO objects of the whole engine beside it for the debugger (about
+# 400 MB each on macOS, where debug info stays in the objects); without it
+# rustc deletes them after the link. The libraries those tests link are built
+# as before, symbols included, and the generated code is the same.
+[profile.release.package.qemicore-tests]
+debug = 0
 
 # Deterministic reductions cost little here, but debug builds of the numerics are
 # unusably slow without some optimization.

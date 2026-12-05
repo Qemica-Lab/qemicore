@@ -58,6 +58,105 @@ fn block(result: &CalcResult) -> &FrequencyBlock {
     result.freq.as_ref().expect("a frequency block")
 }
 
+/// Linear water with the oxygen `offset` Å off the H–H axis.
+fn water_off_its_line(offset: f64) -> String {
+    format!("3\n\nO 0.0 {offset:.10} 0.0\nH 0.951 0.0 0.0\nH -0.951 0.0 0.0\n")
+}
+
+/// A structure an optimization left a hair off a line gets a linear molecule's
+/// frequencies and thermochemistry, the same from `1e-8` Å off it to `1e-4`.
+///
+/// A saddle search that ends at linear water returns the oxygen `1e-6` Å off
+/// the axis, and the frequency job on that geometry used to fail: three places
+/// decided "is it linear?" at three tolerances. Off by `1e-8` to `1e-7` the
+/// point group said linear and the rigid-body projection counted six
+/// (`INVALID_INPUT`, four modes expected and three given); off by `1e-6` to
+/// `1e-4` the point group said `C2v` and the moments of inertia said linear
+/// (`INTERNAL`). Both are one linear molecule, and the result must be the one
+/// the exactly linear structure gets.
+#[test]
+fn a_nearly_linear_structure_gets_linear_frequencies_and_thermochemistry() {
+    let exact = frequencies(&water_off_its_line(0.0));
+    assert!(exact.error.is_none(), "{:?}", exact.error);
+    let reference = block(&exact);
+    assert_eq!(reference.wavenumbers.len(), 4);
+    let reference_thermo = exact.thermo.as_ref().expect("thermo");
+    assert_eq!(reference_thermo.shape, "linear");
+    assert!(
+        !exact
+            .warnings
+            .iter()
+            .any(|w| w.code == "GEOMETRY_TREATED_AS_LINEAR"),
+        "an exactly linear structure needs no note"
+    );
+
+    for offset in [1e-8, 1e-7, 1e-6, 1e-5, 1e-4] {
+        let result = frequencies(&water_off_its_line(offset));
+        assert!(
+            result.error.is_none(),
+            "offset {offset:e}: {:?}",
+            result.error
+        );
+        assert_ne!(result.status, Status::Fail, "offset {offset:e}");
+        let freq = block(&result);
+        assert_eq!(freq.wavenumbers.len(), 4, "offset {offset:e}");
+        assert_eq!(freq.rigid.len(), 5, "offset {offset:e}");
+        // Both components of the bend, and the stretches where they were.
+        assert_eq!(
+            freq.imaginary, 2,
+            "offset {offset:e}: {:?}",
+            freq.wavenumbers
+        );
+        for (got, want) in freq.wavenumbers.iter().zip(&reference.wavenumbers) {
+            assert!(
+                (got - want).abs() < 0.05,
+                "offset {offset:e}: {got} cm-1 against {want}"
+            );
+        }
+        let thermo = result.thermo.as_ref().expect("thermo");
+        assert_eq!(thermo.shape, "linear", "offset {offset:e}");
+        assert_eq!(thermo.symmetry_number, Some(2), "offset {offset:e}");
+        assert!(
+            (thermo.entropy / reference_thermo.entropy - 1.0).abs() < 1e-6,
+            "offset {offset:e}: S = {} against {}",
+            thermo.entropy,
+            reference_thermo.entropy
+        );
+        // Off by `1e-6` Å and more the strict point group is C2v, and the
+        // result says why its numbers are a linear molecule's.
+        let noted = result
+            .warnings
+            .iter()
+            .any(|w| w.code == "GEOMETRY_TREATED_AS_LINEAR");
+        let group = &result.symmetry.as_ref().expect("symmetry").point_group;
+        assert_eq!(
+            noted,
+            group != "Dinfh",
+            "offset {offset:e}: point group {group}"
+        );
+    }
+
+    // The strict detector calls this one C3h — atoms a tolerance or two off
+    // the axis pass any rotation about it — whose rotational symmetry number is
+    // three. It is the same linear molecule, counted twice and not three times.
+    let spurious =
+        frequencies("3\n\nO 0.0 0.0000005 0.0000003\nH 0.951 0.0000006 0.0\nH -0.951 0.0 0.0\n");
+    assert!(spurious.error.is_none(), "{:?}", spurious.error);
+    assert_eq!(
+        spurious.symmetry.as_ref().expect("symmetry").point_group,
+        "C3h"
+    );
+    let thermo = spurious.thermo.as_ref().expect("thermo");
+    assert_eq!(thermo.shape, "linear");
+    assert_eq!(thermo.symmetry_number, Some(2));
+    assert!((thermo.entropy / reference_thermo.entropy - 1.0).abs() < 1e-6);
+
+    // A structure bent on purpose is untouched: three modes, three-axis rotor.
+    let bent = frequencies(&water_off_its_line(0.3));
+    assert_eq!(block(&bent).wavenumbers.len(), 3);
+    assert_eq!(bent.thermo.as_ref().expect("thermo").shape, "nonlinear");
+}
+
 fn mass_spec(geometry: &str, masses: Option<&[f64]>) -> JobSpec {
     JobSpec::from_json(
         &serde_json::json!({

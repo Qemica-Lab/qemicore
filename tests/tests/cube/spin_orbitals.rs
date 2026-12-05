@@ -930,15 +930,16 @@ fn apart(a: &[f64], b: &[f64]) -> f64 {
     gap(1.).min(gap(-1.)) / peak
 }
 
-/// A hydroxyl radical at ROHF/STO-3G under one canonicalization: its energy,
-/// the `density`, `spin-density` and `mo:1..6` cubes, and the files' rounding.
+/// A hydroxyl radical at ROHF/6-31G under one canonicalization: its energy,
+/// the `density`, `spin-density` and `mo:1..11` cubes, and the files' rounding.
 ///
 /// Within the convention the occupied orbitals must already rebuild both
 /// density cubes — `2·Σ(mo:1..4)² + (mo:5)²` and `(mo:5)²` — and every orbital
 /// file must carry the line that warns of the convention.
 fn hydroxyl_under(convention: Convention, settings: ScfSettings) -> (f64, Vec<Vec<f64>>, f64) {
     let mol = open_shell(HYDROXYL, 2);
-    let basis = BasisSet::build("STO-3G", &mol).expect("basis");
+    let basis = BasisSet::build("6-31G", &mol).expect("basis");
+    assert_eq!(basis.n_functions(), 11);
     let grid = CubeGrid::around(&mol, 0.4, DEFAULT_PADDING).expect("grid");
     let state = rohf::run_with(
         &Ctx::new(),
@@ -953,7 +954,7 @@ fn hydroxyl_under(convention: Convention, settings: ScfSettings) -> (f64, Vec<Ve
     let total = state.density_alpha.axpy(1., &state.density_beta).unwrap();
     let difference = state.density_alpha.axpy(-1., &state.density_beta).unwrap();
     let mut fields = vec![Field::Density, Field::SpinDensity];
-    fields.extend((1..=6).map(Field::Orbital));
+    fields.extend((1..=11).map(Field::Orbital));
     let files = render_with_orbitals(
         &Ctx::new(),
         &mol,
@@ -995,21 +996,27 @@ fn hydroxyl_under(convention: Convention, settings: ScfSettings) -> (f64, Vec<Ve
 /// **An ROHF orbital follows the canonicalization; the reference does not.**
 ///
 /// Only the three occupation subspaces of an ROHF state are fixed. The
-/// Roothaan and Davidson conventions put different operators in the doubly
-/// occupied and the virtual block of the effective Fock matrix, so the
-/// canonical orbitals inside a block of more than one are rotated among
-/// themselves from one convention to the other. A hydroxyl radical in STO-3G
-/// has four doubly occupied orbitals, one singly occupied and one virtual:
+/// Roothaan and Davidson conventions put the same averaged operator in the
+/// doubly occupied block of the effective Fock matrix and different ones in
+/// the open and the virtual block (the average against `F_α`), so the
+/// canonical orbitals inside an open or virtual block of more than one are
+/// rotated among themselves from one convention to the other. A hydroxyl
+/// radical in 6-31G has four doubly occupied orbitals, one singly occupied
+/// and six virtual:
 ///
 /// * the energy, the `density` cube and the `spin-density` cube — both from
 ///   the density matrices — agree between the two conventions;
 /// * in each convention `2·Σ(mo:1..4)² + (mo:5)²` rebuilds the density and
-///   `(mo:5)²` the spin density, so the doubly occupied *subspace* is the same;
-/// * the one singly occupied and the one virtual orbital, alone in their
-///   blocks, agree up to the sign no orbital has;
-/// * and a doubly occupied orbital does not: the same `mo:<n>` is a visibly
+///   `(mo:5)²` the spin density;
+/// * the doubly occupied orbitals, whose block is the same operator under
+///   both, and the one singly occupied orbital, alone in its block, agree up
+///   to the sign no orbital has;
+/// * and a virtual orbital does not: the same `mo:<n>` is a visibly
 ///   different function. This is what the file's second line warns of, and a
-///   test on three hydrogens, with one orbital to a block, cannot see it.
+///   test in a minimal basis, with one virtual orbital, cannot see it.
+///
+/// Until 2026-11-30 `Convention::Davidson` put `F_β` in the doubly occupied
+/// block, and this test saw the rotation there, in STO-3G.
 ///
 /// Printing bounds each comparison. Two printed values of one number differ
 /// by at most `2u` of it. Two converged states differ further by what the SCF
@@ -1041,29 +1048,31 @@ fn rohf_orbitals_within_a_block_follow_the_convention_and_the_densities_do_not()
         density <= slack && spin <= slack,
         "the densities do not depend on the convention: {density:e}, {spin:e} against {slack:e}"
     );
-    // Columns 2..6 of the list are the four doubly occupied orbitals.
-    let closed: Vec<f64> = (2..6)
+    // Columns 2..6 of the list are the four doubly occupied orbitals, column
+    // 6 the singly occupied one and columns 7..13 the six virtual ones.
+    let closed = (2..6)
+        .map(|index| apart(&roothaan.1[index], &davidson.1[index]))
+        .fold(0_f64, f64::max);
+    let open = apart(&roothaan.1[6], &davidson.1[6]);
+    assert!(
+        closed <= slack && open <= slack,
+        "the doubly occupied block is one operator under both conventions, and an orbital \
+         alone in its block is fixed up to sign: {closed:e}, {open:e} against {slack:e}"
+    );
+    let virtual_: Vec<f64> = (7..13)
         .map(|index| apart(&roothaan.1[index], &davidson.1[index]))
         .collect();
-    let (open, virtual_) = (
-        apart(&roothaan.1[6], &davidson.1[6]),
-        apart(&roothaan.1[7], &davidson.1[7]),
-    );
-    assert!(
-        open <= slack && virtual_ <= slack,
-        "an orbital alone in its block is fixed up to sign: {open:e}, {virtual_:e}"
-    );
-    let rotated = closed.iter().fold(0_f64, |m, v| m.max(*v));
+    let rotated = virtual_.iter().fold(0_f64, |m, v| m.max(*v));
     assert!(
         rotated > 1e3 * slack && rotated > 0.01,
-        "a doubly occupied orbital must differ between the conventions by far more than \
-         printing allows for this to test anything: {closed:?} against {slack:e}"
+        "a virtual orbital must differ between the conventions by far more than printing \
+         allows for this to test anything: {virtual_:?} against {slack:e}"
     );
     eprintln!(
-        "OH ROHF/STO-3G, roothaan against davidson: energies {unconverged:.1e} apart; density \
+        "OH ROHF/6-31G, roothaan against davidson: energies {unconverged:.1e} apart; density \
          {density:.1e} and spin density {spin:.1e} of peak (allowed {slack:.1e}); doubly \
-         occupied mo:1..4 differ by {closed:.3?} of peak, the singly occupied orbital by \
-         {open:.1e} and the virtual by {virtual_:.1e}"
+         occupied mo:1..4 differ by {closed:.1e} of peak, the singly occupied orbital by \
+         {open:.1e} and the virtual mo:6..11 by {virtual_:.3?}"
     );
 }
 

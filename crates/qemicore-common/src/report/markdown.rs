@@ -1464,6 +1464,27 @@ fn render_independent_thermal_scales(out: &mut String, thermo: &ThermoBlock) {
 /// of the path are the same structure — so the verdict comes first and the
 /// numbers second, the same order the frequency section uses.
 fn render_irc_hessian_policy(out: &mut String, irc: &IrcBlock) {
+    if let Some(corrector) = &irc.corrector {
+        let count = |pick: fn(&IrcEndpoint) -> Option<usize>| {
+            pick(&irc.forward).unwrap_or(0) + pick(&irc.reverse).unwrap_or(0)
+        };
+        let _ = writeln!(
+            out,
+            "Gonzalez-Schlegel corrector: up to `{}` iterations per path step, ending below \
+             `{:e}` of the arclength. Corrector gradients beyond the one per step: `{}`; steps \
+             that did not reach the tolerance: `{}`. Corrector geometries are not trajectory \
+             points.\n",
+            corrector.max_iterations,
+            corrector.tolerance,
+            count(|end| end.corrector_evaluations),
+            count(|end| end.corrector_unconverged),
+        );
+    } else {
+        out.push_str(
+            "Each path step is one constrained minimum on the local quadratic model \
+             (Gonzalez-Schlegel predictor, no corrector iterations).\n\n",
+        );
+    }
     if irc.retain_hessians == Some(true) {
         out.push_str(
             "Actual Cartesian Hessians are retained in Eh/bohr², as rows indexed by \
@@ -5887,6 +5908,8 @@ mod tests {
             ConfidenceBasis::Bound,
         ));
         CalcResult {
+            basis_adaptation: None,
+            basis_selection: None,
             cache_audit: None,
             counterpoise: None,
             ecp: None,
@@ -6379,6 +6402,7 @@ mod tests {
             energy_ev: energy * 27.211_386_245_988,
             wavelength_nm: Some(1_239.841_984_332 / (energy * 27.211_386_245_988)),
             spin_forbidden: strength.is_none(),
+            symmetry: None,
             oscillator_strength: strength,
             transition_dipole: None,
             transition_moments: None,
@@ -6406,6 +6430,7 @@ mod tests {
             roots: 1,
             approximation: None,
             integrals: "dense".into(),
+            symmetry_group: None,
             occupied: 4,
             virtuals: 19,
             frozen_core: Some(1),

@@ -178,6 +178,7 @@ fn full_window_is_operator_identity_and_workers_repeat_custom_pruned_ks() {
             diagnostic: None,
             atomic_orbitals: None,
             threshold: None,
+            picked_orbitals: None,
         });
         let mut plain = s.clone();
         plain.task.active_space = None;

@@ -67,6 +67,16 @@ pub(crate) fn validate_group(
     // each periodic fractional component. This guard makes component rounding
     // a complete tolerance test even for skew cells, without claiming a general
     // minimum-image solver.
+    // How far apart, in each fractional component, the translations of a
+    // product and of the listed operation it equals may lie. Every listed
+    // operation carries each site onto a site within `tol`, so a product of
+    // two does within `2 tol`, and its translation differs from the listed
+    // one's by at most `3 tol` in length: a fractional component of at most
+    // `3 tol` times the dual-vector norm. Translations read off stored
+    // positions carry the rounding of those positions (a third written to ten
+    // digits is `3e-11` from the third the composition of two operations
+    // lands on); the floor is the rounding of the composition itself.
+    let mut slack = [1e-12_f64; 3];
     for (i, b) in c.lattice().reciprocal_vectors().iter().enumerate() {
         let dual_norm = b.iter().fold(0.0_f64, |n, x| n.hypot(*x)) / std::f64::consts::TAU;
         if c.periodic()[i] && tol * dual_norm >= 0.25 {
@@ -75,6 +85,7 @@ pub(crate) fn validate_group(
                 "tolerance must resolve unique periodic images (tol * dual-vector norm < 0.25)",
             ));
         }
+        slack[i] = slack[i].max(CLOSURE_SLACK * tol * dual_norm);
     }
     if input.is_empty() {
         return Ok(ValidatedGroup {
@@ -117,7 +128,7 @@ pub(crate) fn validate_group(
                 product.translation[i] =
                     a.translation[i] + dot(a.rotation[i].map(f64::from), b.translation);
             }
-            if !ops.iter().any(|o| same(*o, product, c.periodic())) {
+            if !ops.iter().any(|o| closes(*o, product, c.periodic(), slack)) {
                 return Err(invalid(
                     "symmetry.operations",
                     "supplied operations are not closed under composition modulo periodic translations",
@@ -146,6 +157,22 @@ pub(crate) fn same(a: Operation, b: Operation, periodic: [bool; 3]) -> bool {
             let d = a.translation[i] - b.translation[i];
             let d = if periodic[i] { d - d.round() } else { d };
             d.abs() <= 1e-12
+        })
+}
+
+/// Multiples of the site tolerance by which the translation of a product of
+/// two validated operations may differ from that of the operation it equals.
+const CLOSURE_SLACK: f64 = 3.0;
+
+/// Whether `product`, composed from two listed operations, is the listed
+/// operation `listed`: equal rotations, and translations within `slack` in
+/// each fractional component modulo the periodic lattice translations.
+fn closes(listed: Operation, product: Operation, periodic: [bool; 3], slack: [f64; 3]) -> bool {
+    listed.rotation == product.rotation
+        && (0..3).all(|i| {
+            let d = listed.translation[i] - product.translation[i];
+            let d = if periodic[i] { d - d.round() } else { d };
+            d.abs() <= slack[i]
         })
 }
 

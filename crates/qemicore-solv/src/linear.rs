@@ -8,12 +8,26 @@
 //! third of the work of an eigendecomposition, and a failed pivot is itself
 //! the diagnosis that the matrix was not what the model promised.
 //!
-//! Serial on purpose. The factor is computed once per geometry and the
-//! integrals dominate the cost long before this does; a serial sweep is
-//! bitwise reproducible with nothing to argue about.
+//! Both factorisations share their work over the pool where a step is large
+//! enough to pay for it, in an order of operations that does not depend on
+//! the sharing: the Cholesky factor a column at a time, each row computing
+//! its own entry of the column, and the LU elimination a pivot at a time,
+//! each row below eliminated on its own. Every entry is formed by the
+//! expression, in the order, of the serial sweep, so the factors are that
+//! sweep's bits at any thread count. (Serial, a cavity of 1877 elements took
+//! 0.5 s to factorise and one of 4096 ten times that, beside a reaction
+//! field whose every other stage already ran on the pool.) The triangular
+//! solves are serial: one is `n²`, and the callers that want `n` of them run
+//! one a task.
 
 use qemicore_common::ctx::Ctx;
 use qemicore_common::{QError, Result};
+use rayon::prelude::*;
+
+/// Multiply–subtract operations of one factorisation step above which the
+/// step is shared over the pool. A performance constant: it reaches no
+/// number.
+const PARALLEL_WORK: usize = 1 << 15;
 
 /// The lower-triangular factor of a symmetric positive-definite matrix,
 /// stored row-major in full square storage.
@@ -37,34 +51,47 @@ impl Cholesky {
                 message: format!("{} entries cannot be a {n}x{n} matrix", matrix.len()),
             });
         }
-        for i in 0..n {
-            if i % 32 == 0 {
+        // Column by column: once the pivot of column `j` is known, every
+        // entry below it is its own row's affair — `(A_ij − Σ_{k<j} L_ik
+        // L_jk)/L_jj`, from entries of row `i` and row `j` that earlier
+        // columns finished — so the rows share the column out. Each entry is
+        // the expression the row-by-row sweep evaluates, its sum in the same
+        // order, so the factor is that sweep's to the bit at any thread
+        // count; the tests keep the sweep to say so.
+        for j in 0..n {
+            if j % 32 == 0 {
                 ctx.check_cancelled()?;
             }
-            let (above, rest) = matrix.split_at_mut(i * n);
-            let row = &mut rest[..n];
-            for j in 0..i {
-                let other = &above[(j * n)..=(j * n + j)];
-                let mut sum = row[j];
-                for (a, b) in row[..j].iter().zip(&other[..j]) {
-                    sum -= a * b;
-                }
-                row[j] = sum / other[j];
-            }
-            let mut pivot = row[i];
-            for value in &row[..i] {
+            let (above, below) = matrix.split_at_mut((j + 1) * n);
+            let row = &mut above[(j * n)..];
+            let mut pivot = row[j];
+            for value in &row[..j] {
                 pivot -= value * value;
             }
             if !(pivot.is_finite() && pivot > 0.0) {
                 return Err(QError::Numeric {
                     operation: "cholesky".into(),
                     message: format!(
-                        "pivot {i} of {n} is {pivot:e}: the surface Coulomb matrix is not \
+                        "pivot {j} of {n} is {pivot:e}: the surface Coulomb matrix is not \
                          positive definite"
                     ),
                 });
             }
-            row[i] = pivot.sqrt();
+            let diagonal = pivot.sqrt();
+            row[j] = diagonal;
+            let head = &row[..j];
+            let entry = |other: &mut [f64]| {
+                let mut sum = other[j];
+                for (a, b) in other[..j].iter().zip(head) {
+                    sum -= a * b;
+                }
+                other[j] = sum / diagonal;
+            };
+            if (n - j - 1) * j >= PARALLEL_WORK {
+                below.par_chunks_exact_mut(n).for_each(entry);
+            } else {
+                below.chunks_exact_mut(n).for_each(entry);
+            }
         }
         Ok(Self { n, lower: matrix })
     }
@@ -105,8 +132,7 @@ impl Cholesky {
 /// The IEF-PCM matrix of [`crate::ief`] is not symmetric, so the Cholesky
 /// factor above does not apply to it. Rows are exchanged whole, as LAPACK's
 /// `getrf` does, and [`Lu::solve`] replays the exchanges on the right-hand
-/// side before the two triangular sweeps. Serial for the same reason as the
-/// Cholesky factor.
+/// side before the two triangular sweeps.
 #[derive(Debug, Clone)]
 pub(crate) struct Lu {
     n: usize,
@@ -162,7 +188,10 @@ impl Lu {
             let (upper, lower) = matrix.split_at_mut((k + 1) * n);
             let row_k = &upper[(k * n)..];
             let pivot = row_k[k];
-            for row in lower.chunks_exact_mut(n) {
+            // Each row below the pivot is eliminated on its own, from the
+            // pivot row alone: shared out, every entry is what the serial
+            // sweep computes.
+            let eliminate = |row: &mut [f64]| {
                 let multiplier = row[k] / pivot;
                 row[k] = multiplier;
                 if multiplier != 0.0 {
@@ -170,6 +199,11 @@ impl Lu {
                         *target -= multiplier * source;
                     }
                 }
+            };
+            if (n - k - 1) * (n - k - 1) >= PARALLEL_WORK {
+                lower.par_chunks_exact_mut(n).for_each(eliminate);
+            } else {
+                lower.chunks_exact_mut(n).for_each(eliminate);
             }
         }
         Ok(Self {
@@ -269,6 +303,112 @@ mod tests {
                 (x[i] - expected).abs() < 1e-12,
                 "{i}: {} vs {expected}",
                 x[i]
+            );
+        }
+    }
+
+    /// The factorisations as they were written first, one row or one pivot
+    /// at a time on one thread: the oracle of the shared ones.
+    fn serial_cholesky(mut matrix: Vec<f64>, n: usize) -> Vec<f64> {
+        for i in 0..n {
+            let (above, rest) = matrix.split_at_mut(i * n);
+            let row = &mut rest[..n];
+            for j in 0..i {
+                let other = &above[(j * n)..=(j * n + j)];
+                let mut sum = row[j];
+                for (a, b) in row[..j].iter().zip(&other[..j]) {
+                    sum -= a * b;
+                }
+                row[j] = sum / other[j];
+            }
+            let mut pivot = row[i];
+            for value in &row[..i] {
+                pivot -= value * value;
+            }
+            row[i] = pivot.sqrt();
+        }
+        matrix
+    }
+
+    fn serial_lu(mut matrix: Vec<f64>, n: usize) -> (Vec<f64>, Vec<usize>) {
+        let mut pivots = Vec::new();
+        for k in 0..n {
+            let mut pivot_row = k;
+            let mut largest = matrix[k * n + k].abs();
+            for i in (k + 1)..n {
+                let value = matrix[i * n + k].abs();
+                if value > largest {
+                    largest = value;
+                    pivot_row = i;
+                }
+            }
+            if pivot_row != k {
+                for j in 0..n {
+                    matrix.swap(k * n + j, pivot_row * n + j);
+                }
+            }
+            pivots.push(pivot_row);
+            let (upper, lower) = matrix.split_at_mut((k + 1) * n);
+            let row_k = &upper[(k * n)..];
+            let pivot = row_k[k];
+            for row in lower.chunks_exact_mut(n) {
+                let multiplier = row[k] / pivot;
+                row[k] = multiplier;
+                if multiplier != 0.0 {
+                    for (target, source) in row[(k + 1)..].iter_mut().zip(&row_k[(k + 1)..]) {
+                        *target -= multiplier * source;
+                    }
+                }
+            }
+        }
+        (matrix, pivots)
+    }
+
+    /// Large enough that most steps are shared over the pool.
+    #[test]
+    fn the_shared_factorisations_are_the_serial_sweeps_bit_for_bit() {
+        let n = 420;
+        let mut spd = vec![0.0; n * n];
+        let mut general = vec![0.0; n * n];
+        for i in 0..n {
+            for j in 0..n {
+                let distance = (i as f64 - j as f64).abs();
+                spd[i * n + j] = (-distance / 7.0).exp() + if i == j { 0.5 } else { 0.0 };
+                general[i * n + j] = ((i * 37 + j * 11) % 23) as f64 / 23.0 - 0.4
+                    + if (i + 5) % n == j { 3.0 } else { 0.0 };
+            }
+        }
+        let lower_bits = |factor: &[f64]| -> Vec<u64> {
+            (0..n)
+                .flat_map(|i| (0..=i).map(move |j| (i, j)))
+                .map(|(i, j)| factor[i * n + j].to_bits())
+                .collect()
+        };
+        let serial = serial_cholesky(spd.clone(), n);
+        let (serial_factors, serial_pivots) = serial_lu(general.clone(), n);
+        for threads in [1, 3, 8] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            let (cholesky, lu) = pool.install(|| {
+                (
+                    Cholesky::factor(&Ctx::new(), spd.clone(), n).unwrap(),
+                    Lu::factor(&Ctx::new(), general.clone(), n).unwrap(),
+                )
+            });
+            assert_eq!(
+                lower_bits(&cholesky.lower),
+                lower_bits(&serial),
+                "{threads}"
+            );
+            assert_eq!(lu.pivots, serial_pivots, "{threads}");
+            assert!(
+                lu.factors
+                    .iter()
+                    .zip(&serial_factors)
+                    .all(|(a, b)| a.to_bits() == b.to_bits()),
+                "{threads}"
             );
         }
     }

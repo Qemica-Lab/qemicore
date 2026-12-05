@@ -35,9 +35,9 @@ use qemicore::workflow;
 use qemicore_basis::BasisSet;
 use qemicore_ints::MdEngine;
 use qemicore_mol::Molecule;
+use qemicore_scf::ScfSettings;
 use qemicore_scf::fock::Density;
 use qemicore_scf::stability::{StabilityMode, StabilitySettings};
-use qemicore_scf::{ScfSettings, rhf, uhf};
 use qemicore_solv::smd::{self, Electrostatics, Smd, SmdReport, Solvent, SolventDescriptors};
 
 /// Water near its equilibrium geometry, in Bohr.
@@ -147,9 +147,20 @@ fn direct_rhf(mol: &Molecule, settings: smd::Settings) -> Direct {
     let (ctx, engine) = (Ctx::new(), MdEngine::new());
     let basis = BasisSet::build("STO-3G", mol).expect("basis");
     let model = smd::run(&ctx, mol, &basis, &engine, settings).expect("smd");
-    let solvated =
-        rhf::run_with(&ctx, mol, &basis, &engine, scf(), Some(&model)).expect("solvated");
-    let gas = rhf::run_with(&ctx, mol, &basis, &engine, scf(), None).expect("gas");
+    // The two fields as the job converges them: the gas phase first, the
+    // continuum's from its orbitals, on one preparation.
+    let (gas, solvated) = qemicore_scf::guess::guided::rhf_after_reference(
+        &ctx,
+        &ctx.child("gas-phase"),
+        mol,
+        &basis,
+        &engine,
+        scf(),
+        None,
+        Some(&model),
+    )
+    .expect("the two fields");
+    let solvated = solvated.result;
     let report = model
         .report(&ctx, &Density::Restricted(&solvated.density))
         .expect("report");
@@ -332,9 +343,18 @@ fn a_radical_in_a_described_solvent_is_the_unrestricted_library_call() {
         ..smd::Settings::new(Solvent::Descriptors(DESCRIPTORS))
     };
     let model = smd::run(&ctx, &mol, &basis, &engine, settings).expect("smd");
-    let solvated =
-        uhf::run_with(&ctx, &mol, &basis, &engine, scf(), Some(&model)).expect("solvated");
-    let gas = uhf::run_with(&ctx, &mol, &basis, &engine, scf(), None).expect("gas");
+    let (gas, solvated) = qemicore_scf::guess::guided::uhf_after_reference(
+        &ctx,
+        &ctx.child("gas-phase"),
+        &mol,
+        &basis,
+        &engine,
+        scf(),
+        None,
+        Some(&model),
+    )
+    .expect("the two fields");
+    let solvated = solvated.result;
     let report = model
         .report(
             &ctx,
@@ -410,9 +430,11 @@ fn every_unsupported_smd_request_is_refused_naming_the_model() {
             "method.smd_electrostatics",
         ),
         (
-            r#""method":{"method":"MP2","basis":"STO-3G","solvent":"smd","smd_solvent":"water"}"#,
+            // An MP2 energy runs in the continuum (the PTE scheme); its
+            // derivatives do not.
+            r#""method":{"method":"MP2","basis":"STO-3G","solvent":"smd","smd_solvent":"water"},"task":{"prop":"gradient"}"#,
             "UNSUPPORTED",
-            "implicit solvent (SMD) with a correlated method",
+            "implicit solvent (SMD) with MP2 and task.prop",
         ),
     ] {
         let spec = water(rest);

@@ -842,11 +842,11 @@ fn a_species_that_fails_blocks_its_reactions_and_nothing_else() {
 //
 // The reference for a climb is **the graph it writes, written by hand**: the
 // same species steps, each re-run species bound for its energy to a single
-// point that carries `task.target` at its share of the reaction's tolerance,
-// run without `climb`. The climb's network must equal that graph's, and each
-// single point the job written out here by hand, to the bit. The share is
-// checked against the split rule evaluated here, `T / Σ|ν|`, and the level
-// against the contract's own claim for it.
+// point that carries `task.level` — the one level its group of targets runs
+// at — and `task.target`, the tolerance, run without `climb`. The climb's
+// network must equal that graph's, and each single point the job written out
+// here by hand, to the bit. The level is checked against the contract's own
+// claim for it, taken once for the reaction and not once per species.
 // ---------------------------------------------------------------------------
 
 /// `H2 + Li2 → 2 LiH`, every species optimised and vibrated at RHF/STO-3G —
@@ -874,17 +874,29 @@ fn climbing(target: &str, climb: Option<bool>) -> GraphSpec {
     .expect("graph")
 }
 
-/// The share a climb hands each species of `r1`, `T / Σ|ν|` with
-/// `Σ|ν| = 1 + 1 + 2`, for a target of `T` Hartree that is just loose enough
-/// for the cheapest rung of the ladder: its composed error for a closed
-/// shell, and five per cent.
-fn loose_share() -> f64 {
-    use qemicore::workflow::contract::{LADDER, SpinClass, effective_error_for};
-    effective_error_for(&LADDER[0], Some(SpinClass::ClosedShell)) * 1.05
+/// What a rung claims for the species of these networks: closed shells of
+/// the first row, every one.
+fn claim_at(rung: &qemicore::workflow::contract::Rung) -> f64 {
+    use qemicore::workflow::contract::{JobClass, Row, SpinClass, effective_error_in};
+    effective_error_in(
+        rung,
+        JobClass {
+            spin: Some(SpinClass::ClosedShell),
+            row: Some(Row::FirstRow),
+        },
+    )
+}
+
+/// A tolerance on `r1`'s governing energy, in Hartree, just loose enough for
+/// the cheapest rung of the ladder: its claim on a relative energy, and five
+/// per cent. Under the split rule the reaction's four species each needed
+/// this much, so the target had to be four times it.
+fn loose_tolerance() -> f64 {
+    claim_at(&qemicore::workflow::contract::LADDER[0]) * 1.05
 }
 
 fn loose_target() -> String {
-    format!("{} Ha", 4.0 * loose_share())
+    format!("{} Ha", loose_tolerance())
 }
 
 /// One store for the climbs below: they share the first pass.
@@ -948,11 +960,15 @@ fn a_network_that_does_not_climb_is_unchanged() {
     }));
 }
 
-/// **A climb re-runs the species at the contract's rung, and is the graph it
-/// writes run by hand.** The first pass is at a pinned level, so no species
-/// carries a claim and the target is not met under the contract; each
-/// species gets `T/4` and is re-run as `<species>.climb` with that target.
-/// The network after the climb equals, to the bit, the network of the graph
+/// **A climb re-runs the species at one level, and is the graph it writes
+/// run by hand.** The first pass is at a pinned level, so no species carries
+/// a claim and the target is not met under the contract. The tolerance is
+/// just above the cheapest rung's claim on a relative energy, so the
+/// reaction is run there — every species at that one level, as
+/// `<species>.climb` with `task.level` and the whole tolerance as
+/// `task.target` — and the claim is taken once: under the split rule this
+/// tolerance, a quarter of what four species needed, was refused. The
+/// network after the climb equals, to the bit, the network of the graph
 /// written here by hand with those single points bound; each single point is
 /// the energy job written here by hand, run id and energy alike; and the
 /// target is met under the contract afterwards.
@@ -962,31 +978,42 @@ fn a_network_that_does_not_climb_is_unchanged() {
     reason = "the climb, each single point against its job by hand, then the graph by hand"
 )]
 fn a_climb_is_the_graph_it_writes_run_by_hand() {
+    let cheapest = qemicore::workflow::contract::key(&qemicore::workflow::contract::LADDER[0]);
     let target = loose_target();
     let result = climb_run(&climbing(&target, Some(true)));
     let found = network(&result);
     let climb = found.climb.as_ref().expect("a climb report");
-    assert!(climb.rule.contains("T / Σ|ν_i|"));
+    assert!(climb.rule.contains("run at one level"), "{}", climb.rule);
+    assert!(climb.rule.contains("share a species"), "{}", climb.rule);
     assert!(climb.before.met, "the first pass meets the budget");
     let r1 = &climb.reactions[0];
     assert_eq!((r1.reaction.as_str(), r1.quantity.as_str()), ("r1", "K"));
     let tolerance = r1.before.as_ref().expect("a first-pass verdict").tolerance;
-    let parsed = 4.0 * loose_share();
+    let parsed = loose_tolerance();
     assert!((tolerance - parsed).abs() <= 1e-15 * parsed, "{tolerance}");
-    let share = tolerance / 4.0;
+    // Not divided between the species.
     assert_eq!(
         r1.species_tolerance.map(f64::to_bits),
-        Some(share.to_bits())
+        Some(tolerance.to_bits())
     );
     let before = r1.before.as_ref().expect("before");
     assert!(!before.met);
     assert_eq!(before.unclaimed, ["H2", "Li2", "LiH"]);
     assert!(r1.climbed, "{:?}", r1.reason);
+    assert_eq!(r1.level.as_deref(), Some(cheapest.as_str()));
     let after = r1.after.as_ref().expect("after");
     assert!(after.met && after.unclaimed.is_empty(), "{after:?}");
+    assert_eq!(after.level.as_deref(), Some(cheapest.as_str()));
+    // The claim once: the level's, not four of them.
+    let claimed = after.claimed.expect("a claim");
+    assert_eq!(
+        claimed.to_bits(),
+        claim_at(&qemicore::workflow::contract::LADDER[0]).to_bits()
+    );
+    assert!(claimed <= tolerance && 4.0 * claimed > tolerance);
 
     // The single points, each against the job written out here by hand.
-    let text = format!("{share} Ha");
+    let text = format!("{tolerance} Ha");
     let mut store = climb_store();
     for name in ["H2", "Li2", "LiH"] {
         let climbed = climb
@@ -995,15 +1022,19 @@ fn a_climb_is_the_graph_it_writes_run_by_hand() {
             .find(|species| species.name == name)
             .expect("re-run");
         assert_eq!(climbed.refused, None);
-        assert_eq!(climbed.tolerance.to_bits(), share.to_bits());
+        assert_eq!(climbed.tolerance.to_bits(), tolerance.to_bits());
         assert_eq!(climbed.target, text);
         assert_eq!(
             climbed.step.as_deref(),
             Some(format!("{name}.climb").as_str())
         );
         assert_eq!(climbed.reactions, ["r1"]);
-        assert!(climbed.claim.expect("a claim") <= share);
+        assert!(climbed.claim.expect("a claim") <= tolerance);
         assert_eq!(climbed.contract_met, Some(true));
+        assert!(
+            climbed.escalated_from.is_empty(),
+            "a named level climbs to no other"
+        );
         let optimised = qemicore::workflow::store::execute_cached(
             &Ctx::new(),
             result
@@ -1020,7 +1051,7 @@ fn a_climb_is_the_graph_it_writes_run_by_hand() {
                     "geom": qemicore::workflow::graph::geometry_text(&block.symbols, &block.geometry),
                     "format": "xyz",
                 },
-                "task": { "prop": "energy", "target": text },
+                "task": { "prop": "energy", "target": text, "level": cheapest },
             })
             .to_string(),
         )
@@ -1034,6 +1065,7 @@ fn a_climb_is_the_graph_it_writes_run_by_hand() {
         );
         assert_eq!(Some(single.run.id.clone()), climbed.run_id, "{name}");
         assert_eq!(Some(single.plan.level.clone()), climbed.level, "{name}");
+        assert_eq!(single.plan.level, cheapest, "{name}");
         let record = climb
             .steps
             .iter()
@@ -1045,7 +1077,7 @@ fn a_climb_is_the_graph_it_writes_run_by_hand() {
         );
         assert_eq!(record.job.as_ref(), Some(&by_hand), "{name}");
         println!(
-            "{name}: share {share:.4e} Eh -> {} (claim {:.4e} Eh), run {}",
+            "{name}: tolerance {tolerance:.4e} Eh -> {} (claim {:.4e} Eh), run {}",
             single.plan.level,
             climbed.claim.unwrap_or(f64::NAN),
             single.run.id
@@ -1066,7 +1098,7 @@ fn a_climb_is_the_graph_it_writes_run_by_hand() {
                     "task": { "prop": "frequencies" }, "method": level }),
                 serde_json::json!({ "name": format!("{name}.climb"),
                     "geometry_from": format!("{name}.opt"),
-                    "task": { "prop": "energy", "target": text } }),
+                    "task": { "prop": "energy", "target": text, "level": cheapest } }),
             ]
         })
         .collect();
@@ -1094,8 +1126,8 @@ fn a_climb_is_the_graph_it_writes_run_by_hand() {
     assert_eq!(without_climb(found), without_climb(reference));
     // Climbing again from where the contract put the species — the same
     // single points under other step names, since `<species>.climb` is the
-    // climb's own — re-runs nothing: each energy already came from a level
-    // the contract chose for that share, and the target is met under it.
+    // climb's own — re-runs nothing: every energy already came from one
+    // level under the contract, and the target is met under it.
     let renamed = by_hand
         .to_json()
         .expect("json")
@@ -1105,41 +1137,203 @@ fn a_climb_is_the_graph_it_writes_run_by_hand() {
     let settled = climb_run(&again);
     let report = network(&settled).climb.as_ref().expect("a report");
     assert!(report.steps.is_empty() && report.species.is_empty());
-    assert!(report.reactions[0].before.as_ref().expect("before").met);
+    let settled_r1 = &report.reactions[0];
+    assert!(settled_r1.before.as_ref().expect("before").met);
+    assert!(!settled_r1.climbed);
+    assert!(
+        settled_r1
+            .reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("met under the contract on the first pass"))
+    );
 }
 
-/// **A target no rung reaches is refused by name, and nothing moves.** A
-/// factor of two in `K` is `k_BT ln 2`, about 0.65 mEh; a quarter of that is
-/// below every rung's claim, so the contract refuses each single point. The
-/// species are named with the contract's refusal, the reaction is not
-/// climbed and keeps its first-pass verdict, and the network is the one the
-/// same graph gives without `climb`.
+/// **A target no level reaches is refused by name, and nothing moves.** A
+/// factor of two in `K` is `k_BT ln 2`, about 0.4 kcal/mol on the governing
+/// energy, below every level's claim on a relative energy — the tolerance is
+/// whole, not a quarter of it, and it is still out of reach. The reaction is
+/// named with the contract's refusal and the narrowest claim there is, is
+/// not climbed and keeps its first-pass verdict; no species is re-run; and
+/// the network is the one the same graph gives without `climb`.
 #[test]
 fn an_unreachable_target_is_refused_by_name() {
     let result = climb_run(&climbing("factor of 2 in K", Some(true)));
     let found = network(&result);
     let climb = found.climb.as_ref().expect("a climb report");
-    assert!(climb.steps.is_empty());
+    assert!(climb.steps.is_empty() && climb.species.is_empty());
     let r1 = &climb.reactions[0];
-    assert!(!r1.climbed && r1.after.is_none());
+    assert!(!r1.climbed && r1.after.is_none() && r1.level.is_none());
     let reason = r1.reason.as_deref().expect("a reason");
     assert!(
-        reason.contains("\"H2\" was refused") && reason.contains("first-pass verdict stands"),
+        reason.starts_with("TARGET_UNREACHABLE")
+            && reason.contains("the narrowest claim of a level every species")
+            && reason.contains("CCSD(T)/cc-pVDZ")
+            && reason.contains("first-pass verdict stands"),
+        "{reason}"
+    );
+    let plain = climb_run(&climbing("factor of 2 in K", None));
+    assert_eq!(without_climb(found), without_climb(network(&plain)));
+}
+
+/// **A climb runs each species once; own terms that push a target past its
+/// tolerance are reported, not climbed.** The tolerance is the cheapest
+/// rung's claim and a billionth of a millihartree: the rung is chosen on its
+/// claim, and its runs' own terms — convergence residues of every species,
+/// times `|ν|` — are then more than that margin. The reaction is reported
+/// climbed at that level and not met, with the margin and what to ask for;
+/// nothing is run a second time, so the jobs stay within the plan's
+/// `climb_jobs`.
+#[test]
+fn own_terms_that_push_a_target_past_are_reported_and_nothing_runs_twice() {
+    use qemicore::workflow::contract::{LADDER, key};
+    let cheapest = key(&LADDER[0]);
+    let tolerance = claim_at(&LADDER[0]) + 1e-12;
+    let spec = climbing(&format!("{tolerance} Ha"), Some(true));
+    let bound = graph::plan(&Ctx::new(), &spec)
+        .expect("plans")
+        .climb_jobs
+        .expect("a bound");
+    // Its own store: a named level's run id does not depend on the target,
+    // so these single points would replace, mid-test, the ones another
+    // climb of this file holds its own to.
+    let mut fresh = SqliteStore::in_memory().expect("store");
+    let result = graph::execute(&Ctx::new(), &spec, Some(&mut fresh)).expect("runs");
+    let found = network(&result);
+    let climb = found.climb.as_ref().expect("a climb report");
+    let r1 = &climb.reactions[0];
+    assert!(r1.climbed);
+    assert_eq!(r1.level.as_deref(), Some(cheapest.as_str()));
+    let after = r1.after.as_ref().expect("after");
+    assert!(!after.met, "{after:?}");
+    assert_eq!(after.level.as_deref(), Some(cheapest.as_str()));
+    let claimed = after.claimed.expect("a claim");
+    let own = after.achieved.expect("the runs' own terms");
+    assert!(claimed <= after.tolerance && own > 0.0 && claimed + own > after.tolerance);
+    let reason = r1.reason.as_deref().expect("a reason");
+    assert!(
+        reason.contains("runs each species once") && reason.contains("tighter by that margin"),
         "{reason}"
     );
     assert_eq!(climb.species.len(), 3);
     for species in &climb.species {
-        let refusal = species.refused.as_deref().expect("refused");
-        assert!(
-            refusal.starts_with("TARGET_UNREACHABLE"),
-            "{}: {refusal}",
-            species.name
-        );
-        assert!(species.run_id.is_none() && species.step.is_none());
-        assert_eq!(species.reactions, ["r1"]);
+        assert_eq!(species.level.as_deref(), Some(cheapest.as_str()));
+        assert_eq!(species.refused, None);
     }
-    let plain = climb_run(&climbing("factor of 2 in K", None));
-    assert_eq!(without_climb(found), without_climb(network(&plain)));
+    assert!(
+        climb.steps.len() <= bound,
+        "{} steps, {bound} planned",
+        climb.steps.len()
+    );
+    println!("at {cheapest}: own terms {own:.3e} Eh past a margin of 1e-12");
+}
+
+/// Three reactions over five species: `r1` and `r2` share all of theirs,
+/// `r3` shares none with them.
+fn shared(loose: &str, tight: &str) -> GraphSpec {
+    GraphSpec::from_json(&format!(
+        r#"{{
+          "network":{{
+            "climb":true,
+            "level":{{"method":{{"method":"RHF","basis":"STO-3G"}}}},
+            "species":[
+              {{"name":"H2","mol":{{"geom":{H2:?}}}}},
+              {{"name":"Li2","mol":{{"geom":{LI2:?}}}}},
+              {{"name":"LiH","mol":{{"geom":{LIH:?}}}}},
+              {{"name":"HCN","mol":{{"geom":{HCN:?}}}}},
+              {{"name":"HNC","mol":{{"geom":{HNC:?}}}}}
+            ],
+            "reactions":[
+              {{"name":"r1","reactants":["H2","Li2"],"products":["LiH","LiH"],
+                "target":{loose:?}}},
+              {{"name":"r2","reactants":["LiH","LiH"],"products":["H2","Li2"],
+                "target":{tight:?}}},
+              {{"name":"r3","reactants":["HCN"],"products":["HNC"],
+                "target":{loose:?}}}
+            ]
+          }}
+        }}"#
+    ))
+    .expect("graph")
+}
+
+/// **Targets that share a species run at one level; a target that shares
+/// none keeps its own.** `r1` asks loosely and `r2`, over the same species,
+/// more tightly: a species has one energy, so both are run at the level
+/// `r2` needs, and `r1` is not left with two levels in it or at a level of
+/// its own. `r3` shares no species with them and is run at the cheapest
+/// level its loose target allows. Every species ran at exactly one level,
+/// and each target's claim is that level's, once.
+#[test]
+fn targets_that_share_a_species_climb_together() {
+    use qemicore::workflow::contract::{LADDER, key};
+    let cheapest = key(&LADDER[0]);
+    let loose = loose_tolerance();
+    // Below the cheapest rung's claim, above the narrowest second-order one.
+    let second = LADDER
+        .iter()
+        .find(|rung| rung.method == "MP2" && rung.basis == "cc-pVDZ")
+        .expect("the rung");
+    let tight = claim_at(second) * 1.02;
+    assert!(tight < claim_at(&LADDER[0]));
+    let mut fresh = SqliteStore::in_memory().expect("store");
+    let result = graph::execute(
+        &Ctx::new(),
+        &shared(&format!("{loose} Ha"), &format!("{tight} Ha")),
+        Some(&mut fresh),
+    )
+    .expect("runs");
+    let found = network(&result);
+    let climb = found.climb.as_ref().expect("a climb report");
+    let reaction = |name: &str| {
+        climb
+            .reactions
+            .iter()
+            .find(|reaction| reaction.reaction == name)
+            .expect("a target")
+    };
+    let (r1, r2, r3) = (reaction("r1"), reaction("r2"), reaction("r3"));
+    for target in [r1, r2, r3] {
+        assert!(target.climbed, "{}: {:?}", target.reaction, target.reason);
+        let after = target.after.as_ref().expect("after");
+        assert!(after.met, "{}: {after:?}", target.reaction);
+        assert!(after.levels.is_empty(), "one level: {after:?}");
+        assert_eq!(after.level, target.level);
+        assert!(after.claimed.expect("a claim") <= after.tolerance);
+    }
+    // One group, one level: the one the tighter target needs.
+    let level = r2.level.clone().expect("a level");
+    assert_eq!(r1.level.as_deref(), Some(level.as_str()));
+    assert_ne!(level, cheapest, "the cheapest rung does not hold r2");
+    // The loose target alone would have run at the cheapest; it does, where
+    // it shares no species with a tighter one.
+    assert_eq!(r3.level.as_deref(), Some(cheapest.as_str()));
+    println!("r1, r2 at {level}; r3 at {cheapest}");
+    for species in &climb.species {
+        assert_eq!(species.refused, None, "{}", species.name);
+        let own = if ["HCN", "HNC"].contains(&species.name.as_str()) {
+            &cheapest
+        } else {
+            &level
+        };
+        assert_eq!(species.level.as_ref(), Some(own), "{}", species.name);
+        // The single point is held to the tightest target the species is in.
+        let held = if own == &cheapest { loose } else { tight };
+        assert!(
+            (species.tolerance - held).abs() <= 1e-15 * held,
+            "{}: {}",
+            species.name,
+            species.tolerance
+        );
+        assert_eq!(species.contract_met, Some(true), "{}", species.name);
+    }
+    assert_eq!(climb.species.len(), 5);
+    let shared: Vec<&str> = climb
+        .species
+        .iter()
+        .filter(|species| species.reactions == ["r1", "r2"])
+        .map(|species| species.name.as_str())
+        .collect();
+    assert_eq!(shared, ["H2", "Li2", "LiH"]);
 }
 
 /// **A climb does not see the thread count.** The same climbing network,

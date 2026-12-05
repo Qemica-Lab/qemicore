@@ -23,7 +23,9 @@ use qemicore_common::units::Energy;
 use qemicore_uq::Calibration;
 use serde_json::json;
 
-use crate::contract::{self, LADDER, Rung, SpinClass, effective_error_for};
+use crate::contract::{
+    self, JobClass, LADDER, Rung, SpinClass, effective_error_for, effective_error_in,
+};
 
 /// The codes that carry a typed remediation in this build, for the
 /// capabilities document.
@@ -814,28 +816,35 @@ fn level_key(rung: &Rung) -> String {
     Calibration::key(rung.model_method(), rung.basis)
 }
 
-/// Remove the contract and pin `rung`.
+/// Remove the contract and pin `rung`: the whole job the rung writes, which
+/// for the composite is also its focal-point correction, frozen core and
+/// fitted route ([`Rung::apply_to`]).
 fn pin(trigger: &str, rung: &Rung, effect: &str) -> Remediation {
-    Remediation::patch(
-        trigger,
-        vec![
-            PatchOp::remove("/task/target"),
-            PatchOp::remove("/task/budget"),
-            PatchOp::replace("/method/method", rung.method),
-            PatchOp::replace("/method/basis", rung.basis),
-            PatchOp::add("/method/functional", rung.functional.unwrap_or("")),
-            PatchOp::remove("/method/xc"),
-        ],
-        effect,
-    )
+    let mut ops = vec![
+        PatchOp::remove("/task/target"),
+        PatchOp::remove("/task/budget"),
+        PatchOp::replace("/method/method", rung.method),
+        PatchOp::replace("/method/basis", rung.basis),
+        PatchOp::add("/method/functional", rung.functional.unwrap_or("")),
+        PatchOp::remove("/method/xc"),
+    ];
+    if let Some(basis) = rung.focal_point {
+        ops.push(PatchOp::add("/method/focal_point/basis", basis));
+        ops.push(PatchOp::add(
+            "/method/frozen_core",
+            contract::COMPOSITE_FROZEN_CORE,
+        ));
+        ops.push(PatchOp::add("/engine/fock", "df"));
+    }
+    Remediation::patch(trigger, ops, effect)
 }
 
 fn target_unreachable(spec: &JobSpec) -> Vec<Remediation> {
     const TRIGGER: &str = "TARGET_UNREACHABLE";
-    // The figures the contract selected on: the job's spin class, as the
-    // resolver decided it.
-    let class = SpinClass::of(spec);
-    let effective_error = |rung: &Rung| effective_error_for(rung, class);
+    // The figures the contract selected on: the job's spin class and the
+    // row class of its elements, as the resolver decided them.
+    let class = JobClass::of(spec);
+    let effective_error = |rung: &Rung| effective_error_in(rung, class);
     let predict = crate::settings::rung_predictor(spec);
     let seconds = |rung: &Rung| format!("~{:.1} s predicted", predict(rung));
     let target = spec
@@ -914,13 +923,13 @@ fn target_unreachable(spec: &JobSpec) -> Vec<Remediation> {
 /// With a budget in play, two more ways: raise it to what the target's level
 /// needs, or keep it and take the most accurate level it admits.
 fn budget_suggestions(
-    class: Option<SpinClass>,
+    class: JobClass,
     target: f64,
     budget: f64,
     predict: &dyn Fn(&Rung) -> f64,
 ) -> Vec<Remediation> {
     const TRIGGER: &str = "TARGET_UNREACHABLE";
-    let effective_error = |rung: &Rung| effective_error_for(rung, class);
+    let effective_error = |rung: &Rung| effective_error_in(rung, class);
     let seconds = |rung: &Rung| format!("~{:.1} s predicted", predict(rung));
     let mut out = Vec::new();
     if let Some(meets) = LADDER
@@ -1267,14 +1276,6 @@ fn environment_unsupported(what: &str, spec: &JobSpec) -> Option<Vec<Remediation
             "the analytic gradient in the environment, which takes no step",
         ));
     }
-    if what.contains("on a density-fitted reference") {
-        out.push(Remediation::patch(
-            TRIGGER,
-            vec![PatchOp::replace("/engine/fock", "dense")],
-            "the gradient of the dense reference in the environment, which the analytic \
-             expression differentiates",
-        ));
-    }
     if what.contains("with a stability analysis") {
         out.push(Remediation::patch(
             TRIGGER,
@@ -1561,31 +1562,68 @@ fn unsupported(what: &str, spec: &JobSpec) -> Vec<Remediation> {
     Vec::new()
 }
 
+/// What the plan asks for with `engine.fock` set to `route`, and for the
+/// request as it stands with `None`: the route the plan resolved and its
+/// bytes. `None` when the request cannot be planned (the refusal then came
+/// from somewhere a plan does not reach).
+fn planned_memory(spec: &JobSpec, route: Option<&str>) -> Option<(String, u64)> {
+    let mut patched = spec.clone();
+    if let Some(route) = route {
+        patched.engine.fock = Some(route.to_owned());
+    }
+    let plan = crate::plan::plan(&patched, u64::MAX).ok()?;
+    Some((plan.memory.fock, plan.memory.required_bytes))
+}
+
 fn memory_exceeded(spec: &JobSpec, requested_bytes: u64, available_bytes: u64) -> Vec<Remediation> {
     const TRIGGER: &str = "MEM_EXCEEDED";
     let fock = spec.engine.fock.as_deref().unwrap_or("");
+    // The route the request already takes, which may be one the plan chose
+    // for it: a job with no `engine.fock` whose dense integrals do not fit is
+    // fitted already, and telling it to fit is no way through.
+    let standing = planned_memory(spec, None);
+    // Whether naming `route` asks for less than the request does now, and
+    // whether what it then asks for fits the room the refusal reported. A
+    // request that cannot be planned keeps the ways through it always had.
+    let helps = |route: &str| -> Option<bool> {
+        let Some((resolved, required)) = &standing else {
+            return Some(true);
+        };
+        if resolved.eq_ignore_ascii_case(route) {
+            return None;
+        }
+        let (_, with_route) = planned_memory(spec, Some(route))?;
+        (with_route < *required).then_some(with_route <= available_bytes)
+    };
+    let still = "MEM_EXCEEDED still, by less: the request asks for more than the ceiling with \
+                 it too, so raise --memory-gib as well";
     let mut out = Vec::new();
-    if !fock.eq_ignore_ascii_case("df") {
-        out.push(
-            Remediation::patch(
-                TRIGGER,
-                vec![PatchOp::replace("/engine/fock", "df")],
-                "density fitting: the three-index tensor in place of the n^4 array, the \
-                 fitting error budgeted as a heuristic term of order 1e-4 Ha",
-            )
-            .closing_with("success, or MEM_EXCEEDED if the fitted tensor does not fit either"),
+    if !fock.eq_ignore_ascii_case("df")
+        && let Some(fits) = helps("df")
+    {
+        let way = Remediation::patch(
+            TRIGGER,
+            vec![PatchOp::replace("/engine/fock", "df")],
+            "density fitting: the three-index tensor in place of the n^4 array, the \
+             fitting error budgeted as a heuristic term of order 1e-4 Ha",
         );
+        out.push(way.closing_with(if fits {
+            "success, or MEM_EXCEEDED if the fitted tensor does not fit either"
+        } else {
+            still
+        }));
     }
-    if !fock.eq_ignore_ascii_case("direct") {
-        out.push(
-            Remediation::patch(
-                TRIGGER,
-                vec![PatchOp::replace("/engine/fock", "direct")],
-                "integral-direct: no array at all, every integral recomputed each iteration, \
-                 exact and several times slower",
-            )
-            .costing("several times the dense wall time"),
-        );
+    if !fock.eq_ignore_ascii_case("direct")
+        && let Some(fits) = helps("direct")
+    {
+        let way = Remediation::patch(
+            TRIGGER,
+            vec![PatchOp::replace("/engine/fock", "direct")],
+            "integral-direct: no array at all, every integral recomputed each iteration, \
+             exact and several times slower",
+        )
+        .costing("several times the dense wall time");
+        out.push(if fits { way } else { way.closing_with(still) });
     }
     // The refusal carries the allocation and the room that was left, not the
     // ceiling in force, so the figure is the increase the request needs, in
@@ -1650,20 +1688,9 @@ fn target_missed(result: &CalcResult, spec: &JobSpec) -> Vec<Remediation> {
     let Some(rung) = LADDER.iter().find(|r| level_key(r) == result.plan.level) else {
         return Vec::new();
     };
-    let own: f64 = result
-        .unc
-        .terms
-        .iter()
-        .filter(|t| {
-            !matches!(
-                t.kind,
-                qemicore_common::schema::error_term::TermKind::Method
-                    | qemicore_common::schema::error_term::TermKind::Basis
-            )
-        })
-        .map(|t| t.minus.max(t.plus))
-        .sum();
-    let claimed = effective_error_for(rung, SpinClass::of(spec)) + own;
+    // The run's own terms, as the contract's second look counts them.
+    let own = crate::execute::own_terms(&result.unc, rung);
+    let claimed = effective_error_in(rung, JobClass::of(spec)) + own;
     vec![
         Remediation::patch(
             TRIGGER,

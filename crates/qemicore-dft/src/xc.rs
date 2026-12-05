@@ -282,6 +282,22 @@ fn function_atoms(basis: &BasisSet) -> Vec<usize> {
     out
 }
 
+/// Points per task of the gradient quadrature.
+///
+/// Fixed, and not a tuning knob: each block sums its own points and the blocks
+/// are folded in order, so the block size is part of the arithmetic. Tying it
+/// to the thread count would put the thread count in the gradient.
+const GRADIENT_BLOCK: usize = 256;
+
+/// Blocks of the gradient quadrature in flight at once.
+///
+/// Bounds the derivative tables alive at [`GRADIENT_WAVE`] blocks' whatever
+/// the thread count, so what the gradient asks the budget for
+/// ([`gradient_wave_bytes`]) is a function of the problem alone. It does not
+/// reach the result: the blocks are folded in block order whatever the wave
+/// width. Sixty-four keeps a pool of that many threads busy.
+const GRADIENT_WAVE: usize = 64;
+
 /// `∂E_xc/∂R_A` in its two parts; see [`XcIntegrator::gradient_terms`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct XcGradient {
@@ -450,6 +466,25 @@ pub fn scf_workspace_bytes(basis: &BasisSet, open: bool, gradients: bool) -> Res
     )
 }
 
+/// Bytes one response of the exchange-correlation kernel reserves on the
+/// SCF route: [`XcIntegrator::response`] (`open`) or
+/// [`XcIntegrator::response_closed`], on `basis`. Like
+/// [`scf_workspace_bytes`], a function of the basis alone: the response
+/// samples the densities and assembles its potential a block at a time and
+/// builds no table of basis values.
+///
+/// # Errors
+/// Refuses a size the address space cannot hold.
+pub fn response_workspace_bytes(basis: &BasisSet, open: bool, gradients: bool) -> Result<u64> {
+    let lmax = basis.shells.iter().map(|s| s.l as usize).max().unwrap_or(0);
+    blocked::response_bytes(
+        basis.n_functions(),
+        lmax,
+        if open { 2 } else { 1 },
+        gradients,
+    )
+}
+
 /// [`scf_workspace_bytes`] for a functional of the kinetic-energy density:
 /// the same blocked route with `τ` and its coefficient per point beside the
 /// density and gradient scratch. Independent of the grid, like it.
@@ -510,48 +545,81 @@ pub fn reference_workspace_bytes(
     Ok(sampling.max(iteration).max(scf))
 }
 
-/// What [`XcIntegrator::gradient_terms`] holds on `points` grid points, in
-/// bytes, the integrator's own retained table included.
+/// What [`XcIntegrator::gradient_terms`] asks the budget for on `points` grid
+/// points, in bytes: the derivative tables of the blocks it has in flight.
 ///
-/// The gradient samples the basis again while the reference table stays alive
-/// on the integrator. For a functional of the density alone that is one more
-/// table, with first derivatives, and the peak is its sampling
-/// ([`basis_eval::workspace_bytes`], scratch included) beside the reference
-/// table. A functional reading `∇ρ` then samples the second derivatives with
-/// both tables alive, which is the larger stage: the reference table, the
-/// first-derivative table and the Hessian sampler's own peak. The point loop
-/// that follows holds the same tables and no sampler scratch.
+/// The gradient samples the basis a block of [`GRADIENT_BLOCK`] points at a
+/// time, [`GRADIENT_WAVE`] blocks at once at most, and a block holds its own
+/// tables and nothing of another's. For a functional of the density alone a
+/// block's table carries first derivatives and the peak is its sampling
+/// ([`basis_eval::workspace_bytes`], scratch included). A functional reading
+/// `∇ρ` then samples the second derivatives beside it, which is the larger
+/// stage: the first-derivative table and the Hessian sampler's own peak. So
+/// the figure is that, for a block, times the blocks in flight: a function of
+/// the basis and of whether the grid has a wave's worth of blocks, and of no
+/// thread count.
 ///
-/// Each table is admission-checked when it is built
-/// ([`basis_eval::table_bytes`], [`basis_eval::hessian_table_bytes`]) and
-/// none is reserved, so the budget is asked for the largest of them alone;
-/// this prices what is alive at once. The integral derivatives the nuclear
-/// gradient also contracts are the caller's and are not included.
+/// Until 2026-12-01 the two tables covered the whole grid and this was their
+/// size, 7 GB for caffeine in def2-SVP where a wave is a third of one.
 ///
 /// # Errors
 /// As [`basis_eval::workspace_bytes`], and refuses checked size overflow.
-pub fn gradient_workspace_bytes(
+pub fn gradient_wave_bytes(
     ctx: &Ctx,
     basis: &BasisSet,
     points: usize,
     gradients: bool,
 ) -> Result<u64> {
     let functions = basis.n_functions();
-    let reference = basis_eval::table_bytes(functions, points, gradients)?;
-    let derivatives = if gradients {
-        basis_eval::table_bytes(functions, points, true)?
-            .checked_add(basis_eval::hessian_workspace_bytes(ctx, basis, points)?)
+    let block = points.min(GRADIENT_BLOCK);
+    let live = points.div_ceil(GRADIENT_BLOCK).min(GRADIENT_WAVE) as u64;
+    let per_block = if gradients {
+        basis_eval::table_bytes(functions, block, true)?
+            .checked_add(basis_eval::hessian_workspace_bytes(ctx, basis, block)?)
     } else {
-        Some(basis_eval::workspace_bytes(ctx, basis, points, true)?)
+        Some(basis_eval::workspace_bytes(ctx, basis, block, true)?)
     };
-    derivatives
-        .and_then(|bytes| bytes.checked_add(reference))
+    per_block
+        .and_then(|bytes| bytes.checked_mul(live))
         .filter(|&bytes| isize::try_from(bytes).is_ok())
         .ok_or_else(|| qemicore_common::QError::InvalidInput {
             field: "xc.gradient.workspace".into(),
             message: "exchange-correlation gradient workspace size overflow".into(),
         })
 }
+
+/// What one geometry of an analytic Kohn-Sham gradient is planned at, in
+/// bytes: the reference table of the single point it may follow
+/// ([`basis_eval::table_bytes`]) with the gradient's wave of derivative
+/// tables beside it ([`gradient_wave_bytes`]).
+///
+/// The wave is admission-checked when the gradient starts and not reserved,
+/// as each block's tables are when they are sampled, so the budget is asked
+/// for the wave alone; this prices what may be alive at once. The integral
+/// derivatives the nuclear gradient also contracts are the caller's and are
+/// not included.
+///
+/// # Errors
+/// As [`gradient_wave_bytes`].
+pub fn gradient_workspace_bytes(
+    ctx: &Ctx,
+    basis: &BasisSet,
+    points: usize,
+    gradients: bool,
+) -> Result<u64> {
+    let reference = basis_eval::table_bytes(basis.n_functions(), points, gradients)?;
+    gradient_wave_bytes(ctx, basis, points, gradients)?
+        .checked_add(reference)
+        .filter(|&bytes| isize::try_from(bytes).is_ok())
+        .ok_or_else(|| qemicore_common::QError::InvalidInput {
+            field: "xc.gradient.workspace".into(),
+            message: "exchange-correlation gradient workspace size overflow".into(),
+        })
+}
+
+// A block must fit one sampling task, or a block's task would wait inside the
+// sampler, pick up another block meanwhile and hold two blocks' tables.
+const _: () = assert!(GRADIENT_BLOCK <= qemicore_tensor::basis::POINT_CHUNK);
 
 impl XcIntegrator {
     /// Prepare `functional` on `grid`: the screened block layout of the basis.
@@ -891,9 +959,9 @@ impl XcIntegrator {
     /// their owner, `Σ_{p∈A} w_p ∇e(p)` with `∇e = v_α∇ρ_α + v_β∇ρ_β` for a
     /// functional of the density alone; and the Becke weights depend on every
     /// nuclear position through the fuzzy-Voronoi partition, `Σ_p e(p) w_p^{rad}
-    /// w_p^{ang} ∂P_{A(p)}/∂R_B`, whose derivative is taken by forward-mode
-    /// dual numbers through the partition's own arithmetic
-    /// ([`crate::grid::becke::Partition::weight_derivatives`]). Neglecting
+    /// w_p^{ang} ∂P_{A(p)}/∂R_B`, whose derivative is the partition's closed
+    /// form ([`crate::grid::becke::Partition::weight_derivatives_with`]),
+    /// held in its tests to forward-mode dual numbers. Neglecting
     /// the grid response is common in production codes and is an approximation
     /// with consequences — a geometry optimization can converge where the
     /// reported gradient vanishes and the energy is not stationary — so it is
@@ -907,11 +975,6 @@ impl XcIntegrator {
     /// # Errors
     /// As [`Self::gradient`], and [`qemicore_common::QError::Numeric`] if a
     /// functional of `τ` returns a non-finite value.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one point loop that follows the formula term by term; the τ terms sit beside \
-                  the density and gradient terms they mirror"
-    )]
     pub fn gradient_terms(
         &self,
         ctx: &Ctx,
@@ -924,18 +987,95 @@ impl XcIntegrator {
             self.functional.as_ref(),
             "the analytic nuclear gradient of the exchange-correlation energy",
         )?;
-        // Built here rather than held on the integrator. An LDA functional does
-        // not read `∇ρ`, so `XcIntegrator::new` never asks for basis gradients —
-        // and an energy-only run should not pay three times the memory and the
-        // evaluation cost for an array it never touches. A gradient is taken
-        // once per geometry against an SCF's worth of energy evaluations, so
-        // recomputing here is the cheap side of that trade.
-        let with_gradients = basis_eval::evaluate(ctx, basis, &self.grid.points, true)?;
+        let atoms = function_atoms(basis);
+        let n_atoms = atoms.iter().copied().max().unwrap_or(0) + 1;
+        let n_atoms = n_atoms.max(self.grid.owners.iter().max().map_or(0, |a| a + 1));
+
+        // The budget is asked for the derivative tables of the blocks in
+        // flight, once: a wave of them, which no thread count exceeds.
+        ctx.memory().check(gradient_wave_bytes(
+            ctx,
+            basis,
+            self.grid.len(),
+            self.gradients,
+        )?)?;
+
+        // One task per block of consecutive points. A block sums its own
+        // points in grid order into its own per-atom slots, and the blocks are
+        // folded below in block order: the arithmetic is fixed by the block
+        // size, a constant, and never by which thread ran which block, how
+        // many threads there were, or where a wave ended. (A work-stolen
+        // reduction over points would make the result depend on scheduling,
+        // which the determinism contract bans; the serial loop this replaces
+        // was the other way of keeping it, and left every core but one idle
+        // for the longest stage of a geometry step.)
+        let mut total = XcGradient {
+            basis: vec![[0.0; 3]; n_atoms],
+            grid: vec![[0.0; 3]; n_atoms],
+        };
+        let count = self.grid.len().div_ceil(GRADIENT_BLOCK);
+        for wave in (0..count).step_by(GRADIENT_WAVE) {
+            let blocks: Vec<Result<XcGradient>> = (wave..(wave + GRADIENT_WAVE).min(count))
+                .into_par_iter()
+                .map(|block| {
+                    let start = block * GRADIENT_BLOCK;
+                    let end = (start + GRADIENT_BLOCK).min(self.grid.len());
+                    self.gradient_block(
+                        ctx,
+                        basis,
+                        (density_alpha, density_beta),
+                        (&atoms, n_atoms),
+                        start..end,
+                    )
+                })
+                .collect();
+            for block in blocks {
+                let block = block?;
+                for atom in 0..n_atoms {
+                    for axis in 0..3 {
+                        total.basis[atom][axis] += block.basis[atom][axis];
+                        total.grid[atom][axis] += block.grid[atom][axis];
+                    }
+                }
+            }
+        }
+        Ok(total)
+    }
+
+    /// [`Self::gradient_terms`] over the points `range`, in grid order: this
+    /// block's share of both terms, per atom.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one point loop that follows the formula term by term; the τ terms sit beside \
+                  the density and gradient terms they mirror"
+    )]
+    fn gradient_block(
+        &self,
+        ctx: &Ctx,
+        basis: &BasisSet,
+        (density_alpha, density_beta): (&Matrix<f64>, &Matrix<f64>),
+        (atoms, n_atoms): (&[usize], usize),
+        range: std::ops::Range<usize>,
+    ) -> Result<XcGradient> {
+        ctx.check_cancelled()?;
+        let points = &self.grid.points[range.clone()];
+        // Built here, per block, rather than held on the integrator. An LDA
+        // functional does not read `∇ρ`, so `XcIntegrator::new` never asks for
+        // basis gradients — and an energy-only run should not pay three times
+        // the memory and the evaluation cost for an array it never touches. A
+        // gradient is taken once per geometry against an SCF's worth of energy
+        // evaluations, so recomputing here is the cheap side of that trade.
+        // Per block, because the tables of a whole grid — values, gradients
+        // and second derivatives of every function at every point — are ten
+        // doubles per function per point: gigabytes for a molecule of two
+        // dozen atoms, where a block's are a few megabytes and live only as
+        // long as its task.
+        let with_gradients = basis_eval::evaluate(ctx, basis, points, true)?;
         // A functional reading ∇ρ needs ∂(∇ρ)/∂R, which contracts the second
         // derivatives of the basis functions; one of the density alone does
         // not, and the table is not built for it.
         let hessians = if self.gradients {
-            Some(basis_eval::hessians(ctx, basis, &self.grid.points)?)
+            Some(basis_eval::hessians(ctx, basis, points)?)
         } else {
             None
         };
@@ -949,17 +1089,12 @@ impl XcIntegrator {
                 })?;
 
         let nbf = self.functions();
-        let atoms = function_atoms(basis);
-        let n_atoms = atoms.iter().copied().max().unwrap_or(0) + 1;
-        let n_atoms = n_atoms.max(self.grid.owners.iter().max().map_or(0, |a| a + 1));
         let mut basis_term = vec![[0.0; 3]; n_atoms];
         let mut grid_term = vec![[0.0; 3]; n_atoms];
-
-        // Serial over points, in grid order. The accumulation crosses points, so
-        // a work-stolen reduction would make the result depend on scheduling —
-        // banned by the determinism contract, and the same reason `quadrature` folds the way it
-        // does.
         let mut scratch = Scratch::new(nbf);
+        let centres = self.grid.partition.centers().len();
+        let mut partition_scratch = crate::grid::becke::DerivativeScratch::new(centres);
+        let mut partition_derivative = vec![[0.0; 3]; centres];
         // `r_μ = Σ_ν P_μν φ_ν` and `s_μ = Σ_ν P_μν ∇φ_ν` per spin: every term
         // below is a contraction of these with φ, ∇φ or ∇∇φ.
         let mut r_alpha = vec![0.0; nbf];
@@ -967,18 +1102,18 @@ impl XcIntegrator {
         let mut s_alpha = vec![0.0; 3 * nbf];
         let mut s_beta = vec![0.0; 3 * nbf];
         let reads_tau = self.functional.needs_kinetic();
-        for point in 0..self.grid.len() {
-            ctx.check_cancelled()?;
+        // `local` indexes this block's tables, `point` the grid.
+        for (local, point) in range.enumerate() {
             // The values of the first-derivative table are bitwise those of a
             // values-only one (the sampler forms the value before, and apart
             // from, its gradient), so no second table is needed for `φ`.
-            let phi = with_gradients.row(point);
+            let phi = with_gradients.row(local);
             let rho_alpha = quadratic_form(density_alpha, phi, &mut scratch.row);
             let rho_beta = quadratic_form(density_beta, phi, &mut scratch.row);
             let (grad_alpha, grad_beta) = contract_point(
                 (density_alpha, density_beta),
                 phi,
-                &gradients[point * nbf * 3..(point + 1) * nbf * 3],
+                &gradients[local * nbf * 3..(local + 1) * nbf * 3],
                 (&mut r_alpha, &mut r_beta),
                 (&mut s_alpha, &mut s_beta),
             );
@@ -1000,7 +1135,7 @@ impl XcIntegrator {
                 self.functional.as_ref(),
                 reads_tau,
                 &density_at,
-                &gradients[point * nbf * 3..(point + 1) * nbf * 3],
+                &gradients[local * nbf * 3..(local + 1) * nbf * 3],
                 [&s_alpha, &s_beta],
             )?;
             // The coefficient of ∂(∇ρ_σ) in ∂e: `2 v_σσ ∇ρ_σ + v_σσ' ∇ρ_σ'`.
@@ -1018,7 +1153,21 @@ impl XcIntegrator {
             );
 
             let owner = self.grid.owners[point];
-            self.weight_response(point, value.e, &mut grid_term);
+            // The weights' response at this point: every nucleus moves the
+            // Becke partition, and the point itself moves with its owner
+            // inside that derivative, `e(p) w^{rad} w^{ang} ∂P/∂R_B` per atom.
+            self.grid.partition.weight_derivatives_with(
+                owner,
+                self.grid.points[point],
+                &mut partition_scratch,
+                &mut partition_derivative,
+            );
+            let unpartitioned = self.grid.unpartitioned[point];
+            for (atom, d) in partition_derivative.iter().enumerate() {
+                for axis in 0..3 {
+                    grid_term[atom][axis] += unpartitioned * d[axis] * value.e;
+                }
+            }
 
             // Per function μ the bracket
             //   t_μ,l = (v_α r^α_μ + v_β r^β_μ) ∂_l φ_μ
@@ -1030,14 +1179,14 @@ impl XcIntegrator {
             // translates with it, is `+2 Σ_μ t_μ` over every μ.
             let mut integrand_gradient = [0.0; 3];
             for (mu, &atom) in atoms.iter().enumerate() {
-                let base = (point * nbf + mu) * 3;
+                let base = (local * nbf + mu) * 3;
                 let scalar = value.v_rho_alpha * r_alpha[mu] + value.v_rho_beta * r_beta[mu];
                 let mut t = [0.0; 3];
                 for (l, slot) in t.iter_mut().enumerate() {
                     *slot = scalar * gradients[base + l];
                 }
                 if let Some(h) = &hessians {
-                    let hbase = (point * nbf + mu) * 6;
+                    let hbase = (local * nbf + mu) * 6;
                     for (l, slot) in t.iter_mut().enumerate() {
                         for k in 0..3 {
                             let hlk = h[hbase + basis_eval::HESSIAN_INDEX[l][k]];
@@ -1069,23 +1218,6 @@ impl XcIntegrator {
             basis: basis_term,
             grid: grid_term,
         })
-    }
-
-    /// The weights' response at one point: every nucleus moves the Becke
-    /// partition, and the point itself moves with its owner inside that
-    /// derivative, `e(p) w^{rad} w^{ang} ∂P/∂R_B` accumulated per atom.
-    fn weight_response(&self, point: usize, energy_density: f64, grid_term: &mut [[f64; 3]]) {
-        let owner = self.grid.owners[point];
-        let (_, partition_derivative) = self
-            .grid
-            .partition
-            .weight_derivatives(owner, self.grid.points[point]);
-        let unpartitioned = self.grid.unpartitioned[point];
-        for (atom, d) in partition_derivative.iter().enumerate() {
-            for axis in 0..3 {
-                grid_term[atom][axis] += unpartitioned * d[axis] * energy_density;
-            }
-        }
     }
 
     /// The table route's kernel over `values` (this integrator's table).
@@ -1122,6 +1254,7 @@ impl XcIntegrator {
     }
 
     /// The table route's second pass, for the response kernel.
+    #[cfg(test)]
     fn assemble(
         &self,
         ctx: &Ctx,
@@ -1952,10 +2085,13 @@ mod tests {
         integrator.evaluate(&ctx, &half, &half).expect("open");
         integrator.electrons(&ctx, &half, &half).expect("electrons");
         assert!(integrator.table.get().is_none());
-        // A table-route consumer builds it once, and keeps it.
+        // Nor does the response kernel, which runs on the same route.
         integrator
             .response_closed(&ctx, &half, &half)
             .expect("response");
+        assert!(integrator.table.get().is_none());
+        // A table-route consumer builds it once, and keeps it.
+        integrator.table(&ctx).expect("table");
         assert!(integrator.table.get().is_some());
     }
 
@@ -2461,9 +2597,7 @@ mod tests {
             };
             let tight = Ctx::new().with_memory_limit(table - 1);
             let lazy = XcIntegrator::new(&tight, functional, grid, &basis).expect("no table yet");
-            let error = lazy
-                .response_closed(&tight, &half, &half)
-                .expect_err("table");
+            let error = lazy.table(&tight).map(drop).expect_err("table");
             assert!(
                 matches!(error, QError::MemoryExceeded { requested_bytes, .. } if requested_bytes == table)
             );
@@ -2471,14 +2605,14 @@ mod tests {
         assert!(reference_workspace_bytes(&Ctx::new(), &basis, usize::MAX, true).is_err());
     }
 
-    /// The gradient quote is every table the gradient holds at once, and each
-    /// table's admission is the request its builder makes.
+    /// The gradient's quote is the reference table and a wave of block tables.
     ///
-    /// Written out from the grid's dimensions: a value is 8 bytes a function
-    /// and point, a value with its gradient 32, a packed Hessian 48. A
-    /// functional of the density alone holds 8 + 32 during its point loop, a
-    /// gradient-corrected one 32 + 32 + 48, and the quote adds the last
-    /// sampler's scratch to that.
+    /// Written out from the dimensions: a value is 8 bytes a function and
+    /// point, a value with its gradient 32, a packed Hessian 48. The reference
+    /// table covers the grid. A block of 256 points holds a first-derivative
+    /// table, and under a gradient-corrected functional the second
+    /// derivatives beside it, each with its sampler's scratch at the peak;
+    /// sixty-four blocks are in flight at most.
     #[test]
     fn the_gradient_quote_is_the_tables_the_gradient_holds_together() {
         use qemicore_common::QError;
@@ -2500,30 +2634,46 @@ mod tests {
             let integrator =
                 XcIntegrator::new(&Ctx::new(), functional(), grid, &basis).expect("integrator");
             let points = integrator.points();
-            let cell = (points * n) as u64;
-            let alive = if gradients { 32 + 32 + 48 } else { 8 + 32 } * cell;
-            let quote =
-                gradient_workspace_bytes(&Ctx::new(), &basis, points, gradients).expect("quote");
-            // The scratch on top of the tables is that of the sampler running
-            // at the peak: the Hessian one, or the first-derivative one.
+            assert!(points > 64 * 256, "the grid has more than a wave of blocks");
+            let cell = (256 * n) as u64;
+            // The scratch on top of a block's tables is that of the sampler
+            // running at the peak: the Hessian one, or the first-derivative one.
             let last = if gradients {
-                basis_eval::hessian_workspace_bytes(&Ctx::new(), &basis, points).expect("ws")
+                basis_eval::hessian_workspace_bytes(&Ctx::new(), &basis, 256).expect("ws")
                     - 48 * cell
             } else {
-                basis_eval::workspace_bytes(&Ctx::new(), &basis, points, true).expect("ws")
-                    - 32 * cell
+                basis_eval::workspace_bytes(&Ctx::new(), &basis, 256, true).expect("ws") - 32 * cell
             };
-            assert_eq!(quote, alive + last, "gradients={gradients}");
             assert!(last > 0, "gradients={gradients}");
+            let wave = 64 * (if gradients { 32 + 48 } else { 32 } * cell + last);
             assert_eq!(
-                basis_eval::hessian_table_bytes(n, points).expect("table"),
-                48 * cell
+                gradient_wave_bytes(&Ctx::new(), &basis, points, gradients).expect("wave"),
+                wave,
+                "gradients={gradients}"
+            );
+            let reference = if gradients { 32 } else { 8 } * (points * n) as u64;
+            assert_eq!(
+                gradient_workspace_bytes(&Ctx::new(), &basis, points, gradients).expect("quote"),
+                reference + wave,
+                "gradients={gradients}"
+            );
+            // A grid shorter than a wave is quoted its own blocks, and the
+            // last one at its own length.
+            assert_eq!(
+                gradient_wave_bytes(&Ctx::new(), &basis, 3 * 256, gradients).expect("wave"),
+                wave / 64 * 3
+            );
+            assert!(
+                gradient_wave_bytes(&Ctx::new(), &basis, 100, gradients).expect("wave") < wave / 64
+            );
+            assert_eq!(
+                gradient_wave_bytes(&Ctx::new(), &basis, 0, gradients).expect("wave"),
+                0
             );
 
-            // The budget is asked for one table at a time: the gradient runs
-            // under a ceiling equal to its largest table and names that table
-            // one byte under it.
-            let largest = if gradients { 48 } else { 32 } * cell;
+            // The budget is asked for the wave, once: the gradient runs under
+            // a ceiling equal to it and names it one byte under.
+            let largest = wave;
             let free = integrator
                 .gradient(&Ctx::new(), &basis, &half, &half)
                 .expect("unlimited");
@@ -2548,5 +2698,52 @@ mod tests {
         }
         assert!(gradient_workspace_bytes(&Ctx::new(), &basis, usize::MAX, false).is_err());
         assert!(gradient_workspace_bytes(&Ctx::new(), &basis, usize::MAX, true).is_err());
+    }
+
+    /// The gradient's blocks are summed in block order whatever thread ran
+    /// them: both terms are the same bits on one thread, three and eight, for
+    /// a functional of the density and for a gradient-corrected one.
+    #[test]
+    fn the_gradient_is_the_same_bits_at_any_thread_count() {
+        let mol = water();
+        let (basis, density) = converged(&mol);
+        let half = density.axpy(-0.5, &density).expect("half");
+        for gradients in [false, true] {
+            let functional: Box<dyn Functional> = if gradients {
+                Box::new(PbeExchangeVwn)
+            } else {
+                Box::new(Svwn)
+            };
+            let grid =
+                MolecularGrid::build(&Ctx::new(), &mol, GridSettings::medium()).expect("grid");
+            let integrator =
+                XcIntegrator::new(&Ctx::new(), functional, grid, &basis).expect("integrator");
+            assert!(integrator.points() > 3 * GRADIENT_BLOCK, "several blocks");
+            let terms = |threads: usize| {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .expect("pool")
+                    .install(|| integrator.gradient_terms(&Ctx::new(), &basis, &half, &half))
+                    .expect("gradient")
+            };
+            let bits = |g: &XcGradient| -> Vec<u64> {
+                g.basis
+                    .iter()
+                    .chain(&g.grid)
+                    .flat_map(|row| row.iter().map(|x| x.to_bits()))
+                    .collect()
+            };
+            let reference = terms(1);
+            assert!(reference.basis.iter().flatten().any(|x| x.abs() > 1e-3));
+            assert!(reference.grid.iter().flatten().any(|x| *x != 0.0));
+            for threads in [3, 8] {
+                assert_eq!(
+                    bits(&terms(threads)),
+                    bits(&reference),
+                    "gradients={gradients} at {threads} threads"
+                );
+            }
+        }
     }
 }

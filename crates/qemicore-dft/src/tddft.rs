@@ -152,6 +152,10 @@ pub struct Settings {
     /// sensitive to: on a 240-pair model, 86 iterations with room for four
     /// vectors per root, 26 with ten, 19 with no restart at all. (Measured
     /// with a probe while this was written; the probe is not in the tree.)
+    /// Thirty-two per root was tried on caffeine in def2-SVP (9945 pairs,
+    /// five roots, 2026-12-02): no restart and 270 products where sixteen
+    /// restarts once and takes 284, a twentieth, while every space between
+    /// the two sizes would be diagonalized outright, a product a pair.
     pub max_subspace: usize,
     /// Extra roots followed above the requested ones and resolved only to
     /// [`GUARD_TOLERANCE`], so that a root the starting vectors did not span

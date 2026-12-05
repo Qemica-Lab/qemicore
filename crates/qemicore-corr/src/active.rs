@@ -240,6 +240,95 @@ pub struct NaturalOrbitals {
     pub virtual_rotation: Matrix<f64>,
 }
 
+/// An active space of canonical orbitals named one by one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picked {
+    /// The reference's own orbitals with their columns reordered: core,
+    /// picked occupied, picked virtual, the remaining virtuals — each block in
+    /// the reference's order. No orbital is rotated.
+    pub coefficients: Matrix<f64>,
+    /// The space over those columns: the window pattern.
+    pub space: ActiveSpace,
+    /// The reference column each column of `coefficients` is.
+    pub order: Vec<usize>,
+}
+
+/// The active space of the canonical orbitals `orbitals` (columns of
+/// `coefficients`, in any order) of a closed-shell reference.
+///
+/// Every consumer of an [`ActiveSpace`] below the selection reads a contiguous
+/// core, then a contiguous active block, then the externals, which is the
+/// pattern [`window`] returns. A pick that skips an orbital is put into that
+/// pattern by moving columns, never by rotating them: the occupied orbitals
+/// that were not picked come first, in the reference's order, then the picked
+/// occupied ones, the picked virtual ones, and the remaining virtuals. The
+/// determinant is the reference's, since the occupied block is permuted within
+/// itself, and the active electron count is twice the picked occupied count.
+///
+/// A pick that is the window of its own size returns the reference's
+/// coefficients unchanged, bit for bit.
+///
+/// # Errors
+/// [`QError::InvalidInput`] for an empty pick, a column listed twice or out
+/// of range, a pick with no occupied orbital (no active electron), or a
+/// reference with no occupied or no virtual orbital.
+pub fn picked(coefficients: &Matrix<f64>, n_occupied: usize, orbitals: &[usize]) -> Result<Picked> {
+    let nmo = coefficients.cols();
+    let invalid = |message: String| QError::InvalidInput {
+        field: "task.active_space.picked_orbitals".into(),
+        message,
+    };
+    if n_occupied == 0 || n_occupied > nmo {
+        return Err(invalid(format!(
+            "a pick is made from a reference with occupied orbitals among its {nmo}; this one              has {n_occupied}"
+        )));
+    }
+    if orbitals.is_empty() {
+        return Err(invalid(
+            "a pick names at least one orbital, e.g. [4, 6]".into(),
+        ));
+    }
+    let mut chosen = orbitals.to_vec();
+    chosen.sort_unstable();
+    if let Some(pair) = chosen.windows(2).find(|pair| pair[0] == pair[1]) {
+        return Err(invalid(format!("orbital {} is listed twice", pair[0] + 1)));
+    }
+    if let Some(&beyond) = chosen.iter().find(|&&k| k >= nmo) {
+        return Err(invalid(format!(
+            "orbital {} is past the {nmo} orbitals the basis has",
+            beyond + 1
+        )));
+    }
+    let active_occupied = chosen.iter().filter(|&&k| k < n_occupied).count();
+    if active_occupied == 0 {
+        return Err(invalid(format!(
+            "every picked orbital is empty (the reference's occupied orbitals are 1 to              {n_occupied}): a multireference method needs at least one active electron"
+        )));
+    }
+    let is_picked = |k: usize| chosen.binary_search(&k).is_ok();
+    let mut order: Vec<usize> = (0..n_occupied).filter(|&k| !is_picked(k)).collect();
+    order.extend(chosen.iter().copied());
+    order.extend((n_occupied..nmo).filter(|&k| !is_picked(k)));
+    let space = window(n_occupied, nmo, 2 * active_occupied, chosen.len())?;
+    let coefficients = if order.iter().enumerate().all(|(column, &k)| column == k) {
+        coefficients.clone()
+    } else {
+        let nbf = coefficients.rows();
+        let mut moved = Matrix::zeros(nbf, nmo);
+        for (column, &k) in order.iter().enumerate() {
+            for mu in 0..nbf {
+                moved.set(mu, column, coefficients.get(mu, k));
+            }
+        }
+        moved
+    };
+    Ok(Picked {
+        coefficients,
+        space,
+        order,
+    })
+}
+
 /// An active space chosen by projection onto atomic orbitals (AVAS).
 #[derive(Debug, Clone)]
 pub struct Avas {
@@ -304,7 +393,91 @@ pub fn avas(
         )));
     }
     let (sc, isc) = projected_orbitals(&ctx, overlap, coefficients, functions)?;
-    let m = functions.len();
+    by_projection(&ctx, coefficients, n_occupied, threshold, &sc, &isc)
+}
+
+/// AVAS against a reference set of atomic orbitals that is not the working
+/// basis: the minimal set of the published method.
+///
+/// `reference_overlap` is the overlap `S_AA` of the `m` reference functions
+/// among themselves and `cross` their overlap `S_A,:` with the working basis
+/// (`m × nbf`). The projector onto their span is `S_{:,A} S_{AA}⁻¹ S_{A,:}`
+/// as in [`avas`]; only where `A` comes from differs. Projecting on working
+/// functions takes every shell of an angular momentum the basis has, so the
+/// space grows with the basis (`N p` in cc-pVDZ is 2p and the polarising 3p);
+/// a minimal reference names `N 2p` and the same space in every basis.
+///
+/// # Errors
+/// As [`avas`]; [`QError::InvalidInput`] when the two overlaps do not fit the
+/// coefficients.
+pub fn avas_reference(
+    ctx: &Ctx,
+    reference_overlap: &Matrix<f64>,
+    cross: &Matrix<f64>,
+    coefficients: &Matrix<f64>,
+    n_occupied: usize,
+    threshold: f64,
+) -> Result<Avas> {
+    let ctx = ctx.child("corr/avas");
+    let nbf = coefficients.rows();
+    let nmo = coefficients.cols();
+    let m = reference_overlap.rows();
+    let invalid = |message: String| QError::InvalidInput {
+        field: "task.active_space".into(),
+        message,
+    };
+    if m == 0 || reference_overlap.cols() != m || cross.rows() != m || cross.cols() != nbf {
+        return Err(invalid(format!(
+            "AVAS needs reference atomic orbitals to project on: a {}×{} overlap and a {}×{} \
+             cross overlap do not fit {nbf} functions",
+            reference_overlap.rows(),
+            reference_overlap.cols(),
+            cross.rows(),
+            cross.cols()
+        )));
+    }
+    if !(threshold > 0.0 && threshold < 1.0) {
+        return Err(invalid(format!(
+            "an AVAS threshold is an overlap strictly between 0 and 1; got {threshold}"
+        )));
+    }
+    if n_occupied == 0 || n_occupied >= nmo {
+        return Err(invalid(format!(
+            "{n_occupied} occupied of a {nbf}×{nmo} coefficient matrix"
+        )));
+    }
+    let inverse = inverse_metric(&ctx, reference_overlap)?;
+    let mut sc = Matrix::zeros(m, nmo);
+    for p in 0..m {
+        for k in 0..nmo {
+            let mut acc = 0.0;
+            for nu in 0..nbf {
+                acc += cross.get(p, nu) * coefficients.get(nu, k);
+            }
+            sc.set(p, k, acc);
+        }
+    }
+    let isc = inverse.matmul(&sc)?;
+    by_projection(&ctx, coefficients, n_occupied, threshold, &sc, &isc)
+}
+
+/// The selection both AVAS forms share, from the two factors `S_{A,:} C` and
+/// `S_{A,A}⁻¹ S_{A,:} C` of every block of `Cᵀ P C`.
+fn by_projection(
+    ctx: &Ctx,
+    coefficients: &Matrix<f64>,
+    n_occupied: usize,
+    threshold: f64,
+    sc: &Matrix<f64>,
+    isc: &Matrix<f64>,
+) -> Result<Avas> {
+    let nbf = coefficients.rows();
+    let nmo = coefficients.cols();
+    let invalid = |message: String| QError::InvalidInput {
+        field: "task.active_space".into(),
+        message,
+    };
+    let m = sc.rows();
     // The block matrices `C_bᵀ P C_b = (S_{A,:} C_b)ᵀ S_{A,A}⁻¹ (S_{A,:} C_b)`.
     let block = |range: std::ops::Range<usize>| -> Matrix<f64> {
         let n = range.len();
@@ -320,8 +493,8 @@ pub fn avas(
         }
         out
     };
-    let (occ_values, occ_vectors) = linalg::eigh(&ctx, &block(0..n_occupied))?;
-    let (vir_values, vir_vectors) = linalg::eigh(&ctx, &block(n_occupied..nmo))?;
+    let (occ_values, occ_vectors) = linalg::eigh(ctx, &block(0..n_occupied))?;
+    let (vir_values, vir_vectors) = linalg::eigh(ctx, &block(n_occupied..nmo))?;
     let nvir = nmo - n_occupied;
     // `eigh` sorts ascending: the occupied block goes core (small) then
     // active (large, descending); the virtual block active (large,
@@ -399,7 +572,25 @@ fn projected_orbitals(
             s_aa.set(p, q, overlap.get(mu, nu));
         }
     }
-    let (values, vectors) = linalg::eigh(ctx, &s_aa)?;
+    let inverse = inverse_metric(ctx, &s_aa)?;
+    let mut sc = Matrix::zeros(m, nmo);
+    for (p, &mu) in functions.iter().enumerate() {
+        for k in 0..nmo {
+            let mut acc = 0.0;
+            for nu in 0..nbf {
+                acc += overlap.get(mu, nu) * coefficients.get(nu, k);
+            }
+            sc.set(p, k, acc);
+        }
+    }
+    let isc = inverse.matmul(&sc)?;
+    Ok((sc, isc))
+}
+
+/// `S_{A,A}⁻¹` through the spectrum of `S_{A,A}`, refused when it is singular.
+fn inverse_metric(ctx: &Ctx, s_aa: &Matrix<f64>) -> Result<Matrix<f64>> {
+    let m = s_aa.rows();
+    let (values, vectors) = linalg::eigh(ctx, s_aa)?;
     if values.iter().any(|&v| v < 1e-10) {
         return Err(QError::Numeric {
             operation: "active::avas".into(),
@@ -416,18 +607,7 @@ fn projected_orbitals(
             inverse.set(p, q, acc);
         }
     }
-    let mut sc = Matrix::zeros(m, nmo);
-    for (p, &mu) in functions.iter().enumerate() {
-        for k in 0..nmo {
-            let mut acc = 0.0;
-            for nu in 0..nbf {
-                acc += overlap.get(mu, nu) * coefficients.get(nu, k);
-            }
-            sc.set(p, k, acc);
-        }
-    }
-    let isc = inverse.matmul(&sc)?;
-    Ok((sc, isc))
+    Ok(inverse)
 }
 
 /// The MP2 natural orbitals from the unrelaxed one-particle density.
@@ -1058,6 +1238,106 @@ mod tests {
         for (electrons, orbitals) in [(3, 4), (12, 6), (4, 1), (4, 5)] {
             let err = window(5, 7, electrons, orbitals).expect_err("refused");
             assert_eq!(err.code(), "INVALID_INPUT", "({electrons}, {orbitals})");
+        }
+    }
+
+    /// A pick is the reference's orbitals with columns moved into the window
+    /// pattern: unpicked occupied, picked occupied, picked virtual, the rest.
+    ///
+    /// Seven orbitals, five occupied. Picking orbitals 2 and 6 (zero-based 1
+    /// and 5) makes the other four occupied the core, in their own order, and
+    /// puts the pair in the window `CAS(2,2)` would take.
+    #[test]
+    fn a_pick_moves_columns_into_the_window_pattern() {
+        let (nbf, nmo) = (3, 7);
+        let mut c = Matrix::zeros(nbf, nmo);
+        for mu in 0..nbf {
+            for k in 0..nmo {
+                // Every entry names its own row and column.
+                c.set(mu, k, (10 * (mu + 1) + k) as f64);
+            }
+        }
+        let chosen = picked(&c, 5, &[5, 1]).expect("pick");
+        assert_eq!(chosen.order, vec![0, 2, 3, 4, 1, 5, 6]);
+        assert_eq!(chosen.space, window(5, 7, 2, 2).expect("window"));
+        for (column, &k) in chosen.order.iter().enumerate() {
+            for mu in 0..nbf {
+                assert_eq!(
+                    chosen.coefficients.get(mu, column).to_bits(),
+                    c.get(mu, k).to_bits()
+                );
+            }
+        }
+        // Two occupied and one virtual: four electrons in three orbitals.
+        let chosen = picked(&c, 5, &[6, 0, 3]).expect("pick");
+        assert_eq!(chosen.order, vec![1, 2, 4, 0, 3, 6, 5]);
+        assert_eq!(chosen.space, window(5, 7, 4, 3).expect("window"));
+        // Occupied orbitals only: a full shell, as the window allows.
+        let chosen = picked(&c, 5, &[2, 4]).expect("pick");
+        assert_eq!(chosen.order, vec![0, 1, 3, 2, 4, 5, 6]);
+        assert_eq!(chosen.space.electrons, 4);
+    }
+
+    /// A pick that is the window of its size is the reference, to the bit:
+    /// the job it starts is the window job.
+    #[test]
+    fn a_pick_that_is_the_window_changes_nothing() {
+        let (_, _, _, _, _, scf) = reference("STO-3G");
+        let nmo = scf.coefficients.cols();
+        for (electrons, orbitals) in [(2, 2), (4, 4), (6, 5), (2, 1)] {
+            let space = window(scf.n_occupied, nmo, electrons, orbitals).expect("window");
+            // In any order: the pick is a set.
+            let mut listed = space.active.clone();
+            listed.reverse();
+            let chosen = picked(&scf.coefficients, scf.n_occupied, &listed).expect("pick");
+            assert_eq!(chosen.space, space, "({electrons}, {orbitals})");
+            assert_eq!(chosen.order, (0..nmo).collect::<Vec<_>>());
+            assert_eq!(chosen.coefficients.as_slice(), scf.coefficients.as_slice());
+        }
+    }
+
+    /// The reference determinant is in the space whatever is picked: the
+    /// core and the picked occupied orbitals are the occupied orbitals, so the
+    /// determinant's energy in the folded Hamiltonian is the SCF's own.
+    #[test]
+    fn the_reference_determinant_survives_a_pick() {
+        let (ctx, _, _, eri, h_core, scf) = reference("STO-3G");
+        for listed in [vec![3, 5], vec![1, 4, 6], vec![2, 5, 6], vec![0, 6]] {
+            let chosen = picked(&scf.coefficients, scf.n_occupied, &listed).expect("pick");
+            let h = hamiltonian(&ctx, &h_core, &eri, &chosen.coefficients, &chosen.space)
+                .expect("hamiltonian");
+            let pairs = chosen.space.electrons / 2;
+            let m = chosen.space.orbitals();
+            let mut energy = h.core_energy;
+            for i in 0..pairs {
+                energy += 2.0 * h.one_body.get(i, i);
+                for j in 0..pairs {
+                    let coulomb = h.two_body[((i * m + i) * m + j) * m + j];
+                    let exchange = h.two_body[((i * m + j) * m + j) * m + i];
+                    energy += 2.0 * coulomb - exchange;
+                }
+            }
+            assert!(
+                (energy - scf.energy_electronic).abs() < 1e-10,
+                "{listed:?}: {energy} against the SCF's {}",
+                scf.energy_electronic
+            );
+        }
+    }
+
+    /// What is not a pick is refused, naming the orbital as the job spells it.
+    #[test]
+    fn a_pick_is_refused_by_what_is_wrong_with_it() {
+        let c = Matrix::zeros(3, 7);
+        for (listed, needle) in [
+            (vec![], "at least one orbital"),
+            (vec![3, 3], "orbital 4 is listed twice"),
+            (vec![3, 7], "orbital 8 is past the 7 orbitals"),
+            (vec![5, 6], "every picked orbital is empty"),
+        ] {
+            let err = picked(&c, 5, &listed).expect_err("refused");
+            assert_eq!(err.code(), "INVALID_INPUT", "{listed:?}");
+            assert!(err.to_string().contains(needle), "{listed:?}: {err}");
         }
     }
 

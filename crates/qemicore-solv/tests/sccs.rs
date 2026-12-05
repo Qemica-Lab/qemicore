@@ -108,7 +108,14 @@ fn the_fock_term_is_the_derivative_of_the_energy() {
     let basis = BasisSet::build("sto-3g", &mol).unwrap();
     let gas = rhf::run(&ctx, &mol, &basis, &engine, tight()).unwrap();
     let p0 = gas.density.clone();
-    let term = molecular::run(&ctx, &mol, &basis, coarse(Parameters::water())).unwrap();
+    // The solve at the model's own tolerance: its residual enters the Fock
+    // matrix to first order, and at 1e-11 Hartree it is the whole of the
+    // difference below (1.3e-5 relative).
+    let settings = Settings {
+        tolerance: molecular::DEFAULT_TOLERANCE,
+        ..coarse(Parameters::water())
+    };
+    let term = molecular::run(&ctx, &mol, &basis, settings).unwrap();
     let evaluated = term.evaluate(&ctx, &Density::Restricted(&p0)).unwrap();
     let report = term.report(&ctx, &p0).unwrap();
     assert!(
@@ -127,12 +134,15 @@ fn the_fock_term_is_the_derivative_of_the_energy() {
     let fock = evaluated.fock.unwrap();
     let n = basis.n_functions();
     let direction = symmetric(n, 1);
-    let step = 1e-4;
+    let step = 1e-3;
     let at = |lambda: f64| {
         let p = p0.axpy(lambda, &direction).unwrap();
         term.report(&ctx, &p).unwrap().total
     };
-    let numeric = (at(step) - at(-step)) / (2.0 * step);
+    // The five-point stencil: the three-point one is itself 1.4e-4 off at
+    // this step, and 1.4e-6 at a tenth of it.
+    let numeric =
+        (8.0 * (at(step) - at(-step)) - (at(2.0 * step) - at(-2.0 * step))) / (12.0 * step);
     let analytic = trace_product(fock.alpha(), &direction);
     println!(
         "dE/dλ: analytic {analytic:.10}, numeric {numeric:.10}; E_el {:.6} kcal/mol, cav {:.6}, pV {:.6}, {} iterations",
@@ -141,10 +151,10 @@ fn the_fock_term_is_the_derivative_of_the_energy() {
         report.pressure_volume * KCAL,
         report.iterations
     );
-    // The Fock term is the exact derivative of the grid energy: the
-    // difference is the central difference's own error.
+    // The Fock term is the exact derivative of the grid energy: 1.2e-7
+    // relative measured, the solve's residual and the stencil's error.
     assert!(
-        (analytic - numeric).abs() < 1e-5 * numeric.abs(),
+        (analytic - numeric).abs() < 1e-6 * numeric.abs(),
         "{analytic} {numeric}"
     );
 }

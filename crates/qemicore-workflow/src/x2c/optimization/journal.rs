@@ -47,7 +47,10 @@ pub(super) fn attach(
     let mut accepted = 0;
     let mut cycles = Vec::with_capacity(optimized.cycles.len());
     for c in &optimized.cycles {
-        accepted += c.rejected + 1;
+        // The cycle's last evaluation is the accepted one. A rejected step
+        // retried at the same geometry was not evaluated again, so the count
+        // is the optimizer's and not `rejected + 1`.
+        accepted += c.evaluations;
         let row = evaluations.get(accepted).ok_or_else(inconsistent)?;
         if row.energy.to_bits() != c.energy.to_bits() {
             return Err(inconsistent());

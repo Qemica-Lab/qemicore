@@ -1105,6 +1105,15 @@ pub struct IrcEndpoint {
     /// requested, including zero when no refresh was needed. Absent in old results.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hessian_recomputations: Option<usize>,
+    /// Gradients spent on corrector iterations, beyond the one per step; their
+    /// geometries are not trajectory points. Present when the corrector ran,
+    /// including zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corrector_evaluations: Option<usize>,
+    /// Steps whose corrector displacement was still above the tolerance when
+    /// the iteration budget ran out. Present when the corrector ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corrector_unconverged: Option<usize>,
     /// Element symbols, in input order.
     pub symbols: Vec<String>,
     /// Coordinates in Bohr, in input order.
@@ -1138,6 +1147,12 @@ pub struct IrcEndpoint {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct IrcBlock {
+    /// Resolved Gonzalez–Schlegel corrector, the default. Absent for the
+    /// predictor-only propagation (`engine.irc.corrector.max_iterations = 0`:
+    /// one constrained step on the local quadratic model per path step) and
+    /// in results written before 2026-11-30, which are all predictor-only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corrector: Option<IrcCorrectorSettings>,
     /// Resolved settings for separate endpoint optimization, when requested.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint_opt: Option<IrcRefinementSettings>,
@@ -1172,6 +1187,17 @@ pub struct IrcBlock {
     pub arclength: f64,
     /// Displacement used for the Hessian at the saddle, Bohr.
     pub step: f64,
+}
+
+/// Resolved corrector controls of a reaction path.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct IrcCorrectorSettings {
+    /// Corrector solves allowed per path step.
+    pub max_iterations: usize,
+    /// Displacement, as a fraction of the arclength, below which a step's
+    /// iterations end.
+    pub tolerance: f64,
 }
 
 /// Resolved endpoint-refinement controls. A distinct result type lets readers
@@ -2154,6 +2180,11 @@ pub struct ExcitationsInfo {
     /// in: `"dense"` or `"direct"`, or for a factorised EOM-CCSD job
     /// `"df"` or `"cholesky"` (see `factorization`).
     pub integrals: String,
+    /// The abelian point group the states' `symmetry` labels belong to (the
+    /// largest abelian subgroup of the molecule's); absent when the job did
+    /// not ask for labels (`task.irreps`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symmetry_group: Option<String>,
     /// Occupied orbitals excited from.
     pub occupied: usize,
     /// Virtual orbitals excited into.
@@ -2359,6 +2390,14 @@ pub struct ExcitedStateInfo {
     /// The state's solvent terms, on a solvated excitation job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub solvent: Option<ExcitedStateSolvent>,
+    /// The irreducible representation of the state's spatial part, in the
+    /// abelian group `excitations.symmetry_group` names: the product of the
+    /// irreps of the occupied and the virtual orbital of every pair listed in
+    /// `contributions`, when all of them agree. `"?"` when they do not or an
+    /// orbital has no label (a mixed degenerate pair of a non-abelian
+    /// molecule); absent when the job did not ask (`task.irreps`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symmetry: Option<String>,
 }
 
 /// One orbital pair's share of an excited state.
@@ -2570,6 +2609,19 @@ pub struct CasscfInfo {
     /// `rotations` counts the active–active rotations too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected: Option<SelectedCasscfInfo>,
+    /// For each orbital of the active space the optimisation **started** from,
+    /// in the order of that space (ascending reference orbital for a window
+    /// or a pick), the fraction of it that lies in the optimised active
+    /// space: `Σ_u ⟨φ_t(start)|φ_u(optimised)⟩²`, between 0 and 1. One says
+    /// the orbital is still in the space, however the active orbitals rotated
+    /// among themselves. A canonical virtual orbital is routinely replaced in
+    /// part by the correlating one; a value near zero says the optimisation
+    /// converged to a space that no longer contains the orbital — the energy
+    /// is then that other space's — and the warning `ACTIVE_SPACE_MOVED` is
+    /// raised under one tenth. Empty on the factorised routes and for a
+    /// selected wavefunction.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub start_retained: Vec<f64>,
 }
 
 /// The determinant selection of a CASSCF on a selected wavefunction
@@ -3386,6 +3438,15 @@ pub enum ReportedEnergy {
     /// continuum, reaction-field energy included; the gas-phase energy is in
     /// [`SolvationInfo::energy_gas`].
     Solvated,
+    /// A correlated job (MP2, CCSD, CCSD(T)) in the continuum, in the PTE
+    /// scheme: `energy.scf` is the Hartree–Fock energy of the solute in the
+    /// continuum, reaction-field energy included, and `energy.total` adds the
+    /// correlation energy computed on those solvated orbitals in the
+    /// Hamiltonian that holds the reference's reaction field, held fixed —
+    /// the correlated density does not polarise the continuum. Every energy of
+    /// this block (`energy_solvated`, `energy_gas`, the free energies) is the
+    /// reference's.
+    SolvatedCorrelated,
 }
 
 /// What an implicit-solvent job computed: the model, the cavity, the two
@@ -6158,8 +6219,13 @@ pub struct IrrepBlock {
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct OrbitalsBlock {
     /// `restricted` (one set, occupations 2 or 0), `unrestricted` (an alpha
-    /// and a beta set, occupations 1 or 0) or `restricted-open` (one set,
-    /// occupations 2, 1 or 0).
+    /// and a beta set, occupations 1 or 0), `restricted-open` (one set,
+    /// occupations 2, 1 or 0) or `natural` (the one set of a multireference
+    /// job: core orbitals at 2, the natural orbitals of the active space by
+    /// descending occupation, external orbitals at 0, **not** in ascending
+    /// energy; the energies are expectation values of the mean-field Fock
+    /// operator of the job's density and `homo` is the last orbital holding
+    /// one electron or more).
     pub reference: String,
     /// One set for a restricted or restricted-open reference, alpha then beta
     /// for an unrestricted one.
@@ -7148,6 +7214,11 @@ pub struct AnswerContractRung {
     pub level: String,
     /// The contract's expected error of the rung on a relative energy, in
     /// Hartree, taken as one method source on the governing free energy.
+    /// `NaN` (JSON `null`) for a rung with no figure when no job is in hand:
+    /// the coupled-cluster composite, whose model is of closed-shell
+    /// molecules, where an answer's species carry no spin class.
+    #[serde(deserialize_with = "nan_on_null")]
+    #[cfg_attr(feature = "json-schema", schemars(schema_with = "nullable_number"))]
     pub method_error: f64,
     /// The governing free energy's half-width with the species' own method
     /// terms replaced by that source, every other source unchanged, in
@@ -7264,18 +7335,31 @@ pub struct ContractCheck {
     /// The tolerance on the governing free-energy difference, in Hartree.
     pub tolerance: f64,
     /// The budget's half-width on that energy, in Hartree; absent for an
-    /// incomplete budget.
+    /// incomplete budget. Under the one-level rule, once the species have
+    /// been re-run: `Σ |ν| ×` each run's own terms — what its run added
+    /// that its level's measured interval does not already hold — as the
+    /// job-level contract counts them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub achieved: Option<f64>,
-    /// `Σ |ν| × claim` over the species of the governing energy, each claim
-    /// the contract's calibrated error for the level its energy came from,
-    /// in Hartree; absent when a species' energy carries no claim.
+    /// The claim, on a relative energy, of the one level every species ran
+    /// at, taken once: the widest over the species' classes. In Hartree;
+    /// absent when a species' energy carries no claim or the species ran at
+    /// more than one level. (Under the split rule a network's climb followed
+    /// until 2026-11-29: `Σ |ν| × claim` over the species.)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claimed: Option<f64>,
     /// The species whose energy carries no contract claim: computed at a
     /// pinned level, which the contract says nothing about.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unclaimed: Vec<String>,
+    /// The one level every species' energy came from. Absent when a species
+    /// is unclaimed, and when the species ran at more than one level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
+    /// The distinct levels, when the species ran at more than one. A claim is of a relative energy at one level, so
+    /// nothing is claimed for such a relation and it is not met.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub levels: Vec<String>,
     /// Whether `achieved + claimed` is within the tolerance, every species
     /// claimed and the budget complete.
     pub met: bool,
@@ -7287,8 +7371,9 @@ pub struct ContractCheck {
 pub struct ClimbedSpecies {
     /// The species.
     pub name: String,
-    /// Its share of the tolerance, in Hartree: the tightest over the targets
-    /// it was climbed for.
+    /// The tolerance its single point was held against, in Hartree: in a
+    /// graph the tightest over the targets it was climbed for; on an answer
+    /// job the relation's own tolerance. Not divided between the species.
     pub tolerance: f64,
     /// The `task.target` its single point carried.
     pub target: String,
@@ -7308,14 +7393,15 @@ pub struct ClimbedSpecies {
     /// The run id of its single point.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_id: Option<String>,
-    /// The level the contract chose, as the single point's plan names it.
+    /// The level it ran at — the one its relation, or in a graph its group
+    /// of targets, runs at — as the single point's plan names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<String>,
     /// The contract's calibrated error for that level, in Hartree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claim: Option<f64>,
-    /// Whether the single point met its share once its own terms were
-    /// known (`plan.contract.met`).
+    /// Whether that level's claim for this species is within the tolerance
+    /// its single point carried (`plan.contract.met`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contract_met: Option<bool>,
     /// Levels the executor abandoned on the way, cheapest first.
@@ -7334,12 +7420,22 @@ pub struct ClimbedSpecies {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct AnswerClimb {
-    /// The rule that splits the tolerance between the species, and why.
+    /// The rule the climb follows, and why: one level for every species of
+    /// the relation, its claim taken once.
     pub rule: String,
     /// The coefficient of each species in the governing free energy.
     pub coefficients: std::collections::BTreeMap<String, i32>,
-    /// Each species' share of the tolerance, in Hartree.
+    /// The tolerance every species' single point is held against, in
+    /// Hartree: the relation's own, not a share of it.
     pub species_tolerance: f64,
+    /// The level every species was run at, when the species were re-run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
+    /// Levels every species was run at and that were abandoned together,
+    /// cheapest first, when the runs' own terms pushed the relation past
+    /// its tolerance.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub abandoned: Vec<String>,
     /// The contract's verdict on the first pass.
     pub before: ContractCheck,
     /// The answer of the first pass.
@@ -7691,10 +7787,262 @@ pub struct Gvpt2Level {
     pub weights: Vec<f64>,
 }
 
+/// What re-contracting the basis set for the molecule did
+/// (`method.basis_adapt`, `qemicore_scf::basis_adapt`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct BasisAdaptationInfo {
+    /// The published set the adaptation started from.
+    pub base: String,
+    /// The name the adapted set is known by: `adapted-` and the first
+    /// sixteen hex digits of its content hash. The job ran in this set, and
+    /// its text is `method.basis_definition` of the job the result echoes.
+    pub name: String,
+    /// The adapted set as `.qbas` text.
+    pub definition: String,
+    /// What the set was adapted to: `closed-shell Hartree-Fock energy`, or
+    /// `closed-shell MP2 total energy` (then see `correlated`).
+    pub objective: String,
+    /// Functions of the published and of the adapted set on the molecule.
+    pub functions: usize,
+    /// Functions of the set's primitives on the molecule.
+    pub primitive_functions: usize,
+    /// One entry per `(element, l)` block.
+    pub blocks: Vec<BasisAdaptationBlock>,
+    /// Hartree–Fock energy in the published contraction, in Hartree.
+    pub energy_published: f64,
+    /// Hartree–Fock energy in the adapted set, in Hartree: never above
+    /// `energy_published` when the Hartree–Fock energy was the objective.
+    /// With the MP2 objective it is the Hartree–Fock energy in the kept set,
+    /// which that objective does not bound.
+    pub energy_adapted: f64,
+    /// Hartree–Fock energy in the primitives of the adapted set, in Hartree:
+    /// a lower bound on `energy_adapted`, so their difference bounds what
+    /// any re-contraction of these primitives could still gain at this
+    /// level. With `exponents_adapted` the primitives are the moved ones.
+    pub energy_primitive: f64,
+    /// Whether the exponents were adapted as well as the coefficients.
+    #[serde(default)]
+    pub exponents_adapted: bool,
+    /// Hartree–Fock energy after the coefficients alone were adapted, at the
+    /// published exponents, in Hartree; `energy_adapted` when the exponents
+    /// were not moved.
+    #[serde(default)]
+    pub energy_coefficients: f64,
+    /// Accepted moves of the exponents; zero when they were not adapted.
+    #[serde(default)]
+    pub exponent_steps: usize,
+    /// Accepted steps of the coefficients at the published exponents, plus
+    /// the accepted moves of the exponents.
+    pub iterations: usize,
+    /// Whether the energy criterion was met within the iteration limit. A
+    /// set that did not is still a valid set at the energy stated.
+    pub converged: bool,
+    /// The energy criterion, in Hartree.
+    pub tolerance: f64,
+    /// Self-consistent calculations the adaptation ran.
+    pub scf_runs: usize,
+    /// The MP2 total energies the choice of contraction was made on, when
+    /// the objective was the MP2 total energy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correlated: Option<BasisAdaptationCorrelated>,
+    /// The species the set was adapted for together, when the job named
+    /// others (`method.basis_adapt.shared_with`). The energies above are
+    /// then those of the job's own molecule in the shared set, and
+    /// `energy_adapted` may be above `energy_published`: the sum over the
+    /// species is what was lowered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<BasisAdaptationShared>,
+}
+
+/// One set adapted for several molecules together
+/// (`method.basis_adapt.shared_with`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct BasisAdaptationShared {
+    /// Distance, in Bohr, the species were set apart for the adaptation.
+    pub separation: f64,
+    /// Sum of the species' Hartree–Fock energies in the published set, as
+    /// the adaptation computed it on the species together, in Hartree.
+    pub energy_published: f64,
+    /// The same sum in the shared set: never above `energy_published`.
+    pub energy_adapted: f64,
+    /// Each species alone, the job's molecule first, then `shared_with` in
+    /// its order.
+    pub species: Vec<BasisAdaptationSpecies>,
+}
+
+/// One species of a shared adaptation, run alone.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct BasisAdaptationSpecies {
+    /// Hartree–Fock energy in the published set, in Hartree.
+    pub energy_published: f64,
+    /// Hartree–Fock energy in the shared set, in Hartree.
+    pub energy_adapted: f64,
+}
+
+/// The MP2 total energies (RHF plus all-electron MP2 correlation, in Hartree)
+/// of the molecule in the candidate contractions of an MP2-objective
+/// adaptation (`qemicore_corr::basis_natural`), and which was kept.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct BasisAdaptationCorrelated {
+    /// The contraction kept, the lowest in MP2 total energy: `mp2-natural`,
+    /// `hartree-fock-adapted` or `published`.
+    pub kept: String,
+    /// In the published contraction.
+    pub energy_published: f64,
+    /// In the contraction adapted to the Hartree–Fock energy.
+    pub energy_hartree_fock_adapted: f64,
+    /// In the molecule's MP2 natural functions.
+    pub energy_natural: f64,
+    /// In the primitives: the value a contraction of them approaches. MP2
+    /// is not variational, so this is not a bound.
+    pub energy_primitive: f64,
+}
+
+/// One block of an adapted basis set.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct BasisAdaptationBlock {
+    /// Atomic number.
+    pub z: u32,
+    /// Angular momentum.
+    pub l: u32,
+    /// Primitives of the block.
+    pub primitives: usize,
+    /// Functions of the block.
+    pub functions: usize,
+    /// Whether the block was re-contracted; `false` when it was carried over
+    /// as published (already uncontracted, or a Cartesian block above `p`).
+    pub adapted: bool,
+}
+
+/// The basis treatment the engine chose for a job that named none
+/// (`method.basis = "auto"`, `qemicore_basis::auto::select`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct BasisSelectionInfo {
+    /// What the job asked for: `auto`.
+    pub requested: String,
+    /// What `method.basis` became: a vendored set or a ladder. The job ran
+    /// as the job naming this set, and has that job's run id.
+    pub chosen: String,
+    /// How the method's energy converges in the basis set, which decides the
+    /// list: `reference` or `correlated`.
+    pub class: String,
+    /// Why the chosen treatment stands where it does in the list.
+    pub rationale: String,
+    /// The treatments considered, best first, up to and including the chosen
+    /// one.
+    pub candidates: Vec<BasisSelectionCandidate>,
+    /// The last increment of the basis-set sequence, when it was measured:
+    /// a single set, an energy job, and a smaller set of the family that the
+    /// job admits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub residual: Option<BasisSelectionResidual>,
+    /// Where the basis-set error of the result is stated when `residual` is
+    /// absent, or why it was not estimated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub residual_note: Option<String>,
+    /// The climb to `method.basis_auto.tolerance`, when the job gave one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub climb: Option<BasisSelectionClimb>,
+    /// Orbitals of the conventional core that `"auto"` froze: the job said
+    /// nothing of its core, its method is MP2 or coupled cluster, and every
+    /// set offered is a valence set without core functions. The job ran as
+    /// the job naming this count as `method.frozen_core`. Absent when the
+    /// job named its core treatment (`"none"` keeps all electrons), has no
+    /// core, or is of another method.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen_core: Option<usize>,
+}
+
+/// A climb through basis treatments to a tolerance on the basis-set error
+/// of the energy (`method.basis_auto.tolerance`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct BasisSelectionClimb {
+    /// The tolerance, in Hartree.
+    pub tolerance: f64,
+    /// Whether the estimate at the treatment the job ran in is within it.
+    /// `false` when the climb ended at the largest treatment the job admits
+    /// and the machine holds with the estimate still above the tolerance.
+    pub met: bool,
+    /// The estimate at the treatment the job ran in, in Hartree; absent when
+    /// only one treatment could be run, which leaves nothing to estimate from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate: Option<f64>,
+    /// How the estimate is made: the ladder's extrapolation residual, or the
+    /// last increment between successive sets.
+    pub estimator: String,
+    /// The treatments run, smallest first; the last is the job's.
+    pub steps: Vec<BasisSelectionStep>,
+}
+
+/// One treatment of a climb.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct BasisSelectionStep {
+    /// The set or ladder.
+    pub basis: String,
+    /// Total energy of the job in it, in Hartree.
+    pub energy: f64,
+    /// The estimated basis-set error at this step, in Hartree; absent at the
+    /// first set of a sequence of single sets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate: Option<f64>,
+}
+
+/// One treatment considered for `method.basis = "auto"`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct BasisSelectionCandidate {
+    /// The set or ladder.
+    pub basis: String,
+    /// Basis functions of its largest set on the molecule, when the job with
+    /// it could be planned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub functions: Option<usize>,
+    /// Whether it was taken.
+    pub chosen: bool,
+    /// Why it was taken, or why it was passed over: the refusal of the job
+    /// naming it, its size against the policy's limit, or memory.
+    pub reason: String,
+}
+
+/// The last increment of the basis-set sequence at the chosen set.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct BasisSelectionResidual {
+    /// The next smaller set of the family.
+    pub lower: String,
+    /// Total energy of the same job in that set, in Hartree.
+    pub energy_lower: f64,
+    /// `energy(chosen) − energy(lower)`, in Hartree.
+    pub increment: f64,
+    /// `|increment|`, in Hartree: the estimate of what the chosen set still
+    /// misses. Both convergence laws (exponential for a one-determinant
+    /// energy, `X⁻³` for a correlation energy) leave less than the last step.
+    pub estimate: f64,
+    /// What the estimate is: always `heuristic` — one increment, no second
+    /// to check it against.
+    pub confidence: String,
+}
+
 /// A completed calculation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CalcResult {
+    /// What `method.basis = "auto"` chose, when the job asked for the
+    /// choice. Additive: absent, key and all, from every other result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis_selection: Option<BasisSelectionInfo>,
+    /// What `method.basis_adapt` did to the basis set, when the job asked
+    /// for it. Additive: absent, key and all, from every other result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis_adaptation: Option<BasisAdaptationInfo>,
     /// Registered scalar ECP pairing and native numerical diagnostics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ecp: Option<super::ecp::EcpResult>,
@@ -7899,6 +8247,8 @@ impl CalcResult {
     #[must_use]
     pub fn failed(run: RunInfo, formula: String, error: QError) -> Self {
         Self {
+            basis_selection: None,
+            basis_adaptation: None,
             cache_audit: None,
             ecp: None,
             x2c: None,
@@ -8113,6 +8463,8 @@ mod tests {
             ConfidenceBasis::Bound,
         ));
         CalcResult {
+            basis_selection: None,
+            basis_adaptation: None,
             cache_audit: None,
             counterpoise: None,
             ecp: None,
@@ -8455,6 +8807,7 @@ mod tests {
             energy_ev: 6.802_846_561_497,
             wavelength_nm: Some(182.253_410_116),
             spin_forbidden: true,
+            symmetry: None,
             oscillator_strength: None,
             transition_dipole: None,
             transition_moments: None,
@@ -8482,6 +8835,7 @@ mod tests {
             roots: 1,
             approximation: Some("tda".into()),
             integrals: "dense".into(),
+            symmetry_group: None,
             occupied: 1,
             virtuals: 1,
             frozen_core: None,
@@ -8647,6 +9001,7 @@ mod tests {
                 coefficient: 0.993,
             }],
             states: Vec::new(),
+            start_retained: Vec::new(),
             relaxed_curvature: None,
             saddle_escapes: None,
             selected: None,

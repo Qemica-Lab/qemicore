@@ -220,7 +220,7 @@ fn a_missing_rung_fails_before_the_first_calculation() {
     let json = format!(
         r#"{{"mol":{{"charge":0,"mult":1,"geom":{geom}}},
              "task":{{"prop":"energy"}},
-             "method":{{"method":"RHF","basis":"cc-pV[D5]Z"}}}}"#,
+             "method":{{"method":"RHF","basis":"cc-pV[D6]Z"}}}}"#,
         geom = serde_json::to_string(H2).expect("geometry"),
     );
     let spec = JobSpec::from_json(&json).expect("job");

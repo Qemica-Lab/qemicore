@@ -30,6 +30,33 @@ use qemicore_solv::sum::Sum;
 use qemicore_tensor::dense::Matrix;
 use serde_json::{Value, json};
 
+/// The field in the continuum as a job converges it: after the gas phase's,
+/// from its orbitals, on one preparation of the integrals
+/// (`guided::rhf_after_reference`). The gas phase's term is the functional's,
+/// or none.
+fn after_gas(
+    ctx: &Ctx,
+    mol: &Molecule,
+    basis: &BasisSet,
+    settings: qemicore_scf::ScfSettings,
+    gas_term: Option<&dyn qemicore_scf::fock::FockContribution>,
+    term: &dyn qemicore_scf::fock::FockContribution,
+) -> rhf::RhfResult {
+    qemicore_scf::guess::guided::rhf_after_reference(
+        ctx,
+        &ctx.child("gas-phase"),
+        mol,
+        basis,
+        &MdEngine::new(),
+        settings,
+        gas_term,
+        Some(term),
+    )
+    .expect("the two fields")
+    .1
+    .result
+}
+
 /// Water near its equilibrium, in Angstrom.
 const WATER: &str =
     "O 0.000000 0.000000 0.117320\nH 0.000000 0.757200 -0.469282\nH 0.000000 -0.757200 -0.469282";
@@ -155,7 +182,18 @@ fn a_kohn_sham_gradient_in_cpcm_is_the_direct_library_call() {
     )
     .expect("xc");
     let field = cpcm::run(&ctx, &mol, &basis, &engine_ints, cpcm_water()).expect("cpcm");
-    let both = Sum::new(vec![&xc, &field]).expect("sum");
+    // The reported energy is the field's that follows the gas phase; the
+    // gradient is taken on a field the gradient converges for itself, from
+    // the configured guess (as an optimization's is at every geometry
+    // without a carried start), the same state to the convergence
+    // threshold. Both under a sum that forwards the functional's warm-up.
+    let forwarding = Sum::new(vec![&xc, &field])
+        .expect("sum")
+        .forwarding_warmup();
+    let reported = after_gas(&ctx, &mol, &basis, resolved.scf, Some(&xc), &forwarding);
+    let both = Sum::new(vec![&xc, &field])
+        .expect("sum")
+        .forwarding_warmup();
     let reference =
         rhf::run_with(&ctx, &mol, &basis, &engine_ints, resolved.scf, Some(&both)).expect("scf");
     let derivative = |c: &Ctx, a: &Matrix<f64>, b: &Matrix<f64>| xc.gradient(c, &basis, a, b);
@@ -173,8 +211,9 @@ fn a_kohn_sham_gradient_in_cpcm_is_the_direct_library_call() {
     .expect("gradient");
     assert_eq!(
         result.energy.total.to_bits(),
-        reference.energy_total.to_bits()
+        reported.energy_total.to_bits()
     );
+    assert!((reported.energy_total - reference.energy_total).abs() < 1e-9);
     assert_rows_bitwise(&block.components, &direct.total);
 
     // The oxygen's z component against two displaced energy jobs.
@@ -306,8 +345,7 @@ fn solver_and_diagonal_controls_are_the_direct_library_calls() {
     });
     let field =
         cpcm::run_with_solver(&ctx, &mol, &basis, &engine, cpcm_water(), iterative).expect("field");
-    let reference =
-        rhf::run_with(&ctx, &mol, &basis, &engine, resolved.scf, Some(&field)).expect("scf");
+    let reference = after_gas(&ctx, &mol, &basis, resolved.scf, None, &field);
     assert_eq!(
         result.energy.total.to_bits(),
         reference.energy_total.to_bits()
@@ -351,8 +389,7 @@ fn solver_and_diagonal_controls_are_the_direct_library_calls() {
     )
     .expect("smd");
     let resolved = workflow::resolve(&job).expect("resolved");
-    let reference =
-        rhf::run_with(&ctx, &mol, &basis, &engine, resolved.scf, Some(&model)).expect("scf");
+    let reference = after_gas(&ctx, &mol, &basis, resolved.scf, None, &model);
     assert_eq!(
         result.energy.total.to_bits(),
         reference.energy_total.to_bits()
@@ -413,9 +450,13 @@ fn uncovered_gradients_and_misplaced_controls_are_refused() {
     };
     for (document, code, phrase) in [
         (
-            water_job(cpcm(json!({})), "gradient", Some(json!({"fock": "df"}))),
+            water_job(
+                cpcm(json!({})),
+                "gradient",
+                Some(json!({"hessian": {"seeded": true}})),
+            ),
             "UNSUPPORTED",
-            "density-fitted",
+            "engine.hessian on a job in an environment",
         ),
         (
             water_job(

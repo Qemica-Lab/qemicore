@@ -34,7 +34,7 @@ use std::ops::Range;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use qemicore_common::ctx::Ctx;
 use qemicore_common::{QError, Result};
@@ -48,7 +48,9 @@ use crate::wire::{
 /// How long the coordinator waits, and how often workers report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timeouts {
-    /// TCP connect and handshake, per worker.
+    /// TCP connect and handshake, per worker. A worker that refuses the
+    /// connection — started, and not yet listening — is tried again until
+    /// this long has passed.
     pub connect: Duration,
     /// Interval at which a computing worker sends heartbeats.
     pub heartbeat: Duration,
@@ -282,6 +284,43 @@ impl Handshake {
     }
 }
 
+/// The pause between attempts on a worker that refuses the connection.
+const RETRY: Duration = Duration::from_millis(100);
+
+/// A connection to `address`, waiting out a worker that is not listening yet.
+///
+/// A batch script starts its workers and its run together, and how long a
+/// worker takes to bind its port is the scheduler's to decide. A refused
+/// connection is therefore tried again until `timeouts.connect` has passed;
+/// any other failure (no route, a timeout) is final at once.
+fn open(
+    ctx: &Ctx,
+    address: SocketAddr,
+    timeouts: Timeouts,
+) -> std::result::Result<TcpStream, Handshake> {
+    let started = Instant::now();
+    loop {
+        if ctx.cancel_token().is_cancelled() {
+            return Err(Handshake::Cancelled);
+        }
+        // `connect_timeout` refuses a zero duration.
+        let left = timeouts
+            .connect
+            .saturating_sub(started.elapsed())
+            .max(Duration::from_millis(1));
+        match TcpStream::connect_timeout(&address, left) {
+            Ok(stream) => return Ok(stream),
+            Err(e)
+                if e.kind() == std::io::ErrorKind::ConnectionRefused
+                    && started.elapsed() + RETRY < timeouts.connect =>
+            {
+                std::thread::sleep(RETRY);
+            }
+            Err(e) => return Err(Handshake::Unreachable(e.to_string())),
+        }
+    }
+}
+
 fn handshake(
     ctx: &Ctx,
     address: SocketAddr,
@@ -289,7 +328,7 @@ fn handshake(
     timeouts: Timeouts,
 ) -> std::result::Result<TcpStream, Handshake> {
     let unreachable = |e: std::io::Error| Handshake::Unreachable(e.to_string());
-    let mut stream = TcpStream::connect_timeout(&address, timeouts.connect).map_err(unreachable)?;
+    let mut stream = open(ctx, address, timeouts)?;
     stream.set_nodelay(true).map_err(unreachable)?;
     stream.set_read_timeout(Some(SLICE)).map_err(unreachable)?;
     stream

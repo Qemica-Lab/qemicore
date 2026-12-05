@@ -421,7 +421,7 @@ fn peak_bytes(stride: usize, nbf: usize, naux: usize) -> u64 {
 /// allocation and cancellation failures.
 pub fn fit(ctx: &Ctx, basis: &BasisSet, auxiliary: &BasisSet) -> Result<Fitted> {
     let nbf = basis.n_functions();
-    let (naux, naux_offered, b) = fit_into(ctx, basis, auxiliary, nbf * nbf, |mu, nu| {
+    let (naux, naux_offered, b, _) = fit_into(ctx, basis, auxiliary, nbf * nbf, |mu, nu| {
         (mu * nbf + nu, Some(nu * nbf + mu))
     })?;
     Ok(Fitted {
@@ -439,15 +439,48 @@ pub fn fit(ctx: &Ctx, basis: &BasisSet, auxiliary: &BasisSet) -> Result<Fitted> 
 /// # Errors
 /// As [`fit`].
 pub fn fit_packed(ctx: &Ctx, basis: &BasisSet, auxiliary: &BasisSet) -> Result<PackedFitted> {
+    fit_packed_with_root(ctx, basis, auxiliary).map(|factors| factors.fitted)
+}
+
+/// The fitted tensor in triangular pair storage with the inverse root of the
+/// fitting metric it absorbed: everything the fit's own derivative is
+/// assembled from ([`crate::df_gradient`]).
+///
+/// `B^p_μν = Σ_Q (μν|Q) L_Qp` with `L = J^{-1/2}` over the kept directions,
+/// so the fit coefficients `C^Q_μν = Σ_P (J⁻¹)_QP (μν|P)` are `Σ_p L_Qp B^p_μν`
+/// and neither the three-centre integrals nor the metric's eigenvectors are
+/// needed again.
+#[derive(Debug, Clone)]
+pub struct FitFactors {
+    /// The tensor, as [`fit_packed`] returns it.
+    pub fitted: PackedFitted,
+    /// `L = J^{-1/2}`, `naux_offered × naux`: the offered auxiliary functions
+    /// by the directions the metric's threshold kept.
+    pub root: Matrix<f64>,
+}
+
+/// [`fit_packed`], keeping the inverse root: the same tensor to the bit.
+///
+/// # Errors
+/// As [`fit`].
+pub fn fit_packed_with_root(
+    ctx: &Ctx,
+    basis: &BasisSet,
+    auxiliary: &BasisSet,
+) -> Result<FitFactors> {
     let nbf = basis.n_functions();
-    let (naux, naux_offered, b) = fit_into(ctx, basis, auxiliary, pair_count(nbf), |mu, nu| {
-        (pair_index(mu, nu), None)
-    })?;
-    Ok(PackedFitted {
-        nbf,
-        naux,
-        naux_offered,
-        b,
+    let (naux, naux_offered, b, root) =
+        fit_into(ctx, basis, auxiliary, pair_count(nbf), |mu, nu| {
+            (pair_index(mu, nu), None)
+        })?;
+    Ok(FitFactors {
+        fitted: PackedFitted {
+            nbf,
+            naux,
+            naux_offered,
+            b,
+        },
+        root,
     })
 }
 
@@ -459,7 +492,7 @@ fn fit_into(
     auxiliary: &BasisSet,
     stride: usize,
     place: impl Fn(usize, usize) -> (usize, Option<usize>) + Sync,
-) -> Result<(usize, usize, Vec<f64>)> {
+) -> Result<(usize, usize, Vec<f64>, Matrix<f64>)> {
     let ctx = ctx.child("ints/df");
     let nbf = basis.n_functions();
     let naux = auxiliary.n_functions();
@@ -532,7 +565,7 @@ fn fit_into(
         Ok(())
     })?;
     ctx.check_cancelled()?;
-    Ok((kept, naux, b))
+    Ok((kept, naux, b, inverse_root))
 }
 
 /// Run `sink` over the three-centre integrals a slab at a time: the

@@ -140,7 +140,13 @@ to 4 ([Gaussian periodic jobs: `GTO-HF`, `GTO-DFT`, `GTO-MP2`](#gaussian-periodi
 the free energy `F = E − σS` with any smearing, because the engine's forces
 and stress are derivatives of `F` and its convergence ladder compares `F`.
 `plane_wave.reported` says which, and `plane_wave.energies` carries the
-internal energy, `F`, the `σ → 0` estimate and the whole decomposition.
+internal energy, `F`, the `σ → 0` estimate and the whole decomposition. The
+estimate is `(E + F)/2` for Fermi–Dirac and Gaussian smearing, `(E + 3F)/4`
+for (first-order) Methfessel–Paxton and `(E + 2F)/3` for cold smearing: the
+combination that cancels each scheme's leading error in `F`, as on the
+Gaussian Bloch-orbital route. (Until 2026-11-30 Methfessel–Paxton reported
+`(E + 2F)/3` here, which does not cancel its quartic error; `E` and `F`
+themselves were unaffected.)
 `energy.nuclear` is null: pseudopotential ions have no nuclear repulsion, and
 their Ewald energy is `plane_wave.energies.ewald`.
 
@@ -360,7 +366,14 @@ symmetry = "detect"
 lattice is in that primitive setting — or `kpoints` as written; and `bands`,
 which has no default. The result has the k points, the path length, the
 eigenvalues `[k][spin][band]`, the special-point labels and the band edges
-over the path.
+over the path. The eigensolver at each path point starts from the
+self-consistent bands of the nearest mesh point, carried onto the point's
+plane waves, with a tenth of a seeded trial band added to each so that no
+state of the path point is missing from the start by symmetry
+(`qemicore_pw::bands`, "Trial bands"); every band returned still meets the
+eigensolver tolerance on its own residual, and the vectors of a path point
+are dropped when its eigenvalues are recorded, so the memory of a path does
+not grow with its length.
 
 ```toml
 [task]
@@ -1309,8 +1322,29 @@ the JK set. The plan's memory is twice `fitting::formal_bytes_for` of the
 k-pairs the fit holds — every pair, `N_k²` of them, for `GTO-HF`, a hybrid
 and `GTO-MP2`; the `N_k` diagonal pairs for a pure functional, which reads no
 exact exchange and is charged, and admitted, accordingly — the fit's
-reciprocal workspace, the quadrature tables at an upper bound on their points,
-the MP2 tensors and a stated 4 MiB allowance; cost `not_yet`.
+reciprocal workspace, the quadrature tables at an upper bound on their points
+(or one batch of them, below), the MP2 tensors and a stated 4 MiB allowance;
+cost `not_yet`.
+
+**The quadrature table is stored or recomputed.** The values of every Bloch
+function at every grid point and k-point are `16 N_g N_k N` bytes, four times
+that for a gradient-corrected functional: the largest array of a `GTO-DFT`
+job (β-cristobalite, six atoms, 6-31G, 2×2×2: 263 000 points, 8.3 GB; the
+admission's upper bound on the points made it 25.7 GB). When the memory
+ceiling has room for the table beside the fitted tensors the engine holds it,
+as before. When it has not, the job is no longer refused: every evaluation of
+the exchange–correlation energy recomputes the values a batch of points at a
+time (256 MiB of them, `xc::DIRECT_BYTES`; `xc::sample_admitted` decides).
+The table is held only when the ceiling has room for it and for the fitted
+tensors together. A point's values, its density and its terms of every
+matrix element are computed and summed in the same order either way, so
+**the result is the same to the bit** and the ceiling decides only the time:
+the lattice sums of the basis are repeated at every cycle. Measured on the
+cell above (PBE, ten threads): 27.4 s and 8.9 GB resident with the table
+held, 35.3 s and 1.2 GB without it, the same energy in every digit; PBE0
+with `pair_storage = "unique"` under a 6 GiB ceiling, 57 s and 3.5 GB where
+the stored tables took 52.7 s and 11.9 GB. The plan counts the table whole
+when the job fits with it and as one batch otherwise.
 
 ### Angular momentum and linear dependence
 

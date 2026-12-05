@@ -40,7 +40,7 @@ impl Reference {
                     "native-model-surface/analytic-angular-extended/rohf-roothaan/1"
                 }
                 Self::RohfDavidson => {
-                    "native-model-surface/analytic-angular-extended/rohf-davidson/1"
+                    "native-model-surface/analytic-angular-extended/rohf-davidson/2"
                 }
             });
         }
@@ -56,7 +56,7 @@ impl Reference {
             Self::Rhf => projector.algorithm(),
             Self::Uhf => "native-model-surface/analytic-angular-wide/uhf/1",
             Self::RohfRoothaan => "native-model-surface/analytic-angular-wide/rohf-roothaan/1",
-            Self::RohfDavidson => "native-model-surface/analytic-angular-wide/rohf-davidson/1",
+            Self::RohfDavidson => "native-model-surface/analytic-angular-wide/rohf-davidson/2",
         })
     }
 

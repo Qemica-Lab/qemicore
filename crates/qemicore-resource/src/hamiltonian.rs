@@ -40,6 +40,7 @@ use qemicore_common::{QError, Result};
 use qemicore_tensor::dense::Matrix;
 use qemicore_tensor::linalg::eigh;
 use qemicore_tensor::workspace::Reservation;
+use rayon::prelude::*;
 
 use crate::encoding::DoubleFactorized;
 
@@ -447,22 +448,57 @@ pub fn lambda(one_body: &Matrix<f64>, two_body: &[f64]) -> Result<Lambda> {
 /// W^P_pq W^P_rs`, without forming the `n⁴` array.
 ///
 /// The one-norm is over the *reconstructed* integrals, element by element,
-/// each row of the supermatrix formed from the vectors and summed before the
-/// next — `O(n⁴ L)` time and `O(n²)` working memory. Summed in index order, so
-/// the result is a function of the inputs alone, and equal to [`lambda`] on
-/// the reconstructed array to rounding.
+/// the rows of the supermatrix formed from the vectors a wave of
+/// [`LAMBDA_WAVE_ROWS`] at a time and summed before the next — `O(n⁴ L)` time
+/// and a wave of rows of working memory. Every element is the sum over the
+/// vectors in their order and the norm is summed in index order, so the
+/// result is a function of the inputs alone — the same bits at every thread
+/// count and wave size, and the bits of the one-row sweep this replaced
+/// (2026-12-03) — and equal to [`lambda`] on the reconstructed array to
+/// rounding.
+///
+/// The rows of a wave are formed in blocks of [`LAMBDA_BLOCK_ROWS`], each
+/// block on its own thread and a tile of [`LAMBDA_TILE`] elements at a time,
+/// so that a tile of every vector is read once for the whole block: the
+/// one-row sweep read every vector whole for every row, serially, and took
+/// hours for the 260 orbitals of caffeine in def2-SVP.
 ///
 /// # Errors
 /// Returns [`QError::Numeric`] if a vector's shape disagrees with the
 /// one-body matrix, or if anything is non-finite.
 pub fn lambda_from_vectors(one_body: &Matrix<f64>, vectors: &[Matrix<f64>]) -> Result<Lambda> {
-    streamed_lambda(one_body, vectors, || Ok(()))
+    streamed_lambda(one_body, vectors, LAMBDA_WAVE_ROWS, || Ok(()))
+}
+
+/// Most rows of the supermatrix one wave of the coefficient norm holds.
+pub const LAMBDA_WAVE_ROWS: usize = 128;
+
+/// Rows of the supermatrix one thread forms together.
+pub const LAMBDA_BLOCK_ROWS: usize = 8;
+
+/// Elements of a row formed before the next vector is read.
+pub const LAMBDA_TILE: usize = 512;
+
+/// Bytes of `rows` rows of the supermatrix of `n` orbitals, rounded up to a
+/// mebibyte and never under one; `None` on overflow.
+fn lambda_rows_bytes(n: usize, rows: usize) -> Option<u64> {
+    n.checked_mul(n)
+        .and_then(|v| v.checked_mul(rows))
+        .and_then(|v| v.checked_mul(8))
+        .filter(|&v| isize::try_from(v).is_ok())
+        .and_then(|v| u64::try_from(v).ok())
+        .and_then(|v| v.checked_add((1 << 20) - 1))
+        .map(|v| ((v >> 20) << 20).max(1 << 20))
+        .filter(|&v| isize::try_from(v).is_ok())
 }
 
 /// Budgeted, cooperatively cancellable coefficient norm of retained factors.
 /// Uses exactly the legacy [`lambda_from_vectors`] arithmetic and order, with
-/// cancellation checks between rows and factors. Only one n-by-n coefficient
-/// row is allocated; caller-owned operators and factors remain additional.
+/// cancellation checks between waves and tiles. One n-by-n coefficient row
+/// is what it needs; it takes a wave of up to [`LAMBDA_WAVE_ROWS`] of them
+/// when the budget has the room, halving the wave until it fits, and the
+/// result is the same bits whatever it was given. Caller-owned operators and
+/// factors remain additional.
 /// # Errors
 /// Refuses exhausted memory, cancellation, checked-size overflow, malformed
 /// matrices and nonfinite coefficients or accumulated norms.
@@ -472,22 +508,24 @@ pub fn lambda_from_vectors_with_ctx(
     vectors: &[Matrix<f64>],
 ) -> Result<Lambda> {
     ctx.check_cancelled()?;
-    let bytes = one_body
-        .rows()
-        .checked_mul(one_body.rows())
-        .and_then(|v| v.checked_mul(8))
-        .filter(|&v| isize::try_from(v).is_ok())
-        .and_then(|v| u64::try_from(v).ok())
-        .and_then(|v| v.checked_add((1 << 20) - 1))
-        .map(|v| ((v >> 20) << 20).max(1 << 20))
-        .filter(|&v| isize::try_from(v).is_ok())
-        .ok_or_else(|| QError::Numeric {
-            operation: "lambda workspace".into(),
-            message: "checked row workspace size overflow".into(),
-        })?;
+    let n = one_body.rows();
+    let bytes = lambda_rows_bytes(n, 1).ok_or_else(|| QError::Numeric {
+        operation: "lambda workspace".into(),
+        message: "checked row workspace size overflow".into(),
+    })?;
     ctx.memory().check(bytes)?;
-    let _scratch = qemicore_tensor::workspace::Reservation::new(ctx, bytes)?;
-    let result = streamed_lambda(one_body, vectors, || ctx.check_cancelled())?;
+    // The widest wave the budget holds, down to the one row it must.
+    let mut rows = LAMBDA_WAVE_ROWS.min(n.saturating_mul(n)).max(1);
+    let _scratch = loop {
+        if rows == 1 {
+            break Reservation::new(ctx, bytes)?;
+        }
+        if let Some(Ok(held)) = lambda_rows_bytes(n, rows).map(|wave| Reservation::new(ctx, wave)) {
+            break held;
+        }
+        rows /= 2;
+    };
+    let result = streamed_lambda(one_body, vectors, rows, || ctx.check_cancelled())?;
     ctx.check_cancelled()?;
     if !result.total().is_finite() {
         return Err(non_finite("accumulated norm", 0, 0));
@@ -498,7 +536,8 @@ pub fn lambda_from_vectors_with_ctx(
 fn streamed_lambda(
     one_body: &Matrix<f64>,
     vectors: &[Matrix<f64>],
-    check: impl Fn() -> Result<()>,
+    wave_rows: usize,
+    check: impl Fn() -> Result<()> + Sync,
 ) -> Result<Lambda> {
     check()?;
     let n = one_body.rows();
@@ -536,36 +575,59 @@ fn streamed_lambda(
             one += value.abs();
         }
     }
-    // One row of the supermatrix at a time: (pq|·) = Σ_P W^P_pq W^P.
+    // A wave of rows of the supermatrix at a time: (pq|·) = Σ_P W^P_pq W^P,
+    // every row held in the storage order of a vector (slot r + s·n) so that
+    // a tile of it is one contiguous stretch of each. An element takes its
+    // terms in the order of the vectors whichever block and tile forms it.
     let mut two = 0.0;
-    let mut row = vec![0.0; n * n];
-    for p in 0..n {
-        for q in 0..n {
-            check()?;
-            row.fill(0.0);
-            for vector in vectors {
-                check()?;
-                let w_pq = vector.get(p, q);
-                if w_pq == 0.0 {
-                    continue;
-                }
-                // Slot r·n + s takes W_rs, read from column-major storage.
-                // Same slots in the same order as a flat walk, without a
-                // division per element.
-                let data = vector.as_slice();
-                for (r, slots) in row.chunks_exact_mut(n).enumerate() {
-                    for (s, slot) in slots.iter_mut().enumerate() {
-                        *slot += w_pq * data[r + s * n];
+    let size = n * n;
+    let wave_rows = wave_rows.clamp(1, size.max(1));
+    let mut wave = vec![0.0; if size == 0 { 0 } else { wave_rows * size }];
+    let mut first = 0;
+    while first < size {
+        check()?;
+        let rows = wave_rows.min(size - first);
+        let held = &mut wave[..rows * size];
+        held.fill(0.0);
+        held.par_chunks_mut(LAMBDA_BLOCK_ROWS * size)
+            .enumerate()
+            .try_for_each(|(block, block_rows)| -> Result<()> {
+                let start = first + block * LAMBDA_BLOCK_ROWS;
+                for tile in (0..size).step_by(LAMBDA_TILE) {
+                    check()?;
+                    let end = (tile + LAMBDA_TILE).min(size);
+                    for vector in vectors {
+                        let data = vector.as_slice();
+                        let stretch = &data[tile..end];
+                        for (offset, row) in block_rows.chunks_exact_mut(size).enumerate() {
+                            // Row p·n + q of the supermatrix.
+                            let pq = start + offset;
+                            let w_pq = data[pq / n + (pq % n) * n];
+                            if w_pq == 0.0 {
+                                continue;
+                            }
+                            for (slot, w_rs) in row[tile..end].iter_mut().zip(stretch) {
+                                *slot += w_pq * w_rs;
+                            }
+                        }
                     }
                 }
-            }
-            for (rs, value) in row.iter().enumerate() {
-                if !value.is_finite() {
-                    return Err(non_finite("two-body", p * n + q, rs));
+                Ok(())
+            })?;
+        // The norm, a row at a time and slot r·n + s after slot r·n + s − 1:
+        // the order of the one-row sweep, whatever the wave.
+        for (offset, row) in held.chunks_exact(size).enumerate() {
+            for r in 0..n {
+                for s in 0..n {
+                    let value = row[r + s * n];
+                    if !value.is_finite() {
+                        return Err(non_finite("two-body", first + offset, r * n + s));
+                    }
+                    two += value.abs();
                 }
-                two += value.abs();
             }
         }
+        first += rows;
     }
     Ok(Lambda {
         one_body: 2.0 * one,
@@ -630,20 +692,21 @@ mod tests {
     #[test]
     fn streaming_checks_cancellation_inside_contractions_and_norm_overflow() {
         use qemicore_common::ctx::Ctx;
+        use std::sync::atomic::{AtomicUsize, Ordering};
         let (h, factors) = spectral_fixture();
         let ctx = Ctx::new();
-        let calls = std::cell::Cell::new(0);
-        let result = streamed_lambda(&h, &factors, || {
-            calls.set(calls.get() + 1);
+        let calls = AtomicUsize::new(0);
+        let result = streamed_lambda(&h, &factors, LAMBDA_WAVE_ROWS, || {
             // Initial, factor-shape and one-body row checks precede the first
-            // two-electron row. Cancel on the first factor in that row.
-            if calls.get() == 7 {
+            // wave of two-electron rows, which checks once itself. Cancel on
+            // the first tile of that wave's one block.
+            if calls.fetch_add(1, Ordering::SeqCst) + 1 == 7 {
                 ctx.cancel_token().cancel();
             }
             ctx.check_cancelled()
         });
         assert_eq!(result.unwrap_err().code(), "CANCELLED");
-        assert_eq!(calls.get(), 7);
+        assert_eq!(calls.load(Ordering::SeqCst), 7);
         let ctx = Ctx::new();
         let huge = Matrix::from_col_major(2, 2, vec![f64::MAX; 4]).unwrap();
         assert_eq!(
@@ -668,6 +731,92 @@ mod tests {
             "NUMERIC"
         );
         assert_eq!(ctx.memory().used(), 0);
+    }
+
+    /// The sweep [`streamed_lambda`] replaced: one row at a time, every
+    /// vector read whole for it, serially.
+    fn one_row_sweep(one_body: &Matrix<f64>, vectors: &[Matrix<f64>]) -> Lambda {
+        let n = one_body.rows();
+        let one: f64 = (0..n)
+            .flat_map(|p| (0..n).map(move |q| (p, q)))
+            .fold(0.0, |acc, (p, q)| acc + one_body.get(p, q).abs());
+        let mut two = 0.0;
+        let mut row = vec![0.0; n * n];
+        for p in 0..n {
+            for q in 0..n {
+                row.fill(0.0);
+                for vector in vectors {
+                    let w_pq = vector.get(p, q);
+                    if w_pq == 0.0 {
+                        continue;
+                    }
+                    let data = vector.as_slice();
+                    for (r, slots) in row.chunks_exact_mut(n).enumerate() {
+                        for (s, slot) in slots.iter_mut().enumerate() {
+                            *slot += w_pq * data[r + s * n];
+                        }
+                    }
+                }
+                for value in &row {
+                    two += value.abs();
+                }
+            }
+        }
+        Lambda {
+            one_body: 2.0 * one,
+            two_body: 2.0 * two,
+            orbitals: n,
+        }
+    }
+
+    #[test]
+    fn the_waves_are_the_one_row_sweep_to_the_bit_at_any_width_and_thread_count() {
+        use qemicore_common::ctx::Ctx;
+        // 25 orbitals: 625 rows of 625 elements, so several waves, a last
+        // wave that is short, a last block that is short and a second tile.
+        // Vectors that are not symmetric, with exact zeros among them.
+        let n = 25;
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+        };
+        let matrix = |next: &mut dyn FnMut() -> f64| {
+            let values = (0..n * n)
+                .map(|k| if k % 7 == 3 { 0.0 } else { next() })
+                .collect();
+            Matrix::from_col_major(n, n, values).unwrap()
+        };
+        let h = matrix(&mut next);
+        let vectors: Vec<_> = (0..9).map(|_| matrix(&mut next)).collect();
+        let reference = one_row_sweep(&h, &vectors);
+        assert!(reference.two_body > 0.0);
+        let same = |found: &Lambda| {
+            assert_eq!(found.one_body.to_bits(), reference.one_body.to_bits());
+            assert_eq!(found.two_body.to_bits(), reference.two_body.to_bits());
+        };
+        same(&lambda_from_vectors(&h, &vectors).unwrap());
+        for rows in [1, 3, LAMBDA_BLOCK_ROWS, 100, 10_000] {
+            same(&streamed_lambda(&h, &vectors, rows, || Ok(())).unwrap());
+        }
+        for threads in [1, 2, 5] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            same(&pool.install(|| lambda_from_vectors(&h, &vectors)).unwrap());
+        }
+        // Under a ceiling with room for one row and not for a wave, the
+        // same bits from the narrower wave.
+        let one_row = lambda_rows_bytes(n, 1).unwrap();
+        let tight = Ctx::new().with_memory_limit(one_row);
+        same(&lambda_from_vectors_with_ctx(&tight, &h, &vectors).unwrap());
+        assert_eq!(tight.memory().used(), 0);
+        let roomy = Ctx::new();
+        same(&lambda_from_vectors_with_ctx(&roomy, &h, &vectors).unwrap());
+        assert_eq!(roomy.memory().used(), 0);
     }
 
     fn spectral_fixture() -> (Matrix<f64>, Vec<Matrix<f64>>) {

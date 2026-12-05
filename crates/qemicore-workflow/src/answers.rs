@@ -2035,10 +2035,14 @@ pub(crate) fn capabilities() -> serde_json::Value {
         "climb": {
             "request": "answer.climb = true, with task.target and every species in answer.computed; absent or false, nothing is re-run and the run id is unchanged",
             "relations": ["equilibrium"],
-            "split": crate::contract::climb::SPLIT_RULE,
-            "rerun": "each species as a single point at its frequencies job's structure with task.target = its share; the job-level contract selects and escalates the rung, correlated rungs included; the record takes the single point's energy, terms and omissions, the thermal corrections staying the frequencies job's",
+            "rule": crate::contract::climb::ONE_LEVEL_RULE,
+            "rerun": "every species as a single point at its frequencies job's structure with task.target = the relation's tolerance and task.level = the one level chosen for the relation; the job-level contract reports on that level and tries no other; the record takes the single point's energy, terms and omissions, the thermal corrections staying the frequencies job's",
+            "level": "the cheapest rung, by the summed cost prediction, that every species is eligible for and whose claim (the widest over the species' spin classes) is within the tolerance",
+            "met_under_the_contract": "every species at that one level, and its claim plus Σ |ν| × each run's own terms within the tolerance",
+            "climbs_together": "when the runs' own terms push the relation past its tolerance, every species is re-run at the next level that would hold; answer.climb.abandoned names the levels left",
+            "until_2026_11_29": "the tolerance was split T / Σ|ν| between the species and each was given to the job-level contract alone; a graph's network climb still follows that split rule",
             "refused_at_the_door": ["no task.target", "supplied records, alone or beside computed species", "pka and redox: the continuum refuses the contract, in its own words; no fallback"],
-            "refused_after_the_first_pass": "a species whose single point the engine refuses (no rung claims its share) or fails is named, and the first answer stands with the report",
+            "refused_after_the_first_pass": "when no level claims the tolerance for every species, every species is named with that refusal and the first answer stands; a species whose single point is refused or fails is named, and the answer is the first pass's or, when a level had been run in full, that level's",
             "store": "the single points are run, not looked up, like the computed species' other jobs"
         },
         "redox": {

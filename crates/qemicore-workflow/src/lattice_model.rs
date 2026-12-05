@@ -1503,7 +1503,9 @@ fn thermal_block(
         double_occupancy: solution.double_occupancy,
         occupation: solution.filling,
         kinetic_energy: solution.kinetic_energy,
-        energy_per_site: solution.kinetic_energy + c.u * solution.double_occupancy,
+        // With the on-site level's term `mean · filling`, as the
+        // zero-temperature block has it.
+        energy_per_site: solution.energy_per_site,
         bath_mismatch,
         fit_residual: solution.bath.residual,
         bath_energies: solution.bath.levels.clone(),
@@ -1688,7 +1690,7 @@ pub(crate) fn capabilities() -> Value {
             },
             "reported": "the impurity solver's selection record (model.dmft.solver), G_imp, G_loc and Σ at every Matsubara frequency, Z, the double occupancy, the occupation, the kinetic and total energy per site, the bath, its fit residual and mismatch, the convergence histories (G_loc, bath, energy), the lattice kinetic energy and the energy uncertainty",
             "convergence": "max |ΔG_loc|, the bath's change max |ΔΔ_bath| and |ΔE| all below the tolerance: G_loc alone is exact at U = 0 whatever the bath",
-            "energy_uncertainty": "measured, not a bound: |ΔE|(1 − α)/α + |E_kin − E_kin(lattice)| + the truncation of the lattice's Matsubara sum (its change on half the frequencies)",
+            "energy_uncertainty": "measured, not a bound: |ΔE|(1 − α)/α + |E_kin − E_kin(lattice)| + the truncation of the lattice's Matsubara sum (its change on half the frequencies) + |mean level| |n_imp − n(lattice)|, the last zero for a band whose mean level is zero",
             "refused": "a multi-orbital model, a mesh above the level ceiling, more frequencies than are reported, more bath sites than the solver takes",
             "other_route": "the embed verb runs qemicore_embed::dmft on Hubbard lattices built from cells and refuses downfolded models; unchanged",
             "temperature": {

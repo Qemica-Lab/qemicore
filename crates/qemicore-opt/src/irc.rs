@@ -33,23 +33,54 @@
 //! pivot which minimizes the energy. The constrained minimum is what keeps the
 //! path on the valley floor rather than skidding across it.
 //!
-//! That constrained minimization looks like it needs an optimizer inside the
-//! loop, and it does not. In the eigenbasis of the Hessian, with curvatures
-//! `b_i`, gradient components `F_i` and pivot offsets `P_i`, the Lagrange
-//! condition `(H + λ)Δ = −(g + λP)` gives
+//! On a quadratic model of the surface that constrained minimization is one
+//! scalar equation. In the eigenbasis of the Hessian, with curvatures `b_i`,
+//! gradient components `F_i` and offsets `P_i` of the model's expansion point
+//! from the pivot, the Lagrange condition `(H + λ)Δ = −(g + λP)` gives
 //!
 //! ```text
 //! (P + Δ)_i = (b_i P_i − F_i) / (b_i + λ)
 //! ```
 //!
 //! so the constraint is a single scalar equation in `λ`, whose left side is
-//! monotone decreasing from infinity to zero over `λ > −b_min`. One
-//! eigendecomposition and a bisection per step, and no inner optimizer at all.
+//! monotone decreasing from infinity to zero over `λ > −b_min`: one
+//! eigendecomposition and a bisection.
+//!
+//! # The predictor and the corrector
+//!
+//! That solve is exact for the model, not for the surface. Gonzalez and
+//! Schlegel therefore iterate it: evaluate the gradient at the point found,
+//! update the Hessian, expand about that point and solve again, until the
+//! correction vanishes — which is when the *true* gradient there is parallel
+//! to the radius from the pivot, the condition that makes the arc through the
+//! pivot tangent to the path at both of its ends.
+//!
+//! This module does that by default. The first solve, from the model at the
+//! step's start with the carried Hessian, is the **predictor**; then, up to
+//! [`Corrector::max_iterations`] times, the solve is repeated about the last
+//! point with its own evaluated gradient and a Bofill-updated Hessian, at one
+//! gradient each, ending when a correction is shorter than
+//! [`Corrector::tolerance`] times the arclength. A step whose corrections did
+//! not get that short within the budget is counted in
+//! [`Endpoint::corrector_unconverged`], and the point kept is the last one
+//! evaluated.
+//!
+//! With [`Settings::corrector`] absent the step is the predictor alone: one
+//! gradient, a point on the sphere, and Gonzalez and Schlegel's point exactly
+//! where the surface is quadratic and the Hessian exact; elsewhere it is the
+//! model's constrained minimum, not the surface's, and the path's accuracy
+//! rests on the step length and on the Bofill Hessian. That was this
+//! module's only step, and its default, until 2026-11-30, under the method's
+//! name: on `H₃` at UHF/STO-3G it leaves 0.02 to 0.59 of the gradient across
+//! the radius over the first five steps, where the corrector leaves `3e-6`.
 //!
 //! # Cost
 //!
 //! One Hessian at the saddle — `6N` gradient evaluations — plus one gradient per
-//! step in each direction. The Hessian is carried along the path by Bofill
+//! step in each direction, and one more for every corrector iteration taken
+//! ([`Endpoint::corrector_evaluations`] counts them; typically two or three a
+//! step on a bending path, none on a straight one). The
+//! Hessian is carried along the path by Bofill
 //! updates rather than recomputed, for the same reason [`crate::saddle`] does:
 //! recomputing would multiply the cost of every step by `6N`.
 //! Optional periodic recomputation replaces that approximation with a fresh
@@ -97,6 +128,34 @@ const LAMBDA_MARGIN: f64 = 1e-9;
 /// bracket below `1e-15` of its width.
 const BISECTIONS: usize = 50;
 
+/// Default length of a corrector displacement, as a fraction of the step's
+/// arclength, below which the constrained minimum is taken as found.
+pub const CORRECTOR_TOLERANCE: f64 = 1e-3;
+
+/// Default ceiling on corrector iterations per path step.
+pub const CORRECTOR_ITERATIONS: usize = 8;
+
+/// Gonzalez and Schlegel's constrained optimization on the sphere about the
+/// pivot, continued from the predictor (module documentation).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Corrector {
+    /// Corrector solves allowed per path step, each costing one gradient when
+    /// its displacement is taken; at least one.
+    pub max_iterations: usize,
+    /// A corrector displacement shorter than this fraction of the arclength
+    /// ends the step's iterations; in `(0, 1)`.
+    pub tolerance: f64,
+}
+
+impl Default for Corrector {
+    fn default() -> Self {
+        Self {
+            max_iterations: CORRECTOR_ITERATIONS,
+            tolerance: CORRECTOR_TOLERANCE,
+        }
+    }
+}
+
 /// Where to follow the path from a saddle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -133,6 +192,10 @@ pub struct Settings {
     pub arclength: f64,
     /// Mass-weighted gradient norm at which to stop.
     pub gradient_threshold: f64,
+    /// Gonzalez–Schlegel corrector iterations on each step's sphere, on by
+    /// default; absent takes the predictor step on the local quadratic model
+    /// alone.
+    pub corrector: Option<Corrector>,
     /// Periodic native Hessian rebuilding; absent keeps Bofill updates only.
     pub recompute_hessian: Option<Recompute>,
     /// Retain the supplied Cartesian Hessian and actual periodic rebuilds.
@@ -156,6 +219,7 @@ impl Default for Settings {
             max_steps: MAX_STEPS,
             arclength: ARCLENGTH,
             gradient_threshold: GRADIENT_THRESHOLD,
+            corrector: Some(Corrector::default()),
             recompute_hessian: None,
             retain_hessians: false,
             complete_hessians: None,
@@ -191,6 +255,14 @@ impl Settings {
             return Err(QError::InvalidInput {
                 field: "irc.complete_hessians".into(),
                 message: "a finite positive Hessian displacement is required".into(),
+            });
+        }
+        if let Some(c) = self.corrector
+            && (c.max_iterations == 0 || !(c.tolerance > 0.0 && c.tolerance < 1.0))
+        {
+            return Err(QError::InvalidInput {
+                field: "irc.corrector".into(),
+                message: "at least one iteration and a tolerance in (0, 1) are required".into(),
             });
         }
         if let Some(r) = self.recompute_hessian
@@ -260,11 +332,18 @@ pub struct Endpoint {
     pub steps: usize,
     /// Path length travelled, in `√mₑ·a₀`.
     pub arclength: f64,
-    /// Whether the gradient threshold was reached rather than the step ceiling.
+    /// Whether the gradient threshold was reached, after the path had left the
+    /// saddle, rather than the step ceiling.
     ///
     /// `false` means the path was still descending when it ran out of budget, so
     /// the endpoint is somewhere on the way to a basin rather than in one — and
     /// the connectivity it appears to show is a guess.
+    ///
+    /// The gradient is small in a basin and small beside the saddle alike. A
+    /// direction therefore counts as arrived only once its gradient has been
+    /// above the threshold and has fallen back under it: a short first step lands
+    /// where the gradient is still below the threshold, and that is the saddle
+    /// region, not a minimum.
     pub reached_basin: bool,
     /// Starting saddle followed by every evaluated iterate, including this end.
     /// Length is `steps + 1`, even when the step ceiling prevents convergence.
@@ -274,6 +353,12 @@ pub struct Endpoint {
     /// Additional Hessians built after propagation to fill missing samples.
     /// Excludes the supplied saddle and in-path recomputations.
     pub hessian_completions: usize,
+    /// Gradients spent on corrector iterations, beyond the one per step; zero
+    /// without [`Settings::corrector`]. Their geometries are not path points.
+    pub corrector_evaluations: usize,
+    /// Steps whose corrector displacement was still above the tolerance when
+    /// the iteration budget ran out; zero without [`Settings::corrector`].
+    pub corrector_unconverged: usize,
 }
 
 /// Local curvature of a converged refinement, not a global-minimum guarantee.
@@ -749,9 +834,14 @@ where
     let mut weighted_gradient = weight_gradient(&gradient, roots, modes);
     let mut travelled = settings.arclength;
     let mut steps = 1;
-    let mut reached_basin = norm(&weighted_gradient) <= settings.gradient_threshold;
+    // Below the threshold right after the first step is still the saddle region,
+    // where the gradient grows from zero; a basin is where it has fallen back.
+    let mut left_saddle = norm(&weighted_gradient) > settings.gradient_threshold;
+    let mut reached_basin = false;
     let mut trajectory = Vec::with_capacity(settings.max_steps + 1);
     let mut hessian_recomputations = 0;
+    let mut corrector_evaluations = 0;
+    let mut corrector_unconverged = 0;
     trajectory.push(start.clone());
     trajectory.push(point(
         &molecule,
@@ -773,35 +863,29 @@ where
             }
             hessian_recomputations += 1;
         }
-        let next = gonzalez_schlegel(
+        let (trial, spent, unconverged) = advance(
             ctx,
-            &weighted_hessian,
+            &molecule,
             &weighted_gradient,
+            &mut weighted_hessian,
+            roots,
             modes,
-            settings.arclength,
+            settings,
+            energy_gradient,
         )?;
-        let moved = unweight(&molecule, &next, roots)?;
-        let (moved_energy, moved_gradient) = evaluate(ctx, &moved, energy_gradient)?;
-        let next_weighted = weight_gradient(&moved_gradient, roots, modes);
+        corrector_evaluations += spent;
+        corrector_unconverged += usize::from(unconverged);
 
-        // Bofill rather than BFGS, for the reason `saddle` records: the Hessian
-        // along a reaction path is indefinite near the saddle it started from,
-        // and an update that forces definiteness would misdescribe it.
-        let difference: Vec<f64> = next_weighted
-            .iter()
-            .zip(&weighted_gradient)
-            .map(|(a, b)| a - b)
-            .collect();
-        crate::saddle::bofill(&mut weighted_hessian, &next, &difference);
-
-        step = next;
-        molecule = moved;
-        energy = moved_energy;
-        gradient = moved_gradient;
-        weighted_gradient = next_weighted;
+        step = trial.displacement;
+        molecule = trial.molecule;
+        energy = trial.energy;
+        gradient = trial.gradient;
+        weighted_gradient = trial.weighted;
         travelled += norm(&step);
         steps += 1;
-        reached_basin = norm(&weighted_gradient) <= settings.gradient_threshold;
+        let below = norm(&weighted_gradient) <= settings.gradient_threshold;
+        left_saddle |= !below;
+        reached_basin = left_saddle && below;
         trajectory.push(point(
             &molecule,
             energy,
@@ -836,11 +920,173 @@ where
         trajectory,
         hessian_recomputations,
         hessian_completions: 0,
+        corrector_evaluations,
+        corrector_unconverged,
     })
 }
 
-/// One Gonzalez–Schlegel step: half-step to a pivot, then the constrained
-/// minimum on the sphere about it.
+/// One path step from a point with mass-weighted gradient `gradient`: the
+/// predictor, its evaluation and Hessian update, and the corrector when asked
+/// for. Returns the point reached, the corrector gradients spent, and whether
+/// a requested corrector ran out of iterations above its tolerance.
+#[allow(clippy::too_many_arguments)]
+fn advance<F>(
+    ctx: &Ctx,
+    start: &Molecule,
+    gradient: &[f64],
+    hessian: &mut Matrix<f64>,
+    roots: &[f64],
+    modes: &RigidModes,
+    settings: Settings,
+    energy_gradient: &F,
+) -> Result<(Trial, usize, bool)>
+where
+    F: Fn(&Ctx, &Molecule) -> Result<(f64, Vec<[f64; 3]>)>,
+{
+    let predicted = gonzalez_schlegel(ctx, hessian, gradient, modes, settings.arclength)?;
+    let mut trial = Trial::evaluate(ctx, start, predicted, roots, modes, energy_gradient)?;
+
+    // Bofill rather than BFGS, for the reason `saddle` records: the Hessian
+    // along a reaction path is indefinite near the saddle it started from,
+    // and an update that forces definiteness would misdescribe it.
+    let difference: Vec<f64> = trial
+        .weighted
+        .iter()
+        .zip(gradient)
+        .map(|(a, b)| a - b)
+        .collect();
+    crate::saddle::bofill(hessian, &trial.displacement, &difference);
+
+    // Gonzalez and Schlegel's iterations, unless the settings ask for the
+    // predictor alone.
+    if let Some(corrector) = settings.corrector
+        && norm(gradient) > f64::MIN_POSITIVE
+    {
+        let (spent, converged) = correct(
+            ctx,
+            start,
+            gradient,
+            hessian,
+            &mut trial,
+            roots,
+            modes,
+            settings.arclength,
+            corrector,
+            energy_gradient,
+        )?;
+        return Ok((trial, spent, !converged));
+    }
+    Ok((trial, 0, false))
+}
+
+/// A point evaluated within one path step.
+struct Trial {
+    /// Mass-weighted displacement from the step's start.
+    displacement: Vec<f64>,
+    /// The structure there.
+    molecule: Molecule,
+    /// Its energy, Hartree.
+    energy: f64,
+    /// Its Cartesian gradient.
+    gradient: Vec<[f64; 3]>,
+    /// Its mass-weighted gradient with rigid-body motion projected out.
+    weighted: Vec<f64>,
+}
+
+impl Trial {
+    /// Displace `start` and evaluate there: one gradient.
+    fn evaluate<F>(
+        ctx: &Ctx,
+        start: &Molecule,
+        displacement: Vec<f64>,
+        roots: &[f64],
+        modes: &RigidModes,
+        energy_gradient: &F,
+    ) -> Result<Self>
+    where
+        F: Fn(&Ctx, &Molecule) -> Result<(f64, Vec<[f64; 3]>)>,
+    {
+        let molecule = unweight(start, &displacement, roots)?;
+        let (energy, gradient) = evaluate(ctx, &molecule, energy_gradient)?;
+        let weighted = weight_gradient(&gradient, roots, modes);
+        Ok(Self {
+            displacement,
+            molecule,
+            energy,
+            gradient,
+            weighted,
+        })
+    }
+}
+
+/// Gonzalez and Schlegel's iterations on one step's sphere: the constrained
+/// solve about the point last evaluated, with its own gradient and a
+/// Bofill-updated Hessian, until a solve moves that point by less than the
+/// tolerance — the true gradient is then along the radius from the pivot.
+///
+/// `trial` enters as the predictor's point and leaves as the last point
+/// evaluated. Returns the gradients spent and whether a solve fell below the
+/// tolerance within the budget.
+#[allow(clippy::too_many_arguments)]
+fn correct<F>(
+    ctx: &Ctx,
+    start: &Molecule,
+    start_gradient: &[f64],
+    hessian: &mut Matrix<f64>,
+    trial: &mut Trial,
+    roots: &[f64],
+    modes: &RigidModes,
+    arclength: f64,
+    corrector: Corrector,
+    energy_gradient: &F,
+) -> Result<(usize, bool)>
+where
+    F: Fn(&Ctx, &Molecule) -> Result<(f64, Vec<[f64; 3]>)>,
+{
+    // The pivot sits a half-step downhill of the step's start; this is the
+    // vector from it back to that start.
+    let radius = 0.5 * arclength;
+    let magnitude = norm(start_gradient);
+    let pivot_offset: Vec<f64> = start_gradient
+        .iter()
+        .map(|g| radius * g / magnitude)
+        .collect();
+    let mut spent = 0;
+    for _ in 0..corrector.max_iterations {
+        ctx.check_cancelled()?;
+        let offset: Vec<f64> = pivot_offset
+            .iter()
+            .zip(&trial.displacement)
+            .map(|(p, d)| p + d)
+            .collect();
+        let correction =
+            constrained_minimum(ctx, hessian, &trial.weighted, &offset, modes, radius)?;
+        if norm(&correction) <= corrector.tolerance * arclength {
+            return Ok((spent, true));
+        }
+        let displacement: Vec<f64> = trial
+            .displacement
+            .iter()
+            .zip(&correction)
+            .map(|(d, c)| d + c)
+            .collect();
+        let next = Trial::evaluate(ctx, start, displacement, roots, modes, energy_gradient)?;
+        spent += 1;
+        let difference: Vec<f64> = next
+            .weighted
+            .iter()
+            .zip(&trial.weighted)
+            .map(|(a, b)| a - b)
+            .collect();
+        crate::saddle::bofill(hessian, &correction, &difference);
+        *trial = next;
+    }
+    Ok((spent, false))
+}
+
+/// The predictor of a Gonzalez–Schlegel step: half-step to a pivot, then the
+/// constrained minimum, on the sphere about it, of the quadratic model at the
+/// step's start.
 fn gonzalez_schlegel(
     ctx: &Ctx,
     hessian: &Matrix<f64>,
@@ -848,16 +1094,29 @@ fn gonzalez_schlegel(
     modes: &RigidModes,
     arclength: f64,
 ) -> Result<Vec<f64>> {
-    let n = gradient.len();
     let radius = 0.5 * arclength;
     let magnitude = norm(gradient);
     if magnitude <= f64::MIN_POSITIVE {
-        return Ok(vec![0.0; n]);
+        return Ok(vec![0.0; gradient.len()]);
     }
     // The pivot sits a half-step downhill; `P` is the vector from it back to
     // here, which is what the constraint is written about.
     let pivot_offset: Vec<f64> = gradient.iter().map(|g| radius * g / magnitude).collect();
+    constrained_minimum(ctx, hessian, gradient, &pivot_offset, modes, radius)
+}
 
+/// The displacement from a point at `pivot_offset` from the pivot, with
+/// gradient `gradient` there, to the minimum of the quadratic model about
+/// that point on the sphere of `radius` about the pivot.
+fn constrained_minimum(
+    ctx: &Ctx,
+    hessian: &Matrix<f64>,
+    gradient: &[f64],
+    pivot_offset: &[f64],
+    modes: &RigidModes,
+    radius: f64,
+) -> Result<Vec<f64>> {
+    let n = gradient.len();
     let (curvature, vectors) = eigh(ctx, &project(hessian, modes)?)?;
     let usable: Vec<usize> = (0..n)
         .filter(|k| modes.rigid_fraction(vectors.column(*k)) <= RIGID_OVERLAP)
@@ -872,7 +1131,7 @@ fn gonzalez_schlegel(
         .map(|&k| {
             let column = vectors.column(k);
             let f: f64 = column.iter().zip(gradient).map(|(v, g)| v * g).sum();
-            let p: f64 = column.iter().zip(&pivot_offset).map(|(v, o)| v * o).sum();
+            let p: f64 = column.iter().zip(pivot_offset).map(|(v, o)| v * o).sum();
             curvature[k] * p - f
         })
         .collect();
@@ -923,7 +1182,7 @@ fn gonzalez_schlegel(
             *s += amplitude * v;
         }
     }
-    for (s, p) in step.iter_mut().zip(&pivot_offset) {
+    for (s, p) in step.iter_mut().zip(pivot_offset) {
         *s -= p;
     }
     modes.purge(&mut step);
@@ -2035,7 +2294,15 @@ mod tests {
         let s = surface();
         let h = crate::hessian::build(&ctx, &saddle, 1e-3, |_, m| Ok(s.evaluate(m))).unwrap();
         let recorded = std::cell::RefCell::new(Vec::new());
-        let path = run(&ctx, &saddle, &h.matrix, Settings::default(), |_, mol| {
+        // The predictor alone: every evaluation is a path point. A corrector
+        // iteration evaluates a point that is not one, which
+        // `corrector_evaluations_are_counted_and_an_unmet_tolerance_is_reported`
+        // counts.
+        let predictor = Settings {
+            corrector: None,
+            ..Settings::default()
+        };
+        let path = run(&ctx, &saddle, &h.matrix, predictor, |_, mol| {
             let values = s.evaluate(mol);
             recorded.borrow_mut().push((
                 mol.atoms
@@ -2240,6 +2507,75 @@ mod tests {
         assert!(irc.reverse.reached_basin, "reverse ran out of budget");
     }
 
+    /// A direction has not arrived while it is still beside the saddle.
+    ///
+    /// One step off the saddle the gradient is small because the saddle is a
+    /// stationary point, not because a minimum is near. With a threshold above
+    /// that first gradient the follower used to stop after one step and report
+    /// the end as a reached basin (HCN ⇌ HNC with a step of 0.05 amu^½·bohr:
+    /// three points, 70 µEh below the saddle, both ends "reached").
+    #[test]
+    fn a_small_gradient_beside_the_saddle_is_not_a_basin() {
+        let reference = path(Settings::default());
+        let first = reference.forward.trajectory[1].gradient_norm;
+        let peak = reference
+            .forward
+            .trajectory
+            .iter()
+            .map(|p| p.gradient_norm)
+            .fold(0.0_f64, f64::max);
+        // A threshold the first step is under and the path later exceeds.
+        let threshold = 2.0 * first;
+        assert!(threshold < peak, "the path must rise above the threshold");
+        let irc = path(Settings {
+            gradient_threshold: threshold,
+            ..Settings::default()
+        });
+        for end in [&irc.forward, &irc.reverse] {
+            assert!(end.steps > 1, "stopped beside the saddle after one step");
+            assert!(
+                end.reached_basin,
+                "the path does come back under the threshold"
+            );
+            assert!(
+                end.trajectory.iter().any(|p| p.gradient_norm > threshold),
+                "arrival needs the gradient to have been above the threshold"
+            );
+            let last = end.trajectory.last().expect("a path has points");
+            assert!(last.gradient_norm <= threshold);
+            assert!(
+                end.energy < reference.forward.trajectory[1].energy,
+                "the end lies below the first step, not on it"
+            );
+        }
+    }
+
+    /// A path whose gradient never rises above the threshold has not arrived
+    /// anywhere: it runs to the step ceiling and says so.
+    #[test]
+    fn a_path_that_never_leaves_the_saddle_region_is_incomplete() {
+        let reference = path(Settings::default());
+        let peak = reference
+            .forward
+            .trajectory
+            .iter()
+            .chain(reference.reverse.trajectory.iter())
+            .map(|p| p.gradient_norm)
+            .fold(0.0_f64, f64::max);
+        let irc = path(Settings {
+            gradient_threshold: 10.0 * peak,
+            max_steps: 4,
+            ..Settings::default()
+        });
+        for end in [&irc.forward, &irc.reverse] {
+            assert_eq!(end.steps, 4, "the step ceiling ends it");
+            assert!(
+                !end.reached_basin,
+                "a gradient under the threshold throughout is no basin"
+            );
+        }
+    }
+
     /// Both ends lie **below** the saddle, and by construction of a
     /// steepest-descent path every step lowers the energy.
     #[test]
@@ -2363,8 +2699,225 @@ mod tests {
                 max_steps: 0,
                 ..Settings::default()
             },
+            Settings {
+                corrector: Some(Corrector {
+                    max_iterations: 0,
+                    tolerance: CORRECTOR_TOLERANCE,
+                }),
+                ..Settings::default()
+            },
+            Settings {
+                corrector: Some(Corrector {
+                    max_iterations: 4,
+                    tolerance: 0.0,
+                }),
+                ..Settings::default()
+            },
+            Settings {
+                corrector: Some(Corrector {
+                    max_iterations: 4,
+                    tolerance: f64::NAN,
+                }),
+                ..Settings::default()
+            },
         ] {
             assert!(settings.validate().is_err(), "{settings:?} must be refused");
+        }
+    }
+
+    /// The double well with its two coordinates coupled, `γ q² p` in the
+    /// antisymmetric `q` and symmetric `p` stretches: the saddle and its
+    /// Hessian are those of [`surface`], and the valley floor bends away from
+    /// the transition vector as it leaves, so a step's constrained minimum on
+    /// the model is not the surface's.
+    fn curved(mol: &Molecule) -> (f64, Vec<[f64; 3]>) {
+        const K: f64 = 0.5;
+        const COUPLING: f64 = 0.4;
+        const QUARTIC: f64 = 0.05;
+        const BEND: f64 = 0.15;
+        let z: Vec<f64> = mol.atoms.iter().map(|a| a.position.z).collect();
+        let (x, y) = (z[1] - z[0] - 1.8, z[2] - z[1] - 1.8);
+        let (p, q) = (x + y, x - y);
+        let energy = 0.25 * K * p * p
+            + (0.25 * K - 0.5 * COUPLING) * q * q
+            + 0.25 * QUARTIC * q * q * q * q
+            + BEND * q * q * p;
+        let dp = 0.5 * K * p + BEND * q * q;
+        let dq = 2.0 * (0.25 * K - 0.5 * COUPLING) * q + QUARTIC * q * q * q + 2.0 * BEND * q * p;
+        let (gx, gy) = (dp + dq, dp - dq);
+        let mut gradient = vec![[0.0; 3]; 3];
+        gradient[0][2] = -gx;
+        gradient[1][2] = gx - gy;
+        gradient[2][2] = gy;
+        (energy, gradient)
+    }
+
+    fn curved_path(settings: Settings) -> Irc {
+        let ctx = Ctx::new();
+        let saddle = exact_saddle();
+        let hessian = crate::hessian::build(&ctx, &saddle, 1e-3, |_, m| Ok(curved(m)))
+            .expect("hessian")
+            .matrix;
+        run(&ctx, &saddle, &hessian, settings, |_, m| Ok(curved(m))).expect("irc")
+    }
+
+    /// For every step after the first of one branch: how far the point is from
+    /// the sphere of half the arclength about the pivot (relative to the
+    /// radius), and how much of its gradient lies across the radius (relative
+    /// to the gradient). Gonzalez and Schlegel's point has both zero. Motion is
+    /// along `z` with equal masses and no net force, so the rigid projection
+    /// leaves these mass-weighted vectors as they are.
+    fn sphere_defects(end: &Endpoint, arclength: f64) -> Vec<(f64, f64)> {
+        let root = (qemicore_mol::element::mass(1).unwrap() * ELECTRON_MASSES_PER_U).sqrt();
+        let radius = 0.5 * arclength;
+        let weighted = |point: &PathPoint| -> ([f64; 3], [f64; 3]) {
+            (
+                [0, 1, 2].map(|a| root * point.geometry[a][2]),
+                [0, 1, 2].map(|a| point.gradient[a][2] / root),
+            )
+        };
+        let length = |v: [f64; 3]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+        end.trajectory[1..]
+            .windows(2)
+            .map(|pair| {
+                let (start, gradient) = weighted(&pair[0]);
+                let (arrived, arrived_gradient) = weighted(&pair[1]);
+                let scale = radius / length(gradient);
+                let from_pivot = [0, 1, 2].map(|a| arrived[a] - (start[a] - scale * gradient[a]));
+                let along: f64 = (0..3)
+                    .map(|a| arrived_gradient[a] * from_pivot[a])
+                    .sum::<f64>()
+                    / length(from_pivot);
+                let across = [0, 1, 2]
+                    .map(|a| arrived_gradient[a] - along * from_pivot[a] / length(from_pivot));
+                (
+                    (length(from_pivot) - radius).abs() / radius,
+                    length(across) / length(arrived_gradient),
+                )
+            })
+            .collect()
+    }
+
+    /// The corrector makes every step Gonzalez and Schlegel's — on the sphere
+    /// about its pivot with the true gradient along the radius — where the
+    /// predictor alone, on a path that bends, leaves the gradient across it.
+    #[test]
+    fn the_corrector_puts_the_gradient_along_the_radius() {
+        let limited = Settings {
+            max_steps: 5,
+            gradient_threshold: 1e-12,
+            corrector: None,
+            ..Settings::default()
+        };
+        let predicted = curved_path(limited);
+        let corrected = curved_path(Settings {
+            corrector: Some(Corrector {
+                max_iterations: 30,
+                tolerance: 1e-7,
+            }),
+            ..limited
+        });
+        for (name, branch) in [
+            ("forward", &predicted.forward),
+            ("reverse", &predicted.reverse),
+        ] {
+            let defects = sphere_defects(branch, limited.arclength);
+            assert_eq!(defects.len(), 4);
+            assert!(
+                defects.iter().all(|(sphere, _)| *sphere < 1e-9),
+                "{name}: a predictor step must still land on its sphere, {defects:?}"
+            );
+            assert!(
+                defects.iter().any(|(_, across)| *across > 1e-2),
+                "{name}: the bent path must leave the predictor a tangential gradient, {defects:?}"
+            );
+            assert_eq!(branch.corrector_evaluations, 0);
+            assert_eq!(branch.corrector_unconverged, 0);
+        }
+        for (name, branch) in [
+            ("forward", &corrected.forward),
+            ("reverse", &corrected.reverse),
+        ] {
+            let defects = sphere_defects(branch, limited.arclength);
+            assert_eq!(defects.len(), 4);
+            for (sphere, across) in &defects {
+                assert!(*sphere < 1e-9, "{name}: off the sphere, {defects:?}");
+                assert!(
+                    *across < 1e-5,
+                    "{name}: gradient across the radius, {defects:?}"
+                );
+            }
+            assert!(branch.corrector_evaluations >= 4, "{name}: {branch:?}");
+            assert_eq!(branch.corrector_unconverged, 0, "{name}");
+            assert_eq!(branch.steps, 5);
+            assert_eq!(branch.trajectory.len(), 6);
+        }
+    }
+
+    /// The budget is a count of gradients: one iteration a step spends exactly
+    /// one more gradient on each step after the first, none of them a path
+    /// point, and a tolerance it cannot meet in one is reported, not hidden.
+    #[test]
+    fn corrector_evaluations_are_counted_and_an_unmet_tolerance_is_reported() {
+        let ctx = Ctx::new();
+        let saddle = exact_saddle();
+        let hessian = crate::hessian::build(&ctx, &saddle, 1e-3, |_, m| Ok(curved(m)))
+            .unwrap()
+            .matrix;
+        let calls = std::cell::Cell::new(0_usize);
+        let settings = Settings {
+            max_steps: 5,
+            gradient_threshold: 1e-12,
+            corrector: Some(Corrector {
+                max_iterations: 1,
+                tolerance: 1e-12,
+            }),
+            ..Settings::default()
+        };
+        let result = run(&ctx, &saddle, &hessian, settings, |_, m| {
+            calls.set(calls.get() + 1);
+            Ok(curved(m))
+        })
+        .unwrap();
+        for end in [&result.forward, &result.reverse] {
+            assert_eq!(end.steps, 5);
+            assert_eq!(end.trajectory.len(), 6);
+            assert_eq!(end.corrector_evaluations, 4);
+            assert_eq!(end.corrector_unconverged, 4);
+        }
+        // The saddle once, then five steps and four corrections a branch.
+        assert_eq!(calls.get(), 1 + 2 * (5 + 4));
+    }
+
+    /// On the separable double well the path is straight, the predictor is
+    /// already Gonzalez and Schlegel's point, and the corrector finds nothing
+    /// to move: the same path, at no extra gradient.
+    #[test]
+    fn a_straight_path_needs_no_correction() {
+        // Four steps: short of the basin, where a step would overshoot the
+        // minimum and the sphere's lowest point leaves the line.
+        let short = Settings {
+            max_steps: 4,
+            gradient_threshold: 1e-12,
+            corrector: None,
+            ..Settings::default()
+        };
+        let plain = path(short);
+        let corrected = path(Settings {
+            corrector: Some(Corrector {
+                max_iterations: 4,
+                tolerance: CORRECTOR_TOLERANCE,
+            }),
+            ..short
+        });
+        for (a, b) in [
+            (&plain.forward, &corrected.forward),
+            (&plain.reverse, &corrected.reverse),
+        ] {
+            assert_eq!(b.corrector_evaluations, 0);
+            assert_eq!(b.corrector_unconverged, 0);
+            assert_eq!(a.steps, b.steps);
+            assert_eq!(a.energy.to_bits(), b.energy.to_bits());
         }
     }
 

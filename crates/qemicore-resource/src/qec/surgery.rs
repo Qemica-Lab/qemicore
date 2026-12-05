@@ -355,7 +355,10 @@ impl Layout {
             "lattice-surgery layout ({}): {} data block for {} qubits, {} tiles ({}), up to {} \
              steps per rotation; {} {} block(s) of {} tiles + {} storage, {} steps per run, {} \
              output(s), acceptance {}; {} extra tiles; T gate every max({}, {:.4}/{}) = {:.4} \
-             steps; every tile charged in every code cycle of every step (Step 3). Scheme: {}",
+             steps; every tile charged in every code cycle of every step (Step 3). The scheme \
+             below is applied per tile to all {} tiles of this layout, routing and distillation \
+             blocks included; where its own text says routing space and factories are not \
+             counted, that describes the scheme costed alone, not this estimate. Scheme: {}",
             rules.source,
             self.block,
             self.qubits,
@@ -374,6 +377,7 @@ impl Layout {
             self.distillation.steps_per_state(),
             self.factories,
             steps_per_t,
+            tiles,
             physical.model
         );
         Ok(Estimate {

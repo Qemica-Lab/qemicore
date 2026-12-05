@@ -481,6 +481,18 @@
         "file": "crates/qemicore-solv/src/solvents.rs",
         "literal": "include_str!(\"../../../data/solvation/minnesota-solvents.tsv\")"
       }
+    },
+    {
+      "name": "potential storage",
+      "summary": "Whether the potential integrals of the surface elements are kept as one table or evaluated in each contraction.",
+      "default": "stored",
+      "units": "none",
+      "allowed_range": "stored | direct (method.continuum.potentials); direct on energies only, and not with the element fallback or the SMD18 radii",
+      "effect": "Stored holds 8 K n(n+1)/2 bytes for K elements and n functions (0.46 GB for caffeine in def2-SVP, 27 GB for four of them). Direct holds none and evaluates the integrals twice an SCF iteration; the same integrals summed in another order, so energies agree with the stored route to rounding (1e-10 Hartree asserted) and not to the bit.",
+      "code": {
+        "file": "crates/qemicore-workflow/src/environment.rs",
+        "literal": "pub const POTENTIALS: [&str; 2] = [\"stored\", \"direct\"];"
+      }
     }
   ],
   "conventions": {
@@ -517,8 +529,8 @@
     ]
   },
   "scaling": {
-    "formal_time": "Once per geometry: O(K^3) for the IEF-PCM response (one LU, one Cholesky, K solves through each), K one-electron potential sweeps of O(n_shell^2), O(N slices m) for the areas with m overlapping neighbours per atom, and O(N^3) at most for eq 7 (the nitrogen form's nested sum). Per SCF iteration: O(K^2) for the response mat-vec and O(K n^2) for two contractions.",
-    "formal_memory": "8 K^2 bytes kept for the symmetrised response and 24 K^2 more while it is formed, plus 8 K n(n+1)/2 bytes for the potential table, all admitted against the memory budget before allocation.",
+    "formal_time": "Once per geometry: O(K^3) for the IEF-PCM response (one LU, one Cholesky, K solves through each), K one-electron potential sweeps of O(n_shell^2), O(N slices m) for the areas with m overlapping neighbours per atom, and O(N^3) at most for eq 7 (the nitrogen form's nested sum). Per SCF iteration: O(K^2) for the response mat-vec and O(K n^2) for two contractions. With the potential integrals unstored (PotentialStorage::Direct; method.continuum.potentials = \"direct\") there are no sweeps before the first iteration, and each of an iteration's two contractions is one pass of qemicore_ints::site_potential over the K elements, a Hermite Coulomb table per overlapping primitive pair and element.",
+    "formal_memory": "8 K^2 bytes kept for the symmetrised response and 24 K^2 more while it is formed, plus 8 K n(n+1)/2 bytes for the potential table, all admitted against the memory budget before allocation. Unstored, the table is not built: the contribution keeps the basis and the element positions, and a contraction asks the budget for its own workspace (qemicore_ints::site_potential::workspace_bytes).",
     "measured": {
       "not_yet": "No release-profile timing. In the debug test profile, water in 6-31G at nu = 4 (352 elements) is prepared and both gas and solvated SCFs converge in well under a second; the largest IEF-PCM surface run in the tests is 642 elements."
     }

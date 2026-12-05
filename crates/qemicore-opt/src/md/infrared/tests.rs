@@ -51,38 +51,39 @@ fn a_pure_tone_is_found_at_its_frequency() {
     assert_eq!(ctx.memory().used(), 0);
 }
 
-/// Two tones of equal dipole-derivative amplitude have equal classical
-/// heights; the harmonic correction multiplies each by x/(1 − e^{−x}).
+/// The line shape is `ω²` times the dipole spectrum, so two tones of equal
+/// dipole amplitude at 500 and 1500 cm⁻¹ stand nine to one. That is the
+/// harmonic correction's absorption — `ω(1 − e^{−x}) · x/(1 − e^{−x})` times
+/// the dipole spectrum, `x = βħω` — so the harmonic spelling returns the same
+/// spectrum at every temperature, zero included, and applies no further
+/// factor (it once multiplied by `x/(1 − e^{−x})` again, which would make
+/// this ratio 9 × 2.6 at 300 K).
 #[test]
-fn the_harmonic_quantum_correction_reweights_bands_within_their_width() {
+fn the_harmonic_quantum_correction_is_the_classical_line_shape() {
     let ctx = Ctx::new();
-    let series = synthetic(&[(500.0, 1.0 / 500.0), (1500.0, 1.0 / 1500.0)], 6000, 0.5);
+    let series = synthetic(&[(500.0, 1.0), (1500.0, 1.0)], 6000, 0.5);
     let classical = run(&ctx, &series, Settings::default()).unwrap();
-    let quantum = run(
-        &ctx,
-        &series,
-        Settings {
-            quantum_correction: QuantumCorrection::Harmonic,
-            ..Settings::default()
-        },
-    )
-    .unwrap();
     assert_eq!(classical.peaks.len(), 2);
-    assert!((classical.peaks[0].height / classical.peaks[1].height - 1.0).abs() < 1e-3);
-    let kt = BOLTZMANN_HARTREE_PER_KELVIN * 300.0 * WAVENUMBERS_PER_HARTREE;
-    let factor = |nu: f64| (nu / kt) / (1.0 - (-nu / kt).exp());
-    let ratio = quantum.peaks[0].height / quantum.peaks[1].height;
-    assert!(
-        (ratio / (factor(500.0) / factor(1500.0)) - 1.0).abs() < 5e-3,
-        "{ratio}"
-    );
-    for (c, q) in classical.peaks.iter().zip(&quantum.peaks) {
-        // A smooth factor across a line moves its maximum only within it.
-        assert!(
-            (c.wavenumber - q.wavenumber).abs() < 0.05 * c.fwhm,
-            "{c:?} {q:?}"
-        );
+    let ratio = classical.peaks[1].height / classical.peaks[0].height;
+    assert!((ratio / 9.0 - 1.0).abs() < 5e-3, "{ratio}");
+    for temperature_k in [300.0, 30.0, 0.0] {
+        let harmonic = run(
+            &ctx,
+            &DipoleSeries {
+                temperature_k,
+                ..series.clone()
+            },
+            Settings {
+                quantum_correction: QuantumCorrection::Harmonic,
+                ..Settings::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(harmonic.intensity, classical.intensity, "{temperature_k} K");
+        assert_eq!(harmonic.peaks, classical.peaks, "{temperature_k} K");
     }
+    assert_eq!(QuantumCorrection::Harmonic.line_shape_factor(), 1.0);
+    assert_eq!(QuantumCorrection::None.line_shape_factor(), 1.0);
 }
 
 /// A diatomic on a pair potential `V(r)` with point charges `±q` (dipole
@@ -248,15 +249,6 @@ fn malformed_inputs_are_refused() {
     ] {
         assert!(run(&ctx, &good, bad).is_err());
     }
-    let cold = DipoleSeries {
-        temperature_k: 0.0,
-        ..good.clone()
-    };
-    let quantum = Settings {
-        quantum_correction: QuantumCorrection::Harmonic,
-        ..Settings::default()
-    };
-    assert!(run(&ctx, &cold, quantum).is_err());
     let flat = DipoleSeries {
         dipoles: vec![[0.1, 0.0, 0.0]; 100],
         ..good.clone()

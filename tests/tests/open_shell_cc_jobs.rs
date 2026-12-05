@@ -22,10 +22,9 @@
 //!   orbitals of each spin frozen, −0.07414978284611283), at the tolerances
 //!   `crates/qemicore-corr/tests/ucc_published.rs` derives for them.
 //!
-//! Not expressible, and so not tested: a closed-shell molecule run through
-//! the unrestricted equations. `mol.mult = 1` always selects the closed-shell
-//! method on RHF and no control asks for UHF under a coupled-cluster name;
-//! the library tests that identity itself (`Reference::from_restricted`).
+//! A closed-shell molecule run through the unrestricted equations
+//! (`method.reference = "uhf"`) is tested in `unrestricted_reference_jobs.rs`;
+//! without that member `mol.mult = 1` selects the closed-shell method on RHF.
 
 use qemicore::common::QError;
 use qemicore::common::ctx::Ctx;

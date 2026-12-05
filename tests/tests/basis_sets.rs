@@ -35,7 +35,7 @@ const A: f64 = 1.889_726_124_625_770_2;
 /// are deliberately absent: they are auxiliary sets for density fitting, so running
 /// a calculation in one would be
 /// using a basis nobody fitted for that.
-const VENDORED: [&str; 16] = [
+const VENDORED: [&str; 17] = [
     "STO-3G",
     "3-21G",
     "6-31G",
@@ -46,6 +46,7 @@ const VENDORED: [&str; 16] = [
     "cc-pVDZ",
     "cc-pVTZ",
     "cc-pVQZ",
+    "cc-pV5Z",
     "aug-cc-pVDZ",
     "aug-cc-pVTZ",
     "def2-SVP",
@@ -138,10 +139,10 @@ fn every_vendored_basis_runs_a_molecule() {
     }
     assert_eq!(
         names.len(),
-        VENDORED.len() + 4,
-        "the registry lists {names:?}; VENDORED holds the orbital sets, plus four\n         auxiliary sets (cc-pV[DTQ]Z-RIFIT, def2-universal-JKFIT) that are not run as\n         an orbital basis"
+        VENDORED.len() + 5,
+        "the registry lists {names:?}; VENDORED holds the orbital sets, plus five\n         auxiliary sets (cc-pV[DTQ5]Z-RIFIT, def2-universal-JKFIT) that are not run as\n         an orbital basis"
     );
-    assert_eq!(spellings.len(), 30, "spellings: {spellings:?}");
+    assert_eq!(spellings.len(), 33, "spellings: {spellings:?}");
 }
 
 /// **The variational check, and the sharpest test of a newly vendored file.**

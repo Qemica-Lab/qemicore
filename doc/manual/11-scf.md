@@ -55,6 +55,7 @@ they are named here only where the drivers call into them.
   - [`Core`](#core)
   - [`Gwh` — generalized Wolfsberg–Helmholz](#gwh--generalized-wolfsberghelmholz)
   - [`Sad` — superposition of atomic densities (the default)](#sad--superposition-of-atomic-densities-the-default)
+  - [Two fields of one molecule (`guess/guided.rs`)](#two-fields-of-one-molecule-guessguidedrs)
 - [DIIS (`src/diis.rs`)](#diis-srcdiisrs)
 - [Level shifting (`src/levelshift.rs`)](#level-shifting-srclevelshiftrs)
 - [`FockContribution` (`src/fock.rs`) and how DFT enters](#fockcontribution-srcfockrs-and-how-dft-enters)
@@ -778,6 +779,25 @@ to krypton, where `4s` precedes `3d` and the sequence stops being a fixed list, 
 occupations come from `channel_occupations` instead: electrons per subshell of each
 angular-momentum channel, read against each iteration's orbital energies.
 
+### Two fields of one molecule (`guess/guided.rs`)
+
+A job that converges two fields at one geometry in one basis — a continuum job's
+gas phase and its field in the continuum — takes them as a pair:
+`guided::rhf_after_reference` and `uhf_after_reference` prepare the integrals
+once, converge the reference from the configured guess, and start the second
+field from its occupied orbitals (`ReferenceOrbitals`, the start a seeded
+Hessian and `task.md.scf_start` use), with the never-worse check against the
+configured guess and a rerun from that guess if the SCF from the carried
+orbitals does not converge. The reference is the plain driver's result to the
+bit, whatever follows it, and the second field's energy is its own to the
+convergence threshold: the path differs, so its last digits and its iteration
+count do. What it saves is the second preparation (a second density fit of the
+same molecule) and a few iterations — 20 where the field took 21 to 23 from
+the guess on caffeine in C-PCM, not half of them, because a reaction field
+converges its last decades at its own rate from any start. A restricted open
+shell is not paired; nor is a job with an initial-guess provider, which decides
+its own start, or one on another integral kernel.
+
 ## DIIS (`src/diis.rs`)
 
 Pulay's direct inversion in the iterative subspace, over the same commutator that
@@ -1085,6 +1105,18 @@ Results:
 A term on the coarse grid already has nothing cheaper and keeps the plain iteration
 bit for bit (`tests/scf_warmup.rs`). `ScfSettings::warmup = false` switches the
 warm-up off.
+
+**Through a sum.** A Kohn–Sham job in an environment hands the driver one term,
+the sum of the functional's and the environment's (`qemicore_solv::sum::Sum`),
+and a sum offers no warm-up unless it is built to
+(`Sum::forwarding_warmup`): then it offers the one member's cheaper evaluation
+with every other member evaluated beside it — once a density, remembered for the
+refresh that asks again at the same density — and no prelude. The job layer
+builds it so for a reaction field of surface charges (C-PCM, COSMO, SMD), whose
+evaluation is a contraction beside the quadrature: caffeine at B3LYP/def2-SVP in
+C-PCM, 12.7 s without and 11.3 s with, the energy within 3e-11 Eh. Not for the
+SCCS continuum, whose every evaluation costs more than the quadrature a warm-up
+saves, nor for point charges, left as they were.
 
 **Restricted runs only.** The UHF driver ignores the offer. On a degenerate open
 shell (OH, ²Π, SVWN/STO-3G) the warm-up's path selected which π orbital is singly

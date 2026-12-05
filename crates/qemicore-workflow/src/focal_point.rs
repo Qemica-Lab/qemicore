@@ -36,6 +36,17 @@
 //! composite can be recomputed from its parts: it *is* their sum, formed
 //! here from the two results and from nothing else.
 //!
+//! # The one setting that is measured
+//!
+//! The accuracy contract's top rung for closed-shell jobs is this job at one
+//! fixed setting — `CCSD(T)/cc-pVDZ`, `cc-pV[TQ]Z`, conventional frozen
+//! core, fitted ([`crate::contract::COMPOSITE`]) — and that setting's error
+//! against W4-11 is measured on closed-shell hydrogenation energies. The
+//! measurement is of that setting on that population and is carried by the
+//! contract's term on a `task.target` job. It is not a statement about the
+//! composite in other bases or on other molecules, and this module's budget
+//! is unchanged by it: the omission below is still named on every result.
+//!
 //! # The budget
 //!
 //! The coupled-cluster job's own terms stay — its SCF's convergence
@@ -351,6 +362,14 @@ pub(crate) fn attach(ctx: &Ctx, spec: &JobSpec, result: &mut CalcResult) -> Resu
         result.status = Status::Warn;
     }
     ctx.check_cancelled()
+}
+
+/// Whether a result carries the composite.
+pub(crate) fn attached(result: &CalcResult) -> bool {
+    result
+        .coupled_cluster
+        .as_ref()
+        .is_some_and(|cluster| cluster.focal_point.is_some())
 }
 
 /// Whether a stored result still answers the request: a job that asks for

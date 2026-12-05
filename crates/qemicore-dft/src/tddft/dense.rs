@@ -69,8 +69,13 @@ pub fn matrices(ctx: &Ctx, reference: &Reference<'_>, spin: Spin) -> Result<Matr
     for index in 0..dimension {
         ctx.check_cancelled()?;
         unit[index] = 1.0;
-        plus.push(operator.plus(ctx, &unit)?);
-        minus.push(operator.minus(ctx, &unit)?);
+        let (mut p, mut m) = operator.both_many(ctx, std::slice::from_ref(&unit))?;
+        let missing = || QError::Internal {
+            location: "tddft.dense".into(),
+            message: "a product of one vector returned no image".into(),
+        };
+        plus.push(p.pop().ok_or_else(missing)?);
+        minus.push(m.pop().ok_or_else(missing)?);
         unit[index] = 0.0;
     }
     let mut asymmetry = 0.0;

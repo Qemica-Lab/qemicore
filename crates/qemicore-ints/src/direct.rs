@@ -540,7 +540,8 @@ impl Direct {
         // workers' scratch is not in this check, as the per-task scratch it
         // replaces never was; `build_bytes` quotes both.
         let per_task = nd * 2 * n * n;
-        let bytes = (GROUP.min(ns * (ns + 1) / 2) * per_task * size_of::<f64>()) as u64;
+        let size = group_size(nd);
+        let bytes = (size.min(ns * (ns + 1) / 2) * per_task * size_of::<f64>()) as u64;
         if bytes >= MemoryBudget::THRESHOLD {
             ctx.memory().check(bytes)?;
         }
@@ -549,13 +550,14 @@ impl Direct {
         // `J` and `K` of density `d` at slots `2d` and `2d + 1`, the layout of
         // a task's accumulators.
         let mut out: Vec<Vec<f64>> = (0..2 * nd).map(|_| vec![0.0; n * n]).collect();
-        for group in tasks.chunks(GROUP) {
+        for group in tasks.chunks(size) {
             let partials = self.partials(ctx, group, &flat, want, dmax, threshold)?;
-            // Folded in group order, which the task list fixes; a task that
-            // kept no quartet has nothing to fold (module docs).
-            for acc in partials.iter().flatten() {
-                fold(&mut out, acc, want);
-            }
+            // Folded in task order, which the task list fixes and the group
+            // size does not change; a task that kept no quartet has nothing
+            // to fold (module docs). Each matrix takes its tasks in that
+            // order on whichever thread has it, so the sum is the serial
+            // fold's bit for bit.
+            fold_group(&mut out, &partials, want);
         }
         Ok(out
             .chunks(2)
@@ -677,7 +679,7 @@ impl Direct {
         let n = self.nbf as u64;
         let matrix = n.saturating_mul(n).saturating_mul(size_of::<f64>() as u64);
         let ns = self.basis.shells.len();
-        let group = GROUP.min(ns * (ns + 1) / 2) as u64;
+        let group = group_size(densities).min(ns * (ns + 1) / 2) as u64;
         let nd = densities as u64;
         // One copy of each density, two accumulators and two returned
         // matrices per density, and two accumulators per task of a group.
@@ -1247,6 +1249,21 @@ fn density_bound(flat: &[Vec<f64>]) -> f64 {
         .max(f64::MIN_POSITIVE)
 }
 
+/// Tasks of one group for a pass over `densities` densities: [`GROUP`] for
+/// the one or two an SCF build digests, and for more as many as hold the
+/// accumulators of a two-density group, a quarter of [`GROUP`] at the least,
+/// so that a response pass over a batch of trial densities holds no more
+/// than a paired build does until the batch is past eight. The fold is in
+/// task order whatever the group size, so the size changes what is held and
+/// not what is summed.
+fn group_size(densities: usize) -> usize {
+    if densities <= 2 {
+        GROUP
+    } else {
+        (2 * GROUP / densities).clamp(GROUP / 4, GROUP)
+    }
+}
+
 /// Add one task's accumulators into the build's, density by density, `J`
 /// before `K`, element by element in row-major order. Both sides hold `J`
 /// and `K` of density `d` at slots `2d` and `2d + 1`.
@@ -1263,6 +1280,29 @@ fn fold(out: &mut [Vec<f64>], acc: &[Vec<f64>], want: Want) {
             }
         }
     }
+}
+
+/// Add a group's task accumulators into the build's: every wanted matrix
+/// takes the tasks in their order, element by element in row-major order.
+/// Both sides hold `J` and `K` of density `d` at slots `2d` and `2d + 1`.
+/// The matrices are independent, so they are shared out over the pool; each
+/// one's additions are the serial fold's, in its order.
+fn fold_group(out: &mut [Vec<f64>], partials: &[Option<Vec<Vec<f64>>>], want: Want) {
+    out.par_iter_mut().enumerate().for_each(|(slot, total)| {
+        let wanted = if slot % 2 == 0 {
+            want.coulomb
+        } else {
+            want.exchange
+        };
+        if !wanted {
+            return;
+        }
+        for acc in partials.iter().flatten() {
+            for (o, v) in total.iter_mut().zip(&acc[slot]) {
+                *o += v;
+            }
+        }
+    });
 }
 
 /// The pair a pass produced for one density; a pass always produces one per
@@ -2545,9 +2585,7 @@ mod tests {
                         (!found.is_empty()).then(|| direct.accumulators(1, both))
                     })
                     .collect();
-                for acc in partials.iter().flatten() {
-                    fold(&mut out, acc, both);
-                }
+                fold_group(&mut out, &partials, both);
             }
             black_box(out);
         });

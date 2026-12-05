@@ -74,3 +74,5 @@ pub mod surface;
 
 mod linear;
 mod potential;
+
+pub use potential::PotentialStorage;

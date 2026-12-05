@@ -60,6 +60,17 @@ where
 /// it is a major schema event.
 pub const TILE: usize = 1024;
 
+/// Tile count from which the tiles are handed to the thread pool.
+///
+/// Below it the same tiles are summed on the calling thread, in the same order
+/// and folded by the same tree, so the result is the bits the parallel route
+/// gives: this constant chooses who runs a tile and never what a tile is. It
+/// exists because a reduction just over one tile used to cost a pool dispatch
+/// for a few hundred nanoseconds of arithmetic; a matrix product of order
+/// 1242 made 1.5 million of them, twenty seconds of scheduling around one
+/// second of multiplication.
+const PARALLEL_TILES: usize = 64;
+
 /// Deterministic sum of a slice.
 ///
 /// Identical to the bit for any thread count. This is the function every kernel
@@ -78,6 +89,15 @@ pub fn sum_real<T: Real>(values: &[T]) -> T {
         return sum_serial(values);
     }
     // Tile count depends only on input length.
+    if values.len() < PARALLEL_TILES * TILE {
+        let mut partials = [T::ZERO; PARALLEL_TILES];
+        let mut count = 0;
+        for tile in values.chunks(TILE) {
+            partials[count] = sum_serial(tile);
+            count += 1;
+        }
+        return tree_fold(&partials[..count]);
+    }
     let partials: Vec<T> = values.par_chunks(TILE).map(sum_serial).collect();
     // `partials` is index-ordered regardless of completion order; fold it with a
     // fixed binary tree rather than a left fold, for numerical quality and to
@@ -110,6 +130,15 @@ pub fn dot_real<T: Real>(a: &[T], b: &[T]) -> T {
     );
     if a.len() <= TILE {
         return dot_serial(a, b);
+    }
+    if a.len() < PARALLEL_TILES * TILE {
+        let mut partials = [T::ZERO; PARALLEL_TILES];
+        let mut count = 0;
+        for (x, y) in a.chunks(TILE).zip(b.chunks(TILE)) {
+            partials[count] = dot_serial(x, y);
+            count += 1;
+        }
+        return tree_fold(&partials[..count]);
     }
     let partials: Vec<T> = a
         .par_chunks(TILE)
@@ -318,6 +347,29 @@ mod tests {
                 .build()
                 .expect("pool");
             assert_eq!(pool.install(|| dot(&a, &b)).to_bits(), reference.to_bits());
+        }
+    }
+
+    /// The tiles summed on the calling thread and the tiles handed to the pool
+    /// are the same tiles: either side of the hand-over the sum and the dot
+    /// product are the bits of the independent tiled reference.
+    #[test]
+    fn the_serial_and_pooled_routes_agree_at_the_hand_over() {
+        let edge = PARALLEL_TILES * TILE;
+        for n in [edge - TILE - 3, edge - 1, edge, edge + 1, edge + TILE + 5] {
+            let a = order_sensitive(n);
+            let b: Vec<f64> = (0..n).map(|i| 1.0 + (i % 13) as f64 * 0.125).collect();
+            let products: Vec<f64> = a.iter().zip(&b).map(|(x, y)| x * y).collect();
+            assert_eq!(
+                sum(&a).to_bits(),
+                sum_serial_tiled_reference(&a).to_bits(),
+                "sum, n = {n}"
+            );
+            assert_eq!(
+                dot(&a, &b).to_bits(),
+                sum_serial_tiled_reference(&products).to_bits(),
+                "dot, n = {n}"
+            );
         }
     }
 

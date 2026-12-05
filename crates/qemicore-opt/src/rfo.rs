@@ -272,6 +272,13 @@ pub struct Cycle {
     pub trust_radius: f64,
     /// Uphill steps discarded before this one was accepted.
     pub rejected: usize,
+    /// Energy-and-gradient evaluations the cycle made: the accepted trial and
+    /// every discarded one that was a geometry of its own. A discarded step
+    /// shorter than the trust radius is retried at the same geometry without
+    /// another evaluation, so this is at most `rejected + 1` and can be less.
+    /// A caller that journals its surface finds the accepted evaluation by
+    /// this count.
+    pub evaluations: usize,
     /// Whether the BFGS update was applied, or skipped for want of curvature.
     pub hessian_updated: bool,
 }
@@ -579,6 +586,7 @@ where
             gradient: trial_gradient,
             change,
             rejected,
+            evaluations,
         } = accepted;
 
         let next_gradient = flatten(&trial_gradient);
@@ -603,6 +611,7 @@ where
             change,
             trust,
             rejected,
+            evaluations,
             hessian_updated,
         );
 
@@ -693,6 +702,7 @@ pub(crate) fn measure(
     energy_change: f64,
     trust_radius: f64,
     rejected: usize,
+    evaluations: usize,
     hessian_updated: bool,
 ) -> Cycle {
     let mut settled = gradient.to_vec();
@@ -706,6 +716,7 @@ pub(crate) fn measure(
         rms_displacement: rms(step),
         trust_radius,
         rejected,
+        evaluations,
         hessian_updated,
     }
 }
@@ -730,6 +741,7 @@ struct Accepted {
     gradient: Vec<[f64; 3]>,
     change: f64,
     rejected: usize,
+    evaluations: usize,
 }
 
 /// Backtrack along the RFO direction until the energy falls, updating the trust
@@ -755,31 +767,37 @@ where
     let atoms = molecule.atoms.len();
     let full_length = norm(model.direction);
     let mut rejected = 0_usize;
+    let mut evaluations = 0_usize;
+    // The trial at the whole direction, once evaluated. While the trust radius
+    // is still above the direction's length, halving it does not shorten the
+    // step: the retry is the same geometry, and the surface is a function of
+    // the geometry, so its energy and gradient are the ones already in hand.
+    // Evaluating it again bought the same rejection for the price of an SCF
+    // and a gradient, once per halving until the radius came under the step.
+    let mut whole: Option<Trial> = None;
     loop {
-        let mut step = model.direction.to_vec();
-        if full_length > *trust {
-            let scale = *trust / full_length;
-            for s in &mut step {
-                *s *= scale;
+        let scaled = full_length > *trust;
+        let trial = if let (Some(kept), false) = (&whole, scaled) {
+            kept.clone()
+        } else {
+            let taken = take_trial(
+                ctx,
+                molecule,
+                model,
+                scaled.then_some(*trust / full_length),
+                constraints,
+                energy_gradient,
+            )?;
+            check_length(&taken.gradient, atoms)?;
+            evaluations += 1;
+            if !scaled {
+                whole = Some(taken.clone());
             }
-        }
-        let predicted = dot(model.internal, &step) + 0.5 * quadratic(model.conditioned, &step);
-        // Back onto the constraint surface, and the step recorded is the
-        // displacement actually taken, correction included: that is what BFGS
-        // must pair with the gradient change it sees.
-        let trial = constraints.enforce(&displace(molecule, &step)?)?;
-        if !constraints.is_empty() {
-            for (atom, (before, after)) in molecule.atoms.iter().zip(&trial.atoms).enumerate() {
-                step[3 * atom] = after.position.x - before.position.x;
-                step[3 * atom + 1] = after.position.y - before.position.y;
-                step[3 * atom + 2] = after.position.z - before.position.z;
-            }
-        }
-        let (trial_energy, gradient) = energy_gradient(ctx, &trial)?;
-        check_length(&gradient, atoms)?;
-        let change = trial_energy - energy;
-        let ratio = if predicted < -PREDICTION_FLOOR {
-            change / predicted
+            taken
+        };
+        let change = trial.energy - energy;
+        let ratio = if trial.predicted < -PREDICTION_FLOOR {
+            change / trial.predicted
         } else {
             1.0
         };
@@ -791,18 +809,73 @@ where
         }
         if ratio < 0.25 {
             *trust = (0.5 * *trust).max(MIN_TRUST);
-        } else if ratio > 0.75 && norm(&step) > 0.8 * *trust {
+        } else if ratio > 0.75 && norm(&trial.step) > 0.8 * *trust {
             *trust = (2.0 * *trust).min(settings.max_trust);
         }
         return Ok(Accepted {
-            step,
-            molecule: trial,
-            energy: trial_energy,
-            gradient,
+            step: trial.step,
+            molecule: trial.molecule,
+            energy: trial.energy,
+            gradient: trial.gradient,
             change,
             rejected,
+            evaluations,
         });
     }
+}
+
+/// One trial of [`backtrack`]: the step taken, where it led and what the
+/// surface is there.
+#[derive(Clone)]
+struct Trial {
+    step: Vec<f64>,
+    molecule: Molecule,
+    energy: f64,
+    gradient: Vec<[f64; 3]>,
+    /// The quadratic model's energy change for the step before any
+    /// constraint correction.
+    predicted: f64,
+}
+
+/// Displace along the model's direction, scaled by `scale` when the trust
+/// radius is under its length, and evaluate the surface there.
+fn take_trial<F>(
+    ctx: &Ctx,
+    molecule: &Molecule,
+    model: &Model<'_>,
+    scale: Option<f64>,
+    constraints: &Constraints,
+    energy_gradient: &F,
+) -> Result<Trial>
+where
+    F: Fn(&Ctx, &Molecule) -> Result<(f64, Vec<[f64; 3]>)>,
+{
+    let mut step = model.direction.to_vec();
+    if let Some(scale) = scale {
+        for s in &mut step {
+            *s *= scale;
+        }
+    }
+    let predicted = dot(model.internal, &step) + 0.5 * quadratic(model.conditioned, &step);
+    // Back onto the constraint surface, and the step recorded is the
+    // displacement actually taken, correction included: that is what BFGS
+    // must pair with the gradient change it sees.
+    let trial = constraints.enforce(&displace(molecule, &step)?)?;
+    if !constraints.is_empty() {
+        for (atom, (before, after)) in molecule.atoms.iter().zip(&trial.atoms).enumerate() {
+            step[3 * atom] = after.position.x - before.position.x;
+            step[3 * atom + 1] = after.position.y - before.position.y;
+            step[3 * atom + 2] = after.position.z - before.position.z;
+        }
+    }
+    let (energy, gradient) = energy_gradient(ctx, &trial)?;
+    Ok(Trial {
+        step,
+        molecule: trial,
+        energy,
+        gradient,
+        predicted,
+    })
 }
 
 /// How far the energy at a converged point sits above the minimum.
@@ -1046,12 +1119,15 @@ mod tests {
     fn evaluation_bound_includes_every_rejected_trial_and_initial_state() {
         use std::cell::Cell;
         let start = molecule(&[("H", [0.0, 0.0, -1.0]), ("H", [0.0, 0.0, 1.0])]);
+        // A trust radius under the step, and far enough above its floor that
+        // five halvings stay above it: every retry is a shorter step, a new
+        // geometry, and so an evaluation.
         let settings = Settings {
-            max_cycles: 2,
+            max_cycles: 1,
             max_force: 1e-12,
             rms_force: 1e-12,
-            trust_radius: 1e12,
-            max_trust: 1e12,
+            trust_radius: 0.05,
+            max_trust: 0.05,
             ..Default::default()
         };
         let calls = Cell::new(0usize);
@@ -1067,10 +1143,68 @@ mod tests {
         assert!(!result.converged);
         assert_eq!(result.cycles.len(), settings.max_cycles);
         assert!(result.cycles.iter().all(|c| c.rejected == MAX_REJECTIONS));
+        assert!(
+            result
+                .cycles
+                .iter()
+                .all(|c| c.evaluations == c.rejected + 1)
+        );
         assert_eq!(
             calls.get(),
             settings.maximum_energy_gradient_evaluations().unwrap()
         );
+    }
+
+    /// A rejected step shorter than the trust radius is not shortened by
+    /// halving the radius: the retry is the geometry already evaluated, and
+    /// it is not evaluated again. The trajectory is the one the repeated
+    /// evaluations gave — the same rejections, the same radius, the same
+    /// accepted steps — for one callback a cycle instead of six.
+    #[test]
+    fn a_retry_at_the_same_geometry_is_not_evaluated_again() {
+        use std::cell::RefCell;
+        let start = molecule(&[("H", [0.0, 0.0, -1.0]), ("H", [0.0, 0.0, 1.0])]);
+        let settings = Settings {
+            max_cycles: 2,
+            max_force: 1e-12,
+            rms_force: 1e-12,
+            trust_radius: 1e12,
+            max_trust: 1e12,
+            ..Default::default()
+        };
+        // Uphill wherever it is asked, by an amount fixed by the geometry: a
+        // surface, unlike a counter, answers the same question the same way.
+        let seen: RefCell<Vec<[f64; 2]>> = RefCell::new(Vec::new());
+        let surface = |_: &Ctx, mol: &Molecule| {
+            let z = [mol.atoms[0].position.z, mol.atoms[1].position.z];
+            seen.borrow_mut().push(z);
+            let stretch = z[1] - z[0] - 2.0;
+            Ok((stretch.abs(), vec![[0.0, 0.0, -1.0], [0.0, 0.0, 1.0]]))
+        };
+        let result = run(&Ctx::new(), &start, settings, surface).unwrap();
+        assert!(!result.converged);
+        assert_eq!(result.cycles.len(), settings.max_cycles);
+        assert!(result.cycles.iter().all(|c| c.rejected == MAX_REJECTIONS));
+        // Each cycle says how many evaluations it made, which is what a
+        // caller journalling its surface finds the accepted one by.
+        assert!(result.cycles.iter().all(|c| c.evaluations == 1));
+        let seen = seen.into_inner();
+        // The start and one trial a cycle; no geometry asked twice.
+        assert_eq!(seen.len(), 1 + settings.max_cycles);
+        assert_eq!(
+            seen.len(),
+            1 + result.cycles.iter().map(|c| c.evaluations).sum::<usize>()
+        );
+        for (i, a) in seen.iter().enumerate() {
+            for b in &seen[..i] {
+                assert_ne!(
+                    a.map(f64::to_bits),
+                    b.map(f64::to_bits),
+                    "a geometry was evaluated twice"
+                );
+            }
+        }
+        assert!(seen.len() < settings.maximum_energy_gradient_evaluations().unwrap());
     }
 
     /// A harmonic spring network: an energy surface whose minimum is known

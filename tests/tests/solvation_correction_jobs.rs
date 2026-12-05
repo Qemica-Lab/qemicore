@@ -23,7 +23,6 @@ use qemicore_basis::BasisSet;
 use qemicore_ints::MdEngine;
 use qemicore_mol::Molecule;
 use qemicore_scf::fock::Density;
-use qemicore_scf::rhf;
 use qemicore_solv::ief;
 use qemicore_solv::krylov::{KrylovSettings, Solver};
 use qemicore_solv::residual_features::{self, Features, Input};
@@ -161,15 +160,22 @@ fn library(job: &JobSpec) -> (f64, Features, SolvationCorrectedInfo) {
     let mol = resolved_molecule(&resolved.spec);
     let basis = BasisSet::build("6-31G*", &mol).expect("basis");
     let (smd_settings, options) = library_settings();
-    let gas_settings = qemicore_scf::ScfSettings {
-        keep_integrals: false,
-        ..resolved.scf
-    };
-    let gas = rhf::run_with(&ctx, &mol, &basis, &engine, gas_settings, None).expect("gas");
     let term =
         smd::run_with_options(&ctx, &mol, &basis, &engine, smd_settings, options).expect("smd");
-    let solvated =
-        rhf::run_with(&ctx, &mol, &basis, &engine, resolved.scf, Some(&term)).expect("solvated");
+    // The two fields as the job converges them: the gas phase first, the
+    // continuum's from its orbitals, on one preparation.
+    let (gas, solvated) = qemicore_scf::guess::guided::rhf_after_reference(
+        &ctx,
+        &ctx.child("gas-phase"),
+        &mol,
+        &basis,
+        &engine,
+        resolved.scf,
+        None,
+        Some(&term),
+    )
+    .expect("the two fields");
+    let solvated = solvated.result;
     let features = residual_features::run(
         &ctx,
         &Input {
@@ -272,8 +278,11 @@ fn the_correction_is_the_direct_library_call_on_three_freesolv_molecules() {
             .zip(&corrected.features)
             .zip(&stored.values)
         {
+            // The distortion energy is first order in the solvated density,
+            // which a job converges to its threshold from the gas phase's
+            // orbitals and the training records converged from the guess.
             assert!(
-                (now - then).abs() <= 1e-8 * then.abs().max(1.0),
+                (now - then).abs() <= 1e-7 * then.abs().max(1.0),
                 "{id} {name}: {now} job, {then} vendored"
             );
         }

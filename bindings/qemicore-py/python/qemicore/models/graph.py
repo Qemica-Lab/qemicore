@@ -652,8 +652,9 @@ class NetworkClimb(_rt.Model):
     Attributes:
         before: The network's verdict on the first pass, before anything was re-run.
         reactions: Every target, in reaction order.
-        rule: The rule that splits a reaction's tolerance between its species, and
-            why.
+        rule: The rule the climb follows, and why: one level for every species of
+            a target and of the targets it shares species with, the level's claim
+            taken once.
         species: Every species re-run or refused, by name.
         steps: The steps the climb took: the single points and the answer steps
             evaluated again over them.
@@ -692,15 +693,23 @@ class NetworkClimbReaction(_rt.Model):
         climbed: Whether its species were re-run for it.
         coefficients: The coefficient of each species in the governing free energy: the
             net stoichiometry for `K`; the saddle and the reactants for `k`.
+        level: The one level its species were re-run at, with every target it
+            shares species with; absent for a target that was not climbed.
+
+            Optional; `None` means absent.
         quantity: The quantity the target is on: `K` or `k`.
         reaction: The reaction.
-        reason: Why it was not climbed: met already, its answer not computed, or a
-            species refused, by name. Its first-pass verdict then stands.
+        reason: Why it was not climbed: met already, its answer not computed, no
+            level that holds it, or a species refused, by name. Its first-pass
+            verdict then stands. On a climbed target: why it is still not met —
+            the runs' own terms, with the margin.
 
             Optional; `None` means absent.
         requested: The target as the network spelled it.
-        species_tolerance: Each species' share of the tolerance, in Hartree; absent when the
-            target has no tolerance because its answer was not computed.
+        species_tolerance: The tolerance on the governing free energy, in Hartree, which under
+            the one-level rule is not divided between the species; absent when
+            the target has no tolerance because its answer was not computed.
+            (Until 2026-11-29 this was each species' share, `T / Σ|ν|`.)
 
             Optional; `None` means absent.
     """
@@ -709,6 +718,7 @@ class NetworkClimbReaction(_rt.Model):
     before: ContractCheck | None = None
     climbed: bool
     coefficients: dict[str, int]
+    level: str | None = None
     quantity: str
     reaction: str
     reason: str | None = None
@@ -720,6 +730,7 @@ class NetworkClimbReaction(_rt.Model):
         _rt.Field("before", "before", _rt.Opt(_rt.Ref("ContractCheck")), required=False, emitted=False),
         _rt.Field("climbed", "climbed", _rt.BOOL, required=True, emitted=True),
         _rt.Field("coefficients", "coefficients", _rt.Map(_rt.Int(-2147483648, 2147483647)), required=True, emitted=True),
+        _rt.Field("level", "level", _rt.Opt(_rt.STR), required=False, emitted=False),
         _rt.Field("quantity", "quantity", _rt.STR, required=True, emitted=True),
         _rt.Field("reaction", "reaction", _rt.STR, required=True, emitted=True),
         _rt.Field("reason", "reason", _rt.Opt(_rt.STR), required=False, emitted=False),

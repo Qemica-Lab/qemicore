@@ -60,6 +60,7 @@ pub use qemicore_tensor::mean_field::Orbitals;
 mod linearized;
 mod mean_field;
 mod response;
+mod response_fitted;
 
 pub use linearized::Linearized;
 
@@ -822,12 +823,16 @@ mod tests {
                 .expect("general"),
             "linearized general exchange",
         );
-        // No exact response blocks from fitted integrals, in either storage.
-        assert!(
-            TwoElectron::response_blocks(&held, &ctx, &c, &c)
-                .expect("blocks")
-                .is_none()
-        );
+        // The response blocks of the fitted interaction, the same bits from
+        // either storage.
+        let blocks = TwoElectron::response_blocks(&held, &ctx, &c, &c)
+            .expect("blocks")
+            .expect("admitted");
+        let blocks_ref = TwoElectron::response_blocks(&square, &ctx, &c, &c)
+            .expect("blocks")
+            .expect("admitted");
+        assert_eq!(blocks.coulomb, blocks_ref.coulomb);
+        assert_eq!(blocks.exchange, blocks_ref.exchange);
 
         // The refusals of the square variant.
         let mut lopsided = symmetric(n);

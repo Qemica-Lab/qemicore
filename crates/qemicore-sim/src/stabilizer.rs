@@ -376,6 +376,70 @@ pub struct Output {
     pub records: Vec<Record>,
 }
 
+/// How one qubit of a shot gets its outcome.
+#[derive(Debug, Clone)]
+enum ShotRule {
+    /// From the shot's own draw.
+    Drawn,
+    /// From the state and the outcomes drawn before it: `negative`
+    /// exclusive-or the parity of the drawn outcomes at the positions `set`.
+    Determined {
+        /// The outcome when every outcome of `set` read `0`.
+        negative: bool,
+        /// Positions in the shot, one bit each.
+        set: Vec<u64>,
+    },
+}
+
+/// The outcomes of measuring a list of qubits of one stabilizer state, a
+/// shot at a time: [`Tableau::shot_sampler`].
+#[derive(Debug, Clone)]
+pub struct ShotSampler {
+    rules: Vec<ShotRule>,
+    /// Words of a set of positions.
+    width: usize,
+}
+
+impl ShotSampler {
+    /// One shot: the outcome of every qubit, in the order the sampler was
+    /// built for, into `outcome` (cleared first). Consumes one draw a qubit,
+    /// determined or not, as a measurement does.
+    pub fn shot(&self, rng: &mut SplitMix64, outcome: &mut Vec<bool>) {
+        outcome.clear();
+        let mut drawn = vec![0u64; self.width];
+        for (position, rule) in self.rules.iter().enumerate() {
+            let draw = rng.next_f64();
+            let bit = match rule {
+                ShotRule::Drawn => {
+                    let bit = draw < RANDOM_OUTCOME_THRESHOLD;
+                    drawn[position / 64] |= u64::from(bit) << (position % 64);
+                    bit
+                }
+                ShotRule::Determined { negative, set } => {
+                    let parity = set
+                        .iter()
+                        .zip(&drawn)
+                        .fold(0, |acc, (a, b)| acc ^ ((a & b).count_ones() & 1));
+                    negative ^ (parity == 1)
+                }
+            };
+            outcome.push(bit);
+        }
+    }
+
+    /// Qubits a shot reads.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.rules.len()
+    }
+
+    /// Whether a shot reads no qubit.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.rules.is_empty()
+    }
+}
+
 /// The stabilizer tableau of an `n`-qubit stabilizer state.
 #[derive(Debug, Clone)]
 pub struct Tableau {
@@ -740,6 +804,101 @@ impl Tableau {
             self.apply_gate(Gate::X, &[qubit])?;
         }
         Ok(measurement)
+    }
+
+    /// The sampler of the computational-basis outcomes of `qubits`, read in
+    /// that order: what measuring them one after another on a copy of the
+    /// tableau reads, shot after shot, without the copy.
+    ///
+    /// Which of the measurements is drawn and which the earlier outcomes
+    /// determine is a property of the stabilizer group and not of the
+    /// outcomes: only the signs of the generators carry them, and a sign is
+    /// an exclusive-or of a constant and earlier drawn outcomes through every
+    /// row product of a measurement. The sequence is therefore run once with
+    /// those sums in place of the signs, and a shot evaluates them: `k`
+    /// draws and a parity over at most `k` bits a determined qubit, where a
+    /// shot on a copy is a sweep of the tableau a qubit. The outcomes are the
+    /// copy's for the same stream, bit for bit, and the stream is consumed
+    /// as the copy consumes it, one draw a qubit.
+    ///
+    /// # Errors
+    /// [`QError::InvalidInput`] for a qubit outside the register.
+    pub fn shot_sampler(&self, qubits: &[usize]) -> Result<ShotSampler> {
+        let n = self.qubits;
+        let w = self.words;
+        let width = qubits.len().div_ceil(64).max(1);
+        let mut work = self.clone();
+        // The sign of every row: a constant and a set of drawn outcomes.
+        let mut constant = self.sign.clone();
+        let mut drawn = vec![0u64; 2 * n * width];
+        let mut rules = Vec::with_capacity(qubits.len());
+        for (position, &qubit) in qubits.iter().enumerate() {
+            self.check_qubit(qubit)?;
+            let pauli = SignedPauli::from_sparse(n, &[(qubit, Pauli::Z)], false)?;
+            let Some(pivot) = (n..2 * n).find(|&row| work.row_anticommutes(row, &pauli)) else {
+                // Determined: the product of the generators whose
+                // destabilizers anticommute with the string, as `group_sign`
+                // takes it, with the signs carried as their sums.
+                let mut acc = SignedPauli::identity(n);
+                let mut negative = false;
+                let mut set = vec![0u64; width];
+                for i in 0..n {
+                    if work.row_anticommutes(i, &pauli) {
+                        let row = n + i;
+                        let exponent = multiply_into(
+                            work.row_x(row),
+                            work.row_z(row),
+                            false,
+                            &mut acc.x,
+                            &mut acc.z,
+                            false,
+                        );
+                        if !exponent.is_multiple_of(2) {
+                            return Err(internal("two stabilizer generators anticommute"));
+                        }
+                        negative ^= constant[row] ^ (exponent == 2);
+                        for (into, from) in set.iter_mut().zip(&drawn[row * width..]) {
+                            *into ^= from;
+                        }
+                    }
+                }
+                if acc.x != pauli.x || acc.z != pauli.z {
+                    return Err(internal(
+                        "a Pauli commuting with every generator is not their product",
+                    ));
+                }
+                rules.push(ShotRule::Determined { negative, set });
+                continue;
+            };
+            for row in 0..2 * n {
+                if row != pivot && work.row_anticommutes(row, &pauli) {
+                    let (target_x, source_x) = two_rows(&mut work.x, w, row, pivot);
+                    let (target_z, source_z) = two_rows(&mut work.z, w, row, pivot);
+                    let exponent =
+                        multiply_into(source_x, source_z, false, target_x, target_z, false);
+                    constant[row] ^= constant[pivot] ^ (exponent >= 2);
+                    let (target, source) = two_rows(&mut drawn, width, row, pivot);
+                    for (into, from) in target.iter_mut().zip(source) {
+                        *into ^= from;
+                    }
+                }
+            }
+            work.x
+                .copy_within(pivot * w..(pivot + 1) * w, (pivot - n) * w);
+            work.z
+                .copy_within(pivot * w..(pivot + 1) * w, (pivot - n) * w);
+            constant[pivot - n] = constant[pivot];
+            drawn.copy_within(pivot * width..(pivot + 1) * width, (pivot - n) * width);
+            work.x[pivot * w..(pivot + 1) * w].copy_from_slice(&pauli.x);
+            work.z[pivot * w..(pivot + 1) * w].copy_from_slice(&pauli.z);
+            // The measured string, with the sign its own outcome gives it.
+            constant[pivot] = false;
+            let own = &mut drawn[pivot * width..(pivot + 1) * width];
+            own.fill(0);
+            own[position / 64] |= 1 << (position % 64);
+            rules.push(ShotRule::Drawn);
+        }
+        Ok(ShotSampler { rules, width })
     }
 
     /// The `n` stabilizer generators as the tableau holds them. They generate
